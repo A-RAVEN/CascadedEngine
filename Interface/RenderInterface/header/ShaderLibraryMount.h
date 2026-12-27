@@ -168,7 +168,7 @@ namespace graphics_backend
 		virtual ShaderMountResult MountShaderLibrary(std::string const& name, std::filesystem::path const& file,
 			std::filesystem::path const& manifest) = 0;
 		// Returns the manifest format version ("shLib-v1".."shLib-v4") of the active library, or empty if unmounted.
-		virtual std::string MountedLibraryFormatVersion(std::string const& library) const
+		std::string MountedLibraryFormatVersion(std::string const& library) const
 		{
 			auto version = AcquireShaderLibrary(library);
 			return version ? version->formatVersion : std::string{};

@@ -14,6 +14,7 @@ bool ConsumeGraphSyncSubmitFault() noexcept;
 #include <cstddef>
 #include <memory>
 #include <cstdlib>
+#include <condition_variable>
 #include <thread>
 #include <VulkanObjects/VulkanBuffer.h>
 #include <VulkanObjects/VulkanTexture.h>
@@ -2222,6 +2223,8 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 		bool filled = false;
 		bool failed = false;
 		bool released = false;
+		uint32_t activeFenceWaiters = 0;
+		std::condition_variable fenceWaitCv;
 
 		VulkanAsyncReadbackState(RenderBackend_Vulkan* owner, std::span<uint8_t> target)
 			: backend(owner), dst(target) {}
@@ -2234,74 +2237,43 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 		bool IsReady()
 		{
 			RenderBackend_Vulkan* owner = nullptr;
-			vk::Device localDevice{};
 			bool timeline = false;
 			GPUCompletionSet points{};
-			vk::Fence localFence{};
 			{
 				std::lock_guard lock(mutex);
 				if (filled) return true;
 				if (failed || released || !backend) return false;
 				owner = backend;
-				localDevice = device;
 				timeline = useTimeline;
 				points = completionPoints;
-				localFence = fence;
 			}
 			if (timeline)
 			{
 				return owner->WaitGraphPoints(points, 0) == GPUWaitStatus::Complete;
 			}
-			if (localFence && localDevice)
-			{
-				try
-				{
-					return localDevice.getFenceStatus(localFence) == vk::Result::eSuccess;
-				}
-				catch (...)
-				{
-					return false;
-				}
-			}
-			return false;
+			return owner->QueryReadbackFence(*this);
 		}
 
 		void Wait()
 		{
 			RenderBackend_Vulkan* owner = nullptr;
-			vk::Device localDevice{};
 			bool timeline = false;
 			GPUCompletionSet points{};
-			vk::Fence localFence{};
 			{
 				std::lock_guard lock(mutex);
 				if (filled || failed || released || !backend) return;
 				owner = backend;
-				localDevice = device;
 				timeline = useTimeline;
 				points = completionPoints;
-				localFence = fence;
 			}
 			bool waitOk = true;
 			if (timeline)
 			{
 				waitOk = (owner->WaitGraphPoints(points, UINT64_MAX) == GPUWaitStatus::Complete);
 			}
-			else if (localFence && localDevice)
+			else
 			{
-				try
-				{
-					waitOk = (localDevice.waitForFences(localFence, VK_TRUE, UINT64_MAX) == vk::Result::eSuccess);
-				}
-				catch (vk::SystemError const& e)
-				{
-					CA_LOG_ERR("VulkanReadbackToken::Wait() waitForFences failed: {}", e.what());
-					waitOk = false;
-				}
-				catch (...)
-				{
-					waitOk = false;
-				}
+				waitOk = owner->WaitReadbackFence(*this);
 			}
 			owner->CompleteAsyncReadback(*this, true, waitOk);
 		}
@@ -2309,30 +2281,79 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 		void Reset() noexcept
 		{
 			RenderBackend_Vulkan* owner = nullptr;
-			vk::Device localDevice{};
 			bool timeline = false;
 			GPUCompletionSet points{};
-			vk::Fence localFence{};
 			{
 				std::lock_guard lock(mutex);
 				if (filled || failed || released || !backend) return;
 				owner = backend;
-				localDevice = device;
 				timeline = useTimeline;
 				points = completionPoints;
-				localFence = fence;
 			}
+			bool waitOk = true;
 			if (timeline)
 			{
-				try { (void)owner->WaitGraphPoints(points, UINT64_MAX); } catch (...) {}
+				try { waitOk = (owner->WaitGraphPoints(points, UINT64_MAX) == GPUWaitStatus::Complete); }
+				catch (...) { waitOk = false; }
 			}
-			else if (localFence && localDevice)
+			else
 			{
-				try { (void)localDevice.waitForFences(localFence, VK_TRUE, UINT64_MAX); } catch (...) {}
+				waitOk = owner->WaitReadbackFence(*this);
 			}
-			owner->CompleteAsyncReadback(*this, false, true);
+			owner->CompleteAsyncReadback(*this, false, waitOk);
 		}
 	};
+
+	bool RenderBackend_Vulkan::QueryReadbackFence(VulkanAsyncReadbackState& state) noexcept
+	{
+		std::shared_lock lifetime(m_GraphDeviceLifetime);
+		std::lock_guard stateLock(state.mutex);
+		if (state.filled) return true;
+		if (m_Released || state.failed || state.released || !state.fence || !m_Device) return false;
+		try
+		{
+			return m_Device.getFenceStatus(state.fence) == vk::Result::eSuccess;
+		}
+		catch (...)
+		{
+			return false;
+		}
+	}
+
+	bool RenderBackend_Vulkan::WaitReadbackFence(VulkanAsyncReadbackState& state) noexcept
+	{
+		std::shared_lock lifetime(m_GraphDeviceLifetime);
+		vk::Fence localFence{};
+		vk::Device localDevice{};
+		{
+			std::lock_guard stateLock(state.mutex);
+			if (state.filled) return true;
+			if (m_Released || state.failed || state.released || !state.fence || !m_Device) return false;
+			++state.activeFenceWaiters;
+			localFence = state.fence;
+			localDevice = m_Device;
+		}
+		bool waitOk = false;
+		try
+		{
+			waitOk = (localDevice.waitForFences(localFence, VK_TRUE, UINT64_MAX) == vk::Result::eSuccess);
+		}
+		catch (vk::SystemError const& e)
+		{
+			CA_LOG_ERR("VulkanReadbackToken waitForFences failed: {}", e.what());
+			waitOk = false;
+		}
+		catch (...)
+		{
+			waitOk = false;
+		}
+		{
+			std::lock_guard stateLock(state.mutex);
+			if (state.activeFenceWaiters > 0) --state.activeFenceWaiters;
+			if (state.activeFenceWaiters == 0) state.fenceWaitCv.notify_all();
+		}
+		return waitOk;
+	}
 
 	void RenderBackend_Vulkan::RegisterAsyncReadbackLocked(std::shared_ptr<VulkanAsyncReadbackState> const& state)
 	{
@@ -2343,7 +2364,7 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 	void RenderBackend_Vulkan::CompleteAsyncReadback(VulkanAsyncReadbackState& state, bool copyToDst, bool waitOk) noexcept
 	{
 		std::unique_lock submissionLock(m_GraphExecutionMutex);
-		std::lock_guard stateLock(state.mutex);
+		std::unique_lock stateLock(state.mutex);
 		if (state.released || state.filled || state.failed)
 			return;
 		if (m_Released)
@@ -2352,14 +2373,34 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 			state.backend = nullptr;
 			return;
 		}
+		if (!waitOk)
+		{
+			// GPU wait was not confirmed complete: quarantine all in-flight handles/resources
+			// until RenderBackend_Vulkan::Release() drains the device to avoid GPU UAF / VUID violations.
+			CA_LOG_ERR("VulkanReadbackToken GPU wait failed; quarantining in-flight readback resources until release");
+			state.failed = true;
+			state.released = true;
+			m_QuarantinedReadbacks.push_back(QuarantinedReadback{
+				state.fence,
+				state.cmdBuffer,
+				state.stagingBuffer,
+				state.stagingAlloc,
+				std::move(state.sourceImage),
+				std::move(state.sourceBuffer),
+			});
+			state.fence = nullptr;
+			state.cmdBuffer = nullptr;
+			state.stagingBuffer = nullptr;
+			state.stagingAlloc = VK_NULL_HANDLE;
+			state.device = nullptr;
+			state.backend = nullptr;
+			if (m_GraphExecutionFailure == GraphError::None)
+				m_GraphExecutionFailure = GraphError::Wait;
+			return;
+		}
 		if (copyToDst)
 		{
-			if (!waitOk)
-			{
-				CA_LOG_ERR("VulkanReadbackToken::Wait() GPU wait failed");
-				state.failed = true;
-			}
-			else if (!state.stagingAlloc || !state.stageInfo.pMappedData)
+			if (!state.stagingAlloc || !state.stageInfo.pMappedData)
 			{
 				CA_LOG_ERR("VulkanReadbackToken::Wait() missing mapped staging allocation");
 				state.failed = true;
@@ -2382,6 +2423,10 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 		{
 			state.released = true;
 		}
+
+		// Ensure no concurrent WaitReadbackFence() thread still references state.fence before destroying it.
+		if (state.activeFenceWaiters > 0)
+			state.fenceWaitCv.wait(stateLock, [&] { return state.activeFenceWaiters == 0; });
 
 		if (state.fence && m_Device)
 		{
@@ -2436,6 +2481,28 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 			state->device = nullptr;
 		}
 		m_InFlightReadbacks.clear();
+		for (auto& q : m_QuarantinedReadbacks)
+		{
+			if (q.fence && m_Device)
+			{
+				try { m_Device.destroyFence(q.fence); } catch (...) {}
+				q.fence = nullptr;
+			}
+			if (q.cmdBuffer && m_CommandListManager.GetApp())
+			{
+				m_CommandListManager.FreeCommandBuffer(m_CommandListManager.GetGraphicsPool(), q.cmdBuffer);
+				q.cmdBuffer = nullptr;
+			}
+			if (q.stagingAlloc)
+			{
+				m_MemoryManager.FreeBuffer(q.stagingBuffer, q.stagingAlloc);
+				q.stagingBuffer = nullptr;
+				q.stagingAlloc = VK_NULL_HANDLE;
+			}
+			q.sourceImage.reset();
+			q.sourceBuffer.reset();
+		}
+		m_QuarantinedReadbacks.clear();
 	}
 
 	class VulkanReadbackToken : public IReadbackToken
@@ -2987,7 +3054,7 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 
 		auto const writerDeps = vbuf->GraphAccess().Dependencies(false);
 
-		// Host-visible buffer: direct map -> memcpy -> unmap (wait on pending GPU writers first).
+		// Host-visible buffer: direct map -> invalidate -> memcpy -> unmap (wait on pending GPU writers outside lock).
 		void* pMapped = vbuf->Map();
 		if (pMapped)
 		{
@@ -2995,7 +3062,11 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 			{
 				if (HasGraphTimeline())
 				{
-					if (WaitGraphPoints(writerDeps, 10'000'000'000ull) != GPUWaitStatus::Complete)
+					auto bufHold = buffer.GetExternalManagedBuffer();
+					lock.unlock();
+					auto const waitStatus = WaitGraphPoints(writerDeps, 10'000'000'000ull);
+					lock.lock();
+					if (m_Released || m_GraphExecutionFailure != GraphError::None || waitStatus != GPUWaitStatus::Complete)
 					{
 						vbuf->Unmap();
 						return nullptr;
@@ -3007,6 +3078,8 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 					return nullptr;
 				}
 			}
+			if (auto allocator = m_MemoryManager.GetAllocator(); allocator && vbuf->GetAllocation())
+				vmaInvalidateAllocation(allocator, vbuf->GetAllocation(), 0, byteSize);
 			memcpy(dst.data(), pMapped, static_cast<size_t>(byteSize));
 			vbuf->Unmap();
 			auto readbackState = std::make_shared<VulkanAsyncReadbackState>(this, dst);

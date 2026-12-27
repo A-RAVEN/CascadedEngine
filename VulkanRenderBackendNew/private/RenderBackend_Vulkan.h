@@ -294,8 +294,20 @@ namespace graphics_backend
 #endif
 		std::mutex m_GraphExecutionMutex;
 		std::shared_mutex m_GraphDeviceLifetime;
+		struct QuarantinedReadback
+		{
+			vk::Fence fence{};
+			vk::CommandBuffer cmdBuffer{};
+			vk::Buffer stagingBuffer{};
+			VmaAllocation stagingAlloc = VK_NULL_HANDLE;
+			castl::shared_ptr<GPUTexture> sourceImage;
+			castl::shared_ptr<GPUBuffer> sourceBuffer;
+		};
 		std::vector<std::weak_ptr<VulkanAsyncReadbackState>> m_InFlightReadbacks;
+		std::vector<QuarantinedReadback> m_QuarantinedReadbacks;
 		void RegisterAsyncReadbackLocked(std::shared_ptr<VulkanAsyncReadbackState> const& state);
+		bool QueryReadbackFence(VulkanAsyncReadbackState& state) noexcept;
+		bool WaitReadbackFence(VulkanAsyncReadbackState& state) noexcept;
 		void CompleteAsyncReadback(VulkanAsyncReadbackState& state, bool copyToDst, bool waitOk) noexcept;
 		void DrainInFlightReadbacksLocked() noexcept;
 		friend struct VulkanAsyncReadbackState;

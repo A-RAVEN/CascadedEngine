@@ -493,11 +493,12 @@ namespace graphics_backend
 		m_GraphClosing = true;
 		DrainInFlightReadbacksLocked();
 		m_FailedGraphTiming.reset();
-		if (m_FailedBufferReadback)
+		for (auto const& held : m_FailedBufferReadbacks)
 		{
-			GS_EVENT("readback_release obj=%llu", gs_trace::id(m_FailedBufferReadback->source.get()));
-			m_FailedBufferReadback.reset();
+			if (held.source)
+				GS_EVENT("readback_release obj=%llu", gs_trace::id(held.source.get()));
 		}
+		m_FailedBufferReadbacks.clear();
 		m_GPUFrameManager.Release();
 		m_BufferPool.reset();
 		for (auto const& texture : m_LiveTextures)
@@ -635,6 +636,14 @@ namespace graphics_backend
 		if (!m_Device) return;
 		graph_probe::Span idle(CA_GRAPH_STAGE("idle"));
 		auto const generation = m_GraphGeneration;
+		// Snapshot windows already marked closed before SubmitDrain so WaitDrain covers
+		// every Present submitted to them.
+		std::vector<castl::shared_ptr<cawindow::IWindow>> closedCandidates;
+		for (auto const& [win, ctx] : m_WindowContexts)
+		{
+			if (win && win->WindowShouldClose())
+				closedCandidates.push_back(win);
+		}
 		auto const wait = m_GPUFrameManager.SubmitDrain();
 		gate.unlock();
 		GPUFrameManager::WaitDrain(wait);
@@ -644,16 +653,14 @@ namespace graphics_backend
 			auto memoryMutation = m_MemoryStats.Mutate();
 			m_GPUFrameManager.Collect();
 			CollectShaderPipelines();
-			for (auto itr = m_WindowContexts.begin(); itr != m_WindowContexts.end(); )
+			for (auto const& win : closedCandidates)
 			{
-				if (itr->first && itr->first->WindowShouldClose())
+				auto itr = m_WindowContexts.find(win);
+				if (itr != m_WindowContexts.end() && itr->first && itr->first->WindowShouldClose())
 				{
-					itr->second->Release();
-					itr = m_WindowContexts.erase(itr);
-				}
-				else
-				{
-					++itr;
+					// GPU drain has completed; erasing releases SwapChain/backbuffers without calling
+					// WindowContext::Release() (whose binary_semaphore starts at 1).
+					m_WindowContexts.erase(itr);
 				}
 			}
 		}
@@ -667,6 +674,7 @@ namespace graphics_backend
 
 	castl::shared_ptr<WindowHandle> RenderBackend_D3D12::GetWindowHandle(castl::shared_ptr<cawindow::IWindow> window)
 	{
+		std::lock_guard gate(m_GraphSubmissionMutex);
 		auto found = m_WindowContexts.find(window);
 		if (found != m_WindowContexts.end())
 		{
@@ -680,6 +688,7 @@ namespace graphics_backend
 
 	bool RenderBackend_D3D12::AnyWindowRunning()
 	{
+		std::lock_guard gate(m_GraphSubmissionMutex);
 		return !m_WindowContexts.empty();
 	}
 
@@ -1628,7 +1637,36 @@ namespace graphics_backend
 				}
 				catch (...)
 				{
-					// Best-effort wait on teardown/reset; if device lost, quarantine or drop safely.
+					// GPU completion could not be confirmed: quarantine in-flight objects until Release()
+					// instead of freeing command lists/allocators/staging while GPU may still read/write them.
+					RenderBackend_D3D12* owner = nullptr;
+					std::optional<RenderBackend_D3D12::BufferReadbackHold> flight;
+					void const* objId = nullptr;
+					bool isBuf = false;
+					{
+						std::lock_guard lock(mutex);
+						if (released || quarantined) return;
+						failed = true;
+						quarantined = true;
+						owner = backend;
+						objId = sourceObjId;
+						isBuf = !isImage;
+						flight.emplace(RenderBackend_D3D12::BufferReadbackHold{
+							std::move(sourceBuffer),
+							std::move(sourceImage),
+							std::move(staging),
+							std::move(allocator),
+							std::move(cmdList),
+							std::move(fence),
+						});
+						device.Reset();
+					}
+					if (owner && flight)
+					{
+						try { owner->QuarantineReadbackWaitFailure(std::move(*flight), objId, isBuf); }
+						catch (...) {}
+					}
+					return;
 				}
 			}
 			std::lock_guard lock(mutex);
@@ -1678,16 +1716,16 @@ namespace graphics_backend
 			flight.fence.Reset();
 			return;
 		}
-		m_FailedBufferReadback.emplace(std::move(flight));
+		auto& held = m_FailedBufferReadbacks.emplace_back(std::move(flight));
 		m_GraphExecutionFailure = FAILED(m_Device->GetDeviceRemovedReason()) ? GraphError::DeviceLost : GraphError::Wait;
 		if (isBuffer)
 		{
 			GS_EVENT("readback_hold obj=%llu wait=1 staging=%llu allocator=%llu commands=%llu fence=%llu",
 				gs_trace::id(objId),
-				gs_trace::id(m_FailedBufferReadback->staging.GetResource()),
-				gs_trace::id(m_FailedBufferReadback->allocator.Get()),
-				gs_trace::id(m_FailedBufferReadback->commands.Get()),
-				gs_trace::id(m_FailedBufferReadback->fence.Get()));
+				gs_trace::id(held.staging.GetResource()),
+				gs_trace::id(held.allocator.Get()),
+				gs_trace::id(held.commands.Get()),
+				gs_trace::id(held.fence.Get()));
 			if (m_BufferPool) m_BufferPool->Seal();
 		}
 	}
@@ -2128,7 +2166,7 @@ namespace graphics_backend
 		{
 			BufferReadbackHold flight{ nullptr, image.GetExternalManagedTexture(), std::move(readback),
 				std::move(allocator), std::move(cmdList), std::move(signalFence) };
-			m_FailedBufferReadback.emplace(std::move(flight));
+			m_FailedBufferReadbacks.push_back(std::move(flight));
 			m_GraphExecutionFailure = FAILED(m_Device->GetDeviceRemovedReason()) ? GraphError::DeviceLost : GraphError::Signal;
 			return nullptr;
 		}
@@ -2158,7 +2196,7 @@ namespace graphics_backend
 	std::unique_ptr<IReadbackToken> RenderBackend_D3D12::Readback(BufferHandle const& buffer, std::span<uint8_t> dst)
 	{
 		if (!MatchesResourceOwner(buffer, this)) return nullptr;
-		std::lock_guard gate(m_GraphSubmissionMutex);
+		std::unique_lock gate(m_GraphSubmissionMutex);
 		if (m_GraphExecutionFailure != GraphError::None || m_GraphClosing) return nullptr;
 		GS_NON_GRAPH_SCOPE();
 
@@ -2185,7 +2223,7 @@ namespace graphics_backend
 			return nullptr;
 		}
 
-		// CPU-readable heap (UPLOAD/CPU-visible buffer) with no pending GPU writer → direct map.
+		// CPU-readable heap (UPLOAD/CPU-visible buffer) → wait on pending GPU writers outside gate, then direct map.
 		auto const writerDeps = buf->GraphAccess().Dependencies(false);
 		{
 			UINT8* pData = nullptr;
@@ -2195,9 +2233,15 @@ namespace graphics_backend
 			{
 				if (!writerDeps.Empty())
 				{
+					auto bufHold = buffer.GetExternalManagedBuffer();
 					auto const wait = m_GPUFrameManager.Snapshot(writerDeps);
-					if (GPUFrameManager::WaitPoints(wait, 10'000'000'000ull) != GPUWaitStatus::Complete)
+					gate.unlock();
+					auto const waitStatus = GPUFrameManager::WaitPoints(wait, 10'000'000'000ull);
+					gate.lock();
+					if (m_GraphClosing || m_GraphExecutionFailure != GraphError::None || waitStatus != GPUWaitStatus::Complete)
 						return nullptr;
+					srcResource = buf->GetGPUResource().GetResource();
+					if (!srcResource) return nullptr;
 				}
 				if (SUCCEEDED(srcResource->Map(0, nullptr, reinterpret_cast<void**>(&pData))) && pData)
 				{
@@ -2313,14 +2357,14 @@ namespace graphics_backend
 				// Retain a valid non-null fence reference for diagnostic correlation in readback_hold.
 				m_Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&flight.fence));
 			}
-			m_FailedBufferReadback.emplace(std::move(flight));
+			auto& held = m_FailedBufferReadbacks.emplace_back(std::move(flight));
 			m_GraphExecutionFailure = FAILED(m_Device->GetDeviceRemovedReason()) ? GraphError::DeviceLost : GraphError::Signal;
 			GS_EVENT("readback_hold obj=%llu wait=0 staging=%llu allocator=%llu commands=%llu fence=%llu",
 				gs_trace::id(buf),
-				gs_trace::id(m_FailedBufferReadback->staging.GetResource()),
-				gs_trace::id(m_FailedBufferReadback->allocator.Get()),
-				gs_trace::id(m_FailedBufferReadback->commands.Get()),
-				gs_trace::id(m_FailedBufferReadback->fence.Get()));
+				gs_trace::id(held.staging.GetResource()),
+				gs_trace::id(held.allocator.Get()),
+				gs_trace::id(held.commands.Get()),
+				gs_trace::id(held.fence.Get()));
 			m_BufferPool->Seal();
 			return nullptr;
 		}

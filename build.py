@@ -611,19 +611,26 @@ def codegen(force: bool = False) -> list[str]:
     ran = 0
     file_hashes: dict = {}   # 同一次构建里同一个文件只哈希一次（依赖名单在行与行之间高度重叠）
 
-    # 第一遍（前序）：确保所有 CODEGEN_ANNOTATED 条目的输出目录及缺失占位均已落盘，
-    # 防止冷启动或 `--codegen-all` 时某条的头文件 include 同目录尚未生成的兄弟 `.codegen.h`。
-    for row in CODEGEN_ANNOTATED:
-        _type_name, _owner_root = row[1], row[2]
-        _out_dir = gen_dir / _owner_root.replace("/", "_").replace("\\", "_")
-        _out_dir.mkdir(parents=True, exist_ok=True)
-        for _sfx in CODEGEN_PRODUCTS:
-            _out_path = _out_dir / f"{_type_name}.{_sfx}.h"
-            if not _out_path.exists():
-                try:
-                    _out_path.write_text(CODEGEN_PLACEHOLDER, encoding="utf-8")
-                except OSError:
-                    pass
+    # 第一遍（前序）：先迁老布局文件再补缺失占位，防止冷启动或 `--codegen-all` 时某条的头文件
+    # include 同目录尚未生成的兄弟 `.codegen.h`；仅在 sidecar 存在时执行，避免缺 sidecar 时残留空占位。
+    if sid.exists():
+        for row in CODEGEN_ANNOTATED:
+            _type_name, _owner_root = row[1], row[2]
+            _out_dir = gen_dir / _owner_root.replace("/", "_").replace("\\", "_")
+            _out_dir.mkdir(parents=True, exist_ok=True)
+            for _sfx in CODEGEN_PRODUCTS:
+                _out_path = _out_dir / f"{_type_name}.{_sfx}.h"
+                _legacy = gen_dir / f"{_type_name}.{_sfx}.h"
+                if not _out_path.exists() and _legacy.exists():
+                    try:
+                        _legacy.replace(_out_path)
+                    except OSError:
+                        pass
+                if not _out_path.exists():
+                    try:
+                        _out_path.write_text(CODEGEN_PLACEHOLDER, encoding="utf-8")
+                    except OSError:
+                        pass
 
     # 第一遍：按清单顺序判定要跑哪些条目，并把每一行的输入固化下来。判定必须串行（账本读取与"老布局
     # 搬迁"都动文件系统），而且它很便宜；昂贵的是第二遍的解析。
@@ -1545,7 +1552,7 @@ def _publish_package(root: Path, live: Path, headers, registries,
             saved = json.loads((live / _BINDING_STAMP).read_text(encoding="utf-8"))
             dependencies = set(saved["inputs"]["deps"])
             inputs_match = bool(dependencies and saved["inputs"] == inputs_for(dependencies))
-            if inputs_match and isinstance(saved.get("products"), dict):
+            if inputs_match and isinstance(saved.get("products"), dict) and saved["products"]:
                 orphans = prune_orphan_binding_files(live, set(saved["products"].keys()))
                 for rel in orphans:
                     print(f"  [绑定清理] 删除孤儿产物：{rel}", flush=True)

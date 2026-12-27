@@ -91,9 +91,9 @@
 
 已一次解决三项长期工具/构建欠账：① `build.py` 新增 `prune_orphan_binding_files` 并在缓存命中与全量发布双路径清理并报告 `codegen/bindings/` 孤儿文件；② `codegen()` 在并发解析前全量预置缺失占位，并对同批兄弟 `.codegen.h` 触发的退出码 6 执行确定性串行补跑，清空目录 + `--codegen-all` 80/80 一次通过；③ `Tools/CodeGen/check_hash_sources.py` 通过通用规则识别 `std::thread::id`、标量 `using` 别名、`std::remove_cvref_t` 及 Vulkan C 句柄（463 文件 0 误报，退出码 0），并新增 `--self-test` 固化未知结构体与注释 `CA_HASH_BY_BYTES` 反例。归档见 `openspec/changes/archive/2026-12-27-harden-build-and-codegen-hygiene/`。
 
-## [2026-12-27] D3D12 外部纹理与非直读缓冲异步回读已落地｜`async-d3d12-readback`
+## [2026-12-27] D3D12 与 Vulkan 外部纹理及非直读缓冲异步回读已落地｜`async-d3d12-readback` / `async-vulkan-readback`
 
-已消除原 2026-08-28 同步兜底技术债：在 `GPUFrameManager` 新增 `SignalQueue` 单调围栏发号（含探针轨迹 `GS_EVENT("signal")` 与 `GS_NON_GRAPH_SCOPE()` 隔离），以 `D3D12AsyncReadbackState` + `ComPtr::Reset()` 修复 COM 双重释放并确保 `cmdList → allocator → staging → source → fence → device` 严格释放顺序，支持后端提前关闭安全排空与 `readback-signal` / `readback-wait` 故障隔离。Debug、RelWithDebInfo 及探针构建全量验证通过。归档见 `openspec/changes/archive/2026-12-27-async-d3d12-readback/`。
+已消除原 2026-08-28 同步兜底技术债并完成双后端对称异步化：D3D12 侧在 `GPUFrameManager` 新增 `SignalQueue` 单调围栏发号（含探针轨迹 `GS_EVENT("signal")` 与 `GS_NON_GRAPH_SCOPE()` 隔离），以 `D3D12AsyncReadbackState` + `ComPtr::Reset()` 修复 COM 双重释放、支持多在途回读失败独立隔离与后端提前关闭安全排空；Vulkan 侧对称落地 `VulkanAsyncReadbackState`、`vmaInvalidateAllocation`、`TRANSFER_WRITE → HOST_READ` 屏障、非 timeline `vk::Fence` 回退（受 `m_GraphDeviceLifetime` 保护）与等待失败隔离。Debug、RelWithDebInfo 及探针构建全量验证通过。归档见 `openspec/changes/archive/2026-12-27-async-d3d12-readback/` 与 `openspec/changes/archive/2026-12-27-async-vulkan-readback/`。
 
 ## [2026-12-26] 公共接口与渲染后端测试探针封装已收敛｜`isolate-render-interface-probes`
 

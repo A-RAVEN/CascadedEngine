@@ -284,8 +284,8 @@ namespace graphics_backend
 		std::recursive_mutex m_GraphSubmissionMutex;
 		std::vector<castl::weak_ptr<D3DImageObject>> m_LiveTextures;
 		std::unique_ptr<IGPUGraphTiming> m_FailedGraphTiming;
-		// Only one synchronous/async readback can fail after submission. The submission
-		// gate quarantines later work until the existing shutdown drain.
+		// Multiple async readbacks may be in flight; quarantine every failed readback
+		// independently until the existing shutdown drain so earlier holds are never overwritten.
 		struct BufferReadbackHold
 		{
 			castl::shared_ptr<GPUBuffer> source;
@@ -295,7 +295,7 @@ namespace graphics_backend
 			ComPtr<ID3D12GraphicsCommandList7> commands;
 			ComPtr<ID3D12Fence> fence;
 		};
-		std::optional<BufferReadbackHold> m_FailedBufferReadback;
+		std::vector<BufferReadbackHold> m_FailedBufferReadbacks;
 		std::vector<std::weak_ptr<D3D12AsyncReadbackState>> m_InFlightReadbacks;
 		void DrainInFlightReadbacksLocked() noexcept;
 		void RegisterAsyncReadback(std::shared_ptr<D3D12AsyncReadbackState> const& state);
