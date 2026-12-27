@@ -193,3 +193,83 @@ JOLT_API void ReadPose(World* world, uint32_t body, float* result) noexcept
     result[5] = rotation.GetZ();
     result[6] = rotation.GetW();
 }
+
+JOLT_API int Raycast(World* world,
+    float ox, float oy, float oz, float dx, float dy, float dz, float maxDistance,
+    uint32_t layerMask, uint32_t ignoreBodyId, QueryHit* outHit) noexcept
+{
+    if (!world || !outHit) return 0;
+    try { return world->Raycast(ox, oy, oz, dx, dy, dz, maxDistance, layerMask, ignoreBodyId, outHit) ? 1 : 0; }
+    catch (...) { return 0; }
+}
+
+JOLT_API uint32_t RaycastAll(World* world,
+    float ox, float oy, float oz, float dx, float dy, float dz, float maxDistance,
+    uint32_t layerMask, uint32_t ignoreBodyId, QueryHit* outHits, uint32_t maxHits) noexcept
+{
+    if (!world || !outHits || maxHits == 0) return 0;
+    try { return world->RaycastAll(ox, oy, oz, dx, dy, dz, maxDistance, layerMask, ignoreBodyId, outHits, maxHits); }
+    catch (...) { return 0; }
+}
+
+JOLT_API int SweepSphere(World* world,
+    float px, float py, float pz, float radius,
+    float dispX, float dispY, float dispZ,
+    uint32_t layerMask, uint32_t ignoreBodyId, QueryHit* outHit) noexcept
+{
+    if (!world || !outHit || !World::Finite(radius) || radius <= 0.0f) return 0;
+    try
+    {
+        JPH::ShapeRefC shape = new JPH::SphereShape(radius);
+        return world->SweepShape(shape, px, py, pz, 0.0f, 0.0f, 0.0f, 1.0f,
+            dispX, dispY, dispZ, layerMask, ignoreBodyId, outHit) ? 1 : 0;
+    }
+    catch (...) { return 0; }
+}
+
+JOLT_API int SweepCapsule(World* world,
+    float px, float py, float pz, float rx, float ry, float rz, float rw,
+    float halfHeight, float radius,
+    float dispX, float dispY, float dispZ,
+    uint32_t layerMask, uint32_t ignoreBodyId, QueryHit* outHit) noexcept
+{
+    if (!world || !outHit || !World::Finite(halfHeight) || halfHeight < 0.0f || !World::Finite(radius) || radius <= 0.0f)
+        return 0;
+    try
+    {
+        JPH::ShapeRefC shape = new JPH::CapsuleShape(halfHeight, radius);
+        return world->SweepShape(shape, px, py, pz, rx, ry, rz, rw,
+            dispX, dispY, dispZ, layerMask, ignoreBodyId, outHit) ? 1 : 0;
+    }
+    catch (...) { return 0; }
+}
+
+JOLT_API int SweepBox(World* world,
+    float px, float py, float pz, float rx, float ry, float rz, float rw,
+    float hx, float hy, float hz,
+    float dispX, float dispY, float dispZ,
+    uint32_t layerMask, uint32_t ignoreBodyId, QueryHit* outHit) noexcept
+{
+    if (!world || !outHit ||
+        !World::Finite(hx) || !World::Finite(hy) || !World::Finite(hz) ||
+        hx <= 0.0f || hy <= 0.0f || hz <= 0.0f)
+        return 0;
+    try
+    {
+        float minHalf = (std::min)({hx, hy, hz});
+        float convexRadius = (std::min)(0.05f, minHalf * 0.5f);
+        JPH::ShapeRefC shape = new JPH::BoxShape(JPH::Vec3(hx, hy, hz), convexRadius);
+        return world->SweepShape(shape, px, py, pz, rx, ry, rz, rw,
+            dispX, dispY, dispZ, layerMask, ignoreBodyId, outHit) ? 1 : 0;
+    }
+    catch (...) { return 0; }
+}
+
+JOLT_API uint32_t OverlapSphere(World* world,
+    float cx, float cy, float cz, float radius,
+    uint32_t layerMask, uint32_t ignoreBodyId, OverlapHit* outHits, uint32_t maxHits) noexcept
+{
+    if (!world || !outHits || maxHits == 0) return 0;
+    try { return world->OverlapSphere(cx, cy, cz, radius, layerMask, ignoreBodyId, outHits, maxHits); }
+    catch (...) { return 0; }
+}

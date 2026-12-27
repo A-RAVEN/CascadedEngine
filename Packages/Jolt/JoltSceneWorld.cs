@@ -8,6 +8,17 @@ using Scripting.Managed.Scene;
 
 namespace Cascaded.Jolt;
 
+public readonly record struct SceneQueryHit(
+    string EntityId,
+    uint BodyId,
+    int ObjectLayer,
+    float Fraction,
+    float Distance,
+    Vector3 WorldPoint,
+    Vector3 WorldNormal);
+
+public readonly record struct SceneOverlapHit(string EntityId, uint BodyId, int ObjectLayer);
+
 /// <summary>
 /// Play-copy scene physics bridge backed by JoltWorld.
 /// Instantiates colliders/rigidbodies using 3D-05 world transforms, steps via 3D-10 FixedStepClock,
@@ -367,6 +378,86 @@ public sealed partial class JoltSceneWorld : IDisposable
             t.Position = SceneValues.Vec(pos.X, pos.Y, pos.Z);
             t.Rotation = SceneValues.Vec(euler.X, euler.Y, euler.Z);
         }
+    }
+
+    private SceneQueryHit ToSceneHit(JoltQueryHit h) => new(
+        byBodyId.TryGetValue(h.BodyId, out var binding) ? binding.EntityId : null,
+        h.BodyId, h.ObjectLayer, h.Fraction, h.Distance, h.WorldPoint, h.WorldNormal);
+
+    public bool Raycast(Vector3 origin, Vector3 direction, float maxDistance,
+        out SceneQueryHit hit, uint layerMask = PhysicsLayers.AllMask, uint ignoreBodyId = uint.MaxValue)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (!world.Raycast(origin, direction, maxDistance, out var raw, layerMask, ignoreBodyId))
+        {
+            hit = default;
+            return false;
+        }
+        hit = ToSceneHit(raw);
+        return true;
+    }
+
+    public SceneQueryHit[] RaycastAll(Vector3 origin, Vector3 direction, float maxDistance,
+        uint layerMask = PhysicsLayers.AllMask, uint ignoreBodyId = uint.MaxValue, int maxHits = 64)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        var raw = world.RaycastAll(origin, direction, maxDistance, layerMask, ignoreBodyId, maxHits);
+        var hits = new SceneQueryHit[raw.Length];
+        for (int i = 0; i < raw.Length; ++i)
+            hits[i] = ToSceneHit(raw[i]);
+        return hits;
+    }
+
+    public bool SweepSphere(Vector3 startPosition, float radius, Vector3 displacement,
+        out SceneQueryHit hit, uint layerMask = PhysicsLayers.AllMask, uint ignoreBodyId = uint.MaxValue)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (!world.SweepSphere(startPosition, radius, displacement, out var raw, layerMask, ignoreBodyId))
+        {
+            hit = default;
+            return false;
+        }
+        hit = ToSceneHit(raw);
+        return true;
+    }
+
+    public bool SweepCapsule(Vector3 startPosition, Quaternion rotation, float halfHeight, float radius,
+        Vector3 displacement, out SceneQueryHit hit, uint layerMask = PhysicsLayers.AllMask, uint ignoreBodyId = uint.MaxValue)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (!world.SweepCapsule(startPosition, rotation, halfHeight, radius, displacement, out var raw, layerMask, ignoreBodyId))
+        {
+            hit = default;
+            return false;
+        }
+        hit = ToSceneHit(raw);
+        return true;
+    }
+
+    public bool SweepBox(Vector3 startPosition, Quaternion rotation, Vector3 halfExtents,
+        Vector3 displacement, out SceneQueryHit hit, uint layerMask = PhysicsLayers.AllMask, uint ignoreBodyId = uint.MaxValue)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (!world.SweepBox(startPosition, rotation, halfExtents, displacement, out var raw, layerMask, ignoreBodyId))
+        {
+            hit = default;
+            return false;
+        }
+        hit = ToSceneHit(raw);
+        return true;
+    }
+
+    public SceneOverlapHit[] OverlapSphere(Vector3 center, float radius,
+        uint layerMask = PhysicsLayers.AllMask, uint ignoreBodyId = uint.MaxValue, int maxHits = 64)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        var raw = world.OverlapSphere(center, radius, layerMask, ignoreBodyId, maxHits);
+        var hits = new SceneOverlapHit[raw.Length];
+        for (int i = 0; i < raw.Length; ++i)
+            hits[i] = new SceneOverlapHit(
+                byBodyId.TryGetValue(raw[i].BodyId, out var binding) ? binding.EntityId : null,
+                raw[i].BodyId, raw[i].ObjectLayer);
+        return hits;
     }
 
     public void Dispose()

@@ -62,6 +62,7 @@ public sealed class Game : IGameScript, IWorkerConsumer, IProjectSceneComponents
         }
         Console.WriteLine($"Jolt 3D-01 pose round-trip verified (tumbler pos={tumbler.Pose.Position}, rot={tumbler.Pose.Rotation})");
         Verify3D11SceneBodies();
+        Verify3D12SpatialQueries();
         if (Environment.GetEnvironmentVariable("JOLT_REJECT_CANDIDATE") == "1")
             throw new Exception("Jolt candidate failure");
     }
@@ -162,6 +163,103 @@ public sealed class Game : IGameScript, IWorkerConsumer, IProjectSceneComponents
         if (Vector3.Distance(pos1, pos2) > 1e-4f)
             throw new Exception($"3D-11 repeat play diverged: {pos1} vs {pos2}");
         Console.WriteLine($"Jolt 3D-11 scene bodies verified (bodies={count1}, rampSlideBox={pos1}, diags={diags1.Length})");
+    }
+
+    private void Verify3D12SpatialQueries()
+    {
+        var registry = new SceneComponentRegistry();
+        JoltSceneComponents.Register(registry);
+        var scene = Scene.Create("SpatialQueries");
+
+        // Stack three boxes along -Z on distinct object layers: Layer 2 at z=-2, Layer 1 at z=-5, Layer 0 at z=-8
+        var nearChar = scene.AddEntity("near-char");
+        nearChar.Transform.Position = SceneValues.Vec(0, 1, -2);
+        nearChar.AddComponent(new BoxCollider3D { HalfExtents = new Vector3(1, 1, 0.5f), Layer = PhysicsLayers.Character }, registry);
+
+        var midDyn = scene.AddEntity("mid-dyn");
+        midDyn.Transform.Position = SceneValues.Vec(0, 1, -5);
+        midDyn.AddComponent(new BoxCollider3D { HalfExtents = new Vector3(1, 1, 0.5f), Layer = PhysicsLayers.Dynamic }, registry);
+        midDyn.AddComponent(new RigidBody3D { Motion = BodyMotionType.Dynamic, GravityFactor = 0f }, registry);
+
+        var farStatic = scene.AddEntity("far-static");
+        farStatic.Transform.Position = SceneValues.Vec(0, 1, -8);
+        farStatic.AddComponent(new BoxCollider3D { HalfExtents = new Vector3(1, 1, 0.5f), Layer = PhysicsLayers.Static }, registry);
+
+        // 30-degree slope at x=+10 for capsule/sphere/box sweeps
+        var slope = scene.AddEntity("slope30");
+        slope.Transform.Position = SceneValues.Vec(10, 0, 0);
+        slope.Transform.Rotation = SceneValues.Vec(0, 0, MathF.PI / 6f); // +30 deg around Z
+        slope.AddComponent(new BoxCollider3D { HalfExtents = new Vector3(5, 0.25f, 5), Layer = PhysicsLayers.Static }, registry);
+
+        using var sceneWorld = JoltSceneWorld.Create(runtime, scene, registry);
+        if (!sceneWorld.TryGetBody(nearChar.Id, out var nearBody)) throw new Exception("3D-12 missing nearChar body");
+
+        // 1. Raycast closest & RaycastAll sorted order
+        if (!sceneWorld.Raycast(new Vector3(0, 1, 0), -Vector3.UnitZ, 20f, out var hitAll) || hitAll.EntityId != nearChar.Id)
+            throw new Exception($"3D-12 expected near-char hit, got {hitAll.EntityId}");
+        var allHits = sceneWorld.RaycastAll(new Vector3(0, 1, 0), -Vector3.UnitZ, 20f);
+        if (allHits.Length != 3 || allHits[0].EntityId != nearChar.Id || allHits[1].EntityId != midDyn.Id || allHits[2].EntityId != farStatic.Id)
+            throw new Exception($"3D-12 RaycastAll order mismatch: {string.Join(",", allHits.Select(h => h.EntityId))}");
+        if (!(allHits[0].Distance < allHits[1].Distance && allHits[1].Distance < allHits[2].Distance))
+            throw new Exception("3D-12 RaycastAll distances not ascending");
+
+        // 2. Single-layer mask skips nearer bodies on other layers
+        if (!sceneWorld.Raycast(new Vector3(0, 1, 0), -Vector3.UnitZ, 20f, out var staticOnly, PhysicsLayers.Mask(PhysicsLayers.Static)) ||
+            staticOnly.EntityId != farStatic.Id || staticOnly.ObjectLayer != PhysicsLayers.Static)
+            throw new Exception($"3D-12 static layer mask failed: {staticOnly.EntityId}");
+
+        // 3. ignoreBodyId skips near-char and hits mid-dyn
+        if (!sceneWorld.Raycast(new Vector3(0, 1, 0), -Vector3.UnitZ, 20f, out var ignoredHit, PhysicsLayers.AllMask, nearBody.Id) ||
+            ignoredHit.EntityId != midDyn.Id)
+            throw new Exception($"3D-12 ignoreBodyId failed: {ignoredHit.EntityId}");
+
+        // 4. Empty direction misses
+        if (sceneWorld.Raycast(new Vector3(0, 1, 0), Vector3.UnitZ, 20f, out _))
+            throw new Exception("3D-12 ray into empty +Z unexpectedly hit");
+
+        // 5. Capsule, Sphere, Box sweeps onto 30-degree slope verify outward normal (~30 deg from +Y)
+        if (!sceneWorld.SweepCapsule(new Vector3(10, 4, 0), Quaternion.Identity, 0.5f, 0.35f, new Vector3(0, -10, 0), out var capHit) ||
+            capHit.EntityId != slope.Id)
+            throw new Exception($"3D-12 SweepCapsule missed slope: {capHit.EntityId}");
+        float slopeDeg = MathF.Acos(Math.Clamp(capHit.WorldNormal.Y, -1f, 1f)) * (180f / MathF.PI);
+        if (MathF.Abs(slopeDeg - 30f) > 1.5f)
+            throw new Exception($"3D-12 SweepCapsule normal angle expected ~30 deg, got {slopeDeg:F2} (n={capHit.WorldNormal})");
+
+        if (!sceneWorld.SweepSphere(new Vector3(10, 4, 0), 0.4f, new Vector3(0, -10, 0), out var sphHit) ||
+            sphHit.EntityId != slope.Id)
+            throw new Exception("3D-12 SweepSphere missed slope");
+
+        if (!sceneWorld.SweepBox(new Vector3(10, 4, 0), Quaternion.Identity, new Vector3(0.4f), new Vector3(0, -10, 0), out var boxHit) ||
+            boxHit.EntityId != slope.Id)
+            throw new Exception("3D-12 SweepBox missed slope");
+
+        // 6. OverlapSphere layer filtering
+        var overlapAll = sceneWorld.OverlapSphere(new Vector3(0, 1, -3.5f), 2.5f, PhysicsLayers.AllMask);
+        if (!overlapAll.Any(o => o.EntityId == nearChar.Id) || !overlapAll.Any(o => o.EntityId == midDyn.Id))
+            throw new Exception("3D-12 OverlapSphere missing expected entities");
+        var overlapDyn = sceneWorld.OverlapSphere(new Vector3(0, 1, -3.5f), 2.5f, PhysicsLayers.Mask(PhysicsLayers.Dynamic));
+        if (overlapDyn.Length != 1 || overlapDyn[0].EntityId != midDyn.Id)
+            throw new Exception($"3D-12 OverlapSphere layer mask failed (count={overlapDyn.Length})");
+
+        // 7. Removing body immediately makes raycast pass through to next body
+        if (!sceneWorld.RemoveEntityBody(nearChar.Id))
+            throw new Exception("3D-12 RemoveEntityBody failed");
+        if (!sceneWorld.Raycast(new Vector3(0, 1, 0), -Vector3.UnitZ, 20f, out var afterRemove) || afterRemove.EntityId != midDyn.Id)
+            throw new Exception($"3D-12 raycast still hit removed body: {afterRemove.EntityId}");
+
+        // 8. Invalid query args rejected; disposed world throws ObjectDisposedException
+        bool rejected = false;
+        try { sceneWorld.Raycast(Vector3.Zero, Vector3.Zero, 10f, out _); }
+        catch (ArgumentOutOfRangeException) { rejected = true; }
+        if (!rejected) throw new Exception("3D-12 zero direction raycast not rejected");
+
+        sceneWorld.Dispose();
+        bool threwDisposed = false;
+        try { sceneWorld.Raycast(Vector3.Zero, -Vector3.UnitZ, 10f, out _); }
+        catch (ObjectDisposedException) { threwDisposed = true; }
+        if (!threwDisposed) throw new Exception("3D-12 disposed world accepted Raycast");
+
+        Console.WriteLine($"Jolt 3D-12 spatial queries verified (allHits={allHits.Length}, slopeAngle={slopeDeg:F2}deg)");
     }
 
     private struct TransformParentStub

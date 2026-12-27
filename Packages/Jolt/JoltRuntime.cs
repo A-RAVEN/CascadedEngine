@@ -101,6 +101,16 @@ public sealed class JoltRuntime : IDisposable
 
 public readonly record struct JoltPose(Vector3 Position, Quaternion Rotation);
 
+public readonly record struct JoltQueryHit(
+    uint BodyId,
+    int ObjectLayer,
+    float Fraction,
+    float Distance,
+    Vector3 WorldPoint,
+    Vector3 WorldNormal);
+
+public readonly record struct JoltOverlapHit(uint BodyId, int ObjectLayer);
+
 public sealed class JoltWorld : IDisposable
 {
     private readonly JoltRuntime runtime;
@@ -305,6 +315,158 @@ public sealed class JoltWorld : IDisposable
         }
     }
 
+    private static JoltQueryHit ConvertHit(Native.QueryHit raw) => new(
+        raw.BodyId,
+        (int)raw.ObjectLayer,
+        raw.Fraction,
+        raw.Distance,
+        new Vector3(raw.PointX, raw.PointY, raw.PointZ),
+        new Vector3(raw.NormalX, raw.NormalY, raw.NormalZ));
+
+    private static Vector3 ValidateDirection(Vector3 dir, string paramName)
+    {
+        Space3D.ValidateFinite(dir, paramName);
+        if (dir.LengthSquared() < 1e-12f)
+            throw new ArgumentOutOfRangeException(paramName, dir, "Direction or displacement must be non-zero.");
+        return dir;
+    }
+
+    public unsafe bool Raycast(Vector3 origin, Vector3 direction, float maxDistance,
+        out JoltQueryHit hit, uint layerMask = PhysicsLayers.AllMask, uint ignoreBodyId = uint.MaxValue)
+    {
+        Space3D.ValidateFinite(origin, nameof(origin));
+        ValidateDirection(direction, nameof(direction));
+        if (!float.IsFinite(maxDistance) || maxDistance <= 0f)
+            throw new ArgumentOutOfRangeException(nameof(maxDistance), maxDistance, "maxDistance must be positive and finite.");
+        hit = default;
+        lock (runtime.Gate)
+        {
+            CheckOpen();
+            Native.QueryHit raw;
+            if (Native.Raycast(Handle, origin.X, origin.Y, origin.Z, direction.X, direction.Y, direction.Z,
+                maxDistance, layerMask, ignoreBodyId, &raw) == 0)
+                return false;
+            hit = ConvertHit(raw);
+            return true;
+        }
+    }
+
+    public unsafe JoltQueryHit[] RaycastAll(Vector3 origin, Vector3 direction, float maxDistance,
+        uint layerMask = PhysicsLayers.AllMask, uint ignoreBodyId = uint.MaxValue, int maxHits = 64)
+    {
+        Space3D.ValidateFinite(origin, nameof(origin));
+        ValidateDirection(direction, nameof(direction));
+        if (!float.IsFinite(maxDistance) || maxDistance <= 0f)
+            throw new ArgumentOutOfRangeException(nameof(maxDistance), maxDistance, "maxDistance must be positive and finite.");
+        if (maxHits < 1) throw new ArgumentOutOfRangeException(nameof(maxHits));
+        var buffer = new Native.QueryHit[maxHits];
+        uint count;
+        lock (runtime.Gate)
+        {
+            CheckOpen();
+            fixed (Native.QueryHit* ptr = buffer)
+            {
+                count = Native.RaycastAll(Handle, origin.X, origin.Y, origin.Z, direction.X, direction.Y, direction.Z,
+                    maxDistance, layerMask, ignoreBodyId, ptr, (uint)maxHits);
+            }
+        }
+        var results = new JoltQueryHit[count];
+        for (int i = 0; i < count; ++i)
+            results[i] = ConvertHit(buffer[i]);
+        return results;
+    }
+
+    public unsafe bool SweepSphere(Vector3 startPosition, float radius, Vector3 displacement,
+        out JoltQueryHit hit, uint layerMask = PhysicsLayers.AllMask, uint ignoreBodyId = uint.MaxValue)
+    {
+        Space3D.ValidateFinite(startPosition, nameof(startPosition));
+        if (!float.IsFinite(radius) || radius <= 0f)
+            throw new ArgumentOutOfRangeException(nameof(radius), radius, "Radius must be positive and finite.");
+        ValidateDirection(displacement, nameof(displacement));
+        hit = default;
+        lock (runtime.Gate)
+        {
+            CheckOpen();
+            Native.QueryHit raw;
+            if (Native.SweepSphere(Handle, startPosition.X, startPosition.Y, startPosition.Z, radius,
+                displacement.X, displacement.Y, displacement.Z, layerMask, ignoreBodyId, &raw) == 0)
+                return false;
+            hit = ConvertHit(raw);
+            return true;
+        }
+    }
+
+    public unsafe bool SweepCapsule(Vector3 startPosition, Quaternion rotation, float halfHeight, float radius,
+        Vector3 displacement, out JoltQueryHit hit, uint layerMask = PhysicsLayers.AllMask, uint ignoreBodyId = uint.MaxValue)
+    {
+        Space3D.ValidateFinite(startPosition, nameof(startPosition));
+        var rot = Space3D.ValidateRotation(rotation, nameof(rotation));
+        if (!float.IsFinite(halfHeight) || halfHeight < 0f)
+            throw new ArgumentOutOfRangeException(nameof(halfHeight), halfHeight, "HalfHeight must be non-negative and finite.");
+        if (!float.IsFinite(radius) || radius <= 0f)
+            throw new ArgumentOutOfRangeException(nameof(radius), radius, "Radius must be positive and finite.");
+        ValidateDirection(displacement, nameof(displacement));
+        hit = default;
+        lock (runtime.Gate)
+        {
+            CheckOpen();
+            Native.QueryHit raw;
+            if (Native.SweepCapsule(Handle, startPosition.X, startPosition.Y, startPosition.Z,
+                rot.X, rot.Y, rot.Z, rot.W, halfHeight, radius,
+                displacement.X, displacement.Y, displacement.Z, layerMask, ignoreBodyId, &raw) == 0)
+                return false;
+            hit = ConvertHit(raw);
+            return true;
+        }
+    }
+
+    public unsafe bool SweepBox(Vector3 startPosition, Quaternion rotation, Vector3 halfExtents,
+        Vector3 displacement, out JoltQueryHit hit, uint layerMask = PhysicsLayers.AllMask, uint ignoreBodyId = uint.MaxValue)
+    {
+        Space3D.ValidateFinite(startPosition, nameof(startPosition));
+        var rot = Space3D.ValidateRotation(rotation, nameof(rotation));
+        Space3D.ValidateFinite(halfExtents, nameof(halfExtents));
+        if (halfExtents.X <= 0f || halfExtents.Y <= 0f || halfExtents.Z <= 0f)
+            throw new ArgumentOutOfRangeException(nameof(halfExtents), halfExtents, "Box half-extents must be positive.");
+        ValidateDirection(displacement, nameof(displacement));
+        hit = default;
+        lock (runtime.Gate)
+        {
+            CheckOpen();
+            Native.QueryHit raw;
+            if (Native.SweepBox(Handle, startPosition.X, startPosition.Y, startPosition.Z,
+                rot.X, rot.Y, rot.Z, rot.W, halfExtents.X, halfExtents.Y, halfExtents.Z,
+                displacement.X, displacement.Y, displacement.Z, layerMask, ignoreBodyId, &raw) == 0)
+                return false;
+            hit = ConvertHit(raw);
+            return true;
+        }
+    }
+
+    public unsafe JoltOverlapHit[] OverlapSphere(Vector3 center, float radius,
+        uint layerMask = PhysicsLayers.AllMask, uint ignoreBodyId = uint.MaxValue, int maxHits = 64)
+    {
+        Space3D.ValidateFinite(center, nameof(center));
+        if (!float.IsFinite(radius) || radius <= 0f)
+            throw new ArgumentOutOfRangeException(nameof(radius), radius, "Radius must be positive and finite.");
+        if (maxHits < 1) throw new ArgumentOutOfRangeException(nameof(maxHits));
+        var buffer = new Native.OverlapHit[maxHits];
+        uint count;
+        lock (runtime.Gate)
+        {
+            CheckOpen();
+            fixed (Native.OverlapHit* ptr = buffer)
+            {
+                count = Native.OverlapSphere(Handle, center.X, center.Y, center.Z, radius,
+                    layerMask, ignoreBodyId, ptr, (uint)maxHits);
+            }
+        }
+        var results = new JoltOverlapHit[count];
+        for (int i = 0; i < count; ++i)
+            results[i] = new JoltOverlapHit(buffer[i].BodyId, (int)buffer[i].ObjectLayer);
+        return results;
+    }
+
     internal void Destroy()
     {
         if (Handle == 0) return;
@@ -365,6 +527,24 @@ internal static unsafe class Native
         public ulong UserData;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct QueryHit
+    {
+        public uint BodyId;
+        public uint ObjectLayer;
+        public float Fraction;
+        public float Distance;
+        public float PointX, PointY, PointZ;
+        public float NormalX, NormalY, NormalZ;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct OverlapHit
+    {
+        public uint BodyId;
+        public uint ObjectLayer;
+    }
+
     [DllImport(Library)] internal static extern nint CreateRuntime(nint api, nint scope);
     [DllImport(Library)] internal static extern void JoinRuntime(nint runtime);
     [DllImport(Library)] internal static extern void DestroyRuntime(nint runtime);
@@ -386,4 +566,27 @@ internal static unsafe class Native
     [DllImport(Library)] internal static extern void OptimizeBroadPhase(nint world);
     [DllImport(Library)] internal static extern int Step(nint runtime, nint world, float seconds);
     [DllImport(Library)] internal static extern void ReadPose(nint world, uint body, float* result);
+    [DllImport(Library)] internal static extern int Raycast(nint world,
+        float ox, float oy, float oz, float dx, float dy, float dz, float maxDistance,
+        uint layerMask, uint ignoreBodyId, QueryHit* outHit);
+    [DllImport(Library)] internal static extern uint RaycastAll(nint world,
+        float ox, float oy, float oz, float dx, float dy, float dz, float maxDistance,
+        uint layerMask, uint ignoreBodyId, QueryHit* outHits, uint maxHits);
+    [DllImport(Library)] internal static extern int SweepSphere(nint world,
+        float px, float py, float pz, float radius,
+        float dispX, float dispY, float dispZ,
+        uint layerMask, uint ignoreBodyId, QueryHit* outHit);
+    [DllImport(Library)] internal static extern int SweepCapsule(nint world,
+        float px, float py, float pz, float rx, float ry, float rz, float rw,
+        float halfHeight, float radius,
+        float dispX, float dispY, float dispZ,
+        uint layerMask, uint ignoreBodyId, QueryHit* outHit);
+    [DllImport(Library)] internal static extern int SweepBox(nint world,
+        float px, float py, float pz, float rx, float ry, float rz, float rw,
+        float hx, float hy, float hz,
+        float dispX, float dispY, float dispZ,
+        uint layerMask, uint ignoreBodyId, QueryHit* outHit);
+    [DllImport(Library)] internal static extern uint OverlapSphere(nint world,
+        float cx, float cy, float cz, float radius,
+        uint layerMask, uint ignoreBodyId, OverlapHit* outHits, uint maxHits);
 }
