@@ -9,7 +9,7 @@ install_manifest.txt
 compile_commands.json
 CTestTestfile.cmake
 CAAssets
-/CAAssets.shader-manifests/
+CAAssets.shader-manifests/
 **/.cascaded/shader-reload/
 _deps
 /.vs/
@@ -42,6 +42,8 @@ vc140.pdb
 /Test/Jolt/**/obj/
 /Test/Math3DTests/bin/
 /Test/Math3DTests/obj/
+/Test/PhysicsSandboxTests/bin/
+/Test/PhysicsSandboxTests/obj/
 /Test/Fixtures/MeshRenderGame/obj/
 /Test/Fixtures/MeshRenderGame/bin/
 /Test/Fixtures/ProfilerGame/obj/

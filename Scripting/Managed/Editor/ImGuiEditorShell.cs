@@ -140,6 +140,7 @@ namespace Scripting.Managed.Editor
         private static bool s_initialized;
         private static bool s_active;
         private static bool s_shutdown;
+        private static bool s_initialSceneAttempted;
         private static string s_error = string.Empty;
         private static string s_sceneError = string.Empty;
         private static string s_shutdownCleanup = "-";
@@ -242,6 +243,9 @@ namespace Scripting.Managed.Editor
                 // 资产浏览器面板：CEF 实时帧（cef-realtime-web-panel 3.2）。失败时面板画显式错误态。
                 CefPanelHost.Start(s_imgui, ReadingsPath());
                 s_active = true;
+                s_initialSceneAttempted = false;
+                Environment.SetEnvironmentVariable("CASCADED_EDITOR_UI_HANDLE",
+                    s_uiHandle.ToString(CultureInfo.InvariantCulture));
                 Write("shell_asset_source=cef");
                 Host.LogFromEditor("[ImGui 壳] 已启动：SceneView(id=" + SceneViewSceneId + ") + CEF 资产浏览器(id=" +
                                    CefPanelHost.SceneId + ") + Hierarchy/Console/Inspector 占位；IImGuiUI 句柄 " + s_uiHandle);
@@ -281,6 +285,8 @@ namespace Scripting.Managed.Editor
             }
             s_active = false;
             s_shutdown = true;
+            s_initialSceneAttempted = false;
+            Environment.SetEnvironmentVariable("CASCADED_EDITOR_UI_HANDLE", null);
             FinishPlay();
             lock (Document) { References.Begin(null, null, null); AssetsPanel.Shutdown(); }
             // 资产面板：CEF 关浏览器 + CDP 断开（读数 cef_closed/cef_browser_closed 由面板自己写）。
@@ -300,6 +306,29 @@ namespace Scripting.Managed.Editor
         // OnFrame：画四个窗（D3）
         // ------------------------------------------------------------------------------------
 
+        private static void TryOpenInitialScene()
+        {
+            if (s_initialSceneAttempted || !s_active) return;
+            s_initialSceneAttempted = true;
+            string initialScene = Environment.GetEnvironmentVariable("CASCADED_EDITOR_INITIAL_SCENE");
+            if (string.IsNullOrWhiteSpace(initialScene)) return;
+            string projectRoot = Environment.GetEnvironmentVariable("CASCADED_EDITOR_PROJECT_ROOT")
+                ?? Environment.GetEnvironmentVariable("CASCADED_MOUNTED_PROJECT_ROOT");
+            if (string.IsNullOrWhiteSpace(projectRoot)) return;
+            string contentRoot = Path.Combine(projectRoot, "CAResources");
+            string trimmed = initialScene.Trim();
+            try
+            {
+                string message = ApplySceneAction(DocumentGeneration, "open", contentRoot, trimmed);
+                Host.LogFromEditor($"[ImGui 壳] 已自动打开初始场景：{trimmed}（{message}）");
+            }
+            catch (Exception ex)
+            {
+                s_sceneError = "E_EDITOR_INITIAL_SCENE：" + ex.Message;
+                Host.LogFromEditor($"[ImGui 壳] 打开初始场景失败（{trimmed}）：{ex.Message}");
+            }
+        }
+
         private static void Draw()
         {
             s_draw = 0;
@@ -307,6 +336,7 @@ namespace Scripting.Managed.Editor
             {
                 return;
             }
+            TryOpenInitialScene();
             using (Profiler.Scope("Editor.SceneView"))
                 lock (Document) DrawSceneView();
             using (Profiler.Scope("Editor.AssetBrowser"))

@@ -1,0 +1,613 @@
+#include <Windows.h>
+
+#include <CACore/CAModuleManager.h>
+#include <CascadedTemp.h>
+#include <DebugUtils.h>
+#include <CAResource/ResourceImportingSystem.h>
+#include <CAResource/ResourceManagingSystem.h>
+#include <CAWindow/WindowSystem.h>
+#include <CRenderBackend.h>
+#include <GPUGraph.h>
+#include <ShaderLibraryMount.h>
+#include <IMGUIContext/IMGUIContext.h>
+#include <IMGUIContext/IImGuiUI.h>
+#include <ScriptHost/IScriptHost.h>
+#include <ThreadManager.h>
+#include <BindingRegistry.Bindings.h>
+#include <sha256.h>
+#include <imgui.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace
+{
+namespace fs = std::filesystem;
+
+struct EditorOptions
+{
+	std::string projectPath;
+	std::string sceneKey;
+	std::string assemblyPath;
+	std::string backend = "vulkan";
+	int width = 1440;
+	int height = 900;
+	int headlessFrames = 0;
+	bool help = false;
+};
+
+void PrintUsage(std::ostream& out)
+{
+	out << "Usage: CascadedEditor --project <dir> [options]\n"
+		<< "Options:\n"
+		<< "  --project <dir>         Required. Project root directory containing CAResources/\n"
+		<< "  --scene <relPath>       Optional. Scene path relative to <project>/CAResources/ (overrides EditorProject.json)\n"
+		<< "  --assembly <dllPath>    Optional. Explicit GameScripts.dll path\n"
+		<< "  --backend <name>        Graphics backend: vulkan (default) or d3d12\n"
+		<< "  --width <px>            Window width in [320, 7680] (default: 1440)\n"
+		<< "  --height <px>           Window height in [240, 4320] (default: 900)\n"
+		<< "  --headless <frames>     Run N frames with hidden window and exit cleanly (for CI/smoke)\n"
+		<< "  --help                  Print this help message and exit\n";
+}
+
+bool ParseIntArg(char const* text, int& outValue)
+{
+	if (!text || !*text) return false;
+	char* end = nullptr;
+	long v = std::strtol(text, &end, 10);
+	if (!end || *end != '\0') return false;
+	outValue = static_cast<int>(v);
+	return true;
+}
+
+bool ParseArgs(int argc, char** argv, EditorOptions& opt, std::string& error)
+{
+	for (int i = 1; i < argc; ++i)
+	{
+		std::string arg = argv[i];
+		auto needValue = [&](char const* flag) -> char const* {
+			if (i + 1 >= argc)
+			{
+				error = std::string("Missing value for ") + flag;
+				return nullptr;
+			}
+			return argv[++i];
+		};
+
+		if (arg == "--help" || arg == "-h")
+		{
+			opt.help = true;
+			return true;
+		}
+		else if (arg == "--project")
+		{
+			auto* v = needValue("--project");
+			if (!v) return false;
+			opt.projectPath = v;
+		}
+		else if (arg == "--scene")
+		{
+			auto* v = needValue("--scene");
+			if (!v) return false;
+			opt.sceneKey = v;
+		}
+		else if (arg == "--assembly")
+		{
+			auto* v = needValue("--assembly");
+			if (!v) return false;
+			opt.assemblyPath = v;
+		}
+		else if (arg == "--backend")
+		{
+			auto* v = needValue("--backend");
+			if (!v) return false;
+			opt.backend = v;
+		}
+		else if (arg == "--width")
+		{
+			auto* v = needValue("--width");
+			if (!v || !ParseIntArg(v, opt.width) || opt.width < 320 || opt.width > 7680)
+			{
+				error = "Invalid --width value (expected integer in [320, 7680])";
+				return false;
+			}
+		}
+		else if (arg == "--height")
+		{
+			auto* v = needValue("--height");
+			if (!v || !ParseIntArg(v, opt.height) || opt.height < 240 || opt.height > 4320)
+			{
+				error = "Invalid --height value (expected integer in [240, 4320])";
+				return false;
+			}
+		}
+		else if (arg == "--headless")
+		{
+			auto* v = needValue("--headless");
+			if (!v || !ParseIntArg(v, opt.headlessFrames) || opt.headlessFrames < 1)
+			{
+				error = "Invalid --headless value (expected positive integer)";
+				return false;
+			}
+		}
+		else
+		{
+			error = "Unknown argument: " + arg;
+			return false;
+		}
+	}
+
+	if (opt.projectPath.empty())
+	{
+		error = "Missing required argument: --project <dir>";
+		return false;
+	}
+	if (opt.backend != "vulkan" && opt.backend != "d3d12")
+	{
+		error = "Unsupported --backend '" + opt.backend + "' (expected 'vulkan' or 'd3d12')";
+		return false;
+	}
+	return true;
+}
+
+std::string EnvTextA(char const* name)
+{
+	char buf[4096]{};
+	DWORD n = GetEnvironmentVariableA(name, buf, static_cast<DWORD>(sizeof(buf)));
+	if (n == 0 || n >= sizeof(buf)) return {};
+	return std::string(buf, n);
+}
+
+// Minimal JSON string field extractor for project-local EditorProject.json.
+std::string ExtractJsonStringField(std::string const& text, std::string const& key)
+{
+	std::string needle = "\"" + key + "\"";
+	size_t pos = text.find(needle);
+	if (pos == std::string::npos) return {};
+	pos = text.find(':', pos + needle.size());
+	if (pos == std::string::npos) return {};
+	pos = text.find('"', pos + 1);
+	if (pos == std::string::npos) return {};
+	std::string value;
+	for (size_t i = pos + 1; i < text.size(); ++i)
+	{
+		char c = text[i];
+		if (c == '\\' && i + 1 < text.size())
+		{
+			value.push_back(text[++i]);
+		}
+		else if (c == '"')
+		{
+			return value;
+		}
+		else
+		{
+			value.push_back(c);
+		}
+	}
+	return {};
+}
+
+struct ProjectManifest
+{
+	std::string defaultScene;
+	std::string gameAssembly;
+};
+
+ProjectManifest LoadProjectManifest(fs::path const& projectRoot)
+{
+	ProjectManifest out;
+	fs::path manifestPath = projectRoot / "EditorProject.json";
+	if (!fs::is_regular_file(manifestPath)) return out;
+	std::ifstream in(manifestPath, std::ios::binary);
+	if (!in) return out;
+	std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+	out.defaultScene = ExtractJsonStringField(text, "defaultScene");
+	out.gameAssembly = ExtractJsonStringField(text, "gameAssembly");
+	return out;
+}
+
+std::string FileSha256(fs::path const& path)
+{
+	std::ifstream input(path, std::ios::binary);
+	if (!input) return {};
+	SHA256 hash;
+	char bytes[65536];
+	while (input)
+	{
+		input.read(bytes, sizeof(bytes));
+		hash.add(bytes, static_cast<size_t>(input.gcount()));
+	}
+	if (!input.eof() || input.bad()) return {};
+	return hash.getHash();
+}
+
+struct ReloadRelease
+{
+	fs::path assembly;
+	fs::path library;
+	std::string digest;
+};
+
+ReloadRelease TrySelectReloadRelease(fs::path const& projectRoot, std::string const& backend)
+{
+	auto store = projectRoot / ".cascaded" / "shader-reload" / backend;
+	auto marker = store / "current";
+	if (!fs::is_regular_file(marker)) return {};
+	std::string id, gameHash, libHash, manifestHash, extra;
+	std::ifstream stream(marker);
+	if (!(stream >> id >> gameHash >> libHash >> manifestHash) || (stream >> extra))
+		return {};
+	auto root = store / id;
+	auto dll = root / "game" / "GameScripts.dll";
+	auto lib = root / "CAAssets" / (backend == "vulkan" ? "VulkanShaderLibrary.shLib" : "D3D12ShaderLibrary.shLib");
+	auto manifest = graphics_backend::ShaderManifestPath(lib);
+	if (!fs::is_regular_file(dll) || !fs::is_regular_file(lib) || !fs::is_regular_file(manifest))
+		return {};
+	if (FileSha256(dll) != gameHash || FileSha256(lib) != libHash || FileSha256(manifest) != manifestHash)
+		return {};
+	return { dll, lib, libHash };
+}
+
+fs::path ResolveExecutableDir()
+{
+	wchar_t exe[MAX_PATH]{};
+	GetModuleFileNameW(nullptr, exe, MAX_PATH);
+	return fs::path(exe).parent_path();
+}
+
+fs::path FindEditorConfigsDir(fs::path const& exeDir)
+{
+	fs::path p = exeDir;
+	for (int i = 0; i < 6; ++i)
+	{
+		if (fs::is_directory(p / "EditorConfigs"))
+			return p / "EditorConfigs";
+		if (!p.has_parent_path()) break;
+		p = p.parent_path();
+	}
+	if (fs::is_directory("EditorConfigs"))
+		return fs::absolute("EditorConfigs");
+	return exeDir / "EditorConfigs";
+}
+
+bool IsCefSubprocess(int argc, char** argv)
+{
+	for (int i = 1; i < argc; ++i)
+	{
+		if (argv[i] != nullptr && std::strncmp(argv[i], "--type=", 7) == 0)
+			return true;
+	}
+	return false;
+}
+
+int DispatchCefSubprocessIfAny()
+{
+	HMODULE cefModule = ::LoadLibraryW(L"CefWebView.dll");
+	if (cefModule == nullptr) return -1;
+	using DispatchFn = int (*)();
+	auto dispatch = reinterpret_cast<DispatchFn>(::GetProcAddress(cefModule, "CefWebViewDispatchSubprocess"));
+	if (dispatch == nullptr) return -1;
+	return dispatch();
+}
+} // namespace
+
+int main(int argc, char** argv)
+{
+	// CEF renderer/gpu/utility helper subprocesses must dispatch and return before any CLI/COM/engine init.
+	if (IsCefSubprocess(argc, argv))
+	{
+		int const cefExit = DispatchCefSubprocessIfAny();
+		if (cefExit >= 0) return cefExit;
+	}
+
+	EditorOptions opt;
+	std::string parseError;
+	if (!ParseArgs(argc, argv, opt, parseError))
+	{
+		std::cerr << "Error: " << parseError << "\n\n";
+		PrintUsage(std::cerr);
+		return 2;
+	}
+	if (opt.help)
+	{
+		PrintUsage(std::cout);
+		return 0;
+	}
+
+	fs::path const projectRoot = fs::weakly_canonical(fs::absolute(fs::path(opt.projectPath)));
+	fs::path const resourceRoot = projectRoot / "CAResources";
+	if (!fs::is_directory(projectRoot) || !fs::is_directory(resourceRoot))
+	{
+		std::cerr << "Error: Invalid --project directory '" << projectRoot.string()
+				  << "' (must exist and contain CAResources/).\n";
+		return 1;
+	}
+
+	fs::path const exeDir = ResolveExecutableDir();
+	fs::path const editorConfigDir = FindEditorConfigsDir(exeDir);
+	ProjectManifest const manifest = LoadProjectManifest(projectRoot);
+	ReloadRelease const release = TrySelectReloadRelease(projectRoot, opt.backend);
+
+	std::string initialScene = !opt.sceneKey.empty() ? opt.sceneKey : manifest.defaultScene;
+
+	// Resolve project GameScripts.dll in deterministic priority order.
+	fs::path gameAssembly;
+	if (!opt.assemblyPath.empty())
+	{
+		gameAssembly = fs::weakly_canonical(fs::absolute(fs::path(opt.assemblyPath)));
+		if (!fs::is_regular_file(gameAssembly))
+		{
+			std::cerr << "Error: --assembly file not found: " << gameAssembly.string() << "\n";
+			return 1;
+		}
+	}
+	else if (auto envAsm = EnvTextA("CASCADED_GAME_ASSEMBLY"); !envAsm.empty() && fs::is_regular_file(envAsm))
+	{
+		gameAssembly = fs::path(envAsm);
+	}
+	else if (!release.assembly.empty())
+	{
+		gameAssembly = release.assembly;
+	}
+	else if (!manifest.gameAssembly.empty())
+	{
+		fs::path candidate = fs::weakly_canonical(projectRoot / manifest.gameAssembly);
+		if (fs::is_regular_file(candidate))
+			gameAssembly = candidate;
+		else
+			std::cerr << "Warning: EditorProject.json gameAssembly not found (" << candidate.string()
+					  << "); starting editor without prebuilt game assembly.\n";
+	}
+	if (gameAssembly.empty())
+	{
+		fs::path fixtureCandidate = exeDir.parent_path() / "render-fixtures" / projectRoot.filename() / "GameScripts.dll";
+		if (fs::is_regular_file(fixtureCandidate))
+			gameAssembly = fixtureCandidate;
+	}
+
+	// Headless runs isolate compiled shader outputs in workspace tmp/ to keep project trees clean.
+	fs::path assetRoot = (opt.headlessFrames > 0)
+		? (cacore::CascadedTemp::Root() / ("editor-launcher-" + std::to_string(GetCurrentProcessId())))
+		: (projectRoot / "CAAssets");
+	std::error_code ec;
+	fs::create_directories(assetRoot, ec);
+
+	// Configure editor environment before CSharpHost boots.
+	SetEnvironmentVariableA("CASCADED_EDITOR", "1");
+	SetEnvironmentVariableA("CASCADED_EDITOR_UI", "imgui");
+	SetEnvironmentVariableA("CASCADED_IMGUI_DOCKING_FRAME", "1");
+	SetEnvironmentVariableA("CASCADED_IMGUI_CJK_FONT", "1");
+	SetEnvironmentVariableA("CASCADED_EDITOR_SOURCE_DISPLAY", "on");
+	SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
+	SetEnvironmentVariableA("CASCADED_EDITOR_UI_HANDLE", nullptr);
+	SetEnvironmentVariableW(L"CASCADED_EDITOR_PROJECT_ROOT", projectRoot.c_str());
+	SetEnvironmentVariableW(L"CASCADED_MOUNTED_PROJECT_ROOT", projectRoot.c_str());
+	if (!gameAssembly.empty())
+		SetEnvironmentVariableW(L"CASCADED_GAME_ASSEMBLY", gameAssembly.c_str());
+	else
+		SetEnvironmentVariableW(L"CASCADED_GAME_ASSEMBLY", nullptr);
+
+	if (!initialScene.empty())
+		SetEnvironmentVariableA("CASCADED_EDITOR_INITIAL_SCENE", initialScene.c_str());
+	else
+		SetEnvironmentVariableA("CASCADED_EDITOR_INITIAL_SCENE", nullptr);
+
+	// Pick a non-conflicting local editor service port if caller did not specify one.
+	if (EnvTextA("CASCADED_EDITOR_PORT").empty())
+	{
+		int defaultPort = 18500 + static_cast<int>(GetCurrentProcessId() % 500);
+		SetEnvironmentVariableA("CASCADED_EDITOR_PORT", std::to_string(defaultPort).c_str());
+	}
+
+	std::cout << "[CascadedEditor] project=" << projectRoot.string()
+			  << " backend=" << opt.backend
+			  << " assembly=" << (gameAssembly.empty() ? "(none)" : gameAssembly.string())
+			  << " scene=" << (initialScene.empty() ? "(none)" : initialScene)
+			  << " headless=" << opt.headlessFrames << std::endl;
+
+	int exitCode = 0;
+	{
+		cacore::CAModuleManager moduleManager;
+		cacore::IModuleManager* pModuleManager = &moduleManager;
+		CA_ADD_MODULE(pModuleManager, ThreadManager);
+		if (opt.backend == "d3d12")
+		{
+			CA_ADD_MODULE(pModuleManager, D3D12RenderBackend);
+		}
+		else
+		{
+			CA_ADD_MODULE(pModuleManager, VulkanRenderBackend);
+		}
+
+		CA_ADD_MODULE(pModuleManager, ShaderCompilerSlang);
+		CA_ADD_MODULE(pModuleManager, WindowSystem);
+		CA_ADD_MODULE(pModuleManager, IOManager_FS);
+		CA_ADD_MODULE(pModuleManager, CAGeneralReourceSystem);
+		CA_ADD_MODULE(pModuleManager, IMGUIContext);
+		CA_ADD_MODULE(pModuleManager, CSharpHost);
+		CA_ADD_MODULE(pModuleManager, CefWebView);
+
+		pModuleManager->LinkModules();
+
+		auto* pThreadManager = pModuleManager->GetInstance<thread_management::CThreadManager>();
+		auto* pBackend = pModuleManager->GetInstance<graphics_backend::CRenderBackend>();
+		auto* pWindowSystem = pModuleManager->GetInstance<cawindow::IWindowSystem>();
+		auto* pImGui = pModuleManager->GetInstance<imgui_display::IMGUIContext>();
+		auto* pResources = pModuleManager->GetInstance<resource_management::ResourceManagingSystem>();
+		auto* pImporter = pModuleManager->GetInstance<resource_management::ResourceImportingSystem>();
+		auto* pScriptHost = pModuleManager->GetInstance<cs_script::IScriptHost>();
+
+		if (!pThreadManager || !pBackend || !pWindowSystem || !pImGui || !pResources || !pImporter || !pScriptHost || !pScriptHost->IsAvailable())
+		{
+			std::cerr << "Error: Core engine/editor modules failed to initialize."
+					  << (pScriptHost && !pScriptHost->IsAvailable() ? std::string(" ScriptHost: ") + pScriptHost->LastError() : "")
+					  << "\n";
+			return 1;
+		}
+
+		pResources->SetResourceRootPath(assetRoot.generic_string());
+
+		auto* mounts = dynamic_cast<graphics_backend::IShaderLibraryMounts*>(pBackend);
+		if (!mounts)
+		{
+			std::cerr << "Error: Render backend does not implement IShaderLibraryMounts.\n";
+			return 1;
+		}
+
+		std::string const libFilename = (opt.backend == "vulkan") ? "VulkanShaderLibrary.shLib" : "D3D12ShaderLibrary.shLib";
+		fs::path const editorShaderLib = exeDir / "EditorShaders" / libFilename;
+		auto uiMount = mounts->MountShaderLibrary("Editor", editorShaderLib, graphics_backend::ShaderManifestPath(editorShaderLib));
+		if (!uiMount)
+		{
+			std::cerr << "Error: Failed to mount EditorShaders (" << editorShaderLib.string() << "): " << uiMount.error << "\n";
+			return 1;
+		}
+		ShaderInfo uiShader;
+		uiShader.path = "Editor::Shaders/Imgui";
+
+		// Scan & mount optional project shaders (2D, 3D, or empty projects all work cleanly).
+		if (release.library.empty())
+			pImporter->ScanSourceDirectory(resourceRoot.generic_string());
+		fs::path const projectShaderLib = release.library.empty() ? (assetRoot / libFilename) : release.library;
+		std::string shaderDiag = mounts->ProjectImportError();
+		if (fs::is_regular_file(projectShaderLib) || fs::is_regular_file(graphics_backend::ShaderManifestPath(projectShaderLib)) || !shaderDiag.empty())
+		{
+			auto projectMount = mounts->MountShaderLibrary("Project", projectShaderLib, graphics_backend::ShaderManifestPath(projectShaderLib));
+			if (!projectMount)
+			{
+				shaderDiag += "\n" + projectMount.error;
+				std::cerr << "[CascadedEditor] Project shader mount warning: " << shaderDiag << "\n";
+				SetEnvironmentVariableW(L"CASCADED_REJECTED_PROJECT_SHADER_PATH", projectShaderLib.c_str());
+			}
+			else
+			{
+				SetEnvironmentVariableW(L"CASCADED_REJECTED_PROJECT_SHADER_PATH", nullptr);
+			}
+			if (!shaderDiag.empty())
+				SetEnvironmentVariableA("CASCADED_PROJECT_SHADER_STATUS", shaderDiag.c_str());
+		}
+
+		bool const showWindow = (opt.headlessFrames == 0);
+		std::string const title = "CascadedEditor - " + projectRoot.filename().string() + " [" + opt.backend + "]";
+		auto weakWin = pWindowSystem->NewWindow(opt.width, opt.height, title, showWindow, showWindow);
+		auto window = weakWin.lock();
+		if (!window)
+		{
+			std::cerr << "Error: Failed to create main editor window.\n";
+			return 1;
+		}
+
+		pScriptHost->SetInterfaceInstance(kBindingInterfaceIdcawindow__IWindow, "Window", window.get());
+		pScriptHost->SetInterfaceInstance(kBindingInterfaceIdcawindow__IWindowSystem, "WindowSystem_GLFW", pWindowSystem);
+
+		{
+			auto scheduler = pThreadManager->NewScheduler();
+			auto initGraph = castl::make_shared<graphics_backend::GPUGraph>();
+			pImGui->Initialize(editorConfigDir.generic_string(), window, initGraph.get(), uiShader);
+			pBackend->ExecuteGraph(scheduler.get(), initGraph);
+		}
+		ImGui::GetIO().IniFilename = nullptr;
+
+		bool callbackBound = false;
+		int renderedFrames = 0;
+		auto lastTime = std::chrono::steady_clock::now();
+
+		while (true)
+		{
+			pWindowSystem->UpdateSystem();
+			if (window->WindowShouldClose()) break;
+			pThreadManager->PumpMainThread(64);
+
+			double dt = 1.0 / 60.0;
+			if (showWindow)
+			{
+				auto now = std::chrono::steady_clock::now();
+				dt = std::clamp(std::chrono::duration<double>(now - lastTime).count(), 1e-4, 0.1);
+				lastTime = now;
+			}
+
+			int32_t tickRc = pScriptHost->Tick(dt);
+			if (tickRc < 0)
+			{
+				std::cerr << "Error: Managed host Tick failed: " << pScriptHost->LastError() << "\n";
+				exitCode = 1;
+				break;
+			}
+
+			if (!callbackBound)
+			{
+				std::string handleText = EnvTextA("CASCADED_EDITOR_UI_HANDLE");
+				if (!handleText.empty())
+				{
+					uint64_t handle = std::strtoull(handleText.c_str(), nullptr, 10);
+					if (handle != 0)
+					{
+						auto* ui = static_cast<imgui_display::IImGuiUI*>(
+							pScriptHost->ResolveReverseInterface(kBindingInterfaceIdimgui_display__IImGuiUI, handle));
+						if (ui)
+						{
+							pImGui->SetFrameCallback(ui);
+							callbackBound = true;
+							std::cout << "[CascadedEditor] ImGui shell callback bound (handle=" << handle << ")" << std::endl;
+						}
+					}
+				}
+			}
+
+			pImGui->UpdateIMGUI();
+			auto scheduler = pThreadManager->NewScheduler();
+			auto graph = castl::make_shared<graphics_backend::GPUGraph>();
+			pImGui->PrepareDrawData(graph.get());
+			pImGui->Draw(graph.get());
+			for (auto& surface : pImGui->GetWindowHandles())
+			{
+				graph->Present(graphics_backend::ImageHandle(surface));
+			}
+			if (!graph->GetGraphStages().empty() || !graph->GetFinalizePass().m_PresentBackBuffers.empty())
+			{
+				pBackend->ExecuteGraph(scheduler.get(), graph);
+			}
+			++renderedFrames;
+
+			if (opt.headlessFrames > 0 && callbackBound && renderedFrames >= opt.headlessFrames + 3)
+				break;
+			if (opt.headlessFrames > 0 && renderedFrames >= opt.headlessFrames + 120)
+			{
+				std::cerr << "Error: ImGui editor shell callback did not become active within headless frame budget.\n";
+				exitCode = 1;
+				break;
+			}
+		}
+
+		// Clean ordered teardown (mirrors B5 multi-viewport & CEF shutdown guarantees).
+		SetEnvironmentVariableA("CASCADED_EDITOR_STOP", "1");
+		for (int i = 0; i < 4; ++i)
+		{
+			pWindowSystem->UpdateSystem();
+			pThreadManager->PumpMainThread(64);
+			(void)pScriptHost->Tick(0.016);
+		}
+		pImGui->SetFrameCallback(nullptr);
+		pBackend->WaitIdle();
+		pScriptHost->Shutdown();
+		pImGui->Release();
+		window.reset();
+		std::cout << "[CascadedEditor] clean exit (frames=" << renderedFrames << ", callbackBound=" << (callbackBound ? 1 : 0) << ")" << std::endl;
+	}
+
+	if (opt.headlessFrames > 0)
+	{
+		fs::remove_all(assetRoot, ec);
+	}
+	return exitCode;
+}

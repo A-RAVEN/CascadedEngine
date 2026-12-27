@@ -899,3 +899,17 @@ out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe --backend d3d12 --headle
 $env:PATH = (Resolve-Path 'out\build\x64-relWithDebugInfo\bin').Path + ';' + $env:PATH
 dotnet run --project Test/PhysicsSandboxTests/PhysicsSandboxTests.csproj -p:NuGetAudit=false -- out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll out/samples/PhysicsSandbox3D/CascadedJoltNative.dll Samples/PhysicsSandbox3D/CAResources/Scenes/Sandbox.scene
 ```
+
+### 维度无关独立编辑器启动器与双后端验收（`CascadedEditor.exe`、`3D-15`）
+
+默认构建同时在 `bin/` 下产出脱离 `GPUBackendTester.exe` 的独立可执行入口 `CascadedEditor.exe`（项目无关、维度无关，不硬编码任何 3D 示例或物理包）。直接交互打开任意 2D/3D 工程时必填 `--project <dir>`，可选 `--scene`、`--assembly`、`--backend vulkan|d3d12`、`--width`/`--height` 或 `--headless <frames>`；若项目根存在 `EditorProject.json`，自动应用其 `defaultScene` 与 `gameAssembly`。
+
+```powershell
+# 交互启动纯 2D 项目或 3D 物理沙盒（PhysicsSandbox3D 需先运行 python Samples/PhysicsSandbox3D/build.py）
+out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe --project Samples/TwoPass2D --backend vulkan
+out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe --project Samples/PhysicsSandbox3D --backend vulkan
+
+# 自动化无头验收（覆盖 2D/3D 双后端零弹窗启动、自动打开 Scenes/Sandbox.scene、四类负向 CLI 与零残留进程）
+python Tools/check_editor_launcher.py --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe
+python Tools/check_editor_launcher.py --exe out/build/x64-debug/bin/CascadedEditor.exe
+```
