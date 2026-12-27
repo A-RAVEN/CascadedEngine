@@ -871,3 +871,16 @@ out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe --backend d3d12 --headle
 out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe --backend vulkan --headless 2 --test TestReferencedSceneMeshes
 out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe --backend d3d12 --headless 2 --test TestReferencedSceneMeshes
 ```
+
+### 可选 Jolt 物理（场景刚体、空间查询与角色控制器）回归（`Test/Jolt`）
+
+`out/jolt/build.bat` 编译 `CascadedJoltNative.dll` 与 `JoltWorkerTests.exe`，`Test/Jolt/Managed/NativeModuleTests.csproj` 验证真实 Jolt worker 池、`3D-01` 四元数/欧拉往返、`3D-11` 地面/斜坡/动态箱球胶囊体实例化与试玩隔离/重复试玩一致性及可回收程序集卸载（`collected=3`）。
+
+```powershell
+cmd /c out\jolt\build.bat
+$env:PATH = (Resolve-Path 'out\build\x64-relWithDebugInfo\bin').Path + ';' + $env:PATH
+out\jolt\JoltWorkerTests.exe (Resolve-Path 'out\build\x64-relWithDebugInfo\bin\WorkerTestHost.dll').Path
+$hostAsm = (Resolve-Path 'out\build\x64-relWithDebugInfo\bin\Scripting.Managed.dll').Path
+dotnet build Test\Jolt\Fixture\Scripting\Game\Cascaded.Game.csproj -p:NuGetAudit=false "-p:GameHostAssembly=$hostAsm" -o out\jolt\fixture -v minimal
+dotnet run --project Test\Jolt\Managed\NativeModuleTests.csproj -p:NuGetAudit=false -- out\build\x64-relWithDebugInfo\bin\WorkerTestHost.dll out\jolt\fixture\GameScripts.dll Test\Jolt\Fixture\CAResources
+```

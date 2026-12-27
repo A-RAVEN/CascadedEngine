@@ -5,8 +5,11 @@
     <JoltNativeDir Condition="'$(JoltNativeDir)' == ''">$(MSBuildThisFileDirectory)..\..\out\jolt</JoltNativeDir>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../Math3D/Cascaded.Math3D.csproj" />
     <ProjectReference Include="../../Scripting/Managed/Scripting.Managed.csproj" Condition="'$(GameHostAssembly)' == ''" />
     <Reference Include="Scripting.Managed" HintPath="$(GameHostAssembly)" Private="false" Condition="'$(GameHostAssembly)' != ''" />
+    <ProjectReference Include="../../Scripting/AssetGenerator/Cascaded.AssetGenerator.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <None Include="$(JoltNativeDir)/CascadedJoltNative.dll" Link="CascadedJoltNative.dll"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
           Pack="true" PackagePath="runtimes/win-x64/native/" />

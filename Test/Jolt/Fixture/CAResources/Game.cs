@@ -1,19 +1,24 @@
 using System;
+using System.Linq;
 using System.Numerics;
+using System.Text.Json;
 using Cascaded.Jolt;
 using Cascaded.Math3D;
 using Scripting.Managed;
 using Scripting.Managed.Scene;
 
-public sealed class Game : IGameScript, IWorkerConsumer
+public sealed class Game : IGameScript, IWorkerConsumer, IProjectSceneComponents
 {
     private NativeWorkers workers;
     private JoltRuntime runtime;
     private JoltWorld persistent;
-    private JoltWorld temporary;
+    private JoltSceneWorld temporaryScene;
     private PlayLifetime previous;
 
     public void InitializeWorkers(NativeWorkers value) => workers = value;
+
+    public void RegisterSceneComponents(SceneComponentRegistry registry) =>
+        JoltSceneComponents.Register(registry);
 
     public void OnEngineReady()
     {
@@ -56,8 +61,113 @@ public sealed class Game : IGameScript, IWorkerConsumer
             }
         }
         Console.WriteLine($"Jolt 3D-01 pose round-trip verified (tumbler pos={tumbler.Pose.Position}, rot={tumbler.Pose.Rotation})");
+        Verify3D11SceneBodies();
         if (Environment.GetEnvironmentVariable("JOLT_REJECT_CANDIDATE") == "1")
             throw new Exception("Jolt candidate failure");
+    }
+
+    private void Verify3D11SceneBodies()
+    {
+        var registry = new SceneComponentRegistry();
+        JoltSceneComponents.Register(registry);
+        registry.Register(new SceneComponentCodec<TransformParentStub>(
+            "transform.parent", 1, "Fixture/TransformParent", static () => new TransformParentStub(),
+            new ComponentField<TransformParentStub, string>("ParentId", FieldFormats.String,
+                static c => c.ParentId, static (c, v) => { c.ParentId = v; return c; })));
+
+        var editorDoc = Scene.Create("PhysicsSandbox");
+        var ground = editorDoc.AddEntity("ground");
+        ground.Transform.Position = SceneValues.Vec(0, -0.5f, 0);
+        ground.AddComponent(new BoxCollider3D { HalfExtents = new Vector3(25, 0.5f, 25), Friction = 0.3f }, registry);
+
+        var rampRoot = editorDoc.AddEntity("rampRoot");
+        rampRoot.Transform.Position = SceneValues.Vec(0, 1.5f, 0);
+        var ramp = editorDoc.AddEntity("ramp");
+        ramp.Transform.Rotation = SceneValues.Vec(0, 0, -MathF.PI / 6f); // -30 deg slope downward toward +X
+        ramp.AddComponent(new TransformParentStub { ParentId = rampRoot.Id }, registry);
+        ramp.AddComponent(new BoxCollider3D { HalfExtents = new Vector3(3.5f, 0.25f, 2.0f), Friction = 0.05f }, registry);
+
+        var box = editorDoc.AddEntity("box");
+        box.Transform.Position = SceneValues.Vec(0, 3.0f, 0);
+        box.Transform.Scale = SceneValues.Vec(2f, 1f, 1f);
+        box.AddComponent(new BoxCollider3D { HalfExtents = new Vector3(0.5f, 0.5f, 0.5f), Friction = 0.05f }, registry);
+        box.AddComponent(new RigidBody3D { Motion = BodyMotionType.Dynamic, Mass = 2f, LinearDamping = 0.01f }, registry);
+
+        var sphere = editorDoc.AddEntity("sphere");
+        sphere.Transform.Position = SceneValues.Vec(-8f, 4.0f, 0);
+        sphere.AddComponent(new SphereCollider3D { Radius = 0.5f }, registry);
+        sphere.AddComponent(new RigidBody3D { Motion = BodyMotionType.Dynamic, Mass = 1f }, registry);
+
+        var capsule = editorDoc.AddEntity("capsule");
+        capsule.Transform.Position = SceneValues.Vec(-12f, 4.0f, 0);
+        capsule.AddComponent(new CapsuleCollider3D { HalfHeight = 0.5f, Radius = 0.35f }, registry);
+        capsule.AddComponent(new RigidBody3D { Motion = BodyMotionType.Dynamic, Mass = 1f }, registry);
+
+        var invalid = editorDoc.AddEntity("invalid");
+        invalid.AddComponent(new BoxCollider3D { HalfExtents = new Vector3(-1f, 0.5f, 0.5f) }, registry);
+
+        string tmpDir = Environment.GetEnvironmentVariable("CASCADED_TMP_DIR")
+            ?? System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "tmp");
+        System.IO.Directory.CreateDirectory(tmpDir);
+        string tempScenePath = System.IO.Path.Combine(tmpDir, $"cascaded-jolt-3d11-{Guid.NewGuid():N}.scene");
+        Scene play1, play2;
+        try
+        {
+            SceneCodec.Save(editorDoc, tempScenePath);
+            play1 = SceneCodec.Load(tempScenePath);
+            play2 = SceneCodec.Load(tempScenePath);
+        }
+        finally
+        {
+            try { System.IO.File.Delete(tempScenePath); } catch { }
+        }
+
+        Vector3 RunPlay(Scene playCopy, out int bodyCount, out string[] diags)
+        {
+            using var sceneWorld = JoltSceneWorld.Create(runtime, playCopy, registry);
+            bodyCount = sceneWorld.TrackedBodyCount;
+            diags = sceneWorld.Diagnostics.ToArray();
+            var clock = new FixedStepClock(1.0 / 60.0);
+            for (int i = 0; i < 240; ++i)
+                sceneWorld.Step(clock, 1.0 / 60.0);
+
+            var simBox = playCopy.Entities.Single(e => e.Name == "box");
+            var simSphere = playCopy.Entities.Single(e => e.Name == "sphere");
+            var simCapsule = playCopy.Entities.Single(e => e.Name == "capsule");
+            if (simBox.Transform.Scale.x != 2f || simBox.Transform.Scale.y != 1f || simBox.Transform.Scale.z != 1f)
+                throw new Exception("3D-11 writeback altered dynamic box scale");
+            if (simBox.Transform.Position.x <= 1.5f)
+                throw new Exception($"3D-11 box did not slide down rotated ramp: x={simBox.Transform.Position.x}");
+            if (MathF.Abs(simSphere.Transform.Position.y - 0.5f) > 0.06f)
+                throw new Exception($"3D-11 sphere settle height unexpected: y={simSphere.Transform.Position.y}");
+            if (MathF.Abs(simCapsule.Transform.Position.y - 0.85f) > 0.06f)
+                throw new Exception($"3D-11 capsule settle height unexpected: y={simCapsule.Transform.Position.y}");
+            var finalPos = new Vector3(simBox.Transform.Position.x, simBox.Transform.Position.y, simBox.Transform.Position.z);
+            sceneWorld.Dispose();
+            bool threwDisposed = false;
+            try { sceneWorld.StepFixed(1f / 60f); }
+            catch (ObjectDisposedException) { threwDisposed = true; }
+            if (!threwDisposed) throw new Exception("3D-11 disposed JoltSceneWorld accepted StepFixed");
+            return finalPos;
+        }
+
+        var pos1 = RunPlay(play1, out int count1, out var diags1);
+        if (count1 != 5) throw new Exception($"3D-11 expected 5 valid bodies, got {count1}");
+        if (!diags1.Any(d => d.Contains(invalid.Id)))
+            throw new Exception($"3D-11 missing diagnostic for invalid entity {invalid.Id}");
+        if (box.Transform.Position.x != 0f || box.Transform.Position.y != 3.0f)
+            throw new Exception("3D-11 play mutated source editor document");
+
+        var pos2 = RunPlay(play2, out _, out _);
+        if (Vector3.Distance(pos1, pos2) > 1e-4f)
+            throw new Exception($"3D-11 repeat play diverged: {pos1} vs {pos2}");
+        Console.WriteLine($"Jolt 3D-11 scene bodies verified (bodies={count1}, rampSlideBox={pos1}, diags={diags1.Length})");
+    }
+
+    private struct TransformParentStub
+    {
+        public string ParentId = string.Empty;
+        public TransformParentStub() { }
     }
 
     public void OnStart()
@@ -71,14 +181,24 @@ public sealed class Game : IGameScript, IWorkerConsumer
     {
         persistent.Step(1f / 60);
         if (update.Play == null || update.Play == previous) return;
-        if (temporary != null)
+        if (temporaryScene != null)
         {
-            try { temporary.Step(1f / 60); throw new Exception("World survived play"); }
+            try { temporaryScene.StepFixed(1f / 60); throw new Exception("SceneWorld survived play"); }
             catch (ObjectDisposedException) {}
         }
-        temporary = runtime.CreateWorld();
-        if (!update.Play.TryRegister(temporary)) throw new Exception("Inactive play");
-        temporary.Step(1f / 60);
+        var reg = new SceneComponentRegistry();
+        JoltSceneComponents.Register(reg);
+        var playScene = Scene.Create("PlaySession");
+        var g = playScene.AddEntity("g");
+        g.Transform.Position = SceneValues.Vec(0, -0.5f, 0);
+        g.AddComponent(new BoxCollider3D { HalfExtents = new Vector3(5, 0.5f, 5) }, reg);
+        var b = playScene.AddEntity("b");
+        b.Transform.Position = SceneValues.Vec(0, 2, 0);
+        b.AddComponent(new BoxCollider3D { HalfExtents = new Vector3(0.5f) }, reg);
+        b.AddComponent(new RigidBody3D(), reg);
+        temporaryScene = JoltSceneWorld.Create(runtime, playScene, reg);
+        if (!update.Play.TryRegister(temporaryScene)) throw new Exception("Inactive play");
+        temporaryScene.Step(update.Simulation ?? new FixedStepClock(), 1.0 / 60.0);
         previous = update.Play;
     }
 }
