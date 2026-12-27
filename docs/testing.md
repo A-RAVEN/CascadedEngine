@@ -874,7 +874,7 @@ out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe --backend d3d12 --headle
 
 ### 可选 Jolt 物理（场景刚体、空间查询与角色控制器）回归（`Test/Jolt`）
 
-`out/jolt/build.bat` 编译 `CascadedJoltNative.dll` 与 `JoltWorkerTests.exe`，`Test/Jolt/Managed/NativeModuleTests.csproj` 验证真实 Jolt worker 池、`3D-01` 四元数/欧拉往返、`3D-11` 地面/斜坡/动态箱球胶囊体实例化与试玩隔离/重复试玩一致性、`3D-12` 按层过滤射线/形状扫掠/重叠查询与实体 UUID 关联，以及可回收程序集卸载（`collected=3`）。
+`out/jolt/build.bat` 编译 `CascadedJoltNative.dll` 与 `JoltWorkerTests.exe`，`Test/Jolt/Managed/NativeModuleTests.csproj` 验证真实 Jolt worker 池、`3D-01` 四元数/欧拉往返、`3D-11` 地面/斜坡/动态箱球胶囊体实例化与试玩隔离/重复试玩一致性、`3D-12` 按层过滤射线/形状扫掠/重叠查询与实体 UUID 关联、`3D-13` 3D 角色控制器（落地、30° 斜坡、65° 陡坡阻挡、30Hz vs 120Hz 固定步长跳跃与推箱），以及可回收程序集卸载（`collected=3`）。
 
 ```powershell
 cmd /c out\jolt\build.bat

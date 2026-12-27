@@ -7,7 +7,9 @@ namespace Scripting.Managed
     internal sealed class GameSession
     {
         private const int DesktopKeyboard = 1; // cawindow::InputSource::Keyboard
-        private readonly GameInput input = new(DesktopKeyboard, forwardControl: 'W');
+        private const int SpaceKey = 32;       // CA_KEY_SPACE
+        private readonly GameInput input = new(DesktopKeyboard,
+            forwardControl: 'W', backwardControl: 'S', leftControl: 'A', rightControl: 'D', jumpControl: SpaceKey);
         internal readonly RenderViewport Viewport = new(
             Environment.GetEnvironmentVariable("CASCADED_PIPELINE_PROBE") == "1" &&
             Environment.GetEnvironmentVariable("CASCADED_TEST_VIEWPORT_PURPOSE") == "preview"

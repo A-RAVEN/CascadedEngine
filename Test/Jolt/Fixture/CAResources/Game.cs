@@ -63,6 +63,7 @@ public sealed class Game : IGameScript, IWorkerConsumer, IProjectSceneComponents
         Console.WriteLine($"Jolt 3D-01 pose round-trip verified (tumbler pos={tumbler.Pose.Position}, rot={tumbler.Pose.Rotation})");
         Verify3D11SceneBodies();
         Verify3D12SpatialQueries();
+        Verify3D13CharacterController();
         if (Environment.GetEnvironmentVariable("JOLT_REJECT_CANDIDATE") == "1")
             throw new Exception("Jolt candidate failure");
     }
@@ -260,6 +261,161 @@ public sealed class Game : IGameScript, IWorkerConsumer, IProjectSceneComponents
         if (!threwDisposed) throw new Exception("3D-12 disposed world accepted Raycast");
 
         Console.WriteLine($"Jolt 3D-12 spatial queries verified (allHits={allHits.Length}, slopeAngle={slopeDeg:F2}deg)");
+    }
+
+    private void Verify3D13CharacterController()
+    {
+        var registry = new SceneComponentRegistry();
+        JoltSceneComponents.Register(registry);
+
+        Scene BuildArena()
+        {
+            var s = Scene.Create("CharacterArena");
+            var ground = s.AddEntity("ground");
+            ground.Transform.Position = SceneValues.Vec(0, -0.5f, 0);
+            ground.AddComponent(new BoxCollider3D { HalfExtents = new Vector3(40, 0.5f, 40), Friction = 0.5f }, registry);
+
+            // Walkable 30-degree ramp starting around x=3 rising toward +X
+            var gentleRamp = s.AddEntity("gentleRamp");
+            gentleRamp.Transform.Position = SceneValues.Vec(6.5f, 0.8f, 0);
+            gentleRamp.Transform.Rotation = SceneValues.Vec(0, 0, MathF.PI / 6f); // +30 deg
+            gentleRamp.AddComponent(new BoxCollider3D { HalfExtents = new Vector3(4.0f, 0.25f, 2.0f) }, registry);
+
+            // Steep 65-degree non-walkable wall ramp at z=-6, x=4
+            var steepRamp = s.AddEntity("steepRamp");
+            steepRamp.Transform.Position = SceneValues.Vec(4.0f, 1.5f, -6f);
+            steepRamp.Transform.Rotation = SceneValues.Vec(0, 0, 65f * MathF.PI / 180f);
+            steepRamp.AddComponent(new BoxCollider3D { HalfExtents = new Vector3(2.5f, 0.25f, 2.0f) }, registry);
+
+            // Dynamic pushable box on flat floor at (3.0, 0.5, 6.0)
+            var crate = s.AddEntity("crate");
+            crate.Transform.Position = SceneValues.Vec(3.0f, 0.5f, 6.0f);
+            crate.AddComponent(new BoxCollider3D { HalfExtents = new Vector3(0.5f, 0.5f, 0.5f), Friction = 0.25f }, registry);
+            crate.AddComponent(new RigidBody3D { Motion = BodyMotionType.Dynamic, Mass = 1.5f, LinearDamping = 0.05f }, registry);
+
+            var player = s.AddEntity("player");
+            player.Transform.Position = SceneValues.Vec(0f, 3.0f, 0f);
+            player.AddComponent(new CharacterMotor3D
+            {
+                HalfHeight = 0.5f,
+                Radius = 0.35f,
+                MoveSpeed = 5.0f,
+                JumpHeight = 1.5f,
+                Gravity = 20.0f,
+                MaxSlopeDegrees = 45.0f,
+                PushStrength = 12.0f
+            }, registry);
+            return s;
+        }
+
+        // 1. Fall & land on ground, then climb 30-degree walkable ramp
+        var editorDoc = BuildArena();
+        var play1 = BuildArena();
+        using (var sw = JoltSceneWorld.Create(runtime, play1, registry))
+        {
+            var player = play1.Entities.Single(e => e.Name == "player");
+            var ground = play1.Entities.Single(e => e.Name == "ground");
+            var ctrl = CharacterController3D.Attach(sw, player, registry: registry);
+            var clock = new FixedStepClock(1.0 / 60.0);
+
+            for (int i = 0; i < 90; ++i)
+                sw.Step(clock, 1.0 / 60.0, beforePhysicsStep: s => ctrl.StepFixed((float)s.FixedDeltaSeconds));
+
+            if (!ctrl.State.IsGrounded || ctrl.State.GroundEntityId != ground.Id || MathF.Abs(ctrl.State.Position.Y - 0.85f) > 0.08f)
+                throw new Exception($"3D-13 landing failed: state={ctrl.State}");
+
+            // Walk +X up the 30-degree ramp
+            float yStart = ctrl.State.Position.Y;
+            ctrl.LatchInput(new CharacterInput3D(1f, 0f, false));
+            for (int i = 0; i < 90; ++i)
+                sw.Step(clock, 1.0 / 60.0, beforePhysicsStep: s => ctrl.StepFixed((float)s.FixedDeltaSeconds));
+            if (ctrl.State.Position.Y < yStart + 0.8f || ctrl.State.Position.X < 4.5f)
+                throw new Exception($"3D-13 30-deg walkable ramp climb failed: pos={ctrl.State.Position}");
+        }
+
+        // 2. Steep 65-degree slope must block climbing
+        var playSteep = BuildArena();
+        playSteep.Entities.Single(e => e.Name == "player").Transform.Position = SceneValues.Vec(1.5f, 0.9f, -6f);
+        using (var sw = JoltSceneWorld.Create(runtime, playSteep, registry))
+        {
+            var ctrl = CharacterController3D.Attach(sw, playSteep.Entities.Single(e => e.Name == "player"), registry: registry);
+            var clock = new FixedStepClock(1.0 / 60.0);
+            for (int i = 0; i < 30; ++i)
+                sw.Step(clock, 1.0 / 60.0, beforePhysicsStep: s => ctrl.StepFixed((float)s.FixedDeltaSeconds));
+            float baseY = ctrl.State.Position.Y;
+            ctrl.LatchInput(new CharacterInput3D(1f, 0f, false));
+            for (int i = 0; i < 90; ++i)
+                sw.Step(clock, 1.0 / 60.0, beforePhysicsStep: s => ctrl.StepFixed((float)s.FixedDeltaSeconds));
+            if (ctrl.State.Position.Y > baseY + 0.25f)
+                throw new Exception($"3D-13 character climbed 65-deg steep slope: baseY={baseY}, pos={ctrl.State.Position}");
+        }
+
+        // 3. Jump + no mid-air double-jump + 30Hz vs 120Hz fixed-step determinism
+        (float PeakY, float EndX) RunJumpAtHz(int renderHz)
+        {
+            var s = BuildArena();
+            s.Entities.Single(e => e.Name == "player").Transform.Position = SceneValues.Vec(-15f, 0.9f, 0f);
+            using var sw = JoltSceneWorld.Create(runtime, s, registry);
+            var ctrl = CharacterController3D.Attach(sw, s.Entities.Single(e => e.Name == "player"), registry: registry);
+            var clock = new FixedStepClock(1.0 / 60.0);
+            double frameDt = 1.0 / renderHz;
+            // Settle for 0.5s
+            for (int i = 0; i < renderHz / 2; ++i)
+                sw.Step(clock, frameDt, beforePhysicsStep: st => ctrl.StepFixed((float)st.FixedDeltaSeconds));
+            if (!ctrl.State.IsGrounded) throw new Exception($"3D-13 not grounded before jump at {renderHz}Hz");
+
+            float groundY = ctrl.State.Position.Y;
+            float peakY = groundY;
+            // Jump + move forward (-Z) for 1.5s; attempt illegal double-jump at 0.25s in air
+            for (int i = 0; i < (int)(renderHz * 1.5); ++i)
+            {
+                bool pressJump = (i == 0) || (i == renderHz / 4);
+                ctrl.LatchInput(new CharacterInput3D(0f, 1f, pressJump));
+                sw.Step(clock, frameDt, beforePhysicsStep: st =>
+                {
+                    var state = ctrl.StepFixed((float)st.FixedDeltaSeconds);
+                    if (state.Position.Y > peakY) peakY = state.Position.Y;
+                });
+            }
+            if (!ctrl.State.IsGrounded) throw new Exception($"3D-13 failed to land after jump at {renderHz}Hz");
+            float jumpGain = peakY - groundY;
+            if (jumpGain < 1.15f || jumpGain > 1.75f)
+                throw new Exception($"3D-13 jump height out of expected [1.15, 1.75] (no double-jump): gain={jumpGain}");
+            return (peakY, ctrl.State.Position.Z);
+        }
+
+        var r30 = RunJumpAtHz(30);
+        var r120 = RunJumpAtHz(120);
+        if (MathF.Abs(r30.PeakY - r120.PeakY) > 1e-3f || MathF.Abs(r30.EndX - r120.EndX) > 1e-3f)
+            throw new Exception($"3D-13 30Hz vs 120Hz diverged: {r30} vs {r120}");
+
+        // 4. Push dynamic crate on floor + play-copy isolation + disposed rejection
+        var playPush = BuildArena();
+        playPush.Entities.Single(e => e.Name == "player").Transform.Position = SceneValues.Vec(0.5f, 0.9f, 6.0f);
+        var swPush = JoltSceneWorld.Create(runtime, playPush, registry);
+        var pushCtrl = CharacterController3D.Attach(swPush, playPush.Entities.Single(e => e.Name == "player"), registry: registry);
+        var crateEntity = playPush.Entities.Single(e => e.Name == "crate");
+        float crateStartX = crateEntity.Transform.Position.x;
+        var pushClock = new FixedStepClock(1.0 / 60.0);
+        for (int i = 0; i < 30; ++i)
+            swPush.Step(pushClock, 1.0 / 60.0, beforePhysicsStep: st => pushCtrl.StepFixed((float)st.FixedDeltaSeconds));
+        pushCtrl.LatchInput(new CharacterInput3D(1f, 0f, false));
+        for (int i = 0; i < 120; ++i)
+            swPush.Step(pushClock, 1.0 / 60.0, beforePhysicsStep: st => pushCtrl.StepFixed((float)st.FixedDeltaSeconds));
+        float crateMoved = crateEntity.Transform.Position.x - crateStartX;
+        if (crateMoved < 0.5f || !float.IsFinite(crateEntity.Transform.Position.x))
+            throw new Exception($"3D-13 dynamic crate was not pushed: dx={crateMoved}");
+        if (editorDoc.Entities.Single(e => e.Name == "crate").Transform.Position.x != 3.0f ||
+            editorDoc.Entities.Single(e => e.Name == "player").Transform.Position.y != 3.0f)
+            throw new Exception("3D-13 play mutated editor document");
+
+        swPush.Dispose();
+        bool threwDisposed = false;
+        try { pushCtrl.StepFixed(1f / 60f); }
+        catch (ObjectDisposedException) { threwDisposed = true; }
+        if (!threwDisposed) throw new Exception("3D-13 disposed controller accepted StepFixed");
+
+        Console.WriteLine($"Jolt 3D-13 character controller verified (jumpPeak={r30.PeakY:F3}m, 30vs120Hz=MATCH, cratePushDx={crateMoved:F3}m)");
     }
 
     private struct TransformParentStub

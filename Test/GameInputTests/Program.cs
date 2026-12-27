@@ -68,6 +68,28 @@ internal static class Program
         SetButton(false);
         SetButton(true);
         Check(input.BeginUpdate(.016).Input.MoveForward == new ButtonState(true, true, false), "fresh press");
-        Console.WriteLine("PASS: windowless source, two scripts, short press, snapshot retention and target switch");
+
+        // 3D-13: 5-action gameplay input snapshot (W/S/A/D/Space) with independent edge tracking & target switch.
+        var counts = new System.Collections.Generic.Dictionary<int, uint>
+        {
+            ['W'] = 0, ['S'] = 0, ['A'] = 0, ['D'] = 0, [32] = 0
+        };
+        var multi = new GameInput(device, 'W', 'S', 'A', 'D', 32);
+        multi.RouteTo((src, ctrl) => { Check(src == device, "multi source"); return counts[ctrl]; });
+        counts['D'] = 1; // held right
+        counts[32] = 2;  // short press jump (down+up in one frame)
+        var sMulti = multi.BeginUpdate(.016).Input;
+        Check(sMulti.MoveRight == new ButtonState(true, true, false) &&
+              sMulti.Jump == new ButtonState(true, false, true) &&
+              sMulti.MoveForward == default && sMulti.MoveBackward == default && sMulti.MoveLeft == default,
+              "5-action edge snapshot mismatch");
+        multi.RouteTo(null);
+        var sRevoked = multi.BeginUpdate(.016).Input;
+        Check(sRevoked.MoveRight == new ButtonState(false, false, true) && sRevoked.Jump == default,
+              "5-action target revoke did not release held MoveRight");
+        // Re-routing while 'D' is still held must wait for release before firing again.
+        multi.RouteTo((_, ctrl) => counts[ctrl]);
+        Check(multi.BeginUpdate(.016).Input.MoveRight == default, "held MoveRight fired without fresh press");
+        Console.WriteLine("PASS: windowless source, two scripts, short press, snapshot retention, target switch and 5-action input");
     }
 }
