@@ -865,7 +865,7 @@ out/build/x64-debug/bin/GPUBackendTester.exe --backend d3d12 --test TestLegacySh
 ```powershell
 dotnet run --project Test/Math3DTests/Math3DTests.csproj -p:NuGetAudit=false
 dotnet run --project Test/Math3DTests/Math3DTests.csproj -p:NuGetAudit=false -- --negative
-dotnet run --project Test/GameInputTests/GameInputTests.csproj -p:NuGetAudit=false
+`dotnet run --project Test/GameInputTests/GameInputTests.csproj -p:NuGetAudit=false`（含 `ViewportFrame.RequestSelection`、`EditorScenePlay` 与 `3D-10` `FixedStepClock` 固定步长/暂停/时间缩放/补帧上限回归）
 out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe --backend vulkan --headless 2 --test TestEditorAgentControl
 out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe --backend d3d12 --headless 2 --test TestEditorAgentControl
 out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe --backend vulkan --headless 2 --test TestReferencedSceneMeshes

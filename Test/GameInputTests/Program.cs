@@ -24,6 +24,7 @@ internal static class Program
         AssetAuthoringTests.Run();
         ReferenceTests.Run();
         EditorPlayTests.Run();
+        FixedStepTests.Run();
         ComponentPersistenceTests.Run();
         const int device = 17;
         const int button = 3;

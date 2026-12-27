@@ -9,6 +9,8 @@ namespace Scripting.Managed
         public PlayLifetime Play { get; internal init; }
         /// <summary>当前游戏会话的模块。编辑器空闲帧没有会话实例。</summary>
         public IGameModules Modules { get; internal init; } = GameModuleInstances.Empty;
+        /// <summary>当前游戏会话的固定步长模拟时钟；工程在 OnUpdate 中显式调用 Advance 决定更新顺序。</summary>
+        public FixedStepClock Simulation { get; internal init; }
     }
 
     // A local player's assigned source is stable across changes of input target.

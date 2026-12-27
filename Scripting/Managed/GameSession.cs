@@ -13,6 +13,7 @@ namespace Scripting.Managed
             Environment.GetEnvironmentVariable("CASCADED_TEST_VIEWPORT_PURPOSE") == "preview"
                 ? ViewportPurpose.Preview : ViewportPurpose.Game);
         internal readonly PlayLifetime Lifetime = new();
+        internal readonly FixedStepClock Simulation = new();
         private GameModuleInstances modules;
 
         internal void StartModules(GameModules plan)
@@ -71,7 +72,11 @@ namespace Scripting.Managed
         internal GameUpdateContext BeginUpdate(double deltaSeconds)
         {
             if (WindowClosing) input.RouteTo(null, previousTargetAlive: WindowAlive);
-            return input.BeginUpdate(deltaSeconds) with { Modules = modules ?? GameModuleInstances.Empty };
+            return input.BeginUpdate(deltaSeconds) with
+            {
+                Modules = modules ?? GameModuleInstances.Empty,
+                Simulation = Simulation
+            };
         }
 
         internal IWindow GetPresentationWindow(IWindowSystem windows, IWindow host)
