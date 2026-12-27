@@ -15067,6 +15067,7 @@ namespace
 #include "GraphAllocationTest.inc"
 #include "GraphVolumeViewsTest.inc"
 #include "TextureSubresourceViewsTest.inc"
+#include "AsyncReadbackTest.inc"
 #include "GraphBlocksTest.inc"
 #include "GraphConstantsTest.inc"
 #include "GraphBuffersTest.inc"
@@ -25571,7 +25572,7 @@ int main(int argc, char* argv[])
     bool const syncFixture = testName == "TestGraphAllocation" || testName == "TestGraphConstants" || testName == "TestGraphBuffers" ||
         testName == "TestTransientRetention" || testName == "TestGraphCacheRetirement" || testName == "TestSyncQueues" || testName == "TestVulkanStaging" ||
         testName == "TestSyncLifetime" || testName == "TestSyncAlias" || testName == "TestVulkanLocalChain" ||
-        testName == "TestSyncReplay" || testName == "TestPhysicalBuffers";
+        testName == "TestSyncReplay" || testName == "TestPhysicalBuffers" || testName == "TestAsyncReadback";
     if ((testName == "TestPersistentBuffers" && EnvTextA("CASCADED_PERSISTENT_MODE") == "verify")
         || testName == "TestBufferViews")
     {

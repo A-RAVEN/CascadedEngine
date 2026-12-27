@@ -539,7 +539,7 @@ namespace pooled_buffer_test
 		next.reset();
 	}
 
-	void RunReadbackFailure(Fixture const& fixture)
+	void RunReadbackFailure(Fixture const& fixture, bool waitStage)
 	{
 		auto neighbor = Input(fixture.backend);
 		auto a = Input(fixture.backend);
@@ -554,7 +554,17 @@ namespace pooled_buffer_test
 		auto actual = sentinel;
 		auto token = fixture.backend.Readback(BufferHandle(a),
 			{reinterpret_cast<uint8_t*>(actual.data()), sizeof(actual)});
-		Require(!token && actual == sentinel, "readback failure exposed unconfirmed data");
+		if (waitStage)
+		{
+			Require(bool(token) && actual == sentinel, "async readback-wait did not return pending token");
+			token->Wait();
+			Require(!token->IsReady() && actual == sentinel, "readback wait failure exposed unconfirmed data");
+			token.reset();
+		}
+		else
+		{
+			Require(!token && actual == sentinel, "readback failure exposed unconfirmed data");
+		}
 		a.reset();
 		Require(!old.expired(), "lost the source of an unconfirmed readback");
 		std::cout << "[gs-pool] readback_null=1 unchanged_bytes=" << sizeof(actual) << " held=1" << std::endl;
@@ -620,7 +630,7 @@ void TestPooledBuffers(TestContext& ctx, std::string_view mode)
 	else if (mode == "mixed") RunMixed(fixture);
 	else if (mode == "growth") RunGrowth(fixture);
 	else if (mode == "signal") RunSignal(fixture, module);
-	else if (mode == "readback-signal" || mode == "readback-wait") RunReadbackFailure(fixture);
+	else if (mode == "readback-signal" || mode == "readback-wait") RunReadbackFailure(fixture, mode == "readback-wait");
 	else if (mode == "rebuild") RunRebuild(ctx, fixture, module);
 	else
 	{

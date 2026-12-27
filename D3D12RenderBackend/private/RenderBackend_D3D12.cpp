@@ -490,6 +490,8 @@ namespace graphics_backend
 			if (SUCCEEDED(m_Device->GetDeviceRemovedReason())) throw;
 		}
 		std::lock_guard gate(m_GraphSubmissionMutex);
+		m_GraphClosing = true;
+		DrainInFlightReadbacksLocked();
 		m_FailedGraphTiming.reset();
 		if (m_FailedBufferReadback)
 		{
@@ -1440,109 +1442,270 @@ namespace graphics_backend
 		CloseHandle(eventHandle);
 	}
 
-	// D3D12 readback token. The D3D12 path is SYNCHRONOUS (record → execute → signal → wait →
-	// copy into dst all happen inside Readback(), which releases its COM objects before returning),
-	// so the token holds only the copy metadata and is already filled → Wait() is a no-op. (The
-	// earlier per-call COM-lifetime design dangled a COM object in the async token; sync removes it.)
+	struct D3D12AsyncReadbackState
+	{
+		std::mutex mutex;
+		RenderBackend_D3D12* backend = nullptr;
+		ComPtr<ID3D12Device> device;
+		ComPtr<ID3D12Fence> fence;
+		uint64_t fenceValue = 0;
+		ComPtr<ID3D12CommandAllocator> allocator;
+		ComPtr<ID3D12GraphicsCommandList7> cmdList;
+		GPUResource staging;
+		castl::shared_ptr<GPUTexture> sourceImage;
+		castl::shared_ptr<GPUBuffer> sourceBuffer;
+		void const* sourceObjId = nullptr;
+		std::span<uint8_t> dst;
+		uint64_t byteSize = 0;
+		bool isImage = false;
+		uint32_t width = 0, height = 0, bpp = 0;
+		uint64_t srcRowPitch = 0;
+		bool filled = false;
+		bool failed = false;
+		bool released = false;
+		bool quarantined = false;
+		bool injectWaitFault = false;
+
+		explicit D3D12AsyncReadbackState(RenderBackend_D3D12* owner, std::span<uint8_t> target)
+			: backend(owner), staging(owner), dst(target) {}
+
+		~D3D12AsyncReadbackState()
+		{
+			Reset();
+		}
+
+		// Strictly release command list before its allocator, then staging allocation,
+		// source strong ref, fence, and device — using ComPtr::Reset() (never raw ->Release()).
+		void ReleaseGpuObjectsLocked() noexcept
+		{
+			cmdList.Reset();
+			allocator.Reset();
+			staging.Release();
+			sourceImage.reset();
+			sourceBuffer.reset();
+			fence.Reset();
+			device.Reset();
+		}
+
+		bool IsReady()
+		{
+			std::lock_guard lock(mutex);
+			if (filled) return true;
+			if (failed || released || quarantined || !fence) return false;
+			uint64_t const completed = fence->GetCompletedValue();
+			return completed != UINT64_MAX && completed >= fenceValue;
+		}
+
+		void Wait()
+		{
+			ComPtr<ID3D12Device> localDevice;
+			ComPtr<ID3D12Fence> localFence;
+			uint64_t localFenceValue = 0;
+			bool localInjectFault = false;
+			{
+				std::lock_guard lock(mutex);
+				if (filled || failed || released || quarantined) return;
+				localDevice = device;
+				localFence = fence;
+				localFenceValue = fenceValue;
+				localInjectFault = injectWaitFault;
+			}
+
+			if (localFence)
+			{
+				try
+				{
+					if (localInjectFault) ThrowIfFailed(E_FAIL);
+					WaitForGraphFence(localDevice.Get(), localFence.Get(), localFenceValue);
+				}
+				catch (...)
+				{
+					RenderBackend_D3D12* owner = nullptr;
+					std::optional<RenderBackend_D3D12::BufferReadbackHold> flight;
+					void const* objId = nullptr;
+					bool isBuf = false;
+					{
+						std::lock_guard lock(mutex);
+						if (released || quarantined) return;
+						failed = true;
+						quarantined = true;
+						owner = backend;
+						objId = sourceObjId;
+						isBuf = !isImage;
+						flight.emplace(RenderBackend_D3D12::BufferReadbackHold{
+							std::move(sourceBuffer),
+							std::move(sourceImage),
+							std::move(staging),
+							std::move(allocator),
+							std::move(cmdList),
+							std::move(fence),
+						});
+						device.Reset();
+					}
+					if (owner && flight)
+						owner->QuarantineReadbackWaitFailure(std::move(*flight), objId, isBuf);
+					return;
+				}
+			}
+
+			std::lock_guard lock(mutex);
+			if (filled || failed || released || quarantined) return;
+			ID3D12Resource* readbackRes = staging.GetResource();
+			if (!readbackRes)
+			{
+				CA_LOG_ERR("D3D12ReadbackToken::Wait() missing staging resource");
+				failed = true;
+				ReleaseGpuObjectsLocked();
+				return;
+			}
+			uint64_t const requiredBytes = isImage ? (uint64_t(width) * bpp * height) : byteSize;
+			if (requiredBytes > dst.size())
+			{
+				CA_LOG_ERR("D3D12ReadbackToken::Wait() dst shrank: {} < {} bytes; skipping write",
+					dst.size(), requiredBytes);
+				failed = true;
+				ReleaseGpuObjectsLocked();
+				return;
+			}
+			UINT8* pData = nullptr;
+			HRESULT const mapHr = readbackRes->Map(0, nullptr, reinterpret_cast<void**>(&pData));
+			if (FAILED(mapHr) || !pData)
+			{
+				CA_LOG_ERR("D3D12ReadbackToken::Wait() failed to map staging resource (hr=0x{:08X})",
+					static_cast<uint32_t>(mapHr));
+				failed = true;
+				ReleaseGpuObjectsLocked();
+				return;
+			}
+			if (isImage)
+			{
+				uint64_t const dstStride = uint64_t(width) * bpp;
+				for (uint32_t r = 0; r < height; ++r)
+					memcpy(dst.data() + r * dstStride, pData + r * srcRowPitch, static_cast<size_t>(dstStride));
+			}
+			else
+			{
+				memcpy(dst.data(), pData, static_cast<size_t>(byteSize));
+			}
+			readbackRes->Unmap(0, nullptr);
+			filled = true;
+			ReleaseGpuObjectsLocked();
+		}
+
+		void Reset() noexcept
+		{
+			ComPtr<ID3D12Device> localDevice;
+			ComPtr<ID3D12Fence> localFence;
+			uint64_t localFenceValue = 0;
+			{
+				std::lock_guard lock(mutex);
+				if (filled || failed || released || quarantined)
+				{
+					if (!quarantined) ReleaseGpuObjectsLocked();
+					return;
+				}
+				localDevice = device;
+				localFence = fence;
+				localFenceValue = fenceValue;
+			}
+			if (localFence && localDevice)
+			{
+				try
+				{
+					WaitForGraphFence(localDevice.Get(), localFence.Get(), localFenceValue);
+				}
+				catch (...)
+				{
+					// Best-effort wait on teardown/reset; if device lost, quarantine or drop safely.
+				}
+			}
+			std::lock_guard lock(mutex);
+			if (!released && !quarantined)
+			{
+				released = true;
+				ReleaseGpuObjectsLocked();
+			}
+		}
+
+		// Called by RenderBackend_D3D12::Release() AFTER WaitIdle() under m_GraphSubmissionMutex.
+		void DrainOnShutdown() noexcept
+		{
+			std::lock_guard lock(mutex);
+			backend = nullptr;
+			if (!released && !quarantined)
+			{
+				released = true;
+				ReleaseGpuObjectsLocked();
+			}
+		}
+	};
+
+	void RenderBackend_D3D12::DrainInFlightReadbacksLocked() noexcept
+	{
+		for (auto const& weak : m_InFlightReadbacks)
+			if (auto state = weak.lock()) state->DrainOnShutdown();
+		m_InFlightReadbacks.clear();
+	}
+
+	void RenderBackend_D3D12::RegisterAsyncReadback(std::shared_ptr<D3D12AsyncReadbackState> const& state)
+	{
+		std::erase_if(m_InFlightReadbacks, [](auto const& weak) { return weak.expired(); });
+		m_InFlightReadbacks.push_back(state);
+	}
+
+	void RenderBackend_D3D12::QuarantineReadbackWaitFailure(BufferReadbackHold&& flight, void const* objId, bool isBuffer)
+	{
+		std::lock_guard gate(m_GraphSubmissionMutex);
+		if (m_GraphClosing || !m_Device)
+		{
+			flight.commands.Reset();
+			flight.allocator.Reset();
+			flight.staging.Release();
+			flight.source.reset();
+			flight.sourceImage.reset();
+			flight.fence.Reset();
+			return;
+		}
+		m_FailedBufferReadback.emplace(std::move(flight));
+		m_GraphExecutionFailure = FAILED(m_Device->GetDeviceRemovedReason()) ? GraphError::DeviceLost : GraphError::Wait;
+		if (isBuffer)
+		{
+			GS_EVENT("readback_hold obj=%llu wait=1 staging=%llu allocator=%llu commands=%llu fence=%llu",
+				gs_trace::id(objId),
+				gs_trace::id(m_FailedBufferReadback->staging.GetResource()),
+				gs_trace::id(m_FailedBufferReadback->allocator.Get()),
+				gs_trace::id(m_FailedBufferReadback->commands.Get()),
+				gs_trace::id(m_FailedBufferReadback->fence.Get()));
+			if (m_BufferPool) m_BufferPool->Seal();
+		}
+	}
+
+	// D3D12 asynchronous readback token backed by shared state so backend shutdown and
+	// token destruction are always safe in any order.
 	class D3D12ReadbackToken : public IReadbackToken
 	{
 	public:
-		D3D12ReadbackToken(RenderBackend_D3D12* backend, std::span<uint8_t> dst)
-			: m_Backend(backend), m_Dst(dst) {}
-		~D3D12ReadbackToken() override { Release(); }
+		explicit D3D12ReadbackToken(std::shared_ptr<D3D12AsyncReadbackState> state)
+			: m_State(std::move(state)) {}
+		~D3D12ReadbackToken() override { Reset(); }
 
 		void Wait() override
 		{
-			if (m_Filled) return;
-			WaitFence();
-			UINT8* pData = nullptr;
-			if (m_ReadbackResource && SUCCEEDED(m_ReadbackResource->Map(0, nullptr, reinterpret_cast<void**>(&pData)) && pData))
-			{
-				if (m_IsImage)
-				{
-					uint64_t srcStride = m_SrcRowPitch;            // padded (footprint) row
-					uint64_t dstStride = (uint64_t)m_Width * m_Bpp; // compact row
-					for (uint32_t r = 0; r < m_Height; ++r)
-					{
-						memcpy(m_Dst.data() + r * dstStride, pData + r * srcStride, static_cast<size_t>(dstStride));
-					}
-				}
-				else
-				{
-					size_t n = static_cast<size_t>(m_ByteSize);
-					if (n > m_Dst.size()) n = m_Dst.size();
-					memcpy(m_Dst.data(), pData, n);
-				}
-				m_ReadbackResource->Unmap(0, nullptr);
-			}
-			m_Filled = true;
+			if (m_State) m_State->Wait();
 		}
 
-		bool IsReady() const override { return m_Filled; }
-		void Reset() override { Release(); }
-
-		// Synchronous readback + host-visible-buffer direct path: data already in dst, no COM
-		// staging to own. Wait() is a no-op (m_Filled=true).
-		void SetCompleted(uint64_t byteSize, bool isImage, uint32_t width, uint32_t height, uint32_t rowPitch)
+		bool IsReady() const override
 		{
-			m_ByteSize = byteSize; m_IsImage = isImage;
-			m_Width = width; m_Height = height; m_RowPitch = rowPitch; m_Filled = true;
+			return m_State && m_State->IsReady();
 		}
-		void SetStaging(D3D12MA::Allocation* alloc, ID3D12Resource* resource,
-			ComPtr<ID3D12CommandAllocator>&& allocator, ComPtr<ID3D12GraphicsCommandList7>&& cmdList,
-			ComPtr<ID3D12Fence>&& fence, uint64_t fenceValue,
-			uint64_t byteSize, bool isImage, uint32_t width, uint32_t height, uint32_t bpp,
-			uint32_t rowPitch, uint64_t srcRowPitch)
+
+		void Reset() override
 		{
-			m_ReadbackAlloc = alloc;
-			m_ReadbackResource = resource;
-			m_Allocator = std::move(allocator);
-			m_CommandList = std::move(cmdList);
-			m_Fence = std::move(fence);
-			m_FenceValue = fenceValue;
-			m_ByteSize = byteSize;
-			m_IsImage = isImage;
-			m_Width = width; m_Height = height; m_Bpp = bpp; m_RowPitch = rowPitch; m_SrcRowPitch = srcRowPitch;
+			if (m_State) m_State->Reset();
 		}
 
 	private:
-		void WaitFence()
-		{
-			if (m_Fence)
-			{
-				HANDLE eventHandle = CreateEvent(nullptr, FALSE, FALSE, nullptr);
-				m_Fence->SetEventOnCompletion(m_FenceValue, eventHandle);
-				WaitForSingleObject(eventHandle, INFINITE);
-				CloseHandle(eventHandle);
-			}
-		}
-
-		void Release()
-		{
-			WaitFence(); // ensure GPU is done with the READBACK buffer before releasing it (no UAF, no in-flight free)
-			// Release the COMMAND LIST before its ALLOCATOR (a command list holds a reference to its
-			// allocator; destroying the allocator first trips the D3D12 debug layer's live-reference check).
-			if (m_CommandList) { m_CommandList->Release(); m_CommandList = nullptr; }
-			if (m_Allocator) { m_Allocator->Release(); m_Allocator = nullptr; }
-			if (m_Fence) { m_Fence->Release(); m_Fence = nullptr; }
-			if (m_ReadbackAlloc) { m_ReadbackAlloc->Release(); m_ReadbackAlloc = nullptr; }
-			m_ReadbackResource = nullptr;
-		}
-
-		RenderBackend_D3D12* m_Backend;
-		std::span<uint8_t> m_Dst;
-		ComPtr<ID3D12CommandAllocator> m_Allocator;
-		ComPtr<ID3D12GraphicsCommandList7> m_CommandList;
-		D3D12MA::Allocation* m_ReadbackAlloc = nullptr; // READBACK buffer's allocation (released in Reset/dtor)
-		ID3D12Resource* m_ReadbackResource = nullptr;
-		ComPtr<ID3D12Fence> m_Fence;
-		uint64_t m_FenceValue = 0;
-		uint64_t m_ByteSize = 0;
-		bool m_IsImage = false;
-		uint32_t m_Width = 0, m_Height = 0, m_Bpp = 0;
-		uint64_t m_RowPitch = 0;   // compact row pitch (bytes per row in dst; returned to caller)
-		uint64_t m_SrcRowPitch = 0;// padded READBACK footprint row pitch (source copy stride)
-		bool m_Filled = false;
+		std::shared_ptr<D3D12AsyncReadbackState> m_State;
 	};
 
 	// --- editor-window-panel（⑩ 展示证明）：D3D12 窗口 backbuffer 呈现前捕获 ---
@@ -1792,6 +1955,7 @@ namespace graphics_backend
 		if (!MatchesResourceOwner(image, this)) return nullptr;
 		std::lock_guard gate(m_GraphSubmissionMutex);
 		if (m_GraphExecutionFailure != GraphError::None || m_GraphClosing) return nullptr;
+		GS_NON_GRAPH_SCOPE();
 
 		// editor-window-panel（⑩ 展示证明）：窗口 backbuffer → 登记"Present 前捕获"，由 PresentWindows 执行。
 		if (image.GetType() == ImageHandle::ImageType::Backbuffer)
@@ -1810,7 +1974,6 @@ namespace graphics_backend
 			CA_LOG_ERR("RenderBackend_D3D12: Readback(image) null D3DImageObject");
 			return nullptr;
 		}
-		if (!img->GraphAccess().Dependencies(true).Empty()) m_GPUFrameManager.WaitIdle();
 		auto const& desc = img->GetDescriptor();
 		uint32_t width = desc.width, height = desc.height;
 		// Carrier byte size = the single public source (Common.h). Non-zero means "size computable",
@@ -1865,22 +2028,36 @@ namespace graphics_backend
 		}
 
 		ResourceState const& srcState = img->GetResourceState();
+		auto const consumerQueue = srcState.isComputeQueueLocal() ? EGPUQueueType::eCompute : EGPUQueueType::eDirect;
 		auto const commandType = srcState.isComputeQueueLocal() ? D3D12_COMMAND_LIST_TYPE_COMPUTE : D3D12_COMMAND_LIST_TYPE_DIRECT;
 		auto const& queue = srcState.isComputeQueueLocal() ? m_ComputeQueue : m_CommandQueue;
 
-		// One-shot command allocator + graphics command list (infrequent capture) + signal fence.
+		// GPU-side queue synchronization for prior uses (conflict=true because of COPY_SOURCE layout transition).
+		auto const deps = img->GraphAccess().Dependencies(true);
+		for (auto producer : { EGPUQueueType::eDirect, EGPUQueueType::eCompute })
+		{
+			if (producer == consumerQueue) continue;
+			if (auto const waitVal = deps.Value(producer))
+			{
+				if (FAILED(m_GPUFrameManager.QueueWait(consumerQueue, producer, waitVal)))
+				{
+					CA_LOG_ERR("RenderBackend_D3D12: Readback(image) cross-queue GPU wait failed");
+					readback.Release();
+					return nullptr;
+				}
+			}
+		}
+
+		// One-shot command allocator + command list; reuse GPUFrameManager monotonic queue fence.
 		ComPtr<ID3D12CommandAllocator> allocator;
 		ComPtr<ID3D12GraphicsCommandList7> cmdList;
-		ComPtr<ID3D12Fence> fence;
 		if (FAILED(m_Device->CreateCommandAllocator(commandType, IID_PPV_ARGS(&allocator)))
-			|| FAILED(m_Device->CreateCommandList(0, commandType, allocator.Get(), nullptr, IID_PPV_ARGS(&cmdList)))
-			|| FAILED(m_Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))))
+			|| FAILED(m_Device->CreateCommandList(0, commandType, allocator.Get(), nullptr, IID_PPV_ARGS(&cmdList))))
 		{
-			CA_LOG_ERR("RenderBackend_D3D12: Readback(image) cmd allocator/list/fence creation failed");
+			CA_LOG_ERR("RenderBackend_D3D12: Readback(image) cmd allocator/list creation failed");
 			if (readback.GetAllocation()) readback.Release();
 			return nullptr;
 		}
-		uint64_t fenceValue = 1;
 
 		// Source → COPY_SOURCE (enhanced barrier, matching the engine's barrier model).
 		ResourceBarrierUsageStates srcUsages = DetermineResourceBarrierUsageStates(srcState);
@@ -1920,35 +2097,50 @@ namespace graphics_backend
 
 		CD3DX12_BARRIER_GROUP g2(1, &rest);
 		cmdList->Barrier(1, &g2);
-		cmdList->Close();
+		if (FAILED(cmdList->Close()))
+		{
+			cmdList.Reset();
+			allocator.Reset();
+			readback.Release();
+			return nullptr;
+		}
 
 		ID3D12CommandList* cmdListRaw = cmdList.Get();
 		queue->ExecuteCommandLists(1, &cmdListRaw);
-		queue->Signal(fence.Get(), fenceValue);
 
-		// Synchronous completion: wait the GPU copy, then copy compact bytes from the READBACK
-		// buffer (row-by-row to drop the footprint's pitch padding) into dst.
-		WaitD3D12Fence(fence.Get(), fenceValue);
-		UINT8* pData = nullptr;
-		if (SUCCEEDED(readbackResource->Map(0, nullptr, reinterpret_cast<void**>(&pData))) && pData)
+		ComPtr<ID3D12Fence> signalFence;
+		uint64_t signalValue = 0;
+		GPUCompletionSet completionPoints{};
+		if (FAILED(m_GPUFrameManager.SignalQueue(consumerQueue, signalFence, signalValue,
+			completionPoints, m_GraphGeneration, reinterpret_cast<uintptr_t>(this))))
 		{
-			uint64_t srcStride = footprint.Footprint.RowPitch;
-			uint64_t dstStride = (uint64_t)width * bpp;
-			for (uint32_t r = 0; r < height; ++r)
-			{
-				memcpy(dst.data() + r * dstStride, pData + r * srcStride, static_cast<size_t>(dstStride));
-			}
-			readbackResource->Unmap(0, nullptr);
+			BufferReadbackHold flight{ nullptr, image.GetExternalManagedTexture(), std::move(readback),
+				std::move(allocator), std::move(cmdList), std::move(signalFence) };
+			m_FailedBufferReadback.emplace(std::move(flight));
+			m_GraphExecutionFailure = FAILED(m_Device->GetDeviceRemovedReason()) ? GraphError::DeviceLost : GraphError::Signal;
+			return nullptr;
 		}
-		// Drop command list before allocator (list holds an allocator ref), then free READBACK buffer.
-		cmdList.Reset();
-		allocator.Reset();
-		fence.Reset();
-		readback.Release();
 
-		auto token = std::make_unique<D3D12ReadbackToken>(this, dst);
-		token->SetCompleted(byteSize, true, width, height, rowPitch);
-		return token;
+		// Publish layout-mutating use so later graphs wait before modifying or cross-queue reading.
+		img->GraphAccess().Publish(true, completionPoints);
+
+		auto state = std::make_shared<D3D12AsyncReadbackState>(this, dst);
+		state->device = m_Device;
+		state->fence = std::move(signalFence);
+		state->fenceValue = signalValue;
+		state->allocator = std::move(allocator);
+		state->cmdList = std::move(cmdList);
+		state->staging = std::move(readback);
+		state->sourceImage = image.GetExternalManagedTexture();
+		state->sourceObjId = img;
+		state->byteSize = byteSize;
+		state->isImage = true;
+		state->width = width;
+		state->height = height;
+		state->bpp = bpp;
+		state->srcRowPitch = footprint.Footprint.RowPitch;
+		RegisterAsyncReadback(state);
+		return std::make_unique<D3D12ReadbackToken>(std::move(state));
 	}
 
 	std::unique_ptr<IReadbackToken> RenderBackend_D3D12::Readback(BufferHandle const& buffer, std::span<uint8_t> dst)
@@ -1956,6 +2148,7 @@ namespace graphics_backend
 		if (!MatchesResourceOwner(buffer, this)) return nullptr;
 		std::lock_guard gate(m_GraphSubmissionMutex);
 		if (m_GraphExecutionFailure != GraphError::None || m_GraphClosing) return nullptr;
+		GS_NON_GRAPH_SCOPE();
 
 		if (buffer.GetType() != BufferHandle::BufferType::External)
 		{
@@ -1974,36 +2167,56 @@ namespace graphics_backend
 		if (!srcResource || buf->Storage().deviceGeneration != m_GraphGeneration) return nullptr;
 		auto const source = buf->Range().Resolve(srcResource->GetDesc().Width, 0, byteSize);
 		if (!source) return nullptr;
-		if (!buf->GraphAccess().Dependencies(true).Empty()) m_GPUFrameManager.WaitIdle();
 		if (dst.size() < byteSize)
 		{
 			CA_LOG_ERR("RenderBackend_D3D12: Readback(buffer) dst too small: {} < {} bytes", dst.size(), byteSize);
 			return nullptr;
 		}
 
-		auto token = std::make_unique<D3D12ReadbackToken>(this, dst);
-
-		// CPU-readable heap (UPLOAD/CPU-visible buffer) → direct map, no GPU copy.
+		// CPU-readable heap (UPLOAD/CPU-visible buffer) with no pending GPU writer → direct map.
+		auto const writerDeps = buf->GraphAccess().Dependencies(false);
 		{
 			UINT8* pData = nullptr;
 			D3D12_HEAP_PROPERTIES heap{};
 			if (srcResource && SUCCEEDED(srcResource->GetHeapProperties(&heap, nullptr)) &&
-				(heap.Type == D3D12_HEAP_TYPE_UPLOAD || heap.Type == D3D12_HEAP_TYPE_READBACK) &&
-				SUCCEEDED(srcResource->Map(0, nullptr, reinterpret_cast<void**>(&pData))) && pData)
+				(heap.Type == D3D12_HEAP_TYPE_UPLOAD || heap.Type == D3D12_HEAP_TYPE_READBACK))
 			{
-				size_t n = static_cast<size_t>(byteSize);
-				if (n > dst.size()) n = dst.size();
-				memcpy(dst.data(), pData + *source, n);
-				srcResource->Unmap(0, nullptr);
-				token->SetCompleted(byteSize, false, 0, 0, 0);
-				return token;
+				if (!writerDeps.Empty())
+				{
+					auto const wait = m_GPUFrameManager.Snapshot(writerDeps);
+					if (GPUFrameManager::WaitPoints(wait, 10'000'000'000ull) != GPUWaitStatus::Complete)
+						return nullptr;
+				}
+				if (SUCCEEDED(srcResource->Map(0, nullptr, reinterpret_cast<void**>(&pData))) && pData)
+				{
+					memcpy(dst.data(), pData + *source, static_cast<size_t>(byteSize));
+					srcResource->Unmap(0, nullptr);
+					auto state = std::make_shared<D3D12AsyncReadbackState>(this, dst);
+					state->byteSize = byteSize;
+					state->filled = true;
+					return std::make_unique<D3D12ReadbackToken>(std::move(state));
+				}
 			}
 		}
-		// srcResource->Map may return null (or fail) for a non-host-visible DEFAULT buffer → fall to GPU copy.
+		// srcResource->Map may return null (or fail) for a non-host-visible DEFAULT buffer → async GPU copy.
 		if (srcResource == nullptr)
 		{
 			CA_LOG_ERR("RenderBackend_D3D12: Readback(buffer) null source resource");
 			return nullptr;
+		}
+
+		// GPU-side queue synchronization for prior cross-queue writers (no CPU WaitIdle).
+		for (auto producer : { EGPUQueueType::eDirect, EGPUQueueType::eCompute })
+		{
+			if (producer == EGPUQueueType::eDirect) continue;
+			if (auto const waitVal = writerDeps.Value(producer))
+			{
+				if (FAILED(m_GPUFrameManager.QueueWait(EGPUQueueType::eDirect, producer, waitVal)))
+				{
+					CA_LOG_ERR("RenderBackend_D3D12: Readback(buffer) cross-queue GPU wait failed");
+					return nullptr;
+				}
+			}
 		}
 
 		GPUResource readback = m_MemoryManager.AllocReadbackStagingBuffer(byteSize);
@@ -2017,16 +2230,13 @@ namespace graphics_backend
 
 		ComPtr<ID3D12CommandAllocator> allocator;
 		ComPtr<ID3D12GraphicsCommandList7> cmdList;
-		ComPtr<ID3D12Fence> fence;
 		if (FAILED(m_Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)))
-			|| FAILED(m_Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr, IID_PPV_ARGS(&cmdList)))
-			|| FAILED(m_Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))))
+			|| FAILED(m_Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr, IID_PPV_ARGS(&cmdList))))
 		{
-			CA_LOG_ERR("RenderBackend_D3D12: Readback(buffer) cmd allocator/list/fence creation failed");
+			CA_LOG_ERR("RenderBackend_D3D12: Readback(buffer) cmd allocator/list creation failed");
 			if (readback.GetAllocation()) readback.Release();
 			return nullptr;
 		}
-		uint64_t fenceValue = 1;
 
 		ResourceState const& srcState = buf->GetResourceState();
 		ResourceBarrierUsageStates srcUsages = DetermineResourceBarrierUsageStates(srcState);
@@ -2052,15 +2262,20 @@ namespace graphics_backend
 		cmdList->CopyBufferRegion(readbackResource, 0, srcResource, *source, byteSize);
 		CD3DX12_BARRIER_GROUP g2(1, &rest);
 		cmdList->Barrier(1, &g2);
-		if (FAILED(cmdList->Close())) return nullptr;
+		if (FAILED(cmdList->Close()))
+		{
+			cmdList.Reset();
+			allocator.Reset();
+			readback.Release();
+			return nullptr;
+		}
 
-		// Keep all submitted resources together. No allocation is needed to
-		// quarantine them if the signal or host wait fails after Execute.
-		BufferReadbackHold flight{buffer.GetExternalManagedBuffer(), std::move(readback),
-			std::move(allocator), std::move(cmdList), std::move(fence)};
-		ID3D12CommandList* cmdListRaw = flight.commands.Get();
+		ID3D12CommandList* cmdListRaw = cmdList.Get();
 		m_CommandQueue->ExecuteCommandLists(1, &cmdListRaw);
-		auto failure = GraphError::Signal;
+		ComPtr<ID3D12Fence> signalFence;
+		uint64_t signalValue = 0;
+		GPUCompletionSet completionPoints{};
+		bool injectWaitFault = false;
 		try
 		{
 #ifdef CA_SHADER_LIFETIME_PROBES
@@ -2069,36 +2284,52 @@ namespace graphics_backend
 			auto const* setting = std::getenv("CASCADED_POOL_CASE");
 			std::string_view const fault = setting ? setting : "";
 			if (fault == "readback-signal") ThrowIfFailed(E_FAIL);
+			injectWaitFault = (fault == "readback-wait");
 #endif
-			ThrowIfFailed(m_CommandQueue->Signal(flight.fence.Get(), fenceValue));
-			failure = GraphError::Wait;
+			ThrowIfFailed(m_GPUFrameManager.SignalQueue(EGPUQueueType::eDirect, signalFence, signalValue,
+				completionPoints, m_GraphGeneration, reinterpret_cast<uintptr_t>(this)));
 #ifdef CA_SHADER_LIFETIME_PROBES
-			GS_EVENT("readback_signal obj=%llu value=%llu", gs_trace::id(buf), gs_trace::id(fenceValue));
-			if (fault == "readback-wait") ThrowIfFailed(E_FAIL);
+			GS_EVENT("readback_signal obj=%llu value=%llu", gs_trace::id(buf), gs_trace::id(signalValue));
 #endif
-			WaitForGraphFence(m_Device.Get(), flight.fence.Get(), fenceValue);
 		}
 		catch (...)
 		{
+			BufferReadbackHold flight{ buffer.GetExternalManagedBuffer(), nullptr, std::move(readback),
+				std::move(allocator), std::move(cmdList), std::move(signalFence) };
+			if (!flight.fence)
+			{
+				// Retain a valid non-null fence reference for diagnostic correlation in readback_hold.
+				m_Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&flight.fence));
+			}
 			m_FailedBufferReadback.emplace(std::move(flight));
-			m_GraphExecutionFailure = FAILED(m_Device->GetDeviceRemovedReason()) ? GraphError::DeviceLost : failure;
-			GS_EVENT("readback_hold obj=%llu wait=%u staging=%llu allocator=%llu commands=%llu fence=%llu",
-				gs_trace::id(buf), unsigned(failure == GraphError::Wait),
-				gs_trace::id(m_FailedBufferReadback->staging.GetResource()), gs_trace::id(m_FailedBufferReadback->allocator.Get()),
-				gs_trace::id(m_FailedBufferReadback->commands.Get()), gs_trace::id(m_FailedBufferReadback->fence.Get()));
+			m_GraphExecutionFailure = FAILED(m_Device->GetDeviceRemovedReason()) ? GraphError::DeviceLost : GraphError::Signal;
+			GS_EVENT("readback_hold obj=%llu wait=0 staging=%llu allocator=%llu commands=%llu fence=%llu",
+				gs_trace::id(buf),
+				gs_trace::id(m_FailedBufferReadback->staging.GetResource()),
+				gs_trace::id(m_FailedBufferReadback->allocator.Get()),
+				gs_trace::id(m_FailedBufferReadback->commands.Get()),
+				gs_trace::id(m_FailedBufferReadback->fence.Get()));
 			m_BufferPool->Seal();
 			return nullptr;
 		}
-		UINT8* pData = nullptr;
-		if (FAILED(readbackResource->Map(0, nullptr, reinterpret_cast<void**>(&pData))) || !pData)
-		{
-			CA_LOG_ERR("RenderBackend_D3D12: Readback(buffer) could not map staging buffer");
-			return nullptr;
-		}
-		memcpy(dst.data(), pData, static_cast<size_t>(byteSize));
-		readbackResource->Unmap(0, nullptr);
-		token->SetCompleted(byteSize, false, 0, 0, 0);
-		return token;
+
+		// Publish read-only completion point so subsequent writes wait for this async readback.
+		buf->GraphAccess().Publish(false, completionPoints);
+
+		auto state = std::make_shared<D3D12AsyncReadbackState>(this, dst);
+		state->device = m_Device;
+		state->fence = std::move(signalFence);
+		state->fenceValue = signalValue;
+		state->allocator = std::move(allocator);
+		state->cmdList = std::move(cmdList);
+		state->staging = std::move(readback);
+		state->sourceBuffer = buffer.GetExternalManagedBuffer();
+		state->sourceObjId = buf;
+		state->byteSize = byteSize;
+		state->isImage = false;
+		state->injectWaitFault = injectWaitFault;
+		RegisterAsyncReadback(state);
+		return std::make_unique<D3D12ReadbackToken>(std::move(state));
 	}
 
 	//CA_LIBRARY_INSTANCE_LOADING_FUNCTIONS(CRenderBackend, RenderBackend_D3D12)

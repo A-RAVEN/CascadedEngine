@@ -220,6 +220,8 @@ namespace graphics_backend
 		D3D12FenceWait SubmitDrain();
 		static void WaitDrain(D3D12FenceWait const& wait);
 		void Signal(FrameContext& frame, GraphSubmissionResult& result);
+		HRESULT SignalQueue(EGPUQueueType queue, ComPtr<ID3D12Fence>& outFence, uint64_t& outValue,
+			GPUCompletionSet& outPoints, uint64_t generation, uintptr_t owner);
 		bool Contains(GPUCompletionSet const& points) const;
 		void ReadMemoryContexts(gpu_memory::Snapshot& snapshot,
 			std::vector<std::pair<uint64_t, D3D12MA::Allocator*>>& allocators) const;

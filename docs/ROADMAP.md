@@ -4,7 +4,7 @@
 > 进度以 `openspec/changes/<change>/tasks.md` 为准，日常欠账见 `docs/backlog.md`。
 > 影响既有验收结论的全仓审计发现按编号列在本页，便于追溯到整改 change。
 
-**最后更新**：2026-12-26
+**最后更新**：2026-12-27
 **维护规则**：见 `CLAUDE.md` 的「文档维护」一节
 
 ---
@@ -334,7 +334,7 @@ GM-01 基线中，同为 80,000 B 的数据，D3D12 一千个 Buffer 分配 65,5
 
 **公共接口与后端探针封装收敛（B2 已归档 2026-12-26）。** 归档见 [`2026-12-26-isolate-render-interface-probes`](../openspec/changes/archive/2026-12-26-isolate-render-interface-probes/evidence/verification.md)。已将 5 份测试探针头迁入 `Test/RenderProbes/` 并仅在 `CA_SHADER_LIFETIME_PROBES=ON` 时作为私有 include 目录注入，清除 `GraphCacheBudget.h` 故障注入宏与 36 处后端 `Tools/` 相对包含，普通构建双后端 DLL 不再导出 `InstallGraphDependencyProbe`。新增 `Tools/check_interface_encapsulation.py` 自动守卫；双模式（普通与探针构建）回归均通过。
 
-**D3D12 异步回读对齐（已立项 B3）。** 见 [`async-d3d12-readback`](../openspec/changes/async-d3d12-readback/proposal.md)。将 D3D12 外部纹理与非直读外部缓冲 `Readback` 改为真异步提交（复用 `GPUFrameManager` 队列围栏与 GPU 侧 `QueueWait`，移除 `Readback` 内 `WaitIdle` 阻塞，修复 `D3D12ReadbackToken` 的 `ComPtr` 释放与关闭期在途资源回收），补齐跨图覆写与门控异步回归，完成图形后端最后一项明确技术债收尾。
+**D3D12 异步回读对齐（B3 已归档 2026-12-27）。** 归档见 [`2026-12-27-async-d3d12-readback`](../openspec/changes/archive/2026-12-27-async-d3d12-readback/evidence/verification.md)。已将 D3D12 外部纹理与非直读外部缓冲 `Readback` 改为真异步提交（复用 `GPUFrameManager::SignalQueue` 队列单调围栏与 GPU 侧 `QueueWait`，移除 `Readback` 内 `WaitIdle` 阻塞，通过 `D3D12AsyncReadbackState` 与 `ComPtr::Reset()` 消除 COM 双重释放并支持后端提前关闭安全排空），补齐 `TestAsyncReadback` 回归并全通普通构建、Debug Layer 与探针构建 `check_d3d12_buffer_pool.py` / `check_gpu_sync.py`。
 
 **Vulkan 异步回读对称对齐（已立项 B3b）。** 见 [`async-vulkan-readback`](../openspec/changes/async-vulkan-readback/proposal.md)。移除 Vulkan `Readback` 入口 `PrepareImmediateAccess` 与末尾 `token->Wait()` 阻塞，复用时间线信号量 `SubmitToTimeline`/`WaitGraphPoints` 实现与 D3D12 完全对称的真异步回读与关闭期回收。
 
@@ -375,7 +375,7 @@ GM-01 基线中，同为 80,000 B 的数据，D3D12 一千个 Buffer 分配 65,5
 | --- | --- | --- |
 | P1 | 常量读取方式 | GM-10C 完成后结合映射、复制和屏障成本，比较聚合目标与直接读取上传内存的适用范围。 |
 | P1 | 纹理上传 | 评估按复制布局共享暂存页，保留行距、子资源偏移及超大请求处理，验证混合上传内容。 |
-| P1 | 同步读回 | 已立项 **B3** [`async-d3d12-readback`](../openspec/changes/async-d3d12-readback/proposal.md)：将 D3D12 外部图像与非直读缓冲改为基于队列围栏的真异步回读，移除全设备排空并兼容既有同步直读与呈现前读回路径。 |
+| P1 | 同步读回 | **B3 已归档 2026-12-27** [`2026-12-27-async-d3d12-readback`](../openspec/changes/archive/2026-12-27-async-d3d12-readback/evidence/verification.md)：D3D12 外部图像与非直读缓冲已改为基于队列围栏的真异步回读，保留直读与呈现前读回路径；Vulkan 对称改造见 **B3b**。 |
 | P2 | 显存预算 | 在 GM-01 分域统计及 GM-10E 临时缓存治理之外，评估持久资源与底层堆的预算响应、空池释放及失败恢复。 |
 | P3 | 碎片整理 | 先以同域实际分配失败或扩块证据确认碎片影响，再评估 D3D12MA 搬迁、描述符更新与在途版本安全。 |
 

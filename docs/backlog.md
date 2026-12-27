@@ -70,28 +70,6 @@ P3a 已修正销毁顺序、输入解绑和字体所有权，Vulkan 与 D3D12 �
 
 **相关代码**：`build.py` 的 codegen 段、`Tools/CodeGen/CodeGenMain.cpp` 的 `--emit-all` 分派、日志里的 `[54/76] VulkanShaderFileInfo` / `[72/76] ShaderFileInfo` 两行。
 
-## [2026-08-28] D3D12 回读改为异步，与 Vulkan 对齐（add-render-readback）
-
-**状态：未修（技术债）**
-
-**问题**：`add-render-readback` 的回读接口是跨后端通用的（`Readback` + `IReadbackToken`），但当前两后端实现不对称：
-- **Vulkan**：异步 token —— `Readback()` 提交后返回 token，token 自持 staging+fence；`Wait()` 阻塞、`Reset()` 归还、`IsReady()` 有实义。
-- **D3D12**：同步 token —— 整个 `record→execute→signal→wait→copy→释放 COM` 在 `Readback()` 内完成，token 不持 COM，`Wait()/IsReady()/Reset()` 全是 no-op。
-
-后果：`IReadbackToken` 成了最小公分母（D3D12 上半个函数空转），两后端内部实现裂开。**目标：两后端都是真异步、对称。**
-
-**为何当初 D3D12 做成同步**：初版 D3D12 是异步的，token 自管每次新建的 `CreateCommandAllocator/CommandList/Fence`，析构 `Release()` 时 COM 悬垂崩溃（dump：`ACCESS_VIOLATION`、`Rip=0x0` = null vtable 调用 / double-release；debug layer 另抓到 `0x87D`：分配器早于命令列表被释放）。**这是工程权衡，不是 D3D12 基础限制**——当时没根因清楚那个悬垂，又考虑低频读回同步够用，就用同步兜底了。
-
-**正确修法（优先 A）**：
-- A（推荐）：复用引擎已有 `CommandListManager`（`DirectCommand`/`ComputeCommand`）、`PooledCommandAllocator`、`GPUFrameManager`（`FrameContext::GPUWaitIdle`/`SetEventOnCompletion`），用帧上下文的命令列表/分配器做 copy+fence，与图执行共用一套，消灭"per-call 新建/裸释放"。
-- B：修 per-call COM 生命周期——命令列表先于分配器释放 + 命令列表 `Reset` + 无 double-addref/release + fence 等完才释 READBACK allocation。
-
-**验收口径**：两后端真异步对称、`Wait()` 真阻塞、无 no-op 空转；`python build.py --config Debug` 通过；vulkan+d3d12 各 8 测试 `exit 0` 全 `pass`；无 debug-layer 生命周期类报错、无 D3D12MA leaked-allocation 断言、无 crash dump、无 VUID 错误；两后端 `test_output/readback_*.png` 字节一致、`nonEmpty=true`。
-
-**相关代码**：接口 `Interface/RenderInterface/header/CRenderBackend.h`；Vulkan（参照，异步）`VulkanRenderBackendNew/private/RenderBackend_Vulkan.cpp`；D3D12（待改，同步）`D3D12RenderBackend/private/RenderBackend_D3D12.cpp`；可复用设施 `D3D12RenderBackend/private/ResourceManagment/CommandListManager.h`、`FrameBoundResourceManager.h`。
-
-**收尾**：修好→删本条、更新 `openspec/changes/add-render-readback/design.md`（D7）与 `tasks.md`（4.3 的 [TODO] 标注）。
-
 ---
 
 ## [2026-10-15] 哈希来源盘点脚本扫不到三类位置｜`require-explicit-hash-source` 后续
@@ -140,6 +118,10 @@ P3a 已修正销毁顺序、输入解绑和字体所有权，Vulkan 与 D3D12 �
 ---
 
 # 已解决记录（保留供追溯；对应条目上移至待办后此区为空可清理）
+
+## [2026-12-27] D3D12 外部纹理与非直读缓冲异步回读已落地｜`async-d3d12-readback`
+
+已消除原 2026-08-28 同步兜底技术债：在 `GPUFrameManager` 新增 `SignalQueue` 单调围栏发号（含探针轨迹 `GS_EVENT("signal")` 与 `GS_NON_GRAPH_SCOPE()` 隔离），以 `D3D12AsyncReadbackState` + `ComPtr::Reset()` 修复 COM 双重释放并确保 `cmdList → allocator → staging → source → fence → device` 严格释放顺序，支持后端提前关闭安全排空与 `readback-signal` / `readback-wait` 故障隔离。Debug、RelWithDebInfo 及探针构建全量验证通过。归档见 `openspec/changes/archive/2026-12-27-async-d3d12-readback/`。
 
 ## [2026-12-26] 公共接口与渲染后端测试探针封装已收敛｜`isolate-render-interface-probes`
 

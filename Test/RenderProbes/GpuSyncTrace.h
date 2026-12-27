@@ -126,10 +126,19 @@ namespace gs_trace
             std::fprintf(out.file, "%s g=%llu\n", line, execution.load()) < 0)
             out.lost.store(true);
     }
+
+    struct ScopedNonGraph
+    {
+        unsigned long long saved;
+        ScopedNonGraph() noexcept : saved(execution.exchange(0)) {}
+        ~ScopedNonGraph() noexcept { execution.store(saved); }
+    };
 }
 #define GS_EVENT(...) do { if (gs_trace::enabled()) gs_trace::emit(__VA_ARGS__); } while(false)
 #define GS_BEGIN(...) do { if (gs_trace::enabled()) { ++gs_trace::execution; gs_trace::emit("begin " __VA_ARGS__); } } while(false)
+#define GS_NON_GRAPH_SCOPE() gs_trace::ScopedNonGraph _gs_non_graph_scope
 #else
 #define GS_EVENT(...) ((void)0)
 #define GS_BEGIN(...) ((void)0)
+#define GS_NON_GRAPH_SCOPE() ((void)0)
 #endif

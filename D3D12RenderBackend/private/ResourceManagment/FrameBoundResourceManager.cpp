@@ -422,6 +422,32 @@ namespace graphics_backend
 		frame.Signal(GetApp()->GetDirectQueue(), GetApp()->GetComputeQueue(), result, m_DirectValue, m_ComputeValue);
 	}
 
+	HRESULT GPUFrameManager::SignalQueue(EGPUQueueType queue, ComPtr<ID3D12Fence>& outFence, uint64_t& outValue,
+		GPUCompletionSet& outPoints, uint64_t generation, uintptr_t owner)
+	{
+		bool const compute = (queue == EGPUQueueType::eCompute);
+		auto const& cmdQueue = compute ? GetApp()->GetComputeQueue() : GetApp()->GetDirectQueue();
+		auto const& fence = compute ? m_ComputeCounterFence : m_FrameCounterFence;
+		auto& counter = compute ? m_ComputeValue : m_DirectValue;
+		if (!cmdQueue || !fence || counter >= UINT64_MAX - 1)
+			return E_FAIL;
+		HRESULT const hr = cmdQueue->Signal(fence.Get(), counter + 1);
+		GS_EVENT("signal q=%u fence=%llu gen=%llu value=%llu ok=%u timeline=1 queue=%llu",
+			static_cast<unsigned>(queue), gs_trace::id(fence.Get()), gs_trace::generation.load(),
+			gs_trace::id(counter + 1), unsigned(SUCCEEDED(hr)), gs_trace::id(cmdQueue.Get()));
+		if (FAILED(hr))
+			return hr;
+		++counter;
+		CA_GRAPH_DEPENDENCY_SIGNAL(queue, counter);
+		outFence = fence;
+		outValue = counter;
+		outPoints = {};
+		outPoints.owner = owner;
+		outPoints.generation = generation;
+		outPoints.Add({ queue, counter });
+		return S_OK;
+	}
+
 	bool GPUFrameManager::Contains(GPUCompletionSet const& points) const
 	{
 		return points.Value(EGPUQueueType::eCopy) == 0

@@ -41,6 +41,8 @@ namespace graphics_backend
 		std::string Error;
 	};
 
+	struct D3D12AsyncReadbackState;
+
 	class RenderBackend_D3D12 : public CRenderBackend, public ShaderLibraryMounts<ShaderLibrary>, public gpu_memory::Provider
 	{
 	public:
@@ -282,17 +284,23 @@ namespace graphics_backend
 		std::recursive_mutex m_GraphSubmissionMutex;
 		std::vector<castl::weak_ptr<D3DImageObject>> m_LiveTextures;
 		std::unique_ptr<IGPUGraphTiming> m_FailedGraphTiming;
-		// Only one synchronous readback can fail after submission. The submission
+		// Only one synchronous/async readback can fail after submission. The submission
 		// gate quarantines later work until the existing shutdown drain.
 		struct BufferReadbackHold
 		{
 			castl::shared_ptr<GPUBuffer> source;
+			castl::shared_ptr<GPUTexture> sourceImage;
 			GPUResource staging;
 			ComPtr<ID3D12CommandAllocator> allocator;
 			ComPtr<ID3D12GraphicsCommandList7> commands;
 			ComPtr<ID3D12Fence> fence;
 		};
 		std::optional<BufferReadbackHold> m_FailedBufferReadback;
+		std::vector<std::weak_ptr<D3D12AsyncReadbackState>> m_InFlightReadbacks;
+		void DrainInFlightReadbacksLocked() noexcept;
+		void RegisterAsyncReadback(std::shared_ptr<D3D12AsyncReadbackState> const& state);
+		void QuarantineReadbackWaitFailure(BufferReadbackHold&& flight, void const* objId, bool isBuffer);
+		friend struct D3D12AsyncReadbackState;
 
 		castl::atomic<uint64_t> m_ResourceVersion = 1;
 		// vulkan-gpu-queries（任务 2.1）：计时执行的单调编号（不是引擎帧号，见 design D2）。

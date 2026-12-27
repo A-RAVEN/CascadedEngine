@@ -20,7 +20,7 @@
 | 层 | 载体 | 适合测什么 | 不适合测什么 |
 |---|---|---|---|
 | **① 纯逻辑** | `Test/CoreTests`（30 个 `.cpp`，`main` 在 `SerializerTest.cpp`） | 序列化字节、哈希值、反射与类型表、容器语义、绑定回调/嵌套镜像/公开值类型、原生五类表面的工厂与句柄往返、反向代理的结构（句柄 kind / releaseUser / 跳过方法 1013）、导入器退役/解耦（源码范围零命中 + 拉取式接口签名）这类**不碰模块、不开窗口、不需要 GPU**的判定 | 需要加载模块、需要真实后端、需要多进程或"启动即退出"的行为 |
-| **② 进程内行为** | `Test/GPUBackendTester`（当前 **86** 个测试，用例名、顺序与套件归属见 `Test/GPUBackendTester/TestSuites.inc`；其中 `TestEditorAssetBrowser`、`TestWebRenderSpike`、`TestSourceImporters`、`TestCodeSourceDisplay`、`TestUnifiedContentModel` 与 `TestImGuiBinding`、`TestImGuiDockingFrame`、`TestImGuiDockingLayout`、`TestImGuiSceneViewSpike`、`TestImGuiDockingSceneView`、`TestImGuiMultiViewport`、`TestImGuiWebViewPanel`、`TestImGuiAssetBrowser`、`TestEditorImGuiShell`、`TestEditorAgentControl`、`TestCefWebPanel` 等独立探针必须**独立进程**跑，见下） | 要真后端、真要窗口、要在引擎内部断言某模块的行为（例：`IScriptHost` 可用、`Tick` 回值正确、10 类窗口回调与生命周期、C# 提交三角形的真实像素、C# 按着色器参数驱动的常量色像素、C# 纹理采样的真实像素、C# 场景的序列化往返 / 生命周期 / 场景→图像素、C# 工厂/资源经反向代理被 C++ 调到、C# 导入器拉取式产资源 + 着色器导入器字节对拍、批式读写六条 I/O 失败路径、编辑器资产浏览的 list-assets 条目与 assets-changed、统一内容根的游戏程序集加载 / 内容根树 / 脚本资源注册、ImGui 窗内嵌 WebView2 的像素桥与 CDP 输入、编辑器 ImGui 壳的 C++ 帧宿主 / 场景外部纹理 / 资产面板 / 捕获节奏、CEF 实时面板的帧前进 / CDP oracle / 原生输入 / 回调内 p95、GPU 内存统计与临时资源分配/同步/退休回归、双后端 3D 体纹理与子资源/swizzle 视图回归） | 进程级失败（启动就该非零退出）、需要改环境变量的场景 |
+| **② 进程内行为** | `Test/GPUBackendTester`（当前 **87** 个测试，用例名、顺序与套件归属见 `Test/GPUBackendTester/TestSuites.inc`；其中 `TestEditorAssetBrowser`、`TestWebRenderSpike`、`TestSourceImporters`、`TestCodeSourceDisplay`、`TestUnifiedContentModel` 与 `TestImGuiBinding`、`TestImGuiDockingFrame`、`TestImGuiDockingLayout`、`TestImGuiSceneViewSpike`、`TestImGuiDockingSceneView`、`TestImGuiMultiViewport`、`TestImGuiWebViewPanel`、`TestImGuiAssetBrowser`、`TestEditorImGuiShell`、`TestEditorAgentControl`、`TestCefWebPanel` 等独立探针必须**独立进程**跑，见下） | 要真后端、真要窗口、要在引擎内部断言某模块的行为（例：`IScriptHost` 可用、`Tick` 回值正确、10 类窗口回调与生命周期、C# 提交三角形的真实像素、C# 按着色器参数驱动的常量色像素、C# 纹理采样的真实像素、C# 场景的序列化往返 / 生命周期 / 场景→图像素、C# 工厂/资源经反向代理被 C++ 调到、C# 导入器拉取式产资源 + 着色器导入器字节对拍、批式读写六条 I/O 失败路径、编辑器资产浏览的 list-assets 条目与 assets-changed、统一内容根的游戏程序集加载 / 内容根树 / 脚本资源注册、ImGui 窗内嵌 WebView2 的像素桥与 CDP 输入、编辑器 ImGui 壳的 C++ 帧宿主 / 场景外部纹理 / 资产面板 / 捕获节奏、CEF 实时面板的帧前进 / CDP oracle / 原生输入 / 回调内 p95、GPU 内存统计与临时资源分配/同步/退休回归、双后端 3D 体纹理与子资源/swizzle 视图回归） | 进程级失败（启动就该非零退出）、需要改环境变量的场景 |
 | **③ 进程级 / 多进程** | `check_*.py` 前缀共 14 个（`Tools/` 8 个 + `Tools/CodeGen/` 6 个），外加 `verify_readme.py`、`read_dump.py`、`spin_check.py` 三个助手 | "缺文件 / 版本不符 / ABI 不符 ⇒ 退出码与错误串"这类**一启动就失败**的路径；生成物与审计表的对账；两侧日志逐字段对拍；正常/负向像素报告的对账；`CSharpHost/README.md` 的 ABI 读数对拍 | 需要引擎内部状态的断言 |
 
 ## Python 验收脚本的优化模式回归
@@ -813,3 +813,16 @@ python -B -O Tools/check_interface_encapsulation.py --probe-build-dir out/build/
 ```
 
 **怎么把它弄红**：在 `Interface/` 任一公共头加入 `CA_SHADER_LIFETIME_PROBES` 或 `*ForTest`、在渲染后端加入 `Tools/`/`Test/RenderProbes/` 相对包含或跨后端私有包含、在普通构建 DLL 新增白名单外导出，或对探针构建目录传入 `--build-dir`，均会以退出码 1 拒绝并点名违规文件与符号。
+
+### 异步资源读回回归（`TestAsyncReadback`）
+
+`Test/GPUBackendTester/AsyncReadbackTest.inc` 覆盖外部纹理与非直读外部缓冲的真异步回读：
+
+- 门控队列非阻塞提交（Debug 与 `--with-probes` 构建启用 `TestGraphQueueGate`）：`Readback()` 在门控阻塞时立即返回、`!IsReady()` 且 `dst` 保持原哨兵；打开门控后 `IsReady()` 转真，`Wait()` 写入精确像素/字数据且幂等。
+- 跨图覆写与源资源提前释放：提交回读后立刻释放源 `shared_ptr` 并向同一源资源提交覆写图，验证 `Wait()` 仍读回旧版快照且源资源经 `weak_ptr` 见证在完成后归零。
+- 未 `Wait()` 直接 `Reset()`/析构、跨队列 Compute 写后直接回读，以及设置 `CASCADED_ASYNC_READBACK_SHUTDOWN=1` 在独立进程中验证在途 token 存在时提前调用 `CRenderBackend::Release()` 安全排空。
+
+```powershell
+out/build/x64-debug/bin/GPUBackendTester.exe --backend d3d12 --test TestAsyncReadback
+$env:CASCADED_ASYNC_READBACK_SHUTDOWN='1'; out/build/x64-debug/bin/GPUBackendTester.exe --backend d3d12 --test TestAsyncReadback; Remove-Item Env:CASCADED_ASYNC_READBACK_SHUTDOWN
+```
