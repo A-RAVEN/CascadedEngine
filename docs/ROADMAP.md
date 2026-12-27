@@ -619,8 +619,11 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | 3D-11 | [`instantiate-jolt-scene-bodies`](../openspec/changes/archive/2026-12-27-instantiate-jolt-scene-bodies/evidence/verification.md) | 已归档 2026-12-27 | 可选 `Packages/Jolt` 扩展 16 层多形状（`Box`/`Sphere`/`Capsule`）与 `Static`/`Kinematic`/`Dynamic` 场景刚体组件及 `JoltSceneWorld`，实现地面/旋转斜坡/动态体模拟、试玩副本隔离写回与 `PlayLifetime` 释放，`JoltWorkerTests` 与 `NativeModuleTests` 全绿。 |
 | 3D-12 | [`add-jolt-spatial-queries`](../openspec/changes/archive/2026-12-27-add-jolt-spatial-queries/evidence/verification.md) | 已归档 2026-12-27 | 可选 `Packages/Jolt` 实现 16 位对象层掩码与 `ignoreBodyId` 过滤的 `Raycast`/`RaycastAll`/`SweepSphere`/`SweepCapsule`/`SweepBox`/`OverlapSphere` 及 `JoltSceneWorld` 实体 UUID 自动关联，`JoltWorkerTests` 与 `NativeModuleTests` 全绿。 |
 | 3D-13 | [`add-3d-character-controller`](../openspec/changes/archive/2026-12-27-add-3d-character-controller/evidence/verification.md) | 已归档 2026-12-27 | 维度无关五动作玩法输入（`W/S/A/D/Space`）+ 可选 `Packages/Jolt/CharacterController3D` 与 `[SceneComponent("physics.character")]`，完成落地、30° 斜坡攀爬、65° 陡坡阻挡、固定步长跳跃（30Hz vs 120Hz 一致）、推动动态箱子与试玩隔离，`GameInputTests` 与 `NativeModuleTests` 全绿。 |
+| 3D-07 | [`edit-transforms-with-gizmos`](../openspec/changes/edit-transforms-with-gizmos/proposal.md) | 04、06（待执行） | 扩展维度无关视口拖拽/工具键标志与 `ViewportFrame.RequestTransformEdit`（`Preview`/`Commit`/`Cancel`，2D/3D 共用）+ 可选 `Packages/Math3D/TransformGizmo3D`（三轴命中、父子局部换算、项目侧叠加渲染），接入 `Mesh3D` 与双后端验证取消回滚与保存重开。 |
+| 3D-14 | [`build-third-person-sandbox`](../openspec/changes/build-third-person-sandbox/proposal.md) | 07、13（待执行） | 完全在项目侧新增独立 `Samples/PhysicsSandbox3D` 工程及独立构建脚本（`EditorProject.json`、项目自有法线光照着色器、地面/斜坡/动态箱/出生点关卡、自由相机/拾取/Gizmo 与试玩 `JoltSceneWorld` + `CharacterController3D` + 第三人称相机），引擎默认构建与 2D/空工程零物理耦合，双后端端到端验收。 |
+| 3D-15 | [`add-standalone-editor-launcher`](../openspec/changes/add-standalone-editor-launcher/proposal.md) | 14（待执行） | 产出项目无关、维度无关的独立可执行程序 `CascadedEditor.exe`（必填 `--project`，支持 `EditorProject.json` 自声明默认场景/`--scene`/`--assembly`/`--backend`/`--headless` 与干净关停），双后端同时验证纯 2D（`TwoPass2D`）与 3D 物理沙盒启动。 |
 
-上述第一批视口编辑与空间基础 4 项（`3D-01` → `3D-01b` → `3D-05` → `3D-06`）与第二批物理与角色控制核心链 4 项（`3D-10` → `3D-11` → `3D-12` → `3D-13`）已全部归档完成；后续进入 `3D-07` Gizmo 与 `3D-14` 第三人称物理沙盒。
+上述第一批视口编辑与空间基础 4 项（`3D-01` → `3D-01b` → `3D-05` → `3D-06`）与第二批物理与角色控制核心链 4 项（`3D-10` → `3D-11` → `3D-12` → `3D-13`）已全部归档完成；第三批交互可视化与可玩沙盒闭环 3 项（`3D-07` → `3D-14` → `3D-15`）已立项，待顺序实施。
 
 #### 后续候选 change
 
@@ -628,10 +631,8 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 
 | 方向 | 编号与候选名 | 前置 | 预期结果 |
 | --- | --- | --- | --- |
-| 编辑操作 | 3D-07 `edit-transforms-with-gizmos` | 04、06 | 在视口移动、旋转和缩放，能取消操作、保存并重开。 |
 | 资源身份 | 3D-08 `track-stable-asset-references` | 可独立推进 | 移动或改名后场景仍能解析资源，缺失引用可定位，旧路径有迁移方案。 |
 | 内容复用 | 3D-09 `instantiate-scene-prefabs` | 03、05、08 | 同一箱子模板可多次实例化，内部引用重映射，实例可独立修改。 |
-| 验证游戏 | 3D-14 `build-third-person-sandbox` | 07、13 | 工程组合角色、出生点、第三人称相机和现有绘制管线，完成可反复试玩的关卡。 |
 
 **优先跑通试玩。** 资源身份和 Prefab 依次推进，这条线可与物理和角色控制并行，首个手工摆放的关卡无需等待两者。沙盒可玩后，按内容需要分别立项骨骼与动画采样、蒙皮接入、空间音频和运行时 UI。蒙皮与图形开发线共同核对接口。阶段 7 用同一工程验证独立发布。
 
