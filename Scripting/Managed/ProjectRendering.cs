@@ -13,6 +13,39 @@ namespace Scripting.Managed;
 public readonly record struct ViewportPointer(float RightDragX, float RightDragY, float MiddleDragX,
     float MiddleDragY, float Wheel);
 
+[Flags]
+public enum ViewportNavFlags : uint
+{
+    None = 0u,
+    Hovered = 1u << 0,
+    Focused = 1u << 1,
+    RightHeld = 1u << 2,
+    FastModifier = 1u << 3,
+    SlowModifier = 1u << 4,
+    FrameSelectedPressed = 1u << 5,
+    LeftClicked = 1u << 6,
+}
+
+/// <summary>Dimension-agnostic viewport navigation and pointer input for preview pipelines.</summary>
+public readonly record struct ViewportNavigation(
+    float RightDragX, float RightDragY,
+    float AltLeftDragX, float AltLeftDragY,
+    float MiddleDragX, float MiddleDragY,
+    float Wheel,
+    float MoveRight, float MoveUp, float MoveForward,
+    float DeltaSeconds,
+    float PointerX, float PointerY,
+    ViewportNavFlags Flags)
+{
+    public bool Hovered => (Flags & ViewportNavFlags.Hovered) != 0;
+    public bool Focused => (Flags & ViewportNavFlags.Focused) != 0;
+    public bool RightHeld => (Flags & ViewportNavFlags.RightHeld) != 0;
+    public bool FastModifier => (Flags & ViewportNavFlags.FastModifier) != 0;
+    public bool SlowModifier => (Flags & ViewportNavFlags.SlowModifier) != 0;
+    public bool FrameSelectedPressed => (Flags & ViewportNavFlags.FrameSelectedPressed) != 0;
+    public bool LeftClicked => (Flags & ViewportNavFlags.LeftClicked) != 0;
+}
+
 public enum ViewportPurpose { Preview, Game }
 
 /// <summary>Implemented by a game script to register its viewport factories during assembly loading.</summary>
@@ -127,11 +160,13 @@ public sealed class ViewportFrame
     public uint Width { get; }
     public uint Height { get; }
     public ViewportPointer Pointer { get; }
+    public ViewportNavigation Navigation { get; }
+    public string SelectedEntityId { get; }
     public int DocumentGeneration { get; }
     public SceneModel GetSceneSnapshot() => Live ? snapshot?.Invoke() : throw new InvalidOperationException("Expired viewport frame");
 
     internal ViewportFrame(RenderViewport viewport, ScriptRenderTarget target, uint width, uint height,
-        Func<SceneModel> snapshot, int generation, SceneViewRect navigation)
+        Func<SceneModel> snapshot, int generation, SceneViewRect navigation, string selectedEntityId = null)
     {
         Owner = viewport;
         Id = viewport.Id;
@@ -141,7 +176,17 @@ public sealed class ViewportFrame
         Height = height;
         this.snapshot = snapshot;
         DocumentGeneration = generation;
+        SelectedEntityId = viewport.Purpose == ViewportPurpose.Preview ? selectedEntityId : null;
         Pointer = new(navigation.orbitX, navigation.orbitY, navigation.panX, navigation.panY, navigation.zoom);
+        Navigation = new(
+            navigation.orbitX, navigation.orbitY,
+            navigation.altOrbitX, navigation.altOrbitY,
+            navigation.panX, navigation.panY,
+            navigation.zoom,
+            navigation.moveRight, navigation.moveUp, navigation.moveForward,
+            navigation.deltaSeconds,
+            navigation.pointerX, navigation.pointerY,
+            (ViewportNavFlags)navigation.navFlags);
     }
 
     // The game receives guarded aliases only. The underlying lease and image belong to the host.
@@ -329,7 +374,8 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
         LastPassCount = graph.GetPassCount();
     }
     internal bool Draw(ScriptRenderTarget target, uint width, uint height, out string error,
-        Func<SceneModel> snapshot = null, int generation = 0, SceneViewRect navigation = default)
+        Func<SceneModel> snapshot = null, int generation = 0, SceneViewRect navigation = default,
+        string selectedEntityId = null)
     {
         lock (GameAssembly.RenderGate)
         {
@@ -355,7 +401,7 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
             {
                 var pipeline = GameAssembly.Rendering?.Instance(this);
                 if (pipeline == null) return false;
-                var frame = new ViewportFrame(this, target, width, height, snapshot, generation, navigation);
+                var frame = new ViewportFrame(this, target, width, height, snapshot, generation, navigation, selectedEntityId);
                 ActiveFrame = frame;
                 bool completed = GameAssembly.Rendering.Automatic(Purpose)
                     ? RenderAutomatic(pipeline, frame) : pipeline.Render(frame);

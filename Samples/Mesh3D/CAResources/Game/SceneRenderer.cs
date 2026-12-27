@@ -61,20 +61,12 @@ namespace Cascaded.Samples.Mesh3D
         private readonly Dictionary<BufferKey, TypedEntry<CameraData>> cameras = new();
         private readonly Dictionary<BufferKey, TypedEntry<SceneObject>> objects = new();
 
-        public byte[] SaveViewportState()
-        {
-            var values = camera.Capture();
-            byte[] bytes = new byte[32];
-            BitConverter.TryWriteBytes(bytes.AsSpan(), generation);
-            MemoryMarshal.AsBytes(values.AsSpan()).CopyTo(bytes.AsSpan(4));
-            return bytes;
-        }
+        public byte[] SaveViewportState() => camera.Save(generation);
 
         public void RestoreViewportState(byte[] bytes)
         {
-            if (bytes.Length != 32) return;
-            generation = BitConverter.ToInt32(bytes);
-            camera.Restore(MemoryMarshal.Cast<byte, float>(bytes.AsSpan(4)).ToArray());
+            if (bytes != null && camera.Restore(bytes, out int restored))
+                generation = restored;
         }
 
         public bool Render(ViewportFrame frame)
@@ -98,7 +90,7 @@ namespace Cascaded.Samples.Mesh3D
             SceneView view;
             if (frame.Purpose == ViewportPurpose.Preview)
             {
-                camera.Navigate(frame.Pointer, frame.Height);
+                camera.Navigate(frame.Navigation, scene, frame.SelectedEntityId, frame.Width, frame.Height);
                 view = camera.View();
                 m_ClearColor = new Vector3(59, 65, 69) / 255f;
             }

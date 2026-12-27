@@ -23278,6 +23278,7 @@ public sealed class Empty : IGameScript {
 	frameHost.mouseY = ImGui::GetMainViewport()->Pos.y + imageRect.y + imageRect.height * .5f;
 	runFrames(2);
 	auto pointer = [&](cawindow::InputKind kind, int button = 0, int action = 0, float wheel = 0) {
+		if (kind == cawindow::InputKind::Button && button == 0) frameHost.mouseDown = action != 0;
 		cawindow::WindowEvent event{kind};
 		auto origin = ImGui::GetMainViewport()->Pos;
 		event.x = frameHost.mouseX - origin.x; event.y = frameHost.mouseY - origin.y;
@@ -23312,6 +23313,27 @@ public sealed class Empty : IGameScript {
 	frameHost.mouseX = ImGui::GetMainViewport()->Pos.x + imageRect.x + imageRect.width * .5f;
 	frameHost.mouseY = ImGui::GetMainViewport()->Pos.y + imageRect.y + imageRect.height * .5f;
 	pointer(cawindow::InputKind::Move); runFrames(2);
+	auto sendKey = [&](int keyCode, int action) {
+		cawindow::WindowEvent ev{cawindow::InputKind::Key};
+		ev.key = ev.physicalKey = keyCode;
+		ev.action = action;
+		sendInput(ev);
+	};
+	// 3D-01b: Frame Selected ('F') brings the selected mesh back into view after free-look turned away,
+	// then verify RMB+W free-fly and Alt+LMB orbit before the existing focus-cancellation checks.
+	sendKey(CA_KEY_F, 1); runFrames(1); sendKey(CA_KEY_F, 0); runFrames(3);
+	auto framed = previewImage("frame-selected");
+	if (framed == released) fail("E_EDITOR_NAVIGATION", "F frame-selected left preview unchanged");
+	pointer(cawindow::InputKind::Button, 1, 1); runFrames(1);
+	sendKey(CA_KEY_W, 1); runFrames(4);
+	sendKey(CA_KEY_W, 0); pointer(cawindow::InputKind::Button, 1, 0); runFrames(2);
+	auto flew = previewImage("fly-forward");
+	if (flew == framed) fail("E_EDITOR_NAVIGATION", "RMB+W free-fly left preview unchanged");
+	sendKey(CA_KEY_LEFT_ALT, 1); runFrames(1);
+	drag(0, 35, 10);
+	sendKey(CA_KEY_LEFT_ALT, 0); runFrames(1);
+	auto altOrbit = previewImage("alt-orbit");
+	if (altOrbit == flew) fail("E_EDITOR_NAVIGATION", "Alt+LMB orbit left preview unchanged");
 	pointer(cawindow::InputKind::Button, 1, 1); runFrames(1);
 	cawindow::WindowEvent lost{cawindow::InputKind::Focus}; sendInput(lost);
 	lost.action = 1; sendInput(lost); runFrames(2);
@@ -23323,6 +23345,11 @@ public sealed class Empty : IGameScript {
 	if (previewImage("new-orbit") == refocused) fail("E_EDITOR_NAVIGATION", "fresh orbit did not reactivate");
 	focusSearch();
 	auto whileEditing = previewImage("search-focused");
+	// 3D-01b: typing 'W'/'F' while text search has focus must not move SceneView camera.
+	sendKey(CA_KEY_W, 1); runFrames(2); sendKey(CA_KEY_W, 0); runFrames(1);
+	if (previewImage("search-key-isolated") != whileEditing)
+		fail("E_EDITOR_NAVIGATION", "text focus leaked W key into SceneView");
+	backspace(); runFrames(2);
 	pointer(cawindow::InputKind::Move); pointer(cawindow::InputKind::Wheel, 0, 0, 1); runFrames(3);
 	if (previewImage("hover-zoom") == whileEditing) fail("E_EDITOR_NAVIGATION", "search focus swallowed scene wheel");
 	sendInput(fresh); runFrames(2);

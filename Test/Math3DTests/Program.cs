@@ -172,6 +172,108 @@ static class Program
         Console.WriteLine("[math3d] cpu_independent_no_jolt=PASS");
     }
 
+    private static void TestSceneViewFreeCamera()
+    {
+        var cam = new SceneViewCamera3D();
+        cam.Frame(Bounds3D.FromCenterHalfExtents(Vector3.Zero, Vector3.One), 16f / 9f, resetOrientation: true);
+        float initDist = cam.Distance;
+        var initEye = cam.Eye;
+
+        // 1. RMB free look keeps Eye fixed and updates Center = Eye + Forward * Distance (zero jump to orbit)
+        cam.Navigate(new CameraNavigationInput(
+            RightDragX: 50f, RightDragY: -20f,
+            AltLeftDragX: 0, AltLeftDragY: 0, MiddleDragX: 0, MiddleDragY: 0,
+            Wheel: 0, MoveRight: 0, MoveUp: 0, MoveForward: 0, DeltaSeconds: 0.016f,
+            RightHeld: true, Fast: false, Slow: false, FrameSelected: false), 720);
+        RequireNear(cam.Eye, initEye, 1e-5f, "free-look-keeps-eye");
+        RequireNear(cam.Center, cam.Eye + cam.Forward * cam.Distance, 1e-5f, "free-look-syncs-center");
+        RequireNear(cam.Distance, initDist, 1e-5f, "free-look-keeps-distance");
+
+        // 2. RMB + WASD/QE flying + Shift fast + Ctrl slow + diagonal normalization
+        var eyeBeforeFly = cam.Eye;
+        float speed = cam.FlySpeed;
+        cam.Navigate(new CameraNavigationInput(0, 0, 0, 0, 0, 0, 0,
+            MoveRight: 0, MoveUp: 0, MoveForward: 1f, DeltaSeconds: 0.1f,
+            RightHeld: true, Fast: false, Slow: false, FrameSelected: false), 720);
+        RequireNear(cam.Eye, eyeBeforeFly + cam.Forward * (speed * 0.1f), 1e-5f, "fly-forward");
+
+        var eyeBeforeFast = cam.Eye;
+        cam.Navigate(new CameraNavigationInput(0, 0, 0, 0, 0, 0, 0,
+            MoveRight: 1f, MoveUp: 0, MoveForward: 0, DeltaSeconds: 0.05f,
+            RightHeld: true, Fast: true, Slow: false, FrameSelected: false), 720);
+        RequireNear(cam.Eye, eyeBeforeFast + cam.Right * (speed * SceneViewCamera3D.FastMultiplier * 0.05f), 1e-5f, "fly-fast-right");
+
+        var eyeBeforeUp = cam.Eye;
+        cam.Navigate(new CameraNavigationInput(0, 0, 0, 0, 0, 0, 0,
+            MoveRight: 0, MoveUp: 1f, MoveForward: 0, DeltaSeconds: 0.05f,
+            RightHeld: true, Fast: false, Slow: true, FrameSelected: false), 720);
+        RequireNear(cam.Eye, eyeBeforeUp + Space3D.Up * (speed * SceneViewCamera3D.SlowMultiplier * 0.05f), 1e-5f, "fly-slow-up");
+
+        // Diagonal W+D is normalized (not 1.414x faster)
+        var eyeBeforeDiag = cam.Eye;
+        cam.Navigate(new CameraNavigationInput(0, 0, 0, 0, 0, 0, 0,
+            MoveRight: 1f, MoveUp: 0, MoveForward: 1f, DeltaSeconds: 0.05f,
+            RightHeld: true, Fast: false, Slow: false, FrameSelected: false), 720);
+        RequireNear(Vector3.Distance(cam.Eye, eyeBeforeDiag), speed * 0.05f, 1e-5f, "fly-diagonal-normalized");
+
+        // 3. RMB + Wheel changes FlySpeed without changing Distance
+        float distBeforeWheel = cam.Distance;
+        float speedBeforeWheel = cam.FlySpeed;
+        cam.Navigate(new CameraNavigationInput(0, 0, 0, 0, 0, 0, Wheel: 2f,
+            0, 0, 0, DeltaSeconds: 0.016f, RightHeld: true, Fast: false, Slow: false, FrameSelected: false), 720);
+        Require(cam.FlySpeed > speedBeforeWheel * 1.2f, "rmb-wheel-increases-fly-speed");
+        RequireNear(cam.Distance, distBeforeWheel, 1e-5f, "rmb-wheel-keeps-distance");
+
+        // 4. Alt+LMB orbits around fixed Center, keeping Center unchanged & Eye continuous
+        var centerBeforeOrbit = cam.Center;
+        cam.Navigate(new CameraNavigationInput(0, 0, AltLeftDragX: 30f, AltLeftDragY: 10f, 0, 0, 0,
+            MoveRight: 1f, MoveUp: 1f, MoveForward: 1f, DeltaSeconds: 0.05f,
+            RightHeld: false, Fast: false, Slow: false, FrameSelected: false), 720);
+        RequireNear(cam.Center, centerBeforeOrbit, 1e-5f, "alt-orbit-keeps-center-and-ignores-wasd");
+
+        // 5. Pitch clamping & non-RMB wheel dolly zoom + MMB pan
+        cam.Navigate(new CameraNavigationInput(0, 0, AltLeftDragX: 0, AltLeftDragY: -5000f, 0, 0, Wheel: 2f,
+            0, 0, 0, 0.016f, RightHeld: false, false, false, false), 720);
+        Require(cam.Pitch <= SceneViewCamera3D.MaxPitch + 1e-6f && cam.Pitch >= SceneViewCamera3D.MinPitch - 1e-6f, "pitch-clamped");
+        Require(cam.Distance < distBeforeWheel, "wheel-zooms-in");
+
+        var centerBeforePan = cam.Center;
+        cam.Navigate(new CameraNavigationInput(0, 0, 0, 0, MiddleDragX: 40f, MiddleDragY: -20f, 0,
+            0, 0, 0, 0.016f, RightHeld: false, false, false, false), 720);
+        Require(Vector3.Distance(cam.Center, centerBeforePan) > 1e-4f, "mmb-pan-moves-center");
+
+        // 6. Frame Selected preserves orientation and centers on target bounds
+        float yawBeforeFrame = cam.Yaw;
+        float pitchBeforeFrame = cam.Pitch;
+        var targetBounds = Bounds3D.FromCenterHalfExtents(new Vector3(12f, -4f, 8f), new Vector3(1f, 2f, 1f));
+        cam.Frame(targetBounds, 16f / 9f, resetOrientation: false);
+        RequireNear(cam.Center, new Vector3(12f, -4f, 8f), 1e-5f, "frame-selected-center");
+        RequireNear(cam.Yaw, yawBeforeFrame, 1e-6f, "frame-selected-keeps-yaw");
+        RequireNear(cam.Pitch, pitchBeforeFrame, 1e-6f, "frame-selected-keeps-pitch");
+
+        // 7. Versioned CAM2 save/restore + legacy 32-byte compatibility
+        byte[] saved = cam.SaveState(7);
+        Require(saved.Length == 40, "v2-state-size");
+        var restored = new SceneViewCamera3D();
+        Require(restored.RestoreState(saved, out int gen) && gen == 7, "v2-restore-ok");
+        RequireNear(restored.Center, cam.Center, 1e-6f, "v2-restore-center");
+        RequireNear(restored.FlySpeed, cam.FlySpeed, 1e-6f, "v2-restore-flyspeed");
+
+        byte[] legacy = new byte[32];
+        BitConverter.TryWriteBytes(legacy.AsSpan(0, 4), 3);
+        BitConverter.TryWriteBytes(legacy.AsSpan(4, 4), 1f);
+        BitConverter.TryWriteBytes(legacy.AsSpan(8, 4), 2f);
+        BitConverter.TryWriteBytes(legacy.AsSpan(12, 4), 3f);
+        BitConverter.TryWriteBytes(legacy.AsSpan(16, 4), 0.2f);
+        BitConverter.TryWriteBytes(legacy.AsSpan(20, 4), -0.3f);
+        BitConverter.TryWriteBytes(legacy.AsSpan(24, 4), 5f);
+        BitConverter.TryWriteBytes(legacy.AsSpan(28, 4), 2f);
+        var fromLegacy = new SceneViewCamera3D();
+        Require(fromLegacy.RestoreState(legacy, out int legGen) && legGen == 3, "legacy-restore-ok");
+        RequireNear(fromLegacy.Center, new Vector3(1f, 2f, 3f), 1e-6f, "legacy-restore-center");
+        Console.WriteLine("[math3d] sceneview_free_camera=PASS");
+    }
+
     static int Main(string[] args)
     {
         if (args.Contains("--negative"))
@@ -191,6 +293,7 @@ static class Program
         TestCompositeTrs();
         TestEulerQuaternionAndPoseRoundTrip();
         TestCameraProjectionAndScaleIsolation();
+        TestSceneViewFreeCamera();
         TestNoJoltDependency();
         Console.WriteLine("Math3DTests: ALL PASSED");
         return 0;

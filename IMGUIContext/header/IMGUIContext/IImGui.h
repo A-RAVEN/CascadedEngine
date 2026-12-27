@@ -40,6 +40,15 @@ namespace imgui_display
 	// `visible` = 本帧 `ImGui::Begin(标题)` 的返回值（dock-drop-retarget 1.3 / design D4）：窗口是节点里
 	// **被选中的页签**时为 true；被并入节点但页签未选中（`DockTabIsVisible=false`）、折叠、裁剪时为 false。
 	// C# 侧据它写 `cef_tab_visible` 读数并隔离输入（不可见时不转发鼠标），不另开 C++ 读数通道。
+	inline constexpr uint32_t kSceneViewNavNone = 0u;
+	inline constexpr uint32_t kSceneViewNavHovered = 1u << 0;
+	inline constexpr uint32_t kSceneViewNavFocused = 1u << 1;
+	inline constexpr uint32_t kSceneViewNavRightHeld = 1u << 2;
+	inline constexpr uint32_t kSceneViewNavFastModifier = 1u << 3;
+	inline constexpr uint32_t kSceneViewNavSlowModifier = 1u << 4;
+	inline constexpr uint32_t kSceneViewNavFrameSelectedPressed = 1u << 5;
+	inline constexpr uint32_t kSceneViewNavLeftClicked = 1u << 6;
+
 	struct SceneViewRect
 	{
 		float x;
@@ -51,6 +60,11 @@ namespace imgui_display
 		float panX, panY;
 		float zoom;
 		int32_t pointerEvents, wheelEvents;
+		float altOrbitX, altOrbitY;
+		float moveRight, moveUp, moveForward;
+		float deltaSeconds;
+		float pointerX, pointerY;
+		uint32_t navFlags;
 	};
 
 	struct ColorValue

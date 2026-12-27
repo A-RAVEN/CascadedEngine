@@ -858,11 +858,13 @@ out/build/x64-debug/bin/GPUBackendTester.exe --backend vulkan --test TestLegacyS
 out/build/x64-debug/bin/GPUBackendTester.exe --backend d3d12 --test TestLegacyShLibCompat
 ```
 
-### 可选 3D 数学与位姿约定纯 CPU 回归（`Test/Math3DTests`）
+### 可选 3D 数学、位姿约定与 SceneView 自由相机纯 CPU 回归（`Test/Math3DTests`）
 
-`Test/Math3DTests/Math3DTests.csproj` 零 Jolt/GPU 依赖地验证 `Packages/Math3D` 的复合 TRS、奇异角邻域与 `q/-q` 四元数/欧拉往返、非法输入不污染目标、相机 `[0,1]` 深度与非方形视口 NDC 坐标及缩放隔离，支持 `--negative` 错序反例对照。
+`Test/Math3DTests/Math3DTests.csproj` 零 Jolt/GPU 依赖地验证 `Packages/Math3D` 的复合 TRS、奇异角邻域与 `q/-q` 四元数/欧拉往返、非法输入不污染目标、相机 `[0,1]` 深度与非方形视口 NDC 坐标及缩放隔离，以及 `SceneViewCamera3D` 的全手势（右键自由视角与 `WASD/QE` 飞行、`Shift`/`Ctrl` 变速、右键滚轮调速、`Alt+LMB` 环绕、`MMB` 平移、滚轮缩放、`F` 聚焦、40 字节 `CAM2` 与 32 字节旧快照热重载往返），支持 `--negative` 错序反例对照；双后端编辑器交互（`F` 聚焦、`RMB+W` 飞行、`Alt+LMB` 环绕与搜索框文本焦点 `W` 隔离）随 `TestEditorAgentControl` 在 Vulkan 与 D3D12 上端到端验证。
 
 ```powershell
 dotnet run --project Test/Math3DTests/Math3DTests.csproj -p:NuGetAudit=false
 dotnet run --project Test/Math3DTests/Math3DTests.csproj -p:NuGetAudit=false -- --negative
+out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe --backend vulkan --headless 2 --test TestEditorAgentControl
+out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe --backend d3d12 --headless 2 --test TestEditorAgentControl
 ```

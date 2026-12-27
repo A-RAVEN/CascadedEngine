@@ -1,6 +1,7 @@
 using System;
-using System.Numerics;
 using System.Collections.Generic;
+using System.Numerics;
+using Cascaded.Math3D;
 using Scripting.Managed;
 using Scripting.Managed.Assets;
 using Scripting.Managed.Scene;
@@ -9,61 +10,78 @@ namespace Cascaded.Samples.Mesh3D;
 
 internal sealed class EditorSceneCamera
 {
-    private Vector3 center;
-    private float yaw, pitch, distance = 2, radius = 1;
-    private const float FieldOfView = 60;
-    private Matrix4x4 Orientation => Matrix4x4.CreateRotationX(pitch) * Matrix4x4.CreateRotationY(yaw);
+    private readonly SceneViewCamera3D controller = new();
 
-    internal float[] Capture() => new[] { center.X, center.Y, center.Z, yaw, pitch, distance, radius };
-    internal void Restore(float[] values)
+    internal byte[] Save(int generation) => controller.SaveState(generation);
+    internal bool Restore(byte[] bytes, out int generation) => controller.RestoreState(bytes, out generation);
+
+    internal SceneView View() =>
+        new(controller.ViewMatrix(), controller.FieldOfViewDegrees, controller.NearClip, controller.FarClip);
+
+    private static Bounds3D ComputeEntityBounds(Entity entity, Dictionary<string, float[]> meshCache)
     {
-        center = new(values[0], values[1], values[2]);
-        (yaw, pitch, distance, radius) = (values[3], values[4], values[5], values[6]);
+        var matrix = SceneView.Model(entity.Transform ?? Transform.Identity());
+        if (entity.MeshRenderer is MeshRenderer mesh)
+        {
+            var positions = mesh.Vertices;
+            if (mesh.MeshPath != null && !meshCache.TryGetValue(mesh.MeshPath, out positions))
+                meshCache[mesh.MeshPath] = positions = AssetDatabase.Current.ReadMeshTriangles(mesh.MeshPath);
+            var bounds = Bounds3D.Empty;
+            int stride = mesh.MeshPath == null ? 3 : 6;
+            for (int i = 0; i + 2 < positions.Length; i += stride)
+                bounds = bounds.Encapsulate(Vector3.Transform(new Vector3(positions[i], positions[i + 1], positions[i + 2]), matrix));
+            if (bounds.IsValid) return bounds;
+        }
+        var worldPos = Vector3.Transform(Vector3.Zero, matrix);
+        return Bounds3D.FromCenterHalfExtents(worldPos, new Vector3(0.5f));
     }
 
-    internal SceneView View()
+    private static Bounds3D ComputeSceneBounds(Scene scene)
     {
-        var rotation = Orientation;
-        var eye = center + Vector3.TransformNormal(Vector3.UnitZ * distance, rotation);
-        return new(Matrix4x4.CreateLookAt(eye, center, Vector3.TransformNormal(Vector3.UnitY, rotation)),
-            FieldOfView, MathF.Max(0.001f, MathF.Min(distance, radius) * 0.001f), distance + 100 * radius);
-    }
-
-    internal void Fit(Scene scene, float aspect)
-    {
-        var min = new Vector3(float.PositiveInfinity);
-        var max = new Vector3(float.NegativeInfinity);
+        var bounds = Bounds3D.Empty;
+        if (scene == null) return bounds;
         var meshes = new Dictionary<string, float[]>(StringComparer.Ordinal);
-        if (scene != null)
-            foreach (var entity in scene.Entities)
-            {
-                if (entity.MeshRenderer is not MeshRenderer mesh) continue;
-                var matrix = SceneView.Model(entity.Transform);
-                var positions = mesh.Vertices;
-                if (mesh.MeshPath != null && !meshes.TryGetValue(mesh.MeshPath, out positions))
-                    meshes[mesh.MeshPath] = positions = AssetDatabase.Current.ReadMeshTriangles(mesh.MeshPath);
-                for (int i = 0; i < positions.Length; i += mesh.MeshPath == null ? 3 : 6)
-                {
-                    var p = Vector3.Transform(new(positions[i], positions[i + 1], positions[i + 2]), matrix);
-                    min = Vector3.Min(min, p);
-                    max = Vector3.Max(max, p);
-                }
-            }
-        yaw = pitch = 0;
-        bool empty = !float.IsFinite(min.X);
-        center = empty ? Vector3.Zero : (min + max) * 0.5f;
-        var half = empty ? Vector3.One : (max - min) * 0.5f;
-        radius = MathF.Max(half.Length(), 0.1f);
-        distance = empty ? MathF.Sqrt(3) : half.Z + 1.25f * MathF.Max(0.1f, MathF.Max(half.Y, half.X / aspect)) / MathF.Tan(MathF.PI / 6);
+        foreach (var entity in scene.Entities)
+        {
+            if (entity?.MeshRenderer == null) continue;
+            bounds = bounds.Encapsulate(ComputeEntityBounds(entity, meshes));
+        }
+        return bounds;
     }
 
-    internal void Navigate(ViewportPointer input, uint height)
+    internal void Fit(Scene scene, float aspect) =>
+        controller.Frame(ComputeSceneBounds(scene), aspect, resetOrientation: true);
+
+    internal void FrameSelected(Scene scene, string selectedEntityId, float aspect)
     {
-        if (height <= 0) return;
-        yaw -= input.RightDragX * 0.007f;
-        pitch = Math.Clamp(pitch - input.RightDragY * 0.007f, -1.55f, 1.55f);
-        float units = 2 * distance * MathF.Tan(MathF.PI / 6) / height;
-        center += Vector3.TransformNormal(new Vector3(-input.MiddleDragX, input.MiddleDragY, 0) * units, Orientation);
-        distance = Math.Clamp(distance * MathF.Exp(-0.15f * input.Wheel), radius * 0.01f, radius * 1000);
+        if (scene != null && !string.IsNullOrEmpty(selectedEntityId))
+        {
+            var entity = scene.Entities.Find(e => e?.Id == selectedEntityId);
+            if (entity != null)
+            {
+                var meshes = new Dictionary<string, float[]>(StringComparer.Ordinal);
+                controller.Frame(ComputeEntityBounds(entity, meshes), aspect, resetOrientation: false);
+                return;
+            }
+        }
+        controller.Frame(ComputeSceneBounds(scene), aspect, resetOrientation: false);
+    }
+
+    internal void Navigate(ViewportNavigation nav, Scene scene, string selectedEntityId, uint width, uint height)
+    {
+        if (height == 0) return;
+        if (nav.FrameSelectedPressed && width > 0)
+            FrameSelected(scene, selectedEntityId, (float)width / height);
+        controller.Navigate(new CameraNavigationInput(
+            nav.RightDragX, nav.RightDragY,
+            nav.AltLeftDragX, nav.AltLeftDragY,
+            nav.MiddleDragX, nav.MiddleDragY,
+            nav.Wheel,
+            nav.MoveRight, nav.MoveUp, nav.MoveForward,
+            nav.DeltaSeconds,
+            nav.RightHeld,
+            nav.FastModifier,
+            nav.SlowModifier,
+            nav.FrameSelectedPressed), height);
     }
 }

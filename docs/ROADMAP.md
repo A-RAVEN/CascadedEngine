@@ -609,7 +609,7 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
 | 3D-01 | [`verify-3d-math-conventions`](../openspec/changes/archive/2026-12-27-verify-3d-math-conventions/evidence/verification.md) | 已归档 2026-12-27 | `Packages/Math3D` 已固化右手 Y 向上、行向量 TRS、奇异角邻域与 `q/-q` 互通、`[0,1]` 投影及缩放隔离，通过纯 CPU `Math3DTests`、Jolt 真实刚体往返与双后端 `Mesh3D` 回归。 |
-| 3D-01b | [`add-unity-sceneview-camera`](../openspec/changes/add-unity-sceneview-camera/proposal.md) | 01 | 维度无关视口导航输入（键盘轴/`dt`/焦点隔离/指针局部坐标）与 Unity 风格自由 SceneView 相机（右键自由视角+`WASD/QE`+`Shift`变速+滚轮调速、`Alt+左键`环绕、中键平移、滚轮缩放、`F`聚焦选中实体与热重载保态）。 |
+| 3D-01b | [`add-unity-sceneview-camera`](../openspec/changes/archive/2026-12-27-add-unity-sceneview-camera/evidence/verification.md) | 已归档 2026-12-27 | 维度无关视口导航输入（键盘轴/`dt`/焦点隔离/指针局部坐标与选中 UUID）与 `Packages/Math3D/SceneViewCamera3D` Unity 风格自由相机（右键自由视角+`WASD/QE`+`Shift/Ctrl` 变速+滚轮调速、`Alt+左键`环绕、中键平移、滚轮缩放、`F`聚焦选中实体与 `CAM2`/32B 热重载保态），双后端 `TestEditorAgentControl` 与 `Math3DTests` 全绿。 |
 | 3D-02 | [`generate-scene-component-codecs`](../openspec/changes/archive/2026-12-20-generate-scene-component-codecs/proposal.md) | 已归档 2026-12-20 | 工程和包声明碰撞盒、刚体配置，即可生成读写和字段访问代码，无需运行时反射。 |
 | 3D-03 | [`persist-custom-scene-components`](../openspec/changes/archive/2026-12-20-persist-custom-scene-components/proposal.md) | 已归档 2026-12-20 | 自定义组件随实体保存，试玩隔离、重载回退和缺包保留成立，无扩展场景沿用 v1–v3。 |
 | 3D-04 | [`edit-custom-scene-components`](../openspec/changes/archive/2026-12-20-edit-custom-scene-components/proposal.md) | 已归档 2026-12-20 | 从 Inspector 添加、编辑和移除组件，未保存参数可直接试玩，重开后值一致。 |

@@ -27,6 +27,7 @@
 // editor-agent-control 1.2：截图时间戳 / 裁剪的逐行拷贝 / 边界夹取。
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <ctime>
 
@@ -906,21 +907,104 @@ namespace imgui_display
 			rect.wheelEvents = m_WebWheelCount;
 		}
 		bool const hovered = windowVisible && rect.width > 0 && rect.height > 0 && ImGui::IsItemHovered();
+		bool const focused = windowVisible && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+		ImGuiIO const& io = ImGui::GetIO();
+		ImVec2 const itemMin = ImGui::GetItemRectMin();
+		rect.pointerX = io.MousePos.x - itemMin.x;
+		rect.pointerY = io.MousePos.y - itemMin.y;
+		rect.deltaSeconds = (std::isfinite(io.DeltaTime) && io.DeltaTime > 0.0f)
+			? (std::min)(io.DeltaTime, 0.1f) : 0.0f;
+
 		ImGuiStorage* storage = ImGui::GetStateStorage();
-		auto drag = [&](ImGuiMouseButton button, char const* key, float& x, float& y)
+		auto drag = [&](ImGuiMouseButton button, char const* key, float& x, float& y, bool startAllowed, bool focusOnStart) -> bool
 		{
 			ImGuiID const dragId = ImGui::GetID(key);
-			if (!windowVisible || !ImGui::IsMouseDown(button)) storage->SetBool(dragId, false);
-			else if (ImGui::IsMouseClicked(button)) storage->SetBool(dragId, hovered);
-			else if (windowVisible && storage->GetBool(dragId))
+			if (!windowVisible || !ImGui::IsMouseDown(button))
 			{
-				x = ImGui::GetIO().MouseDelta.x;
-				y = ImGui::GetIO().MouseDelta.y;
+				storage->SetBool(dragId, false);
+				return false;
 			}
+			if (ImGui::IsMouseClicked(button))
+			{
+				bool const started = startAllowed;
+				storage->SetBool(dragId, started);
+				if (started && focusOnStart) ImGui::SetWindowFocus();
+				return started;
+			}
+			if (storage->GetBool(dragId))
+			{
+				x = io.MouseDelta.x;
+				y = io.MouseDelta.y;
+				return true;
+			}
+			return false;
 		};
-		drag(ImGuiMouseButton_Right, "orbit gesture", rect.orbitX, rect.orbitY);
-		drag(ImGuiMouseButton_Middle, "pan gesture", rect.panX, rect.panY);
-		rect.zoom = hovered ? ImGui::GetIO().MouseWheel : 0.0f;
+
+		bool const altDown = io.KeyAlt || ImGui::IsKeyDown(ImGuiKey_LeftAlt) || ImGui::IsKeyDown(ImGuiKey_RightAlt);
+		bool const shiftDown = io.KeyShift || ImGui::IsKeyDown(ImGuiKey_LeftShift) || ImGui::IsKeyDown(ImGuiKey_RightShift);
+		bool const ctrlDown = io.KeyCtrl || ImGui::IsKeyDown(ImGuiKey_LeftCtrl) || ImGui::IsKeyDown(ImGuiKey_RightCtrl);
+
+		bool const rightActive = drag(ImGuiMouseButton_Right, "orbit gesture", rect.orbitX, rect.orbitY, hovered, true);
+		bool const altOrbitActive = drag(ImGuiMouseButton_Left, "alt orbit gesture", rect.altOrbitX, rect.altOrbitY,
+			hovered && altDown && !rightActive, true);
+		(void)drag(ImGuiMouseButton_Middle, "pan gesture", rect.panX, rect.panY, hovered, true);
+		rect.zoom = (hovered || rightActive) ? io.MouseWheel : 0.0f;
+
+		// Plain left-click pulse (mutually exclusive with Alt+LMB orbit, RMB fly, and drag > 4px).
+		ImGuiID const leftClickId = ImGui::GetID("left click gesture");
+		ImGuiID const leftClickXId = ImGui::GetID("left click x");
+		ImGuiID const leftClickYId = ImGui::GetID("left click y");
+		bool leftClicked = false;
+		if (!windowVisible)
+		{
+			storage->SetBool(leftClickId, false);
+		}
+		else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+		{
+			bool const arm = hovered && !altDown && !rightActive && !altOrbitActive;
+			storage->SetBool(leftClickId, arm);
+			storage->SetFloat(leftClickXId, io.MousePos.x);
+			storage->SetFloat(leftClickYId, io.MousePos.y);
+		}
+		else if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+		{
+			if (storage->GetBool(leftClickId))
+			{
+				float const dx = io.MousePos.x - storage->GetFloat(leftClickXId);
+				float const dy = io.MousePos.y - storage->GetFloat(leftClickYId);
+				if (hovered && !altDown && !rightActive && !altOrbitActive && (dx * dx + dy * dy <= 16.0f))
+					leftClicked = true;
+			}
+			storage->SetBool(leftClickId, false);
+		}
+		else if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+		{
+			storage->SetBool(leftClickId, false);
+		}
+
+		uint32_t navFlags = kSceneViewNavNone;
+		if (hovered) navFlags |= kSceneViewNavHovered;
+		if (focused) navFlags |= kSceneViewNavFocused;
+		if (rightActive) navFlags |= kSceneViewNavRightHeld;
+		if (leftClicked) navFlags |= kSceneViewNavLeftClicked;
+
+		// Keyboard navigation strictly gated on !io.WantTextInput to isolate Inspector/Console/CEF text input.
+		if (windowVisible && !io.WantTextInput)
+		{
+			if (rightActive)
+			{
+				rect.moveRight = (ImGui::IsKeyDown(ImGuiKey_D) ? 1.0f : 0.0f) - (ImGui::IsKeyDown(ImGuiKey_A) ? 1.0f : 0.0f);
+				rect.moveForward = (ImGui::IsKeyDown(ImGuiKey_W) ? 1.0f : 0.0f) - (ImGui::IsKeyDown(ImGuiKey_S) ? 1.0f : 0.0f);
+				rect.moveUp = (ImGui::IsKeyDown(ImGuiKey_E) ? 1.0f : 0.0f) - (ImGui::IsKeyDown(ImGuiKey_Q) ? 1.0f : 0.0f);
+				if (shiftDown) navFlags |= kSceneViewNavFastModifier;
+				if (ctrlDown) navFlags |= kSceneViewNavSlowModifier;
+			}
+			if ((hovered || focused) && ImGui::IsKeyPressed(ImGuiKey_F, false))
+			{
+				navFlags |= kSceneViewNavFrameSelectedPressed;
+			}
+		}
+		rect.navFlags = navFlags;
 		ImGui::End();
 		return rect;
 	}
