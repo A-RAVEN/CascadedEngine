@@ -109,6 +109,7 @@ namespace Scripting.Managed.Editor
             {
                 if (!Active) throw new InvalidOperationException("场景编辑器未启用");
                 var result = Document.Apply(generation, action, root, path);
+                if (action == "open") s_initialSceneError = string.Empty;
                 AssetsPanel.Deselect();
                 return result;
             }
@@ -143,6 +144,7 @@ namespace Scripting.Managed.Editor
         private static bool s_initialSceneAttempted;
         private static string s_error = string.Empty;
         private static string s_sceneError = string.Empty;
+        private static string s_initialSceneError = string.Empty;
         private static string s_shutdownCleanup = "-";
         private static int s_frame;
         private static int s_draw;
@@ -244,6 +246,7 @@ namespace Scripting.Managed.Editor
                 CefPanelHost.Start(s_imgui, ReadingsPath());
                 s_active = true;
                 s_initialSceneAttempted = false;
+                s_initialSceneError = string.Empty;
                 Environment.SetEnvironmentVariable("CASCADED_EDITOR_UI_HANDLE",
                     s_uiHandle.ToString(CultureInfo.InvariantCulture));
                 Write("shell_asset_source=cef");
@@ -286,6 +289,7 @@ namespace Scripting.Managed.Editor
             s_active = false;
             s_shutdown = true;
             s_initialSceneAttempted = false;
+            s_initialSceneError = string.Empty;
             Environment.SetEnvironmentVariable("CASCADED_EDITOR_UI_HANDLE", null);
             FinishPlay();
             lock (Document) { References.Begin(null, null, null); AssetsPanel.Shutdown(); }
@@ -324,7 +328,7 @@ namespace Scripting.Managed.Editor
             }
             catch (Exception ex)
             {
-                s_sceneError = "E_EDITOR_INITIAL_SCENE：" + ex.Message;
+                s_initialSceneError = "E_EDITOR_INITIAL_SCENE：" + ex.Message;
                 Host.LogFromEditor($"[ImGui 壳] 打开初始场景失败（{trimmed}）：{ex.Message}");
             }
         }
@@ -354,6 +358,7 @@ namespace Scripting.Managed.Editor
                 string status = Environment.GetEnvironmentVariable("CASCADED_PROJECT_SHADER_STATUS");
                 projectShaderConsole = status;
                 if (!string.IsNullOrEmpty(status)) s_imgui.Text(status);
+                if (!string.IsNullOrEmpty(s_initialSceneError)) s_imgui.Text(s_initialSceneError);
                 if (!string.IsNullOrEmpty(s_sceneError)) s_imgui.Text(s_sceneError);
             }
             s_imgui.End();

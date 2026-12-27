@@ -43,8 +43,17 @@ LitVertex vert(VertexInput vertex)
     }
     else
     {
-        float3x3 m3 = float3x3(object.model[0].xyz, object.model[1].xyz, object.model[2].xyz);
-        result.worldNormal = normalize(mul(m3, vertex.normal));
+        // Use the cofactor matrix (proportional to inverse-transpose) so non-uniformly scaled meshes keep accurate normals.
+        float3 r0 = object.model[0].xyz;
+        float3 r1 = object.model[1].xyz;
+        float3 r2 = object.model[2].xyz;
+        float3 c0 = cross(r1, r2);
+        float3 c1 = cross(r2, r0);
+        float3 c2 = cross(r0, r1);
+        float det = dot(r0, c0);
+        float3x3 normalMat = abs(det) > 1e-6 ? float3x3(c0, c1, c2) : float3x3(r0, r1, r2);
+        float3 wn = mul(normalMat, vertex.normal);
+        result.worldNormal = dot(wn, wn) > 1e-8 ? normalize(wn * (det < 0.0 ? -1.0 : 1.0)) : float3(0.0, 1.0, 0.0);
         result.unlit = 0.0;
     }
     result.baseColor = vertex.color * object.tint.rgb;

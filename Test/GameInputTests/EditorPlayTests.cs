@@ -109,6 +109,20 @@ internal static class EditorPlayTests
         Check(doc.Dirty && entity.Transform.Position.x == 7f && entity.Transform.Rotation.y == 0.5f && entity.Transform.Scale.x == 2f,
             "commit must apply transform and mark dirty");
 
+        // Stale Preview edit followed by selection change must roll back uncommitted preview cleanly.
+        var cleanDoc = Scene.Create("Rollback");
+        var boxA = cleanDoc.AddEntity("BoxA");
+        var boxB = cleanDoc.AddEntity("BoxB");
+        boxA.Transform.Position = SceneValues.Vec(1f, 2f, 3f);
+        var edRollback = new EditorSceneDocument(cleanDoc);
+        Check(edRollback.ApplyPreviewTransformEdit(boxA.Id, Scripting.Managed.TransformEditPhase.Preview,
+            SceneValues.Vec(99f, 2f, 3f), SceneValues.Vec(0, 0, 0), SceneValues.Vec(1, 1, 1)),
+            "stale preview failed");
+        Check(!edRollback.Dirty && boxA.Transform.Position.x == 99f, "stale preview applied");
+        Check(edRollback.SelectFromPreview(boxB.Id, null), "select boxB failed");
+        Check(!edRollback.Dirty && boxA.Transform.Position.x == 1f,
+            "selection switch must roll back uncommitted preview edit");
+
         Console.WriteLine("PASS: play snapshot, rollback, retry, activation ownership, RequestSelection and RequestTransformEdit guards");
     }
 }

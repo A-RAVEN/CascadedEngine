@@ -51,7 +51,7 @@ internal static unsafe class Program
 
             using var runtime = JoltRuntime.Create(workers);
 
-            (Vector3 playerPos, Vector3 cratePos, float jumpPeak) RunPlay()
+            (Vector3 playerPos, Vector3 cratePos, float jumpPeak, Vector3 steepPos, float camPullFrac) RunPlay()
             {
                 var playCopy = SceneCodec.Load(scenePath);
                 using var sw = JoltSceneWorld.Create(runtime, playCopy, registry);
@@ -99,9 +99,36 @@ internal static unsafe class Program
                 if (ctrl.State.Position.Y < preJumpY + 0.6f || ctrl.State.Position.X < 4.5f)
                     throw new Exception($"Sandbox GentleRamp30 climb failed: pos={ctrl.State.Position}");
 
+                // 5. SteepWall65 blocking check (65 deg wall at x=4.0, y=1.5, z=-5.5):
+                // Spawn a second character right in front of SteepWall65 and push +X into it; must NOT climb over it.
+                var steepScene = SceneCodec.Load(scenePath);
+                var steepPlayer = steepScene.Entities.Single(e => e.Name == "Player");
+                steepPlayer.Transform.Position = SceneValues.Vec(1.6f, 1.0f, -5.5f);
+                using var steepWorld = JoltSceneWorld.Create(runtime, steepScene, registry);
+                var steepCtrl = CharacterController3D.Attach(steepWorld, steepPlayer, registry: registry);
+                var steepClock = new FixedStepClock(1.0 / 60.0);
+                for (int i = 0; i < 30; ++i)
+                    steepWorld.Step(steepClock, 1.0 / 60.0, beforePhysicsStep: s => steepCtrl.StepFixed((float)s.FixedDeltaSeconds));
+                float steepBaseY = steepCtrl.State.Position.Y;
+                steepCtrl.LatchInput(new CharacterInput3D(1f, 0f, false));
+                for (int i = 0; i < 90; ++i)
+                    steepWorld.Step(steepClock, 1.0 / 60.0, beforePhysicsStep: s => steepCtrl.StepFixed((float)s.FixedDeltaSeconds));
+                if (steepCtrl.State.Position.Y > steepBaseY + 0.5f || steepCtrl.State.Position.X > 4.2f)
+                    throw new Exception($"Sandbox SteepWall65 failed to block character: pos={steepCtrl.State.Position}, baseY={steepBaseY}");
+
+                // 6. Third-person camera static-obstacle SweepSphere pull-in against SteepWall65:
+                var camTarget = new Vector3(2.2f, 1.5f, -5.5f);
+                var camDesiredOffset = new Vector3(4.5f, 0.2f, 0.0f);
+                bool hitWall = steepWorld.SweepSphere(camTarget, 0.25f, camDesiredOffset, out var camHit,
+                    PhysicsLayers.Mask(PhysicsLayers.Static));
+                if (!hitWall || camHit.Fraction <= 0.05f || camHit.Fraction >= 0.85f)
+                    throw new Exception($"ThirdPersonCamera3D SweepSphere did not pull in against SteepWall65: hit={hitWall}, frac={camHit.Fraction}");
+
                 return (ctrl.State.Position,
                     new Vector3(crate.Transform.Position.x, crate.Transform.Position.y, crate.Transform.Position.z),
-                    peakY);
+                    peakY,
+                    steepCtrl.State.Position,
+                    camHit.Fraction);
             }
 
             var r1 = RunPlay();
@@ -114,7 +141,7 @@ internal static unsafe class Program
             if (afterPlayer.x != origPlayer.x || afterPlayer.y != origPlayer.y || afterCrate.z != origCrate.z)
                 throw new Exception("Sandbox play mutated editor document");
 
-            Console.WriteLine($"PASS PhysicsSandboxTests (Sandbox.scene): pushCrateZ={r1.cratePos.Z:F2}, jumpPeak={r1.jumpPeak:F2}, rampPos={r1.playerPos}, repeat=MATCH");
+            Console.WriteLine($"PASS PhysicsSandboxTests (Sandbox.scene): pushCrateZ={r1.cratePos.Z:F2}, jumpPeak={r1.jumpPeak:F2}, rampPos={r1.playerPos}, steepBlockedX={r1.steepPos.X:F2}, camPullFrac={r1.camPullFrac:F2}, repeat=MATCH");
             return 0;
         }
         finally

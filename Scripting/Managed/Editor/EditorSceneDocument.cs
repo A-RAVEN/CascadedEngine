@@ -44,12 +44,14 @@ internal sealed class EditorSceneDocument
         if (!File.Exists(source)) throw new FileNotFoundException("找不到源文件", source);
         if (action == "open" && path.EndsWith(".scene", StringComparison.OrdinalIgnoreCase))
         {
+            CancelActivePreviewEditIfAny();
             Request(contentRoot, path);
             return pending ? "请在 Inspector 确认未保存的修改" : "已打开场景";
         }
         if (action != "add-mesh" || !path.EndsWith(".obj", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("动作与源文件类型不匹配");
         if (Instance == null) throw new InvalidOperationException("请先打开场景");
+        CancelActivePreviewEditIfAny();
         string mesh = SourceImporterEnvironment.MirrorPath(path, ".obj", ".mesh");
         AssetDatabase.Current.ReadMeshTriangles(mesh);
         var renderer = GameAssembly.CreateEditorMesh(mesh);
@@ -62,6 +64,7 @@ internal sealed class EditorSceneDocument
 
     private void Request(string newRoot, string newKey)
     {
+        CancelActivePreviewEditIfAny();
         if (dirty)
         {
             nextRoot = newRoot;
@@ -91,8 +94,23 @@ internal sealed class EditorSceneDocument
         Switch(nextRoot, nextKey);
     }
 
+    private void CancelActivePreviewEditIfAny()
+    {
+        if (previewEditEntityId == null) return;
+        var entity = Instance?.Entities.Find(e => e?.Id == previewEditEntityId);
+        if (entity?.Transform != null)
+        {
+            entity.Transform.Position = preEditPosition;
+            entity.Transform.Rotation = preEditRotation;
+            entity.Transform.Scale = preEditScale;
+        }
+        dirty = preEditDirty;
+        previewEditEntityId = null;
+    }
+
     private void Save()
     {
+        CancelActivePreviewEditIfAny();
         AssetDatabase.Current.SaveScene(key, Instance, root);
         ImGuiEditorShell.References.Invalidate();
         dirty = false;
@@ -102,7 +120,7 @@ internal sealed class EditorSceneDocument
     internal bool SelectFromPreview(string entityId, Action onSelected)
     {
         if (Instance == null || Play.Busy || pending) return false;
-        previewEditEntityId = null;
+        CancelActivePreviewEditIfAny();
         if (string.IsNullOrWhiteSpace(entityId))
         {
             selection = null;
@@ -184,6 +202,7 @@ internal sealed class EditorSceneDocument
         {
             if (ui.Selectable(entity.Name + "##" + entity.Id, entity.Id == selection) && !pending && !Play.Busy)
             {
+                CancelActivePreviewEditIfAny();
                 selection = entity.Id;
                 selected();
             }
@@ -263,6 +282,7 @@ internal sealed class EditorSceneDocument
                 }
                 if (run)
                 {
+                    CancelActivePreviewEditIfAny();
                     componentInspector.Reset();
                     Play.Request(Instance, Key);
                 }

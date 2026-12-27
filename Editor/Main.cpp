@@ -175,8 +175,10 @@ std::string ExtractJsonStringField(std::string const& text, std::string const& k
 	if (pos == std::string::npos) return {};
 	pos = text.find(':', pos + needle.size());
 	if (pos == std::string::npos) return {};
-	pos = text.find('"', pos + 1);
-	if (pos == std::string::npos) return {};
+	++pos;
+	while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t' || text[pos] == '\r' || text[pos] == '\n'))
+		++pos;
+	if (pos >= text.size() || text[pos] != '"') return {};
 	std::string value;
 	for (size_t i = pos + 1; i < text.size(); ++i)
 	{
@@ -195,6 +197,32 @@ std::string ExtractJsonStringField(std::string const& text, std::string const& k
 		}
 	}
 	return {};
+}
+
+struct HeadlessTempGuard
+{
+	fs::path dir;
+	~HeadlessTempGuard()
+	{
+		if (!dir.empty())
+		{
+			std::error_code ec;
+			fs::remove_all(dir, ec);
+		}
+	}
+};
+
+fs::path ResolveNormalizedPath(fs::path const& raw, std::error_code& ec)
+{
+	fs::path absPath = fs::absolute(raw, ec);
+	if (ec) return {};
+	fs::path norm = fs::weakly_canonical(absPath, ec);
+	if (ec)
+	{
+		ec.clear();
+		return absPath.lexically_normal();
+	}
+	return norm;
 }
 
 struct ProjectManifest
@@ -324,11 +352,12 @@ int main(int argc, char** argv)
 		return 0;
 	}
 
-	fs::path const projectRoot = fs::weakly_canonical(fs::absolute(fs::path(opt.projectPath)));
+	std::error_code pathEc;
+	fs::path const projectRoot = ResolveNormalizedPath(fs::path(opt.projectPath), pathEc);
 	fs::path const resourceRoot = projectRoot / "CAResources";
-	if (!fs::is_directory(projectRoot) || !fs::is_directory(resourceRoot))
+	if (pathEc || projectRoot.empty() || !fs::is_directory(projectRoot, pathEc) || !fs::is_directory(resourceRoot, pathEc))
 	{
-		std::cerr << "Error: Invalid --project directory '" << projectRoot.string()
+		std::cerr << "Error: Invalid --project directory '" << opt.projectPath
 				  << "' (must exist and contain CAResources/).\n";
 		return 1;
 	}
@@ -344,14 +373,15 @@ int main(int argc, char** argv)
 	fs::path gameAssembly;
 	if (!opt.assemblyPath.empty())
 	{
-		gameAssembly = fs::weakly_canonical(fs::absolute(fs::path(opt.assemblyPath)));
-		if (!fs::is_regular_file(gameAssembly))
+		std::error_code asmEc;
+		gameAssembly = ResolveNormalizedPath(fs::path(opt.assemblyPath), asmEc);
+		if (asmEc || gameAssembly.empty() || !fs::is_regular_file(gameAssembly, asmEc))
 		{
-			std::cerr << "Error: --assembly file not found: " << gameAssembly.string() << "\n";
+			std::cerr << "Error: --assembly file not found: " << opt.assemblyPath << "\n";
 			return 1;
 		}
 	}
-	else if (auto envAsm = EnvTextA("CASCADED_GAME_ASSEMBLY"); !envAsm.empty() && fs::is_regular_file(envAsm))
+	else if (auto envAsm = EnvTextA("CASCADED_GAME_ASSEMBLY"); !envAsm.empty() && fs::is_regular_file(envAsm, pathEc))
 	{
 		gameAssembly = fs::path(envAsm);
 	}
@@ -361,24 +391,33 @@ int main(int argc, char** argv)
 	}
 	else if (!manifest.gameAssembly.empty())
 	{
-		fs::path candidate = fs::weakly_canonical(projectRoot / manifest.gameAssembly);
-		if (fs::is_regular_file(candidate))
+		std::error_code candEc;
+		fs::path candidate = ResolveNormalizedPath(projectRoot / manifest.gameAssembly, candEc);
+		if (!candEc && !candidate.empty() && fs::is_regular_file(candidate, candEc))
 			gameAssembly = candidate;
 		else
-			std::cerr << "Warning: EditorProject.json gameAssembly not found (" << candidate.string()
+			std::cerr << "Warning: EditorProject.json gameAssembly not found (" << (projectRoot / manifest.gameAssembly).string()
 					  << "); starting editor without prebuilt game assembly.\n";
 	}
 	if (gameAssembly.empty())
 	{
 		fs::path fixtureCandidate = exeDir.parent_path() / "render-fixtures" / projectRoot.filename() / "GameScripts.dll";
-		if (fs::is_regular_file(fixtureCandidate))
+		if (fs::is_regular_file(fixtureCandidate, pathEc))
 			gameAssembly = fixtureCandidate;
 	}
 
-	// Headless runs isolate compiled shader outputs in workspace tmp/ to keep project trees clean.
-	fs::path assetRoot = (opt.headlessFrames > 0)
-		? (cacore::CascadedTemp::Root() / ("editor-launcher-" + std::to_string(GetCurrentProcessId())))
-		: (projectRoot / "CAAssets");
+	// Headless runs place CAAssets and its sibling CAAssets.shader-manifests under one RAII temp folder.
+	HeadlessTempGuard headlessGuard;
+	fs::path assetRoot;
+	if (opt.headlessFrames > 0)
+	{
+		headlessGuard.dir = cacore::CascadedTemp::Root() / ("editor-launcher-" + std::to_string(GetCurrentProcessId()));
+		assetRoot = headlessGuard.dir / "CAAssets";
+	}
+	else
+	{
+		assetRoot = projectRoot / "CAAssets";
+	}
 	std::error_code ec;
 	fs::create_directories(assetRoot, ec);
 
@@ -390,6 +429,8 @@ int main(int argc, char** argv)
 	SetEnvironmentVariableA("CASCADED_EDITOR_SOURCE_DISPLAY", "on");
 	SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
 	SetEnvironmentVariableA("CASCADED_EDITOR_UI_HANDLE", nullptr);
+	SetEnvironmentVariableA("CASCADED_PROJECT_SHADER_STATUS", nullptr);
+	SetEnvironmentVariableW(L"CASCADED_REJECTED_PROJECT_SHADER_PATH", nullptr);
 	SetEnvironmentVariableW(L"CASCADED_EDITOR_PROJECT_ROOT", projectRoot.c_str());
 	SetEnvironmentVariableW(L"CASCADED_MOUNTED_PROJECT_ROOT", projectRoot.c_str());
 	if (!gameAssembly.empty())
@@ -520,6 +561,7 @@ int main(int argc, char** argv)
 
 		bool callbackBound = false;
 		int renderedFrames = 0;
+		int boundFrames = 0;
 		auto lastTime = std::chrono::steady_clock::now();
 
 		while (true)
@@ -578,8 +620,9 @@ int main(int argc, char** argv)
 				pBackend->ExecuteGraph(scheduler.get(), graph);
 			}
 			++renderedFrames;
+			if (callbackBound) ++boundFrames;
 
-			if (opt.headlessFrames > 0 && callbackBound && renderedFrames >= opt.headlessFrames + 3)
+			if (opt.headlessFrames > 0 && callbackBound && boundFrames >= opt.headlessFrames)
 				break;
 			if (opt.headlessFrames > 0 && renderedFrames >= opt.headlessFrames + 120)
 			{
@@ -602,12 +645,8 @@ int main(int argc, char** argv)
 		pScriptHost->Shutdown();
 		pImGui->Release();
 		window.reset();
-		std::cout << "[CascadedEditor] clean exit (frames=" << renderedFrames << ", callbackBound=" << (callbackBound ? 1 : 0) << ")" << std::endl;
+		std::cout << "[CascadedEditor] clean exit (frames=" << renderedFrames << ", boundFrames=" << boundFrames << ", callbackBound=" << (callbackBound ? 1 : 0) << ")" << std::endl;
 	}
 
-	if (opt.headlessFrames > 0)
-	{
-		fs::remove_all(assetRoot, ec);
-	}
 	return exitCode;
 }

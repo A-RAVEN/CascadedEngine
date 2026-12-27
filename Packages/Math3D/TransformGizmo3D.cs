@@ -156,7 +156,9 @@ public sealed class TransformGizmo3D
         initialParentRot = TransformHierarchy3D.TryExtractWorldPose(parentWorld, out var parentPose, out _)
             ? parentPose.Rotation
             : Quaternion.Identity;
-        initialWorldRot = Quaternion.Normalize(Space3D.EulerXyzToQuaternion(localRotationRadians) * initialParentRot);
+        // Space3D uses row-vector convention (World = Local * Parent), where
+        // Matrix4x4.CreateFromQuaternion(q2 * q1) == CreateFromQuaternion(q1) * CreateFromQuaternion(q2).
+        initialWorldRot = Quaternion.Normalize(initialParentRot * Space3D.EulerXyzToQuaternion(localRotationRadians));
 
         dragAxisWorld = Mode == GizmoMode.Scale
             ? SafeNormalize(Vector3.TransformNormal(AxisUnitVector(hitAxis), entityWorld), AxisUnitVector(hitAxis))
@@ -224,8 +226,8 @@ public sealed class TransformGizmo3D
             }
             if (!float.IsFinite(angle)) return false;
             var deltaQuat = Quaternion.CreateFromAxisAngle(dragAxisWorld, angle);
-            var newWorldQuat = Quaternion.Normalize(initialWorldRot * deltaQuat);
-            var newLocalQuat = Quaternion.Normalize(newWorldQuat * Quaternion.Inverse(initialParentRot));
+            var newWorldQuat = Quaternion.Normalize(deltaQuat * initialWorldRot);
+            var newLocalQuat = Quaternion.Normalize(Quaternion.Inverse(initialParentRot) * newWorldQuat);
             var tmpPos = initialLocalPos;
             var tmpRot = initialLocalRot;
             Space3D.ApplyRigidPose(new RigidPose3D(tmpPos, newLocalQuat), ref tmpPos, ref tmpRot);

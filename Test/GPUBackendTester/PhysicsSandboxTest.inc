@@ -148,17 +148,17 @@ void TestPhysicsSandbox3D(TestContext& ctx)
 	};
 
 	auto previewBefore = capturePreview("preview");
-	int skyPixels = 0, groundPixels = 0, warmPixels = 0, cyanPixels = 0;
+	int skyPixels = 0, groundPixels = 0, warmPixels = 0, playerCyanPixels = 0;
 	for (size_t i = 0; i + 3 < previewBefore.size(); i += 4)
 	{
 		int r = previewBefore[i], g = previewBefore[i + 1], b = previewBefore[i + 2];
-		if (b > r + 35 && b > 150) ++skyPixels;
+		if (g > 155 && r < 95 && b > 175) ++playerCyanPixels;
+		else if (b > r + 35 && b > 150) ++skyPixels;
 		else if (g >= r && g >= b && g > 70 && r > 45 && b > 45 && std::abs(g - r) < 40) ++groundPixels;
 		else if (r > b + 35 && r > 120) ++warmPixels;
-		if (b > r + 40 && g > r + 30 && b > 130 && g > 110) ++cyanPixels;
 	}
-	CA_LOG("TestPhysicsSandbox3D preview pixels ({}): sky={} ground={} warm={} cyan={}",
-		ctx.backendName.c_str(), skyPixels, groundPixels, warmPixels, cyanPixels);
+	CA_LOG("TestPhysicsSandbox3D preview pixels ({}): sky={} ground={} warm={} playerCyan={}",
+		ctx.backendName.c_str(), skyPixels, groundPixels, warmPixels, playerCyanPixels);
 	if (skyPixels < 100 || groundPixels < 200 || warmPixels < 30)
 		fail("E_SANDBOX_PREVIEW_PIXELS", "expected lit sky, ground, and warm ramps/crates in Sandbox.scene preview");
 
@@ -180,6 +180,89 @@ void TestPhysicsSandbox3D(TestContext& ctx)
 		editorInput->QueueInput(std::move(ev));
 	};
 #include "InspectorControls.inc"
+	// Always restore original Sandbox.scene bytes even if an edit/save assertion fails.
+	struct SceneFileRestoreGuard
+	{
+		std::filesystem::path path;
+		std::vector<unsigned char> const* bytes = nullptr;
+		~SceneFileRestoreGuard()
+		{
+			if (bytes && !bytes->empty())
+			{
+				std::ofstream out(path, std::ios::binary | std::ios::trunc);
+				out.write(reinterpret_cast<char const*>(bytes->data()), static_cast<std::streamsize>(bytes->size()));
+			}
+		}
+	} restoreGuard{ scenePath, &sceneBytesBefore };
+
+	auto reopenSandboxScene = [&](int reqId) {
+		std::string cmd = "{\"type\":\"command\",\"requestId\":" + std::to_string(reqId) +
+			",\"command\":\"scene-asset-action\",\"args\":{\"action\":\"open\",\"path\":\"Scenes/Sandbox.scene\"}}";
+		if (!client.SendText(cmd, wsErr))
+			fail("E_SANDBOX_REOPEN_SEND", wsErr);
+		auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		bool done = false;
+		while (!done)
+		{
+			runFrames(1);
+			std::string msg, rerr;
+			if (client.ReceiveText(msg, 50, rerr) && JsonIsResult(msg) && JsonRequestId(msg) == reqId)
+			{
+				if (!JsonErrorCode(msg).empty())
+					fail("E_SANDBOX_REOPEN", msg);
+				done = true;
+			}
+			if (std::chrono::steady_clock::now() >= deadline)
+				fail("E_SANDBOX_REOPEN_TIMEOUT", "reopen timed out");
+		}
+		runFrames(4);
+	};
+
+	// Verify selecting CrateForward (row 3 in Hierarchy) displays the RGB TransformGizmo3D overlay,
+	// editing its X coordinate via Inspector + Save persists to disk & survives reopen, then restore original file.
+	clickRow("Hierarchy", 18, section + 3.5f * line);
+	runFrames(4);
+	auto previewSelected = capturePreview("preview-selected");
+	int gizmoRed = 0, gizmoGreen = 0, gizmoBlue = 0;
+	for (size_t i = 0; i + 3 < previewSelected.size(); i += 4)
+	{
+		int r = previewSelected[i], g = previewSelected[i + 1], b = previewSelected[i + 2];
+		if (r > 210 && g < 85 && b < 85) ++gizmoRed;
+		else if (g > 210 && r < 85 && b < 85) ++gizmoGreen;
+		else if (b > 210 && r < 85 && g < 110) ++gizmoBlue;
+	}
+	CA_LOG("TestPhysicsSandbox3D gizmo pixels ({}): R={} G={} B={}", ctx.backendName.c_str(), gizmoRed, gizmoGreen, gizmoBlue);
+	if (previewSelected == previewBefore || gizmoRed < 8 || gizmoGreen < 8)
+		fail("E_SANDBOX_GIZMO", "selecting CrateForward did not display visible RGB TransformGizmo3D overlay");
+
+	setCoordinate(0, "1.5");
+	runFrames(3);
+	if (readInt("scene_dirty") != 1)
+		fail("E_SANDBOX_EDIT_DIRTY", "editing CrateForward X did not mark Sandbox.scene dirty");
+	clickSave();
+	runFrames(4);
+	if (readInt("scene_dirty") != 0)
+		fail("E_SANDBOX_SAVE_CLEAN", "saving edited Sandbox.scene did not clear dirty");
+	{
+		std::vector<unsigned char> savedBytes;
+		if (!ReadWholeFileBytes(scenePath, &savedBytes) || savedBytes == sceneBytesBefore)
+			fail("E_SANDBOX_SAVE_DISK", "saved Sandbox.scene bytes did not change on disk");
+		std::string savedText(savedBytes.begin(), savedBytes.end());
+		if (savedText.find("1.5") == std::string::npos)
+			fail("E_SANDBOX_SAVE_VALUE", "saved Sandbox.scene missing edited X=1.5");
+	}
+	reopenSandboxScene(2);
+	if (readInt("scene_entities") != 9 || readInt("scene_dirty") != 0)
+		fail("E_SANDBOX_REOPEN_STATE", "reopened Sandbox.scene had unexpected entity count or dirty state");
+
+	// Restore exact original Sandbox.scene on disk and reopen before running Play verification.
+	{
+		std::ofstream out(scenePath, std::ios::binary | std::ios::trunc);
+		out.write(reinterpret_cast<char const*>(sceneBytesBefore.data()), static_cast<std::streamsize>(sceneBytesBefore.size()));
+	}
+	reopenSandboxScene(3);
+	previewBefore = capturePreview("preview-restored");
+
 	auto clickPlay = [&]() {
 		float buttonWidth = ImGui::CalcTextSize("保存").x + 2 * style.FramePadding.x + style.ItemSpacing.x;
 		clickRow("Inspector", 2 * buttonWidth + 12, line + control / 2);

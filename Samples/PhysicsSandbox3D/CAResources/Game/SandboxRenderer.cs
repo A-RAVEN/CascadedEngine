@@ -266,14 +266,17 @@ internal sealed class SandboxRenderer(SandboxProject project) : IViewportPipelin
         if (!gizmo.IsDragging && !nav.Hovered)
             gizmo.ClearHover();
 
-        if (selected != null &&
-            hierarchy.TryGetWorldMatrix(selected.Id, out var selectedWorld) &&
-            RayPicking3D.TryCreateViewportRay(nav.PointerX, nav.PointerY, frame.Width, frame.Height, viewProjection, out var ptrRay, out _))
+        if (selected != null && hierarchy.TryGetWorldMatrix(selected.Id, out var selectedWorld))
         {
             var pivot = selectedWorld.Translation;
             if (gizmo.IsDragging)
             {
                 gizmoConsumed = true;
+                float clampedX = Math.Clamp(nav.PointerX, 0f, Math.Max(0f, frame.Width - 1f));
+                float clampedY = Math.Clamp(nav.PointerY, 0f, Math.Max(0f, frame.Height - 1f));
+                bool hasDragRay = RayPicking3D.TryCreateViewportRay(clampedX, clampedY,
+                    frame.Width, frame.Height, viewProjection, out var dragRay, out _);
+
                 if (nav.CancelPressed)
                 {
                     if (gizmo.CancelDrag(out var rPos, out var rRot, out var rScale))
@@ -286,7 +289,7 @@ internal sealed class SandboxRenderer(SandboxProject project) : IViewportPipelin
                 }
                 else if (nav.LeftReleased)
                 {
-                    if (gizmo.UpdateDrag(ptrRay, out var cPos, out var cRot, out var cScale))
+                    if (hasDragRay && gizmo.UpdateDrag(dragRay, out var cPos, out var cRot, out var cScale))
                     {
                         gizmoLastPos = cPos; gizmoLastRot = cRot; gizmoLastScale = cScale;
                         gizmoHasPendingEdit = true;
@@ -304,7 +307,7 @@ internal sealed class SandboxRenderer(SandboxProject project) : IViewportPipelin
                 }
                 else if (nav.LeftDown)
                 {
-                    if (gizmo.UpdateDrag(ptrRay, out var pPos, out var pRot, out var pScale))
+                    if (hasDragRay && gizmo.UpdateDrag(dragRay, out var pPos, out var pRot, out var pScale))
                     {
                         gizmoLastPos = pPos; gizmoLastRot = pRot; gizmoLastScale = pScale;
                         gizmoHasPendingEdit = true;
@@ -316,12 +319,18 @@ internal sealed class SandboxRenderer(SandboxProject project) : IViewportPipelin
                 }
                 else
                 {
-                    gizmo.EndDrag();
+                    if (gizmoHasPendingEdit && gizmo.CancelDrag(out var rPos, out var rRot, out var rScale))
+                        frame.RequestTransformEdit(selected.Id, TransformEditPhase.Cancel,
+                            SceneValues.Vec(rPos.X, rPos.Y, rPos.Z),
+                            SceneValues.Vec(rRot.X, rRot.Y, rRot.Z),
+                            SceneValues.Vec(rScale.X, rScale.Y, rScale.Z));
+                    else
+                        gizmo.EndDrag();
                     gizmoEntityId = null;
                     gizmoHasPendingEdit = false;
                 }
             }
-            else
+            else if (RayPicking3D.TryCreateViewportRay(nav.PointerX, nav.PointerY, frame.Width, frame.Height, viewProjection, out var ptrRay, out _))
             {
                 if (nav.Hovered) gizmo.UpdateHover(ptrRay, previewCamera.Eye, pivot, selectedWorld);
                 else gizmo.ClearHover();
@@ -401,13 +410,14 @@ internal sealed class SandboxRenderer(SandboxProject project) : IViewportPipelin
         }
         string structTypeName = blockRef.m_StructTypeName;
 
+        var staged = new Dictionary<string, BufferEntry>(StringComparer.Ordinal);
         var used = new HashSet<string>(StringComparer.Ordinal);
         var writes = new List<(string Key, BufferEntry Entry, byte[] Bytes, bool New, BufferEntry Replaced)>();
         var pending = new List<BufferEntry>();
 
         BufferEntry StageBuffer(string key, ReadOnlySpan<byte> bytes, uint stride, EBufferUsage usage)
         {
-            if (!used.Add(key)) return buffers[key];
+            if (!used.Add(key)) return staged[key];
             buffers.TryGetValue(key, out var prev);
             var entry = prev;
             bool replace = entry == null || entry.Buffer.GetDescriptor().count * stride != (ulong)bytes.Length;
@@ -417,25 +427,28 @@ internal sealed class SandboxRenderer(SandboxProject project) : IViewportPipelin
                 entry = new BufferEntry { Buffer = buf };
                 pending.Add(entry);
             }
+            staged[key] = entry;
             if (entry.Bytes == null || !bytes.SequenceEqual(entry.Bytes))
                 writes.Add((key, entry, bytes.ToArray(), replace, replace ? prev : null));
             return entry;
         }
 
+        var orderedDraws = draws.Where(d => !d.Overlay).Concat(draws.Where(d => d.Overlay)).ToList();
         try
         {
             var camData = CameraUniform.Create(viewProjection);
             StageBuffer("camera", MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref camData, 1)),
                 CameraUniform.Stride, EBufferUsage.eStructuredBuffer);
 
-            foreach (var d in draws)
+            for (int i = 0; i < orderedDraws.Count; ++i)
             {
+                var d = orderedDraws[i];
                 StageBuffer("v:" + d.GeometryKey, MemoryMarshal.AsBytes(d.Mesh.Vertices.AsSpan()),
                     ProceduralMeshes.VertexStride, EBufferUsage.eVertexBuffer);
                 StageBuffer("i:" + d.GeometryKey, MemoryMarshal.AsBytes(d.Mesh.Indices.AsSpan()),
                     sizeof(uint), EBufferUsage.eIndexBuffer);
                 var objData = ObjectUniform.Create(d.Model, d.Tint);
-                StageBuffer("o:" + d.Id, MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref objData, 1)),
+                StageBuffer($"o:{d.Id}#{i}", MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref objData, 1)),
                     ObjectUniform.Stride, EBufferUsage.eStructuredBuffer);
             }
 
@@ -504,12 +517,13 @@ internal sealed class SandboxRenderer(SandboxProject project) : IViewportPipelin
         try
         {
             var camBuf = Buf("camera");
-            foreach (var d in draws)
+            for (int i = 0; i < orderedDraws.Count; ++i)
             {
+                var d = orderedDraws[i];
                 var param = frame.Device.CreateShaderStruct(structTypeName);
                 structs.Add(param);
                 param.SetBuffer("camera", camBuf, 0);
-                param.SetBuffer("objectData", Buf("o:" + d.Id), 0);
+                param.SetBuffer("objectData", Buf($"o:{d.Id}#{i}"), 0);
 
                 var call = DrawCall.New()
                     .SetVertexBuffer("vertices", Buf("v:" + d.GeometryKey))

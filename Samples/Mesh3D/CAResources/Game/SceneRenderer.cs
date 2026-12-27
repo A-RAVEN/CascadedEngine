@@ -138,14 +138,18 @@ namespace Cascaded.Samples.Mesh3D
                 bool gizmoConsumedPointer = false;
                 if (!gizmo.IsDragging && !nav.Hovered)
                     gizmo.ClearHover();
-                if (selectedEntity != null &&
-                    hierarchy.TryGetWorldMatrix(selectedEntity.Id, out var selectedWorld) &&
-                    RayPicking3D.TryCreateViewportRay(nav.PointerX, nav.PointerY, frame.Width, frame.Height, viewProjection, out var ptrRay, out _))
+                // Handle active drag termination/updates even if pointer moved outside SceneView bounds.
+                if (selectedEntity != null && hierarchy.TryGetWorldMatrix(selectedEntity.Id, out var selectedWorld))
                 {
                     var pivot = selectedWorld.Translation;
                     if (gizmo.IsDragging)
                     {
                         gizmoConsumedPointer = true;
+                        float clampedX = Math.Clamp(nav.PointerX, 0f, Math.Max(0f, frame.Width - 1f));
+                        float clampedY = Math.Clamp(nav.PointerY, 0f, Math.Max(0f, frame.Height - 1f));
+                        bool hasDragRay = RayPicking3D.TryCreateViewportRay(clampedX, clampedY,
+                            frame.Width, frame.Height, viewProjection, out var dragRay, out _);
+
                         if (nav.CancelPressed)
                         {
                             if (gizmo.CancelDrag(out var rPos, out var rRot, out var rScale))
@@ -158,7 +162,7 @@ namespace Cascaded.Samples.Mesh3D
                         }
                         else if (nav.LeftReleased)
                         {
-                            if (gizmo.UpdateDrag(ptrRay, out var cPos, out var cRot, out var cScale))
+                            if (hasDragRay && gizmo.UpdateDrag(dragRay, out var cPos, out var cRot, out var cScale))
                             {
                                 gizmoLastPos = cPos; gizmoLastRot = cRot; gizmoLastScale = cScale;
                                 gizmoHasPendingEdit = true;
@@ -176,7 +180,7 @@ namespace Cascaded.Samples.Mesh3D
                         }
                         else if (nav.LeftDown)
                         {
-                            if (gizmo.UpdateDrag(ptrRay, out var pPos, out var pRot, out var pScale))
+                            if (hasDragRay && gizmo.UpdateDrag(dragRay, out var pPos, out var pRot, out var pScale))
                             {
                                 gizmoLastPos = pPos; gizmoLastRot = pRot; gizmoLastScale = pScale;
                                 gizmoHasPendingEdit = true;
@@ -188,12 +192,19 @@ namespace Cascaded.Samples.Mesh3D
                         }
                         else
                         {
-                            gizmo.EndDrag();
+                            if (gizmoHasPendingEdit && gizmo.CancelDrag(out var rPos, out var rRot, out var rScale))
+                                frame.RequestTransformEdit(selectedEntity.Id, TransformEditPhase.Cancel,
+                                    SceneValues.Vec(rPos.X, rPos.Y, rPos.Z),
+                                    SceneValues.Vec(rRot.X, rRot.Y, rRot.Z),
+                                    SceneValues.Vec(rScale.X, rScale.Y, rScale.Z));
+                            else
+                                gizmo.EndDrag();
                             gizmoEntityId = null;
                             gizmoHasPendingEdit = false;
                         }
                     }
-                    else
+                    else if (RayPicking3D.TryCreateViewportRay(nav.PointerX, nav.PointerY,
+                        frame.Width, frame.Height, viewProjection, out var ptrRay, out _))
                     {
                         if (nav.Hovered)
                             gizmo.UpdateHover(ptrRay, camera.Eye, pivot, selectedWorld);
@@ -557,7 +568,10 @@ namespace Cascaded.Samples.Mesh3D
             int typedDraws = 0;
             try
             {
-                foreach (var group in draws.GroupBy(d => d.Shader))
+                // Emit all opaque scene groups before any unlit overlay draws so multi-shader scenes never occlude gizmos.
+                var orderedGroups = draws.Where(d => !d.Overlay).GroupBy(d => d.Shader)
+                    .Concat(draws.Where(d => d.Overlay).GroupBy(d => d.Shader));
+                foreach (var group in orderedGroups)
                 {
                     const string blockName = SceneColor.SceneParameters.Name;
                     foreach (var draw in group)

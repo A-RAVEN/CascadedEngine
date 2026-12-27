@@ -559,6 +559,51 @@ static class Program
         RequireNear(rotEuler.Z, MathF.PI * 0.5f, 0.08f, "rotate-z-90deg");
         gizmo.EndDrag();
 
+        // 2b. Rotate regression: non-zero initial root rotation Rx(+90°) dragged +90° around world Y ring
+        // Local +Y starts at world (0,0,+1); +90° around world +Y must send it to world (+1,0,0).
+        var obliqueCam = new Vector3(4.5f, 4.5f, 4.5f);
+        var obliqueVp = CameraProjection3D.CreateViewProjection(
+            Matrix4x4.CreateLookAt(obliqueCam, rootPivot, Space3D.Up), 60f, w, h, 0.1f, 100f);
+        (float px, float py) ProjectOblique(Vector3 worldPt)
+        {
+            var clip = Vector4.Transform(new Vector4(worldPt, 1f), obliqueVp);
+            float ndcX = clip.X / clip.W, ndcY = clip.Y / clip.W;
+            return ((ndcX * 0.5f + 0.5f) * w, (0.5f - ndcY * 0.5f) * h);
+        }
+        float obliqueR = TransformGizmo3D.ComputeWorldRadius(obliqueCam, rootPivot);
+        var initRx90 = new Vector3(MathF.PI * 0.5f, 0f, 0f);
+        // Pick a point strictly on the Y ring (45 deg between +Z and +X, off the X/Z ring intersections)
+        // and drag +90 deg around +Y (from (+X,+Z) to (+X,-Z) in right-handed +Y? Wait: +Z x +X = +Y, so +90 around +Y sends (+Z) -> (+X) and (+X) -> (-Z)).
+        var ryStartDir = Vector3.Normalize(Vector3.UnitZ + Vector3.UnitX);
+        var ryEndDir = Vector3.Normalize(Vector3.UnitX - Vector3.UnitZ);
+        var (ryStartPx, ryStartPy) = ProjectOblique(rootPivot + ryStartDir * obliqueR);
+        var (ryEndPx, ryEndPy) = ProjectOblique(rootPivot + ryEndDir * obliqueR);
+        Require(RayPicking3D.TryCreateViewportRay(ryStartPx, ryStartPy, w, h, obliqueVp, out var ryStartRay, out _), "ry-start-ray");
+        Require(gizmo.TryBeginDrag(ryStartRay, obliqueCam, rootPivot, rootPivot, initRx90, Vector3.One, Matrix4x4.Identity, out var ryAxis) && ryAxis == GizmoAxis.Y,
+            $"expected Y ring hit on oblique root, got {ryAxis}");
+        Require(RayPicking3D.TryCreateViewportRay(ryEndPx, ryEndPy, w, h, obliqueVp, out var ryEndRay, out _), "ry-end-ray");
+        Require(gizmo.UpdateDrag(ryEndRay, out _, out var ryNewRot, out _), "ry-update-ok");
+        var rootWorldAfter = Vector3.TransformNormal(Vector3.UnitY, Space3D.CreateModelMatrix(Vector3.Zero, ryNewRot, Vector3.One));
+        RequireNear(rootWorldAfter, Vector3.UnitX, 0.08f, "rotate-nonzero-root-world-y");
+        gizmo.EndDrag();
+
+        // 2c. Rotate regression: child (localRot=0) under parent rotated Ry(+90°), dragged +90° around world X ring
+        // Local +Y starts at world (0,+1,0); +90° around world +X must send it to world (0,0,+1), NOT (0,0,-1).
+        var parentRy90 = Space3D.CreateModelMatrix(rootPivot, new Vector3(0f, MathF.PI * 0.5f, 0f), Vector3.One);
+        var rxStartDir = Vector3.Normalize(Vector3.UnitY + Vector3.UnitZ);
+        var rxEndDir = Vector3.Normalize(Vector3.UnitZ - Vector3.UnitY);
+        var (rxStartPx, rxStartPy) = ProjectOblique(rootPivot + rxStartDir * obliqueR);
+        var (rxEndPx, rxEndPy) = ProjectOblique(rootPivot + rxEndDir * obliqueR);
+        Require(RayPicking3D.TryCreateViewportRay(rxStartPx, rxStartPy, w, h, obliqueVp, out var rxStartRay, out _), "rx-start-ray");
+        Require(gizmo.TryBeginDrag(rxStartRay, obliqueCam, rootPivot, Vector3.Zero, Vector3.Zero, Vector3.One, parentRy90, out var rxAxis) && rxAxis == GizmoAxis.X,
+            $"expected X ring hit on parented child, got {rxAxis}");
+        Require(RayPicking3D.TryCreateViewportRay(rxEndPx, rxEndPy, w, h, obliqueVp, out var rxEndRay, out _), "rx-end-ray");
+        Require(gizmo.UpdateDrag(rxEndRay, out _, out var childNewRot, out _), "rx-update-ok");
+        var childWorldMat = Space3D.CreateModelMatrix(Vector3.Zero, childNewRot, Vector3.One) * parentRy90;
+        var childWorldAfter = Vector3.TransformNormal(Vector3.UnitY, childWorldMat);
+        RequireNear(childWorldAfter, Vector3.UnitZ, 0.08f, "rotate-parented-child-world-x");
+        gizmo.EndDrag();
+
         // 3. Scale along +Y axis
         gizmo.Mode = GizmoMode.Scale;
         var (sStartPx, sStartPy) = Project(rootPivot + Vector3.UnitY * (rootR * 0.72f));

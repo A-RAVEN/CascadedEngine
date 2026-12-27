@@ -75,6 +75,19 @@ def run_editor(exe: Path, args: list[str], cwd: Path, timeout: int = 60, check_n
     return proc.returncode, stdout, stderr, visible_seen
 
 
+def require(condition: bool, message: str) -> None:
+    """Explicit acceptance check that cannot be stripped under python -O / PYTHONOPTIMIZE."""
+    if not condition:
+        raise RuntimeError(message)
+
+
+def list_launcher_temp_entries(repo_root: Path) -> set[str]:
+    tmp_dir = repo_root / "tmp"
+    if not tmp_dir.is_dir():
+        return set()
+    return {p.name for p in tmp_dir.iterdir() if p.name.startswith("editor-launcher-")}
+
+
 def main() -> int:
     repo_root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description="Verify standalone CascadedEditor.exe (2D + 3D + negatives).")
@@ -95,24 +108,26 @@ def main() -> int:
     if not exe.is_file():
         raise SystemExit(f"ERROR: CascadedEditor.exe not found at {exe}")
 
+    temp_before = list_launcher_temp_entries(repo_root)
+
     # 1. --help exits 0
     rc, out, err, _ = run_editor(exe, ["--help"], repo_root, timeout=15)
-    assert rc == 0 and "--project" in out, f"--help failed: rc={rc}, out={out}, err={err}"
+    require(rc == 0 and "--project" in out, f"--help failed: rc={rc}, out={out}, err={err}")
     print("[check_editor_launcher] --help=PASS")
 
     # 2. Negative: missing --project
     rc, out, err, _ = run_editor(exe, [], repo_root, timeout=15)
-    assert rc != 0 and "--project" in err, f"missing --project should fail: rc={rc}, err={err}"
+    require(rc != 0 and "--project" in err, f"missing --project should fail: rc={rc}, err={err}")
     print("[check_editor_launcher] negative_missing_project=PASS")
 
     # 3. Negative: nonexistent --project
     rc, out, err, _ = run_editor(exe, ["--project", "Samples/DoesNotExistProject"], repo_root, timeout=15)
-    assert rc != 0 and "Invalid --project" in err, f"missing project dir should fail: rc={rc}, err={err}"
+    require(rc != 0 and "Invalid --project" in err, f"missing project dir should fail: rc={rc}, err={err}")
     print("[check_editor_launcher] negative_bad_project=PASS")
 
     # 4. Negative: unknown --backend
     rc, out, err, _ = run_editor(exe, ["--project", "Samples/TwoPass2D", "--backend", "opengl"], repo_root, timeout=15)
-    assert rc != 0 and "Unsupported --backend" in err, f"invalid backend should fail: rc={rc}, err={err}"
+    require(rc != 0 and "Unsupported --backend" in err, f"invalid backend should fail: rc={rc}, err={err}")
     print("[check_editor_launcher] negative_bad_backend=PASS")
 
     # 5. Missing initial scene degrades safely (exit 0 + readable diagnostic)
@@ -123,9 +138,9 @@ def main() -> int:
         check_no_visible=True,
     )
     combined = out + "\n" + err
-    assert rc == 0, f"missing --scene crashed editor: rc={rc}\n{combined[-800:]}"
-    assert vis == 0, f"headless missing-scene showed {vis} visible window(s)"
-    assert "打开初始场景失败" in combined or "Missing.scene" in combined, f"missing scene diagnostic absent:\n{combined[-800:]}"
+    require(rc == 0, f"missing --scene crashed editor: rc={rc}\n{combined[-800:]}")
+    require(vis == 0, f"headless missing-scene showed {vis} visible window(s)")
+    require("打开初始场景失败" in combined or "Missing.scene" in combined, f"missing scene diagnostic absent:\n{combined[-800:]}")
     print("[check_editor_launcher] missing_initial_scene_safe=PASS")
 
     # 6. Pure 2D project (Samples/TwoPass2D) on all requested backends
@@ -137,10 +152,11 @@ def main() -> int:
             check_no_visible=True,
         )
         combined = out + "\n" + err
-        assert rc == 0, f"TwoPass2D ({backend}) failed rc={rc}:\n{combined[-1000:]}"
-        assert vis == 0, f"TwoPass2D ({backend}) showed {vis} visible window(s)"
-        assert "ImGui shell callback bound" in combined and "clean exit" in combined, (
-            f"TwoPass2D ({backend}) missing shell/exit markers:\n{combined[-1000:]}"
+        require(rc == 0, f"TwoPass2D ({backend}) failed rc={rc}:\n{combined[-1000:]}")
+        require(vis == 0, f"TwoPass2D ({backend}) showed {vis} visible window(s)")
+        require(
+            "ImGui shell callback bound" in combined and "clean exit" in combined,
+            f"TwoPass2D ({backend}) missing shell/exit markers:\n{combined[-1000:]}",
         )
         print(f"[check_editor_launcher] TwoPass2D ({backend})=PASS (0 visible windows)")
 
@@ -156,14 +172,16 @@ def main() -> int:
             check_no_visible=True,
         )
         combined = out + "\n" + err
-        assert rc == 0, f"PhysicsSandbox3D ({backend}) failed rc={rc}:\n{combined[-1000:]}"
-        assert vis == 0, f"PhysicsSandbox3D ({backend}) showed {vis} visible window(s)"
-        assert "scene=Scenes/Sandbox.scene" in combined, f"EditorProject.json defaultScene not applied:\n{combined[-1000:]}"
-        assert "ImGui shell callback bound" in combined and "clean exit" in combined, (
-            f"PhysicsSandbox3D ({backend}) missing shell/exit markers:\n{combined[-1000:]}"
+        require(rc == 0, f"PhysicsSandbox3D ({backend}) failed rc={rc}:\n{combined[-1000:]}")
+        require(vis == 0, f"PhysicsSandbox3D ({backend}) showed {vis} visible window(s)")
+        require("scene=Scenes/Sandbox.scene" in combined, f"EditorProject.json defaultScene not applied:\n{combined[-1000:]}")
+        require(
+            "ImGui shell callback bound" in combined and "clean exit" in combined,
+            f"PhysicsSandbox3D ({backend}) missing shell/exit markers:\n{combined[-1000:]}",
         )
-        assert "已自动打开初始场景：Scenes/Sandbox.scene" in combined, (
-            f"PhysicsSandbox3D ({backend}) did not auto-open Scenes/Sandbox.scene:\n{combined[-1000:]}"
+        require(
+            "已自动打开初始场景：Scenes/Sandbox.scene" in combined,
+            f"PhysicsSandbox3D ({backend}) did not auto-open Scenes/Sandbox.scene:\n{combined[-1000:]}",
         )
         print(f"[check_editor_launcher] PhysicsSandbox3D ({backend})=PASS (auto-opened Scenes/Sandbox.scene, 0 visible windows)")
 
@@ -178,8 +196,14 @@ def main() -> int:
         timeout=10,
     )
     lingering = [ln for ln in tasklist.stdout.splitlines() if exe.name.lower() in ln.lower()]
-    assert not lingering, f"Lingering {exe.name} process(es) after exit: {lingering}"
+    require(not lingering, f"Lingering {exe.name} process(es) after exit: {lingering}")
     print(f"[check_editor_launcher] zero_lingering_processes=PASS ({exe.name})")
+
+    # 9. Confirm zero new tmp/editor-launcher-* directories (including .shader-manifests) leaked.
+    temp_after = list_launcher_temp_entries(repo_root)
+    leaked = sorted(temp_after - temp_before)
+    require(not leaked, f"Headless launcher leaked tmp entries: {leaked}")
+    print("[check_editor_launcher] zero_temp_leaks=PASS")
 
     print("PASS check_editor_launcher: 2D (TwoPass2D) + 3D (PhysicsSandbox3D) + negatives all verified")
     return 0
