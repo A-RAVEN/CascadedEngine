@@ -887,3 +887,15 @@ $hostAsm = (Resolve-Path 'out\build\x64-relWithDebugInfo\bin\Scripting.Managed.d
 dotnet build Test\Jolt\Fixture\Scripting\Game\Cascaded.Game.csproj -p:NuGetAudit=false "-p:GameHostAssembly=$hostAsm" -o out\jolt\fixture -v minimal
 dotnet run --project Test\Jolt\Managed\NativeModuleTests.csproj -p:NuGetAudit=false -- out\build\x64-relWithDebugInfo\bin\WorkerTestHost.dll out\jolt\fixture\GameScripts.dll Test\Jolt\Fixture\CAResources
 ```
+
+### 项目侧第三人称 3D 物理沙盒回归（`Samples/PhysicsSandbox3D`、`3D-14`）
+
+`Samples/PhysicsSandbox3D` 完全留在项目侧独立构建（不进入引擎默认构建或 2D/Empty 产物），通过 `Samples/PhysicsSandbox3D/build.py` 编译到 `out/samples/PhysicsSandbox3D/` 后，可用 `TestPhysicsSandbox3D` 在 Vulkan/D3D12 上验证编辑器预览立体光照、试玩物理步进与第三人称跟随相机、编辑文档隔离与重复试玩确定性，并用 `Test/PhysicsSandboxTests` 直接在 `Scenes/Sandbox.scene` 上验证推箱、跳跃、爬 30° 斜坡与重复试玩一致性。
+
+```powershell
+python Samples/PhysicsSandbox3D/build.py --build-dir out/build/x64-relWithDebugInfo
+out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe --backend vulkan --headless 2 --test TestPhysicsSandbox3D
+out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe --backend d3d12 --headless 2 --test TestPhysicsSandbox3D
+$env:PATH = (Resolve-Path 'out\build\x64-relWithDebugInfo\bin').Path + ';' + $env:PATH
+dotnet run --project Test/PhysicsSandboxTests/PhysicsSandboxTests.csproj -p:NuGetAudit=false -- out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll out/samples/PhysicsSandbox3D/CascadedJoltNative.dll Samples/PhysicsSandbox3D/CAResources/Scenes/Sandbox.scene
+```

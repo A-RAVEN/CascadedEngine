@@ -1,0 +1,4 @@
+{
+  "defaultScene": "Scenes/Sandbox.scene",
+  "gameAssembly": "../../out/samples/PhysicsSandbox3D/GameScripts.dll"
+}

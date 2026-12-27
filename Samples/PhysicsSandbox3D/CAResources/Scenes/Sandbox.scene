@@ -1,0 +1,253 @@
+{
+  "formatVersion": 4,
+  "scene": {
+    "name": "PhysicsSandbox3D",
+    "entities": [
+      {
+        "id": "10000000-0000-4000-8000-000000000001",
+        "name": "Ground",
+        "transform": {
+          "position": [0, -0.5, 0],
+          "rotation": [0, 0, 0],
+          "scale": [1, 1, 1]
+        },
+        "components": [
+          {
+            "type": "physics.box_collider",
+            "version": 1,
+            "data": {
+              "HalfExtents": [25, 0.5, 25],
+              "Center": [0, 0, 0],
+              "Layer": 0,
+              "Friction": 0.6,
+              "Restitution": 0.0
+            }
+          }
+        ]
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000002",
+        "name": "GentleRamp30",
+        "transform": {
+          "position": [6.5, 0.8, 0],
+          "rotation": [0, 0, 0.5235988],
+          "scale": [1, 1, 1]
+        },
+        "components": [
+          {
+            "type": "physics.box_collider",
+            "version": 1,
+            "data": {
+              "HalfExtents": [4.0, 0.25, 2.5],
+              "Center": [0, 0, 0],
+              "Layer": 0,
+              "Friction": 0.5,
+              "Restitution": 0.0
+            }
+          }
+        ]
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000003",
+        "name": "SteepWall65",
+        "transform": {
+          "position": [4.0, 1.5, -5.5],
+          "rotation": [0, 0, 1.134464],
+          "scale": [1, 1, 1]
+        },
+        "components": [
+          {
+            "type": "physics.box_collider",
+            "version": 1,
+            "data": {
+              "HalfExtents": [2.5, 0.25, 2.0],
+              "Center": [0, 0, 0],
+              "Layer": 0,
+              "Friction": 0.5,
+              "Restitution": 0.0
+            }
+          }
+        ]
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000004",
+        "name": "CrateForward",
+        "transform": {
+          "position": [0.0, 0.55, -2.5],
+          "rotation": [0, 0, 0],
+          "scale": [1, 1, 1]
+        },
+        "components": [
+          {
+            "type": "physics.box_collider",
+            "version": 1,
+            "data": {
+              "HalfExtents": [0.5, 0.5, 0.5],
+              "Center": [0, 0, 0],
+              "Layer": 1,
+              "Friction": 0.25,
+              "Restitution": 0.05
+            }
+          },
+          {
+            "type": "physics.rigidbody",
+            "version": 1,
+            "data": {
+              "Motion": "Dynamic",
+              "Mass": 1.5,
+              "LinearDamping": 0.05,
+              "AngularDamping": 0.05,
+              "GravityFactor": 1.0,
+              "AllowSleeping": true
+            }
+          }
+        ]
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000005",
+        "name": "CrateRight",
+        "transform": {
+          "position": [2.2, 0.55, 2.2],
+          "rotation": [0, 0.35, 0],
+          "scale": [1, 1, 1]
+        },
+        "components": [
+          {
+            "type": "physics.box_collider",
+            "version": 1,
+            "data": {
+              "HalfExtents": [0.55, 0.55, 0.55],
+              "Center": [0, 0, 0],
+              "Layer": 1,
+              "Friction": 0.25,
+              "Restitution": 0.05
+            }
+          },
+          {
+            "type": "physics.rigidbody",
+            "version": 1,
+            "data": {
+              "Motion": "Dynamic",
+              "Mass": 1.5,
+              "LinearDamping": 0.05,
+              "AngularDamping": 0.05,
+              "GravityFactor": 1.0,
+              "AllowSleeping": true
+            }
+          }
+        ]
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000006",
+        "name": "BouncyBall",
+        "transform": {
+          "position": [-3.0, 2.2, -1.5],
+          "rotation": [0, 0, 0],
+          "scale": [1, 1, 1]
+        },
+        "components": [
+          {
+            "type": "physics.sphere_collider",
+            "version": 1,
+            "data": {
+              "Radius": 0.5,
+              "Center": [0, 0, 0],
+              "Layer": 1,
+              "Friction": 0.3,
+              "Restitution": 0.35
+            }
+          },
+          {
+            "type": "physics.rigidbody",
+            "version": 1,
+            "data": {
+              "Motion": "Dynamic",
+              "Mass": 1.0,
+              "LinearDamping": 0.02,
+              "AngularDamping": 0.05,
+              "GravityFactor": 1.0,
+              "AllowSleeping": true
+            }
+          }
+        ]
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000007",
+        "name": "PillarBase",
+        "transform": {
+          "position": [-6.5, 1.0, -4.5],
+          "rotation": [0, 0.4, 0],
+          "scale": [1, 1, 1]
+        },
+        "components": [
+          {
+            "type": "physics.box_collider",
+            "version": 1,
+            "data": {
+              "HalfExtents": [0.6, 1.0, 0.6],
+              "Center": [0, 0, 0],
+              "Layer": 0,
+              "Friction": 0.5,
+              "Restitution": 0.0
+            }
+          }
+        ]
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000008",
+        "name": "PillarCap",
+        "transform": {
+          "position": [0, 1.35, 0],
+          "rotation": [0, 0, 0],
+          "scale": [1, 1, 1]
+        },
+        "components": [
+          {
+            "type": "transform.parent",
+            "version": 1,
+            "data": {
+              "ParentId": "10000000-0000-4000-8000-000000000007"
+            }
+          },
+          {
+            "type": "physics.box_collider",
+            "version": 1,
+            "data": {
+              "HalfExtents": [0.9, 0.35, 0.9],
+              "Center": [0, 0, 0],
+              "Layer": 0,
+              "Friction": 0.5,
+              "Restitution": 0.0
+            }
+          }
+        ]
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000009",
+        "name": "Player",
+        "transform": {
+          "position": [0.0, 1.2, 0.0],
+          "rotation": [0, 0, 0],
+          "scale": [1, 1, 1]
+        },
+        "components": [
+          {
+            "type": "physics.character",
+            "version": 1,
+            "data": {
+              "HalfHeight": 0.5,
+              "Radius": 0.35,
+              "MoveSpeed": 5.0,
+              "JumpHeight": 1.6,
+              "Gravity": 20.0,
+              "MaxSlopeDegrees": 45.0,
+              "PushStrength": 14.0,
+              "SkinWidth": 0.02,
+              "GroundSnapDistance": 0.08
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

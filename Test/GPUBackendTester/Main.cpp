@@ -24066,6 +24066,7 @@ public sealed class Empty : IGameScript {
 	}
 	CA_LOG("TestEditorAgentControl 全部断言通过：三命令 + 五红态（门控关 / wrong-src / no-inject / stale-query / 最小化）");
 }
+#include "PhysicsSandboxTest.inc"
 
 #include "CefFrameVerification.inc"
 
@@ -25641,9 +25642,29 @@ int main(int argc, char* argv[])
 	ctx.assetPath = (rootPath / "CAAssets").string();
 	ctx.editorConfigPath = (rootPath / "EditorConfigs").string();
 
-	const bool editorHost = testName == "TestEditorImGuiShell" || testName == "TestEditorAgentControl";
+	const bool sandbox3d = testName == "TestPhysicsSandbox3D";
+	const bool editorHost = testName == "TestEditorImGuiShell" || testName == "TestEditorAgentControl" || sandbox3d;
 	const bool webviewEmpty = testName == "TestEditorWindowPanel" && std::getenv("CASCADED_WEBVIEW_EMPTY");
-	if (editorHost || webviewEmpty)
+	if (sandbox3d)
+	{
+		auto sandboxRoot = rootPath / "Samples/PhysicsSandbox3D";
+		ctx.resourcePath = (sandboxRoot / "CAResources").string();
+		auto work = cacore::CascadedTemp::Root() / ("sandbox3d-" + std::to_string(GetCurrentProcessId()));
+		ctx.assetPath = (work / "assets").string();
+		std::filesystem::create_directories(ctx.assetPath);
+		if (!std::getenv("CASCADED_GAME_ASSEMBLY"))
+		{
+			auto dll = rootPath / "out/samples/PhysicsSandbox3D/GameScripts.dll";
+			if (!std::filesystem::is_regular_file(dll))
+			{
+				std::cerr << "Missing PhysicsSandbox3D assembly: " << dll.string()
+					<< "\nBuild it first with: python Samples/PhysicsSandbox3D/build.py\n";
+				return 1;
+			}
+			SetEnvironmentVariableW(L"CASCADED_GAME_ASSEMBLY", dll.c_str());
+		}
+	}
+	else if (editorHost || webviewEmpty)
 	{
 		if (auto project = std::getenv("CASCADED_EDITOR_PROJECT_ROOT"); project && *project)
 		{
@@ -25797,7 +25818,7 @@ int main(int argc, char* argv[])
     bool meshFixture = (viewportFixture && viewportProject == "Mesh3D") ||
         testName == "TestReferencedSceneMeshes" || testName == "TestCSharpScene" ||
         testName == "TestScopedScriptTasks" ||
-        (editorHost && headlessFrames > 0 && !std::getenv("CASCADED_EDITOR_PROJECT_ROOT"));
+        (!sandbox3d && editorHost && headlessFrames > 0 && !std::getenv("CASCADED_EDITOR_PROJECT_ROOT"));
     bool graphLifecycle = testName == "TestViewportGraphLifecycle";
     bool pipelineFixture = graphLifecycle || testName == "TestProjectRenderPipelines";
     bool panelFixture = testName == "TestEditorWindowPanel";
@@ -25870,7 +25891,7 @@ int main(int argc, char* argv[])
         }
     }
 	// The editor's initial game assembly must already be collectible at Host.Boot.
-	if (testName == "TestEditorImGuiShell" || testName == "TestEditorAgentControl")
+	if (testName == "TestEditorImGuiShell" || testName == "TestEditorAgentControl" || testName == "TestPhysicsSandbox3D")
 		SetEnvironmentVariableA("CASCADED_EDITOR", "1");
 	ctx.pModuleManager = &ctx.moduleManager;
 

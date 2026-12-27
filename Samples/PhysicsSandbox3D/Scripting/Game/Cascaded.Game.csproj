@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <GameContentRoot>$(MSBuildThisFileDirectory)..\..\CAResources</GameContentRoot>
+    <EngineRoot Condition="'$(EngineRoot)' == ''">$(MSBuildThisFileDirectory)..\..\..\..</EngineRoot>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>GameScripts</AssemblyName>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(GameContentRoot)\**\*.cs" />
+    <ProjectReference Include="$(EngineRoot)\Packages\Math3D\Cascaded.Math3D.csproj" />
+    <ProjectReference Include="$(EngineRoot)\Packages\Jolt\Cascaded.Jolt.csproj" />
+    <ProjectReference Include="$(EngineRoot)\Scripting\Managed\Scripting.Managed.csproj" Condition="'$(GameHostAssembly)' == ''" />
+    <Reference Include="Scripting.Managed" Condition="'$(GameHostAssembly)' != ''" HintPath="$(GameHostAssembly)" Private="false" />
+    <ProjectReference Include="$(EngineRoot)\Scripting\AssetGenerator\Cascaded.AssetGenerator.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

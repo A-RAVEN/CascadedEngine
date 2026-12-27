@@ -61,6 +61,7 @@
     <InternalsVisibleTo Include="ThreadManagedBench" />
     <InternalsVisibleTo Include="EcsGameTests" />
     <InternalsVisibleTo Include="NativeModuleTests" />
+    <InternalsVisibleTo Include="PhysicsSandboxTests" />
   </ItemGroup>
 
 </Project>
