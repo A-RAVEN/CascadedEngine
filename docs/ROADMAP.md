@@ -175,9 +175,9 @@
 
 **[ECS 材质与渲染管线](#ecs-材质与渲染管线)** MAT-01～05、ASSET-01～04 与场景组件前置 3D-02～04 已完成。Mesh3D 可选入 ECS 材质编辑，保留不依赖 ECS 的入口。[MAT-07A～D](#mat-07-审计后续) 已完成快照关停、上传失败处理、句柄分配与 D3D12 暂存页优化。
 
-**[GPU 资源同步与渲染质量收尾（当前优先 · 路线 B 组合一）](#gpu-内存统计与优化)** GM-07A/B、GS-01～04、GM-09 与 **GM-10A～F、GM-04、B1、B2 已归档**。按顺序推进组合一 5 项引擎后端与构建基础设施清账：**B3** [`async-d3d12-readback`](../openspec/changes/async-d3d12-readback/proposal.md) → **B3b** [`async-vulkan-readback`](../openspec/changes/async-vulkan-readback/proposal.md) → **B4** [`harden-build-and-codegen-hygiene`](../openspec/changes/harden-build-and-codegen-hygiene/proposal.md) → **B5** [`verify-imgui-viewport-teardown`](../openspec/changes/verify-imgui-viewport-teardown/proposal.md) → **B6** [`guard-legacy-shlib-texture-layouts`](../openspec/changes/guard-legacy-shlib-texture-layouts/proposal.md)；GM-05（Mesh3D 批量绘制）属于工程/示例端管线优化，不归入引擎图形后端缺陷。GM-06 持久小 Buffer 子分配不依赖 Tight Alignment。
+**[GPU 资源同步与渲染质量收尾（路线 B 组合一已全部归档）](#gpu-内存统计与优化)** GM-07A/B、GS-01～04、GM-09 与 **GM-10A～F、GM-04、B1、B2 已归档**。组合一 5 项引擎后端与构建基础设施清账已全部按顺序归档：**B3** [`2026-12-27-async-d3d12-readback`](../openspec/changes/archive/2026-12-27-async-d3d12-readback/evidence/verification.md) → **B3b** [`2026-12-27-async-vulkan-readback`](../openspec/changes/archive/2026-12-27-async-vulkan-readback/evidence/verification.md) → **B4** [`2026-12-27-harden-build-and-codegen-hygiene`](../openspec/changes/archive/2026-12-27-harden-build-and-codegen-hygiene/evidence/verification.md) → **B5** [`2026-12-27-verify-imgui-viewport-teardown`](../openspec/changes/archive/2026-12-27-verify-imgui-viewport-teardown/evidence/verification.md) → **B6** [`2026-12-27-guard-legacy-shlib-texture-layouts`](../openspec/changes/archive/2026-12-27-guard-legacy-shlib-texture-layouts/evidence/verification.md)；GM-05（Mesh3D 批量绘制）属于工程/示例端管线优化，不归入引擎图形后端缺陷。GM-06 持久小 Buffer 子分配不依赖 Tight Alignment。
 
-**[复审遗留问题](#复审遗留问题)** 编辑器主窗口已能正常退出。补测子视口和初始化失败路径，处理旧着色器库兼容性，再用 P3a 定位空场景卡顿。
+**[复审遗留问题](#复审遗留问题)** ImGui 多视口/初始化失败退出清理（B5）与旧 `shLib-v2` 纹理布局迁移保护（B6）均已归档；后续用 P3a 定位编辑器空场景长帧尖峰。
 
 **[3D 游戏与编辑器](#3d-游戏与编辑器)** 路线 B 收尾后从 3D-01 数学约定起步推进至物理沙盒。**[图形接口与性能](#通用性能插桩)** 已交付 P0 至 P3a，P4、P5 暂缓。**[多线程与任务调度](#多线程与任务调度)** 已完成原生调度（T0～T2）、C++/C# 异步接口（T3a～T5）及真实负载验证（T6～T10b）。
 
@@ -342,7 +342,7 @@ GM-01 基线中，同为 80,000 B 的数据，D3D12 一千个 Buffer 分配 65,5
 
 **ImGui 退出多视口与初始化失败专项回归（B5 已归档 2026-12-27）。** 归档见 [`2026-12-27-verify-imgui-viewport-teardown`](../openspec/changes/archive/2026-12-27-verify-imgui-viewport-teardown/evidence/verification.md)。已补齐 `IMGUIContext` 指针空保护、初始化前置校验与失败回滚、`RenderBackend_D3D12::WaitIdle()` 已关闭窗口上下文回收与只读 `IsViewportPoolEmpty()` 查询，双后端 Debug / RelWithDebInfo 通过 `TestImGuiTeardown`（4 条退出路径）、`TestImGuiBinding`、`TestImGuiDockingSceneView` 与 `TestImGuiMultiViewport`。
 
-**旧 `shLib-v2` 纹理布局迁移保护（已立项 B6）。** 见 [`guard-legacy-shlib-texture-layouts`](../openspec/changes/guard-legacy-shlib-texture-layouts/proposal.md)。在挂载元信息中记录清单格式版本，对缺少 `target_layout` 的旧库强类型绑定给出明确迁移诊断并双后端验证 `float4`/`uint4` 纹理标量隔离。
+**旧 `shLib-v2` 纹理布局迁移保护（B6 已归档 2026-12-27）。** 归档见 [`2026-12-27-guard-legacy-shlib-texture-layouts`](../openspec/changes/archive/2026-12-27-guard-legacy-shlib-texture-layouts/evidence/verification.md)。在 `ShaderLibraryGeneration` 与 `IShaderLibraryMounts` 中记录并查询清单格式版本（`shLib-v1`～`shLib-v4`），对缺少 `target_layout` 的 `shLib-v1`/`shLib-v2` 旧库强类型绑定与 `RequireTargetLayout` 给出点名库名、块/模块、旧版本与重导指引的明确拒绝诊断并保留按名查询兼容；顺带修复 D3D12 `eDepthStencil` 资源标志缺失与 Vulkan 模板附着 `stencilLoadOp`/`stencilStoreOp` 丢弃问题，双后端 Debug / RelWithDebInfo 通过 `TestLegacyShLibCompat`、`TestShaderLibraryMounts`、`TestShaderVersions` 与 `check_shader_cache_integration.py`。
 
 3924541b 的本机审计包含 44 个进程，29 个完成，15 个在提交前失败。以下数值仅作为回归输入和对照，不能成为生产准入条件。
 
@@ -595,7 +595,7 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | 顺序 | 方向 | 交付目标 |
 |---|---|---|
 | 1 | ImGui 退出清理 | **已归档 2026-12-27（B5）** [`2026-12-27-verify-imgui-viewport-teardown`](../openspec/changes/archive/2026-12-27-verify-imgui-viewport-teardown/evidence/verification.md)：双后端已通过未初始化/重复清理、部分初始化失败回滚、主窗口与独立次级平台视口直接关停及 OS 窗口计数回归。 |
-| 2 | 旧 shLib-v2 纹理布局迁移 | 旧库缺失纹理返回类型，不能只凭旧标识认定兼容。让工程能发现需重导的库，阻止错误绑定，并保留可验证的兼容路径。 |
+| 2 | 旧 shLib-v2 纹理布局迁移 | **已归档 2026-12-27（B6）** [`2026-12-27-guard-legacy-shlib-texture-layouts`](../openspec/changes/archive/2026-12-27-guard-legacy-shlib-texture-layouts/evidence/verification.md)：挂载元信息已记录清单格式版本（`shLib-v1`～`shLib-v4`），旧库强类型绑定与 `RequireTargetLayout` 点名版本与重导指引并保留按名查询；双后端通过 `float4`/`uint4` 错配拒绝、损坏重载保旧库与升级后真实像素读回回归。 |
 | 3 | 编辑器长帧定位 | 分开测启动、持续空闲和脚本重载，逐项解释 CEF 消息泵、脚本检查和呈现图资源处理的百毫秒尖峰，再按复现频率与影响决定优化顺序。 |
 
 ### 3D 游戏与编辑器

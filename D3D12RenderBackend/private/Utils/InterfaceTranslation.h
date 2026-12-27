@@ -172,6 +172,12 @@ namespace graphics_backend
 						resultFlags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
 					}
 					break;
+				case ETextureAccessType::eDepthStencil:
+					if (IsDepthStencilFormat(format))
+					{
+						resultFlags |= D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+					}
+					break;
 				case ETextureAccessType::eSubpassInput:
 					anyShaderResource = true;
 					break;

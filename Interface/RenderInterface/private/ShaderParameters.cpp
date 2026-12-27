@@ -19,7 +19,16 @@ namespace graphics_backend
         if (!mounts || ref.entry.empty() || module.Get().empty() || path.Get().empty() || !size || !declaration)
             throw std::invalid_argument("Incomplete shader declaration");
         auto layout = mounts->ResolveShaderLayout(ref.library, ref.entry, module.c_str(), path.c_str());
-        if (!layout) throw std::invalid_argument(ref.Qualify(ref.entry) + " missing shader library or layout");
+        if (!layout)
+        {
+            auto const formatVersion = mounts->MountedLibraryFormatVersion(ref.library);
+            if (IShaderLibraryMounts::IsLegacyFormatVersion(formatVersion))
+                throw std::invalid_argument(ref.Qualify(ref.entry) + " (" + std::string(module.Get()) + ":" +
+                    std::string(path.Get()) + ") cannot use strongly-typed layout binding on legacy shader library format " +
+                    formatVersion + " (missing target_layout / texture return types). "
+                    "Reimport shader sources to shLib-v4 and regenerate shader parameters.");
+            throw std::invalid_argument(ref.Qualify(ref.entry) + " missing shader library or layout");
+        }
         auto outer = layout.Root().parent;
         if (outer == tl::missing || layout.layout->nodes.at(outer).parent != tl::missing)
             throw std::invalid_argument("Expected a top-level shader block");

@@ -194,21 +194,29 @@ static void TestShaderLibraryMounts(TestContext& ctx)
 		mountMesh("MeshV1", "v1", "shLib-v1", 0);
 		mountMesh("MeshV2", "v2mesh", "shLib-v2", meshKey);
 		auto mesh = mountMesh("MeshV3", "v3mesh", "shLib-v3", meshKey);
-		for (std::string const library : {"MeshV1", "MeshV2"})
+		for (auto const& [library, expectedVersion] : std::initializer_list<std::pair<std::string, std::string>>{
+			{"MeshV1", "shLib-v1"}, {"MeshV2", "shLib-v2"}})
 		{
+			if (mounts.MountedLibraryFormatVersion(library) != expectedVersion)
+				throw std::runtime_error(library + ": unexpected formatVersion " + mounts.MountedLibraryFormatVersion(library));
 			if (mounts.FindTargetLayout(library, scene))
 				throw std::runtime_error(library + ": historical library fabricated target layout data");
 			try { (void)mounts.RequireTargetLayout(library, scene); }
 			catch (std::runtime_error const& error)
 			{
-				if (std::string_view(error.what()).find("Reimport") == std::string_view::npos) throw;
+				std::string_view msg(error.what());
+				if (msg.find("Reimport") == std::string_view::npos || msg.find(expectedVersion) == std::string_view::npos) throw;
 				CA_LOG("[TestShaderLibraryMounts] {}", error.what());
 				continue;
 			}
 			throw std::runtime_error(library + ": missing layout did not require reimport");
 		}
+		if (mounts.MountedLibraryFormatVersion("MeshV3") != "shLib-v3")
+			throw std::runtime_error("MeshV3: unexpected formatVersion " + mounts.MountedLibraryFormatVersion("MeshV3"));
 		CheckMeshTargetLayout(mounts.RequireTargetLayout("MeshV3", scene), vulkan);
 		mountMesh("MeshV4", "v4mesh", "shLib-v4", meshKey);
+		if (mounts.MountedLibraryFormatVersion("MeshV4") != "shLib-v4")
+			throw std::runtime_error("MeshV4: unexpected formatVersion " + mounts.MountedLibraryFormatVersion("MeshV4"));
 		CheckMeshTargetLayout(mounts.RequireTargetLayout("MeshV4", scene), vulkan);
 
 		// Damage the extension only. Rehash each copy so a

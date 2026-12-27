@@ -106,14 +106,14 @@ namespace graphics_backend
 		using Requirements = std::map<std::string, std::set<std::string, std::less<>>>;
 		Requirements requirements_;
 		ShaderLibraryGeneration(ShaderRecordingContext context, std::shared_ptr<void const> owner, std::shared_ptr<void const> state,
-			std::string library, std::string hash, uint64_t generation, Requirements requirements)
+			std::string library, std::string hash, std::string format, uint64_t generation, Requirements requirements)
 			: owner_(std::move(owner)), state_(std::move(state)), context_(std::move(context)),
 			  requirements_(std::move(requirements)), name(std::move(library)),
-			  digest(std::move(hash)), id(generation) {}
+			  digest(std::move(hash)), formatVersion(std::move(format)), id(generation) {}
 	public:
 		ShaderLibraryGeneration(ShaderLibraryGeneration const&) = delete;
 		ShaderLibraryGeneration& operator=(ShaderLibraryGeneration const&) = delete;
-		std::string const name, digest;
+		std::string const name, digest, formatVersion;
 		uint64_t const id;
 		// A retired version remains usable by its recorded graphs.
 		bool WasPublished() const noexcept { return published_.load(); }
@@ -167,6 +167,16 @@ namespace graphics_backend
 		virtual bool IsCurrent(ShaderLayoutRef const& layout) const = 0;
 		virtual ShaderMountResult MountShaderLibrary(std::string const& name, std::filesystem::path const& file,
 			std::filesystem::path const& manifest) = 0;
+		// Returns the manifest format version ("shLib-v1".."shLib-v4") of the active library, or empty if unmounted.
+		virtual std::string MountedLibraryFormatVersion(std::string const& library) const
+		{
+			auto version = AcquireShaderLibrary(library);
+			return version ? version->formatVersion : std::string{};
+		}
+		static bool IsLegacyFormatVersion(std::string_view formatVersion) noexcept
+		{
+			return formatVersion == "shLib-v1" || formatVersion == "shLib-v2";
+		}
 		// Missing on historical libraries. The module is relative to the content root with .slang extension.
 		virtual ShaderCompilerSlang::target_layout::Layout const* FindTargetLayout(
 			std::string const& library, std::string const& module) const = 0;
@@ -174,6 +184,10 @@ namespace graphics_backend
 			std::string const& library, std::string const& module) const
 		{
 			if (auto result = FindTargetLayout(library, module)) return *result;
+			auto const formatVersion = MountedLibraryFormatVersion(library);
+			if (IsLegacyFormatVersion(formatVersion))
+				throw std::runtime_error(library + "::" + module + ": legacy shader library format " + formatVersion +
+					" lacks target_layout (texture return types cannot be verified). Reimport shader sources to shLib-v4.");
 			throw std::runtime_error(library + "::" + module + ": missing target layout. Reimport the shader library.");
 		}
 		virtual std::string ProjectImportError() const = 0;

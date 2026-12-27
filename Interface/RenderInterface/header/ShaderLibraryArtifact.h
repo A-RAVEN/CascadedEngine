@@ -121,7 +121,8 @@ namespace graphics_backend
 	{
 		using Modules = ShaderCompilerSlang::target_layout::Modules;
 		static std::shared_ptr<Library> Read(std::filesystem::path const& file,
-			std::filesystem::path const& manifest, std::string_view backend, std::string& digest, Modules* descriptions = nullptr)
+			std::filesystem::path const& manifest, std::string_view backend, std::string& digest,
+			Modules* descriptions = nullptr, std::string* formatVersion = nullptr)
 		{
 			std::ifstream header(manifest);
 			if (!header) throw std::runtime_error("Missing manifest " + manifest.string() + ". Reimport shader sources.");
@@ -207,6 +208,7 @@ namespace graphics_backend
 			}
 			else if (pos != bytes.size()) throw std::runtime_error("Trailing shader library data");
 			if (descriptions) *descriptions = std::move(layouts);
+			if (formatVersion) *formatVersion = std::move(version);
 			return lib;
 		}
 
@@ -394,7 +396,14 @@ namespace graphics_backend
 			}
 			if (ambiguous) throw std::invalid_argument(name + "::" + type + " ambiguous shader layout:" + candidates);
 			if (!result && (!module.empty() || !path.empty()))
+			{
+				if (IsLegacyFormatVersion(version->formatVersion))
+					throw std::invalid_argument(name + "::" + type + " (" + module + ":" + path +
+						") cannot use strongly-typed layout binding on legacy shader library format " +
+						version->formatVersion + " (missing target_layout / texture return types). "
+						"Reimport shader sources to shLib-v4 and regenerate shader parameters.");
 				throw std::invalid_argument(name + "::" + type + " missing shader layout " + module + ":" + path);
+			}
 			return result;
 		}
 
@@ -462,8 +471,10 @@ namespace graphics_backend
 			// File IO, validation and creation of all derived backend data
 			// happen before publication, outside the readers' critical section.
 			std::string digest;
+			std::string formatVersion;
 			auto candidate = std::make_shared<Mounted>();
-			candidate->library = ShaderLibraryArtifact<Library>::Read(file, manifest, backend_, digest, candidate->layouts.get());
+			candidate->library = ShaderLibraryArtifact<Library>::Read(
+				file, manifest, backend_, digest, candidate->layouts.get(), &formatVersion);
 			if (!candidate->layouts->empty()) candidate->library->PrepareBindings(*candidate->layouts);
 
 			ShaderLibraryGeneration::Requirements requirements;
@@ -478,7 +489,7 @@ namespace graphics_backend
 			std::unique_lock lock(selection_->mutex_);
 			if (!next_) throw std::overflow_error("Shader version limit reached");
 			return ShaderLibraryVersion(new ShaderLibraryGeneration(selection_, owner_, candidate, name,
-				std::move(digest), next_++, std::move(requirements)));
+				std::move(digest), std::move(formatVersion), next_++, std::move(requirements)));
 		}
 
 		ShaderMountResult Publish(std::string const& name, ShaderLibraryVersion const* expected,

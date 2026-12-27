@@ -10,14 +10,6 @@
 
 <a id="review-20261217"></a>
 
-## [2026-12-17] 旧 shLib-v2 库缺少纹理返回类型（待立项）
-
-旧标识无法区分相同布局中的 float4、uint4 和其他纹理读取结果。已知用过非 float4 纹理或来源不明的旧工程，先从源文件重新导入着色器、重新导出双目标反射并生成 C# 参数，再重新编译脚本。已有 float4 标识保持不变。
-
-- **处理**　评估为新库显式记录布局规则版本。对无法证明纹理类型的旧库，在强类型绑定前核验来源或提示重导；保留旧库按名查询。不能从旧标识反推类型。
-- **验收**　留存真实旧版 float4 与 uint4 同标识样本，在两个后端证明错误组合无法绘制，诊断指出库、参数块和迁移操作。重导后正确组合可绘制，迁移失败保留原库。继续核对历史字节基准与 v1 查询。
-- **入口**　Slang 参数布局导出、ShaderLibrary 导入与挂载、C# 参数生成和绑定检查。
-
 ## [2026-12-17] 编辑器空场景偶发百毫秒长帧（待定位）
 
 本机 Vulkan 交互窗口 720 × 480，Tracy 跳过前 60 次提交后得到 24,015 个 CPU 侧 Present 间隔。平均 1.008 ms，P95 1.676 ms，P99 2.396 ms，最大 238 ms。以下耗时发生在不同帧，尚未确定根因。
@@ -86,6 +78,10 @@
 ---
 
 # 已解决记录（保留供追溯；对应条目上移至待办后此区为空可清理）
+
+## [2026-12-27] 旧 shLib-v2 纹理布局迁移保护与双后端 float4/uint4 隔离已闭环｜`guard-legacy-shlib-texture-layouts`
+
+已在 `ShaderLibraryArtifact::Read`、`ShaderLibraryGeneration` 与 `IShaderLibraryMounts` 记录并暴露 `formatVersion`（`shLib-v1`～`shLib-v4`），对缺少 `target_layout` 的 `shLib-v1`/`shLib-v2` 旧库在 `ResolveShaderLayoutAt`、`CreateDeclaredShaderStruct` 与 `RequireTargetLayout` 给出点名库名、块/模块、旧格式版本与重导指引的明确拒绝诊断并保留按名查询兼容；顺带修复 D3D12 `ETextureAccessType::eDepthStencil` 资源标志缺失与 Vulkan 深度模板附着 `stencilLoadOp`/`stencilStoreOp` 丢弃问题。新增双后端 `TestLegacyShLibCompat` 覆盖真实 `shLib-v2` 诊断、损坏重载保旧库、`float4`/`uint4` 错配拒绝与升级 `shLib-v4` 真实像素读回，并通过 `TestShaderLibraryMounts`、`TestShaderVersions` 与 `check_shader_cache_integration.py` 双配置回归。归档见 `openspec/changes/archive/2026-12-27-guard-legacy-shlib-texture-layouts/`。
 
 ## [2026-12-27] ImGui 退出多视口、初始化失败回滚与重复清理专项验收已闭环｜`verify-imgui-viewport-teardown`
 

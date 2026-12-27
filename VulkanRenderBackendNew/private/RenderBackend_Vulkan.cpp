@@ -2001,8 +2001,12 @@ vk::RenderPass RenderBackend_Vulkan::GetOrCreateRenderPass(RenderPassCacheKey co
 		depthAttachment.samples = vk::SampleCountFlagBits::e1;
 		depthAttachment.loadOp = key.loadOps[key.colorFormats.size()];
 		depthAttachment.storeOp = key.storeOps[key.colorFormats.size()];
-		depthAttachment.stencilLoadOp = vk::AttachmentLoadOp::eDontCare;
-		depthAttachment.stencilStoreOp = vk::AttachmentStoreOp::eDontCare;
+		bool const hasStencil =
+			key.depthFormat == vk::Format::eD24UnormS8Uint ||
+			key.depthFormat == vk::Format::eD32SfloatS8Uint ||
+			key.depthFormat == vk::Format::eD16UnormS8Uint;
+		depthAttachment.stencilLoadOp = hasStencil ? depthAttachment.loadOp : vk::AttachmentLoadOp::eDontCare;
+		depthAttachment.stencilStoreOp = hasStencil ? depthAttachment.storeOp : vk::AttachmentStoreOp::eDontCare;
 		depthAttachment.initialLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
 		depthAttachment.finalLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
 		attachments.push_back(depthAttachment);

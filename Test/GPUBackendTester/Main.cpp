@@ -12,6 +12,7 @@
 #include <process.h>
 #include <ShaderLibraryMount.h>
 #include <ShaderTargetLayoutCodec.h>
+#include <ShaderLayoutContract.h>
 static void CheckShaderLibraryVersion(std::filesystem::path const& file, std::string_view expected);
 // editor-window-panel 3.1：进程内最小 WebSocket 客户端（Winsock 手写 RFC6455 客户端握手 + 掩码文本帧，
 // 零新依赖）。`winsock2.h` 必须先于 `windows.h`，否则 windows.h 会先拉进 winsock1 的声明、两边冲突；
@@ -15069,6 +15070,7 @@ namespace
 #include "TextureSubresourceViewsTest.inc"
 #include "AsyncReadbackTest.inc"
 #include "ImGuiTeardownTest.inc"
+#include "LegacyShLibCompatTest.inc"
 #include "GraphBlocksTest.inc"
 #include "GraphConstantsTest.inc"
 #include "GraphBuffersTest.inc"
