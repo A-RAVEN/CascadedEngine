@@ -64,6 +64,24 @@ internal static class FixedStepTests
         Check(clock.StepIndex == stepBeforePause, "paused preserves step index");
         clock.Paused = false;
 
+        // 3b. Pausing mid-frame inside onStep stops remaining substeps immediately
+        clock.Reset();
+        int midPauseRuns = 0;
+        var midPauseRes = clock.Advance(0.05, ctx =>
+        {
+            ++midPauseRuns;
+            if (midPauseRuns == 1) clock.Paused = true;
+        });
+        Check(midPauseRuns == 1 && midPauseRes.StepsExecuted == 1 && !midPauseRes.CatchUpClamped,
+            "mid-frame pause must halt remaining substeps");
+        clock.Paused = false;
+
+        // 3c. Very small FixedDeltaSeconds uses relative tolerance (no spurious steps on tiny/zero dt)
+        var tinyClock = new FixedStepClock(1e-13, maxSubStepsPerFrame: 4, maxFrameDeltaSeconds: 1e-6);
+        Check(tinyClock.Advance(0.0).StepsExecuted == 0, "tiny fixedDt with 0 dt runs 0 steps");
+        Check(tinyClock.Advance(5e-14).StepsExecuted == 0, "tiny fixedDt with half step runs 0 steps");
+        Check(tinyClock.Advance(5e-14).StepsExecuted == 1, "tiny fixedDt accumulates to 1 step");
+
         // 4. TimeScale = 0, 0.5, 2.0
         clock.Reset();
         clock.TimeScale = 0.0;

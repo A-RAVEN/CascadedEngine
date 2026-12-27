@@ -264,12 +264,7 @@ public sealed class CharacterController3D
 
         Body.SetPose(position, Quaternion.Identity, activate: true);
         var t = entity.Transform ?? (entity.Transform = Transform.Identity());
-        var ePos = new Vector3(t.Position.x, t.Position.y, t.Position.z);
-        var eRot = new Vector3(t.Rotation.x, t.Rotation.y, t.Rotation.z);
-        var currentQuat = Space3D.EulerXyzToQuaternion(eRot);
-        Space3D.ApplyRigidPose(new RigidPose3D(position, currentQuat), ref ePos, ref eRot);
-        t.Position = SceneValues.Vec(ePos.X, ePos.Y, ePos.Z);
-        t.Rotation = SceneValues.Vec(eRot.X, eRot.Y, eRot.Z);
+        t.Position = SceneValues.Vec(position.X, position.Y, position.Z);
 
         return State;
     }
@@ -334,17 +329,27 @@ public sealed class CharacterController3D
             }
             else if (hit.WorldNormal.Y > 0.05f)
             {
-                // Steep non-walkable slope: block uphill climb by projecting against flattened horizontal wall normal
+                // Steep non-walkable slope: block uphill horizontal climb via flattened wall normal,
+                // and project any remaining inward/downward motion & velocity onto the slope plane
+                // so the character slides downhill cleanly without repeated fraction==0 nudges or unbounded velocity.Y.
                 onSteepSlope = true;
                 var wallN = new Vector3(hit.WorldNormal.X, 0f, hit.WorldNormal.Z);
                 float wLen = wallN.Length();
                 if (wLen > 1e-5f)
                 {
                     wallN /= wLen;
-                    float dot = Vector3.Dot(leftover, wallN);
-                    if (dot < 0f) leftover -= wallN * dot;
+                    float intoWall = Vector3.Dot(leftover, wallN);
+                    if (intoWall < 0f) leftover -= wallN * intoWall;
                 }
+                float intoPlane = Vector3.Dot(leftover, hit.WorldNormal);
+                if (intoPlane < 0f) leftover -= hit.WorldNormal * intoPlane;
                 if (leftover.Y > 0f) leftover.Y = 0f;
+                float velIntoPlane = Vector3.Dot(velocity, hit.WorldNormal);
+                if (velIntoPlane < 0f)
+                {
+                    velocity -= hit.WorldNormal * velIntoPlane;
+                    if (velocity.Y > 0f) velocity.Y = 0f;
+                }
                 rem = leftover;
             }
             else

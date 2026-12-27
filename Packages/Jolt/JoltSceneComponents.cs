@@ -57,6 +57,7 @@ public static class JoltSceneComponents
 {
     public static void Register(SceneComponentRegistry registry)
     {
+        System.ArgumentNullException.ThrowIfNull(registry);
         if (registry.Find(BoxCollider3D.ComponentId) == null)
             global::Cascaded.Generated.Cascaded.Jolt.SceneComponents.Register(registry);
     }

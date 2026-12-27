@@ -216,12 +216,67 @@ static void Multiple(Host& host)
     Check(Report(stats) >= 2 && progress == 40, "parallel work");
 }
 
+static void SceneBodiesAndQueries()
+{
+    World world;
+    // Static floor on layer 0
+    BodyCreateDesc floorDesc{};
+    floorDesc.shapeType = 0; // Box
+    floorDesc.motionType = 0; // Static
+    floorDesc.objectLayer = 0;
+    floorDesc.posY = -0.5f;
+    floorDesc.rotW = 1.0f;
+    floorDesc.dimX = 20.0f; floorDesc.dimY = 0.5f; floorDesc.dimZ = 20.0f;
+    floorDesc.friction = 0.5f; floorDesc.gravityFactor = 1.0f;
+    auto floorId = world.CreateBody(floorDesc);
+    Check(!floorId.IsInvalid(), "3d11 static box");
+
+    // Zero-height capsule (halfHeight == 0) must safely construct a SphereShape without asserting
+    BodyCreateDesc zeroCapDesc{};
+    zeroCapDesc.shapeType = 2; // Capsule
+    zeroCapDesc.motionType = 2; // Dynamic
+    zeroCapDesc.objectLayer = 1;
+    zeroCapDesc.posX = 0.0f; zeroCapDesc.posY = 2.0f; zeroCapDesc.posZ = -3.0f;
+    zeroCapDesc.rotW = 1.0f;
+    zeroCapDesc.dimX = 0.0f; // halfHeight == 0
+    zeroCapDesc.dimY = 0.5f; // radius
+    zeroCapDesc.mass = 1.0f; zeroCapDesc.friction = 0.5f; zeroCapDesc.gravityFactor = 1.0f;
+    auto zeroCapId = world.CreateBody(zeroCapDesc);
+    Check(!zeroCapId.IsInvalid(), "3d11 zero-height capsule body");
+
+    world.physics.OptimizeBroadPhase();
+
+    // Raycast layer filtering & ignoreBodyId
+    QueryHit hit{};
+    Check(world.Raycast(0.0f, 2.0f, 0.0f, 0.0f, 0.0f, -1.0f, 10.0f, 1u << 1, UINT32_MAX, &hit),
+        "3d12 raycast layer 1 hit");
+    Check(hit.bodyId == zeroCapId.GetIndexAndSequenceNumber() && hit.objectLayer == 1,
+        "3d12 raycast hit id/layer");
+    Check(!world.Raycast(0.0f, 2.0f, 0.0f, 0.0f, 0.0f, -1.0f, 10.0f, 1u << 0, UINT32_MAX, &hit),
+        "3d12 raycast static-only mask miss");
+
+    // Sweep zero-height capsule (SphereShape fallback) downward onto static floor
+    JPH::ShapeRefC zeroCapSweep = new JPH::SphereShape(0.35f);
+    QueryHit sweepHit{};
+    Check(world.SweepShape(zeroCapSweep, 5.0f, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f,
+        0.0f, -5.0f, 0.0f, 1u << 0, UINT32_MAX, &sweepHit), "3d12 sweep zero-height capsule");
+    Check(sweepHit.bodyId == floorId.GetIndexAndSequenceNumber() && sweepHit.normalY > 0.99f,
+        "3d12 sweep hit floor upward normal");
+
+    // OverlapSphere finds dynamic zero-height capsule on layer 1
+    OverlapHit overlaps[4]{};
+    uint32_t ovCount = world.OverlapSphere(0.0f, 2.0f, -3.0f, 1.0f, 1u << 1, UINT32_MAX, overlaps, 4);
+    Check(ovCount == 1 && overlaps[0].bodyId == zeroCapId.GetIndexAndSequenceNumber(),
+        "3d12 overlap sphere");
+}
+
 int main(int argc, char** argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     Check(argc == 2, "pass WorkerTestHost.dll");
     Host host{LoadLibraryA(argv[1])};
     Registration registration;
+    SceneBodiesAndQueries();
     Single(host);
     Backlog(host);
     Multiple(host);

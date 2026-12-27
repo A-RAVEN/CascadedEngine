@@ -77,15 +77,26 @@ internal static class Program
         var multi = new GameInput(device, 'W', 'S', 'A', 'D', 32);
         multi.RouteTo((src, ctrl) => { Check(src == device, "multi source"); return counts[ctrl]; });
         counts['D'] = 1; // held right
+        counts['S'] = 1; // held backward
+        counts['A'] = 2; // short press left
         counts[32] = 2;  // short press jump (down+up in one frame)
         var sMulti = multi.BeginUpdate(.016).Input;
         Check(sMulti.MoveRight == new ButtonState(true, true, false) &&
+              sMulti.MoveBackward == new ButtonState(true, true, false) &&
+              sMulti.MoveLeft == new ButtonState(true, false, true) &&
               sMulti.Jump == new ButtonState(true, false, true) &&
-              sMulti.MoveForward == default && sMulti.MoveBackward == default && sMulti.MoveLeft == default,
+              sMulti.MoveForward == default,
               "5-action edge snapshot mismatch");
+        counts['S'] = 2; // release backward
+        var sReleaseBack = multi.BeginUpdate(.016).Input;
+        Check(sReleaseBack.MoveBackward == new ButtonState(false, false, true) &&
+              sReleaseBack.MoveRight == new ButtonState(false, true, false) &&
+              sReleaseBack.MoveLeft == default && sReleaseBack.Jump == default,
+              "5-action MoveBackward release mismatch");
         multi.RouteTo(null);
         var sRevoked = multi.BeginUpdate(.016).Input;
-        Check(sRevoked.MoveRight == new ButtonState(false, false, true) && sRevoked.Jump == default,
+        Check(sRevoked.MoveRight == new ButtonState(false, false, true) &&
+              sRevoked.MoveBackward == default && sRevoked.MoveLeft == default && sRevoked.Jump == default,
               "5-action target revoke did not release held MoveRight");
         // Re-routing while 'D' is still held must wait for release before firing again.
         multi.RouteTo((_, ctrl) => counts[ctrl]);

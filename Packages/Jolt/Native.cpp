@@ -182,16 +182,21 @@ JOLT_API int Step(Runtime* runtime, World* world, float dt) noexcept
 
 JOLT_API void ReadPose(World* world, uint32_t body, float* result) noexcept
 {
-    JPH::RVec3 position;
-    JPH::Quat rotation;
-    world->physics.GetBodyInterface().GetPositionAndRotation(JPH::BodyID(body), position, rotation);
-    result[0] = position.GetX();
-    result[1] = position.GetY();
-    result[2] = position.GetZ();
-    result[3] = rotation.GetX();
-    result[4] = rotation.GetY();
-    result[5] = rotation.GetZ();
-    result[6] = rotation.GetW();
+    if (!world || !result) return;
+    try
+    {
+        JPH::RVec3 position;
+        JPH::Quat rotation;
+        world->physics.GetBodyInterface().GetPositionAndRotation(JPH::BodyID(body), position, rotation);
+        result[0] = position.GetX();
+        result[1] = position.GetY();
+        result[2] = position.GetZ();
+        result[3] = rotation.GetX();
+        result[4] = rotation.GetY();
+        result[5] = rotation.GetZ();
+        result[6] = rotation.GetW();
+    }
+    catch (...) {}
 }
 
 JOLT_API int Raycast(World* world,
@@ -237,7 +242,9 @@ JOLT_API int SweepCapsule(World* world,
         return 0;
     try
     {
-        JPH::ShapeRefC shape = new JPH::CapsuleShape(halfHeight, radius);
+        JPH::ShapeRefC shape = halfHeight == 0.0f
+            ? JPH::ShapeRefC(new JPH::SphereShape(radius))
+            : JPH::ShapeRefC(new JPH::CapsuleShape(halfHeight, radius));
         return world->SweepShape(shape, px, py, pz, rx, ry, rz, rw,
             dispX, dispY, dispZ, layerMask, ignoreBodyId, outHit) ? 1 : 0;
     }

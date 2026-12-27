@@ -105,6 +105,11 @@ public sealed class Game : IGameScript, IWorkerConsumer, IProjectSceneComponents
         capsule.AddComponent(new CapsuleCollider3D { HalfHeight = 0.5f, Radius = 0.35f }, registry);
         capsule.AddComponent(new RigidBody3D { Motion = BodyMotionType.Dynamic, Mass = 1f }, registry);
 
+        var zeroCapsule = editorDoc.AddEntity("zeroCapsule");
+        zeroCapsule.Transform.Position = SceneValues.Vec(-16f, 4.0f, 0);
+        zeroCapsule.AddComponent(new CapsuleCollider3D { HalfHeight = 0.0f, Radius = 0.5f }, registry);
+        zeroCapsule.AddComponent(new RigidBody3D { Motion = BodyMotionType.Dynamic, Mass = 1f }, registry);
+
         var invalid = editorDoc.AddEntity("invalid");
         invalid.AddComponent(new BoxCollider3D { HalfExtents = new Vector3(-1f, 0.5f, 0.5f) }, registry);
 
@@ -136,6 +141,7 @@ public sealed class Game : IGameScript, IWorkerConsumer, IProjectSceneComponents
             var simBox = playCopy.Entities.Single(e => e.Name == "box");
             var simSphere = playCopy.Entities.Single(e => e.Name == "sphere");
             var simCapsule = playCopy.Entities.Single(e => e.Name == "capsule");
+            var simZeroCapsule = playCopy.Entities.Single(e => e.Name == "zeroCapsule");
             if (simBox.Transform.Scale.x != 2f || simBox.Transform.Scale.y != 1f || simBox.Transform.Scale.z != 1f)
                 throw new Exception("3D-11 writeback altered dynamic box scale");
             if (simBox.Transform.Position.x <= 1.5f)
@@ -144,6 +150,8 @@ public sealed class Game : IGameScript, IWorkerConsumer, IProjectSceneComponents
                 throw new Exception($"3D-11 sphere settle height unexpected: y={simSphere.Transform.Position.y}");
             if (MathF.Abs(simCapsule.Transform.Position.y - 0.85f) > 0.06f)
                 throw new Exception($"3D-11 capsule settle height unexpected: y={simCapsule.Transform.Position.y}");
+            if (MathF.Abs(simZeroCapsule.Transform.Position.y - 0.5f) > 0.06f)
+                throw new Exception($"3D-11 zero-height capsule settle height unexpected: y={simZeroCapsule.Transform.Position.y}");
             var finalPos = new Vector3(simBox.Transform.Position.x, simBox.Transform.Position.y, simBox.Transform.Position.z);
             sceneWorld.Dispose();
             bool threwDisposed = false;
@@ -154,11 +162,22 @@ public sealed class Game : IGameScript, IWorkerConsumer, IProjectSceneComponents
         }
 
         var pos1 = RunPlay(play1, out int count1, out var diags1);
-        if (count1 != 5) throw new Exception($"3D-11 expected 5 valid bodies, got {count1}");
+        if (count1 != 6) throw new Exception($"3D-11 expected 6 valid bodies, got {count1}");
         if (!diags1.Any(d => d.Contains(invalid.Id)))
             throw new Exception($"3D-11 missing diagnostic for invalid entity {invalid.Id}");
         if (box.Transform.Position.x != 0f || box.Transform.Position.y != 3.0f)
             throw new Exception("3D-11 play mutated source editor document");
+
+        // In-memory NaN transform must be safely skipped with a readable diagnostic (no crash)
+        var nanScene = Scene.Create("NaNTransformScene");
+        var nanEntity = nanScene.AddEntity("nanBox");
+        nanEntity.Transform.Position = SceneValues.Vec(float.NaN, 1f, 0f);
+        nanEntity.AddComponent(new BoxCollider3D { HalfExtents = new Vector3(0.5f) }, registry);
+        using (var nanWorld = JoltSceneWorld.Create(runtime, nanScene, registry))
+        {
+            if (nanWorld.TrackedBodyCount != 0 || !nanWorld.Diagnostics.Any(d => d.Contains(nanEntity.Id)))
+                throw new Exception("3D-11 NaN transform entity was not safely skipped with diagnostic");
+        }
 
         var pos2 = RunPlay(play2, out _, out _);
         if (Vector3.Distance(pos1, pos2) > 1e-4f)
@@ -218,21 +237,31 @@ public sealed class Game : IGameScript, IWorkerConsumer, IProjectSceneComponents
         if (sceneWorld.Raycast(new Vector3(0, 1, 0), Vector3.UnitZ, 20f, out _))
             throw new Exception("3D-12 ray into empty +Z unexpectedly hit");
 
-        // 5. Capsule, Sphere, Box sweeps onto 30-degree slope verify outward normal (~30 deg from +Y)
+        // 5. Capsule (including zero-height capsule), Sphere, Box sweeps onto 30-degree slope verify outward normal (~30 deg from +Y)
         if (!sceneWorld.SweepCapsule(new Vector3(10, 4, 0), Quaternion.Identity, 0.5f, 0.35f, new Vector3(0, -10, 0), out var capHit) ||
-            capHit.EntityId != slope.Id)
+            capHit.EntityId != slope.Id || capHit.Fraction <= 0f || capHit.Fraction > 1f)
             throw new Exception($"3D-12 SweepCapsule missed slope: {capHit.EntityId}");
         float slopeDeg = MathF.Acos(Math.Clamp(capHit.WorldNormal.Y, -1f, 1f)) * (180f / MathF.PI);
         if (MathF.Abs(slopeDeg - 30f) > 1.5f)
             throw new Exception($"3D-12 SweepCapsule normal angle expected ~30 deg, got {slopeDeg:F2} (n={capHit.WorldNormal})");
 
+        if (!sceneWorld.SweepCapsule(new Vector3(10, 4, 0), Quaternion.Identity, 0.0f, 0.35f, new Vector3(0, -10, 0), out var zeroCapHit) ||
+            zeroCapHit.EntityId != slope.Id || zeroCapHit.Fraction <= 0f || zeroCapHit.Fraction > 1f)
+            throw new Exception("3D-12 SweepCapsule(halfHeight=0) missed slope");
+
         if (!sceneWorld.SweepSphere(new Vector3(10, 4, 0), 0.4f, new Vector3(0, -10, 0), out var sphHit) ||
-            sphHit.EntityId != slope.Id)
+            sphHit.EntityId != slope.Id || sphHit.Fraction <= 0f || sphHit.Fraction > 1f)
             throw new Exception("3D-12 SweepSphere missed slope");
+        float sphDeg = MathF.Acos(Math.Clamp(sphHit.WorldNormal.Y, -1f, 1f)) * (180f / MathF.PI);
+        if (MathF.Abs(sphDeg - 30f) > 1.5f)
+            throw new Exception($"3D-12 SweepSphere normal angle expected ~30 deg, got {sphDeg:F2}");
 
         if (!sceneWorld.SweepBox(new Vector3(10, 4, 0), Quaternion.Identity, new Vector3(0.4f), new Vector3(0, -10, 0), out var boxHit) ||
-            boxHit.EntityId != slope.Id)
+            boxHit.EntityId != slope.Id || boxHit.Fraction <= 0f || boxHit.Fraction > 1f)
             throw new Exception("3D-12 SweepBox missed slope");
+        float boxDeg = MathF.Acos(Math.Clamp(boxHit.WorldNormal.Y, -1f, 1f)) * (180f / MathF.PI);
+        if (MathF.Abs(boxDeg - 30f) > 1.5f)
+            throw new Exception($"3D-12 SweepBox normal angle expected ~30 deg, got {boxDeg:F2}");
 
         // 6. OverlapSphere layer filtering
         var overlapAll = sceneWorld.OverlapSphere(new Vector3(0, 1, -3.5f), 2.5f, PhysicsLayers.AllMask);
@@ -308,9 +337,20 @@ public sealed class Game : IGameScript, IWorkerConsumer, IProjectSceneComponents
             return s;
         }
 
-        // 1. Fall & land on ground, then climb 30-degree walkable ramp
+        // 1. Fall & land on ground, then climb 30-degree walkable ramp (using SceneCodec play copy from editorDoc)
         var editorDoc = BuildArena();
-        var play1 = BuildArena();
+        string tmpDir = Environment.GetEnvironmentVariable("CASCADED_TMP_DIR")
+            ?? System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "tmp");
+        System.IO.Directory.CreateDirectory(tmpDir);
+        string tempArenaPath = System.IO.Path.Combine(tmpDir, $"cascaded-jolt-3d13-{Guid.NewGuid():N}.scene");
+        Scene ClonePlayArena()
+        {
+            SceneCodec.Save(editorDoc, tempArenaPath);
+            return SceneCodec.Load(tempArenaPath);
+        }
+        try
+        {
+        var play1 = ClonePlayArena();
         using (var sw = JoltSceneWorld.Create(runtime, play1, registry))
         {
             var player = play1.Entities.Single(e => e.Name == "player");
@@ -333,8 +373,8 @@ public sealed class Game : IGameScript, IWorkerConsumer, IProjectSceneComponents
                 throw new Exception($"3D-13 30-deg walkable ramp climb failed: pos={ctrl.State.Position}");
         }
 
-        // 2. Steep 65-degree slope must block climbing
-        var playSteep = BuildArena();
+        // 2a. Steep 65-degree slope must block uphill climbing AND prevent horizontal clipping/tunneling
+        var playSteep = ClonePlayArena();
         playSteep.Entities.Single(e => e.Name == "player").Transform.Position = SceneValues.Vec(1.5f, 0.9f, -6f);
         using (var sw = JoltSceneWorld.Create(runtime, playSteep, registry))
         {
@@ -346,14 +386,41 @@ public sealed class Game : IGameScript, IWorkerConsumer, IProjectSceneComponents
             ctrl.LatchInput(new CharacterInput3D(1f, 0f, false));
             for (int i = 0; i < 90; ++i)
                 sw.Step(clock, 1.0 / 60.0, beforePhysicsStep: s => ctrl.StepFixed((float)s.FixedDeltaSeconds));
-            if (ctrl.State.Position.Y > baseY + 0.25f)
-                throw new Exception($"3D-13 character climbed 65-deg steep slope: baseY={baseY}, pos={ctrl.State.Position}");
+            if (!Space3D.IsFinite(ctrl.State.Position) ||
+                ctrl.State.Position.Y > baseY + 0.25f ||
+                ctrl.State.Position.X >= 3.8f)
+                throw new Exception($"3D-13 character climbed or tunneled 65-deg steep slope: baseY={baseY}, pos={ctrl.State.Position}");
+        }
+
+        // 2b. Dropping onto 65-degree steep slope must slide cleanly downhill with bounded velocity.Y (no stall/divergence/tunneling)
+        var playSteepDrop = ClonePlayArena();
+        playSteepDrop.Entities.Single(e => e.Name == "player").Transform.Position = SceneValues.Vec(3.9f, 3.3f, -6f);
+        using (var sw = JoltSceneWorld.Create(runtime, playSteepDrop, registry))
+        {
+            var ctrl = CharacterController3D.Attach(sw, playSteepDrop.Entities.Single(e => e.Name == "player"), registry: registry);
+            var clock = new FixedStepClock(1.0 / 60.0);
+            bool sawSteepSlide = false;
+            float minVelY = 0f;
+            for (int i = 0; i < 180; ++i)
+            {
+                sw.Step(clock, 1.0 / 60.0, beforePhysicsStep: s =>
+                {
+                    var st = ctrl.StepFixed((float)s.FixedDeltaSeconds);
+                    if (st.OnSteepSlope) sawSteepSlide = true;
+                    if (st.Velocity.Y < minVelY) minVelY = st.Velocity.Y;
+                });
+            }
+            if (!sawSteepSlide)
+                throw new Exception($"3D-13 steep drop test never contacted steep slope: state={ctrl.State}");
+            if (!Space3D.IsFinite(ctrl.State.Position) || minVelY < -15f ||
+                !ctrl.State.IsGrounded || ctrl.State.Position.Y > 1.05f || ctrl.State.Position.X >= 3.4f)
+                throw new Exception($"3D-13 steep drop slide failed: minVelY={minVelY:F2}, state={ctrl.State}");
         }
 
         // 3. Jump + no mid-air double-jump + 30Hz vs 120Hz fixed-step determinism
         (float PeakY, float EndX) RunJumpAtHz(int renderHz)
         {
-            var s = BuildArena();
+            var s = ClonePlayArena();
             s.Entities.Single(e => e.Name == "player").Transform.Position = SceneValues.Vec(-15f, 0.9f, 0f);
             using var sw = JoltSceneWorld.Create(runtime, s, registry);
             var ctrl = CharacterController3D.Attach(sw, s.Entities.Single(e => e.Name == "player"), registry: registry);
@@ -390,7 +457,7 @@ public sealed class Game : IGameScript, IWorkerConsumer, IProjectSceneComponents
             throw new Exception($"3D-13 30Hz vs 120Hz diverged: {r30} vs {r120}");
 
         // 4. Push dynamic crate on floor + play-copy isolation + disposed rejection
-        var playPush = BuildArena();
+        var playPush = ClonePlayArena();
         playPush.Entities.Single(e => e.Name == "player").Transform.Position = SceneValues.Vec(0.5f, 0.9f, 6.0f);
         var swPush = JoltSceneWorld.Create(runtime, playPush, registry);
         var pushCtrl = CharacterController3D.Attach(swPush, playPush.Entities.Single(e => e.Name == "player"), registry: registry);
@@ -416,6 +483,11 @@ public sealed class Game : IGameScript, IWorkerConsumer, IProjectSceneComponents
         if (!threwDisposed) throw new Exception("3D-13 disposed controller accepted StepFixed");
 
         Console.WriteLine($"Jolt 3D-13 character controller verified (jumpPeak={r30.PeakY:F3}m, 30vs120Hz=MATCH, cratePushDx={crateMoved:F3}m)");
+        }
+        finally
+        {
+            try { System.IO.File.Delete(tempArenaPath); } catch { }
+        }
     }
 
     private struct TransformParentStub

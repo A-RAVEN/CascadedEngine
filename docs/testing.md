@@ -865,7 +865,8 @@ out/build/x64-debug/bin/GPUBackendTester.exe --backend d3d12 --test TestLegacySh
 ```powershell
 dotnet run --project Test/Math3DTests/Math3DTests.csproj -p:NuGetAudit=false
 dotnet run --project Test/Math3DTests/Math3DTests.csproj -p:NuGetAudit=false -- --negative
-`dotnet run --project Test/GameInputTests/GameInputTests.csproj -p:NuGetAudit=false`（含 `ViewportFrame.RequestSelection`、`EditorScenePlay` 与 `3D-10` `FixedStepClock` 固定步长/暂停/时间缩放/补帧上限回归）
+# 含 ViewportFrame.RequestSelection、EditorScenePlay、3D-10 FixedStepClock 与 3D-13 五动作输入回归
+dotnet run --project Test/GameInputTests/GameInputTests.csproj -p:NuGetAudit=false
 out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe --backend vulkan --headless 2 --test TestEditorAgentControl
 out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe --backend d3d12 --headless 2 --test TestEditorAgentControl
 out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe --backend vulkan --headless 2 --test TestReferencedSceneMeshes
@@ -874,10 +875,12 @@ out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe --backend d3d12 --headle
 
 ### 可选 Jolt 物理（场景刚体、空间查询与角色控制器）回归（`Test/Jolt`）
 
-`out/jolt/build.bat` 编译 `CascadedJoltNative.dll` 与 `JoltWorkerTests.exe`，`Test/Jolt/Managed/NativeModuleTests.csproj` 验证真实 Jolt worker 池、`3D-01` 四元数/欧拉往返、`3D-11` 地面/斜坡/动态箱球胶囊体实例化与试玩隔离/重复试玩一致性、`3D-12` 按层过滤射线/形状扫掠/重叠查询与实体 UUID 关联、`3D-13` 3D 角色控制器（落地、30° 斜坡、65° 陡坡阻挡、30Hz vs 120Hz 固定步长跳跃与推箱），以及可回收程序集卸载（`collected=3`）。
+通过 CMake 构建 `Packages/Jolt`（产出 `CascadedJoltNative.dll` 与 `JoltWorkerTests.exe`），再运行 `JoltWorkerTests.exe` 与 `Test/Jolt/Managed/NativeModuleTests.csproj`，验证真实 Jolt worker 池、`3D-01` 四元数/欧拉往返、`3D-11` 地面/斜坡/动态箱球胶囊体实例化与试玩隔离/重复试玩一致性、`3D-12` 按层过滤射线/形状扫掠/重叠查询与实体 UUID 关联、`3D-13` 3D 角色控制器（落地、30° 斜坡、65° 陡坡阻挡与下滑、30Hz vs 120Hz 固定步长跳跃与推箱），以及可回收程序集卸载（`collected=3`）。
 
 ```powershell
-cmd /c out\jolt\build.bat
+# 配置并构建 Packages/Jolt（若离线环境已有 JoltPhysics 源码，可追加 -DFETCHCONTENT_SOURCE_DIR_JOLTPHYSICS=<path>）
+cmake -S Packages/Jolt -B out/jolt -DCA_JOLT_TESTS=ON
+cmake --build out/jolt --config Release
 $env:PATH = (Resolve-Path 'out\build\x64-relWithDebugInfo\bin').Path + ';' + $env:PATH
 out\jolt\JoltWorkerTests.exe (Resolve-Path 'out\build\x64-relWithDebugInfo\bin\WorkerTestHost.dll').Path
 $hostAsm = (Resolve-Path 'out\build\x64-relWithDebugInfo\bin\Scripting.Managed.dll').Path

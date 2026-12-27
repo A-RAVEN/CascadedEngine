@@ -217,8 +217,8 @@ public sealed partial class JoltSceneWorld : IDisposable
                 diagnostics.Add($"Entity '{entity.Id}' has non-finite collider center; skipped Jolt body.");
                 continue;
             }
-            var scaledOffset = new Vector3(localCenter.X * worldScale.X, localCenter.Y * worldScale.Y, localCenter.Z * worldScale.Z);
-            var bodyPosition = worldPose.Position + Vector3.Transform(scaledOffset, worldPose.Rotation);
+            var bodyPosition = Vector3.Transform(localCenter, worldMatrix);
+            var scaledOffset = Vector3.Transform(bodyPosition - worldPose.Position, Quaternion.Inverse(worldPose.Rotation));
             int objectLayer = requestedLayer >= 0
                 ? requestedLayer
                 : (motion == BodyMotionType.Static ? PhysicsLayers.Static : PhysicsLayers.Dynamic);
@@ -338,10 +338,52 @@ public sealed partial class JoltSceneWorld : IDisposable
     public void WriteBackDynamicPoses()
     {
         ObjectDisposedException.ThrowIf(disposed, this);
-        TransformHierarchyResult hierarchy = null;
-        foreach (var binding in byEntity.Values)
+        // Order dynamic bodies deterministically (roots before children) so dynamic-under-dynamic chains stay consistent.
+        var dynamicBindings = new List<BodyBinding>();
+        foreach (var b in byEntity.Values)
         {
-            if (binding.Motion != BodyMotionType.Dynamic) continue;
+            if (b.Motion == BodyMotionType.Dynamic)
+                dynamicBindings.Add(b);
+        }
+        if (dynamicBindings.Count == 0) return;
+
+        bool anyParented = false;
+        foreach (var b in dynamicBindings)
+        {
+            if (b.HasParent) { anyParented = true; break; }
+        }
+
+        if (anyParented)
+        {
+            var parentMap = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var e in playScene.Entities)
+            {
+                if (e != null && !string.IsNullOrEmpty(e.Id))
+                    parentMap[e.Id] = ReadParentId(e);
+            }
+            int GetDepth(string id)
+            {
+                int depth = 0;
+                var cur = id;
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                while (parentMap.TryGetValue(cur, out var p) && !string.IsNullOrEmpty(p) && seen.Add(p))
+                {
+                    ++depth;
+                    cur = p;
+                }
+                return depth;
+            }
+            dynamicBindings.Sort((a, b) =>
+            {
+                int cmp = GetDepth(a.EntityId).CompareTo(GetDepth(b.EntityId));
+                return cmp != 0 ? cmp : StringComparer.Ordinal.Compare(a.EntityId, b.EntityId);
+            });
+        }
+
+        TransformHierarchyResult hierarchy = null;
+        var updatedDynamicIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var binding in dynamicBindings)
+        {
             var joltPose = binding.Body.Pose;
             var rot = Space3D.ValidateRotation(joltPose.Rotation, nameof(joltPose));
             var entityWorldPos = joltPose.Position - Vector3.Transform(binding.ScaledCenterOffset, rot);
@@ -350,7 +392,11 @@ public sealed partial class JoltSceneWorld : IDisposable
             RigidPose3D localPoseToWrite = worldRigidPose;
             if (binding.HasParent)
             {
-                hierarchy ??= SolveHierarchy(playScene);
+                if (hierarchy == null || updatedDynamicIds.Count > 0)
+                {
+                    hierarchy = SolveHierarchy(playScene);
+                    updatedDynamicIds.Clear();
+                }
                 if (hierarchy.TryGetParentWorldMatrix(binding.EntityId, out var parentWorld) &&
                     parentWorld != Matrix4x4.Identity)
                 {
@@ -377,6 +423,7 @@ public sealed partial class JoltSceneWorld : IDisposable
             Space3D.ApplyRigidPose(localPoseToWrite, ref pos, ref euler);
             t.Position = SceneValues.Vec(pos.X, pos.Y, pos.Z);
             t.Rotation = SceneValues.Vec(euler.X, euler.Y, euler.Z);
+            updatedDynamicIds.Add(binding.EntityId);
         }
     }
 

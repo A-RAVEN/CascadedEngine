@@ -207,7 +207,9 @@ struct World
         else
         {
             if (d.dimX < 0.0f || d.dimY <= 0.0f) return JPH::BodyID();
-            shape = new JPH::CapsuleShape(d.dimX, d.dimY);
+            shape = d.dimX == 0.0f
+                ? JPH::ShapeRefC(new JPH::SphereShape(d.dimY))
+                : JPH::ShapeRefC(new JPH::CapsuleShape(d.dimX, d.dimY));
         }
 
         JPH::EMotionType motion = d.motionType == 0 ? JPH::EMotionType::Static

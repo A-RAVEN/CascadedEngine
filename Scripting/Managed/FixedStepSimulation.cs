@@ -127,7 +127,8 @@ public sealed class FixedStepClock
         int executed = 0;
         int limit = maxSubStepsPerFrame;
         double stepDt = fixedDeltaSeconds;
-        while (executed < limit && Accumulator + StepTolerance >= stepDt)
+        double tolerance = Math.Min(StepTolerance, stepDt * 1e-6);
+        while (!Paused && executed < limit && Accumulator + tolerance >= stepDt)
         {
             Accumulator = Math.Max(0.0, Accumulator - stepDt);
             ++StepIndex;
@@ -138,7 +139,7 @@ public sealed class FixedStepClock
         }
 
         bool catchUpClamped = false;
-        if (Accumulator + StepTolerance >= stepDt)
+        if (!Paused && Accumulator + tolerance >= stepDt)
         {
             // Drop excess backlog to prevent spiral-of-death carry-over across subsequent frames.
             Accumulator = 0.0;
