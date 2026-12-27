@@ -39,6 +39,7 @@
 namespace graphics_backend
 {
 	class VulkanWindowHandle;
+	struct VulkanAsyncReadbackState;
 
 	// editor-window-panel（⑩ 展示证明）：窗口 backbuffer 呈现前捕获的共享状态。
 	// `Readback(Backbuffer)` 登记它并返回 token；真正的拷贝在 `PresentWindows` 调用
@@ -265,7 +266,7 @@ namespace graphics_backend
 		};
 		QueueTimeline& Timeline(EGPUQueueType queue) { return m_GraphTimelines[queue == EGPUQueueType::eCompute ? 1 : 0]; }
 		GPUFencePoint SubmitGraphBatch(vk::Queue queue, EGPUQueueType type, vk::SubmitInfo const& info,
-			vk::Fence fence, GPUCompletionSet const& waits);
+			vk::Fence fence, GPUCompletionSet const& waits, bool recordList = true);
 		bool HasGraphTimeline() const { return static_cast<bool>(m_GraphTimelines[0].semaphore); }
 		GPUWaitStatus RetireDeferred(std::unique_lock<std::mutex>& lock, bool drain, size_t* selected = nullptr);
 		bool CanDeferGraph(castl::shared_ptr<GPUGraph> const& graph) const;
@@ -293,6 +294,11 @@ namespace graphics_backend
 #endif
 		std::mutex m_GraphExecutionMutex;
 		std::shared_mutex m_GraphDeviceLifetime;
+		std::vector<std::weak_ptr<VulkanAsyncReadbackState>> m_InFlightReadbacks;
+		void RegisterAsyncReadbackLocked(std::shared_ptr<VulkanAsyncReadbackState> const& state);
+		void CompleteAsyncReadback(VulkanAsyncReadbackState& state, bool copyToDst, bool waitOk) noexcept;
+		void DrainInFlightReadbacksLocked() noexcept;
+		friend struct VulkanAsyncReadbackState;
 		std::unique_ptr<VulkanGraphExecutor> m_QuarantinedExecutor;
 		std::unique_ptr<VulkanGPUTiming> m_QuarantinedTiming;
 		GraphError m_GraphExecutionFailure = GraphError::None;

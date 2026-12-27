@@ -824,5 +824,7 @@ python -B -O Tools/check_interface_encapsulation.py --probe-build-dir out/build/
 
 ```powershell
 out/build/x64-debug/bin/GPUBackendTester.exe --backend d3d12 --test TestAsyncReadback
-$env:CASCADED_ASYNC_READBACK_SHUTDOWN='1'; out/build/x64-debug/bin/GPUBackendTester.exe --backend d3d12 --test TestAsyncReadback; Remove-Item Env:CASCADED_ASYNC_READBACK_SHUTDOWN
+out/build/x64-debug/bin/GPUBackendTester.exe --backend vulkan --test TestAsyncReadback
+$env:CASCADED_ASYNC_READBACK_SHUTDOWN='1'; out/build/x64-debug/bin/GPUBackendTester.exe --backend vulkan --test TestAsyncReadback; Remove-Item Env:CASCADED_ASYNC_READBACK_SHUTDOWN
+$env:CASCADED_TEST_DISABLE_TIMELINE='1'; out/build/x64-debug/bin/GPUBackendTester.exe --backend vulkan --test TestAsyncReadback; Remove-Item Env:CASCADED_TEST_DISABLE_TIMELINE
 ```

@@ -46,9 +46,10 @@ namespace async_readback_test
 		};
 
 		// 1. Gated queue non-blocking async submission check (when queue gate is available: Debug / probe builds)
+		// Note: Vulkan's TestGraphQueueGate relies on timeline semaphores, so skip only when timeline is explicitly disabled.
 		using GateAction = bool (*)(CRenderBackend*, int) noexcept;
 		auto gateAction = reinterpret_cast<GateAction>(GetProcAddress(module, "TestGraphQueueGate"));
-		if (gateAction != nullptr)
+		if (gateAction != nullptr && !(vulkan && EnvTextA("CASCADED_TEST_DISABLE_TIMELINE") == "1"))
 		{
 			auto tex = makeTex();
 			auto buf = makeBuf();
