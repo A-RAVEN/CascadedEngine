@@ -179,7 +179,7 @@
 
 **[复审遗留问题](#复审遗留问题)** ImGui 多视口/初始化失败退出清理（B5）与旧 `shLib-v2` 纹理布局迁移保护（B6）均已归档；后续用 P3a 定位编辑器空场景长帧尖峰。
 
-**[3D 游戏与编辑器（视口编辑与空间基础组合已全部归档）](#3d-游戏与编辑器)** 路线 B 组合一与 3D 视口编辑与空间基础 4 项已全部按顺序归档：**3D-01** [`2026-12-27-verify-3d-math-conventions`](../openspec/changes/archive/2026-12-27-verify-3d-math-conventions/evidence/verification.md) → **3D-01b** [`2026-12-27-add-unity-sceneview-camera`](../openspec/changes/archive/2026-12-27-add-unity-sceneview-camera/evidence/verification.md) → **3D-05** [`2026-12-27-add-transform-3d-relations`](../openspec/changes/archive/2026-12-27-add-transform-3d-relations/evidence/verification.md) → **3D-06** [`2026-12-27-pick-meshes-in-scene-view`](../openspec/changes/archive/2026-12-27-pick-meshes-in-scene-view/evidence/verification.md)，后续进入 `3D-07` Gizmo 与 `3D-10`～`3D-14` 物理沙盒。**[图形接口与性能](#通用性能插桩)** 已交付 P0 至 P3a，P4、P5 暂缓。**[多线程与任务调度](#多线程与任务调度)** 已完成原生调度（T0～T2）、C++/C# 异步接口（T3a～T5）及真实负载验证（T6～T10b）。
+**[3D 游戏与编辑器（当前推进 · 物理与角色控制核心链）](#3d-游戏与编辑器)** 路线 B 组合一与 3D 视口编辑与空间基础 4 项（`3D-01`、`3D-01b`、`3D-05`、`3D-06`）已全部归档；当前按顺序推进已立项的物理与角色控制 4 项：**3D-10** [`add-fixed-step-simulation`](../openspec/changes/add-fixed-step-simulation/proposal.md) → **3D-11** [`instantiate-jolt-scene-bodies`](../openspec/changes/instantiate-jolt-scene-bodies/proposal.md) → **3D-12** [`add-jolt-spatial-queries`](../openspec/changes/add-jolt-spatial-queries/proposal.md) → **3D-13** [`add-3d-character-controller`](../openspec/changes/add-3d-character-controller/proposal.md)，随后接 `3D-07` Gizmo 与 `3D-14` 第三人称 3D 物理沙盒。**[图形接口与性能](#通用性能插桩)** 已交付 P0 至 P3a，P4、P5 暂缓。**[多线程与任务调度](#多线程与任务调度)** 已完成原生调度（T0～T2）、C++/C# 异步接口（T3a～T5）及真实负载验证（T6～T10b）。
 
 ### 全仓专项审计与整改
 
@@ -615,8 +615,12 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | 3D-04 | [`edit-custom-scene-components`](../openspec/changes/archive/2026-12-20-edit-custom-scene-components/proposal.md) | 已归档 2026-12-20 | 从 Inspector 添加、编辑和移除组件，未保存参数可直接试玩，重开后值一致。 |
 | 3D-05 | [`add-transform-3d-relations`](../openspec/changes/archive/2026-12-27-add-transform-3d-relations/evidence/verification.md) | 已归档 2026-12-27 | 通用场景组件 `String` 字段支持 + `Packages/Math3D/TransformHierarchy3D` 迭代式父子世界变换求解与 `Reparent`（环/自引用/缺失父引用/退化矩阵保护无 NaN）+ `[SceneComponent("transform.parent")]` 接入 `Samples/Mesh3D`（含 `MeshEcs` 与预览包围盒），双后端 `TestReferencedSceneMeshes` 与 `Math3DTests` 全绿。 |
 | 3D-06 | [`pick-meshes-in-scene-view`](../openspec/changes/archive/2026-12-27-pick-meshes-in-scene-view/evidence/verification.md) | 已归档 2026-12-27 | 维度无关 `ViewportFrame.RequestSelection` 回调契约（生命周期/试玩/非预览守卫）+ `Packages/Math3D/RayPicking3D` 视口反投影与 AABB/Möller–Trumbore 最近可见网格拾取，接入 `Samples/Mesh3D` 与 Inspector/`F` 聚焦联动且与导航手势零冲突，双后端 `TestEditorAgentControl` 与 `Math3DTests` 全绿。 |
+| 3D-10 | [`add-fixed-step-simulation`](../openspec/changes/add-fixed-step-simulation/proposal.md) | 可独立推进 | 游戏会话可控制固定步长、暂停、时间缩放和补帧上限，工程决定更新顺序，试玩重启彻底重置。 |
+| 3D-11 | [`instantiate-jolt-scene-bodies`](../openspec/changes/instantiate-jolt-scene-bodies/proposal.md) | 04、05、10 | 可选 Jolt 包声明碰撞体/刚体场景组件，实例化地面、斜坡与动态箱子/球体/胶囊体，位姿只写回试玩副本，停止后释放。 |
+| 3D-12 | [`add-jolt-spatial-queries`](../openspec/changes/add-jolt-spatial-queries/proposal.md) | 11 | 可选 Jolt 包提供按对象层掩码过滤的射线、形状扫掠与重叠查询，命中结果自动关联回场景实体 UUID。 |
+| 3D-13 | [`add-3d-character-controller`](../openspec/changes/add-3d-character-controller/proposal.md) | 10、11、12 | 扩展四向移动/跳跃玩法输入并基于 Jolt 胶囊扫掠与固定步长实现落地、可通行斜坡、陡坡阻挡、跳跃与推箱。 |
 
-上述 4 项（`3D-01` → `3D-01b` → `3D-05` → `3D-06`）已全部归档完成，编辑视口现已具备完整 3D 数学校验、自由飞行/环绕/聚焦导航、父子空间层级与直接点选物体闭环；后续可进入 `3D-07` Gizmo 与 `3D-10`～`3D-14` 物理沙盒。
+上述第一批视口编辑与空间基础 4 项（`3D-01` → `3D-01b` → `3D-05` → `3D-06`）已全部归档；当前按顺序执行第二批物理与角色控制核心链（`3D-10` → `3D-11` → `3D-12` → `3D-13`），随后进入 `3D-07` Gizmo 与 `3D-14` 第三人称物理沙盒。
 
 #### 后续候选 change
 
@@ -627,10 +631,6 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | 编辑操作 | 3D-07 `edit-transforms-with-gizmos` | 04、06 | 在视口移动、旋转和缩放，能取消操作、保存并重开。 |
 | 资源身份 | 3D-08 `track-stable-asset-references` | 可独立推进 | 移动或改名后场景仍能解析资源，缺失引用可定位，旧路径有迁移方案。 |
 | 内容复用 | 3D-09 `instantiate-scene-prefabs` | 03、05、08 | 同一箱子模板可多次实例化，内部引用重映射，实例可独立修改。 |
-| 模拟时间 | 3D-10 `add-fixed-step-simulation` | 可独立推进 | 游戏会话可控制固定步长、暂停、时间缩放和补帧上限，工程决定更新顺序。 |
-| 物理接入 | 3D-11 `instantiate-jolt-scene-bodies` | 04、05、10 | 从场景创建静态地面、斜坡和动态箱子，物理位姿只写回试玩副本，停止后释放。 |
-| 物理查询 | 3D-12 `add-jolt-spatial-queries` | 11 | 工程可按层过滤射线和形状扫掠，命中结果能关联场景对象。 |
-| 玩家控制 | 3D-13 `add-3d-character-controller` | 12 | 角色处理落地、坡面、跳跃和推箱，按固定步长消费输入。 |
 | 验证游戏 | 3D-14 `build-third-person-sandbox` | 07、13 | 工程组合角色、出生点、第三人称相机和现有绘制管线，完成可反复试玩的关卡。 |
 
 **优先跑通试玩。** 资源身份和 Prefab 依次推进，这条线可与物理和角色控制并行，首个手工摆放的关卡无需等待两者。沙盒可玩后，按内容需要分别立项骨骼与动画采样、蒙皮接入、空间音频和运行时 UI。蒙皮与图形开发线共同核对接口。阶段 7 用同一工程验证独立发布。
