@@ -857,3 +857,12 @@ out/build/x64-debug/bin/GPUBackendTester.exe --backend d3d12 --headless 1 --test
 out/build/x64-debug/bin/GPUBackendTester.exe --backend vulkan --test TestLegacyShLibCompat
 out/build/x64-debug/bin/GPUBackendTester.exe --backend d3d12 --test TestLegacyShLibCompat
 ```
+
+### 可选 3D 数学与位姿约定纯 CPU 回归（`Test/Math3DTests`）
+
+`Test/Math3DTests/Math3DTests.csproj` 零 Jolt/GPU 依赖地验证 `Packages/Math3D` 的复合 TRS、奇异角邻域与 `q/-q` 四元数/欧拉往返、非法输入不污染目标、相机 `[0,1]` 深度与非方形视口 NDC 坐标及缩放隔离，支持 `--negative` 错序反例对照。
+
+```powershell
+dotnet run --project Test/Math3DTests/Math3DTests.csproj -p:NuGetAudit=false
+dotnet run --project Test/Math3DTests/Math3DTests.csproj -p:NuGetAudit=false -- --negative
+```

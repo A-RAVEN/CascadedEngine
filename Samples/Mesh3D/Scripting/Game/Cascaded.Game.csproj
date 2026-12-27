@@ -11,6 +11,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="$(GameContentRoot)\**\*.cs" />
+    <ProjectReference Include="$(EngineRoot)\Packages\Math3D\Cascaded.Math3D.csproj" />
     <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\..\..\Scripting\Managed\Scripting.Managed.csproj" Condition="'$(GameHostAssembly)' == ''" />
     <Reference Include="Scripting.Managed" Condition="'$(GameHostAssembly)' != ''" HintPath="$(GameHostAssembly)" Private="false" />
     <Compile Remove="$(GameContentRoot)\Game\Ecs\**\*.cs" Condition="'$(MeshEcs)' != 'true'" />

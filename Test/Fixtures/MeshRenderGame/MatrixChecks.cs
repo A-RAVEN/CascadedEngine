@@ -16,12 +16,33 @@ internal sealed class MatrixChecks : IGameScript
         var p = System.Numerics.Vector3.Transform(new(1, 2, 3), SceneView.Model(transform));
         if (System.Numerics.Vector3.Distance(p, new(12, -1, 7)) > .00001f)
             throw new Exception("Model TRS rotation order: " + p);
-        var projection = new SceneView(System.Numerics.Matrix4x4.Identity, 90, 1, 10).ViewProjection(320, 240);
+        var projection = new SceneView(System.Numerics.Matrix4x4.Identity, 90, 1, 10).ViewProjection(640, 320);
         foreach (var (z, expected) in new[] { (-1f, 0f), (-10f, 1f) })
         {
             var projected = System.Numerics.Vector4.Transform(new System.Numerics.Vector4(0, 0, z, 1), projection);
             if (MathF.Abs(projected.Z / projected.W - expected) > .00001f) throw new Exception("Camera depth range");
         }
+        var rightProjected = System.Numerics.Vector4.Transform(new System.Numerics.Vector4(1, 0, -1, 1), projection);
+        if (MathF.Abs(rightProjected.X / rightProjected.W - 0.5f) > .00001f)
+            throw new Exception("Camera aspect NDC X: " + (rightProjected.X / rightProjected.W));
+
+        // Verify camera scale isolation via SceneView.FromEntity
+        var camScene = new Scene();
+        var camA = camScene.AddEntity("CamUnit");
+        camA.Camera = new Camera();
+        camA.Transform.Position = SceneValues.Vec(1, 2, 3);
+        camA.Transform.Rotation = SceneValues.Vec(0.2f, -0.4f, 0.1f);
+        var camB = camScene.AddEntity("CamScaled");
+        camB.Camera = new Camera();
+        camB.Transform.Position = camA.Transform.Position;
+        camB.Transform.Rotation = camA.Transform.Rotation;
+        camB.Transform.Scale = SceneValues.Vec(5, -3, 0.25f);
+        var vpA = SceneView.FromEntity(camScene, camA.Id).ViewProjection(640, 320);
+        var vpB = SceneView.FromEntity(camScene, camB.Id).ViewProjection(640, 320);
+        var probePt = new System.Numerics.Vector4(0.5f, -0.5f, -3f, 1f);
+        if (System.Numerics.Vector4.Distance(System.Numerics.Vector4.Transform(probePt, vpA),
+            System.Numerics.Vector4.Transform(probePt, vpB)) > 1e-5f)
+            throw new Exception("Camera scale leaked into view-projection");
     }
     public void OnStart() { }
     public void OnUpdate(GameUpdateContext update)

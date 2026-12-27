@@ -179,7 +179,7 @@
 
 **[复审遗留问题](#复审遗留问题)** ImGui 多视口/初始化失败退出清理（B5）与旧 `shLib-v2` 纹理布局迁移保护（B6）均已归档；后续用 P3a 定位编辑器空场景长帧尖峰。
 
-**[3D 游戏与编辑器（当前下一批 · 视口编辑与空间基础组合）](#3d-游戏与编辑器)** 路线 B 组合一已全部归档，接下来按顺序推进 4 项已立项 3D 视口编辑与空间基础 change：**3D-01** [`verify-3d-math-conventions`](../openspec/changes/verify-3d-math-conventions/proposal.md) → **3D-01b** [`add-unity-sceneview-camera`](../openspec/changes/add-unity-sceneview-camera/proposal.md) → **3D-05** [`add-transform-3d-relations`](../openspec/changes/add-transform-3d-relations/proposal.md) → **3D-06** [`pick-meshes-in-scene-view`](../openspec/changes/pick-meshes-in-scene-view/proposal.md)，再接 `3D-07` Gizmo 与 `3D-10`～`3D-14` 物理沙盒。**[图形接口与性能](#通用性能插桩)** 已交付 P0 至 P3a，P4、P5 暂缓。**[多线程与任务调度](#多线程与任务调度)** 已完成原生调度（T0～T2）、C++/C# 异步接口（T3a～T5）及真实负载验证（T6～T10b）。
+**[3D 游戏与编辑器（当前下一批 · 视口编辑与空间基础组合）](#3d-游戏与编辑器)** 路线 B 组合一与 **3D-01** [`2026-12-27-verify-3d-math-conventions`](../openspec/changes/archive/2026-12-27-verify-3d-math-conventions/evidence/verification.md) 已归档，接下来按顺序推进剩余 3 项已立项 3D 视口编辑与空间基础 change：**3D-01b** [`add-unity-sceneview-camera`](../openspec/changes/add-unity-sceneview-camera/proposal.md) → **3D-05** [`add-transform-3d-relations`](../openspec/changes/add-transform-3d-relations/proposal.md) → **3D-06** [`pick-meshes-in-scene-view`](../openspec/changes/pick-meshes-in-scene-view/proposal.md)，再接 `3D-07` Gizmo 与 `3D-10`～`3D-14` 物理沙盒。**[图形接口与性能](#通用性能插桩)** 已交付 P0 至 P3a，P4、P5 暂缓。**[多线程与任务调度](#多线程与任务调度)** 已完成原生调度（T0～T2）、C++/C# 异步接口（T3a～T5）及真实负载验证（T6～T10b）。
 
 ### 全仓专项审计与整改
 
@@ -608,7 +608,7 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
-| 3D-01 | [`verify-3d-math-conventions`](../openspec/changes/verify-3d-math-conventions/proposal.md) | 可先做 | 场景、Mesh3D 和可选 Jolt 对同一位姿的解释一致，坐标、旋转和投影有数值依据。 |
+| 3D-01 | [`verify-3d-math-conventions`](../openspec/changes/archive/2026-12-27-verify-3d-math-conventions/evidence/verification.md) | 已归档 2026-12-27 | `Packages/Math3D` 已固化右手 Y 向上、行向量 TRS、奇异角邻域与 `q/-q` 互通、`[0,1]` 投影及缩放隔离，通过纯 CPU `Math3DTests`、Jolt 真实刚体往返与双后端 `Mesh3D` 回归。 |
 | 3D-01b | [`add-unity-sceneview-camera`](../openspec/changes/add-unity-sceneview-camera/proposal.md) | 01 | 维度无关视口导航输入（键盘轴/`dt`/焦点隔离/指针局部坐标）与 Unity 风格自由 SceneView 相机（右键自由视角+`WASD/QE`+`Shift`变速+滚轮调速、`Alt+左键`环绕、中键平移、滚轮缩放、`F`聚焦选中实体与热重载保态）。 |
 | 3D-02 | [`generate-scene-component-codecs`](../openspec/changes/archive/2026-12-20-generate-scene-component-codecs/proposal.md) | 已归档 2026-12-20 | 工程和包声明碰撞盒、刚体配置，即可生成读写和字段访问代码，无需运行时反射。 |
 | 3D-03 | [`persist-custom-scene-components`](../openspec/changes/archive/2026-12-20-persist-custom-scene-components/proposal.md) | 已归档 2026-12-20 | 自定义组件随实体保存，试玩隔离、重载回退和缺包保留成立，无扩展场景沿用 v1–v3。 |
