@@ -611,6 +611,20 @@ def codegen(force: bool = False) -> list[str]:
     ran = 0
     file_hashes: dict = {}   # 同一次构建里同一个文件只哈希一次（依赖名单在行与行之间高度重叠）
 
+    # 第一遍（前序）：确保所有 CODEGEN_ANNOTATED 条目的输出目录及缺失占位均已落盘，
+    # 防止冷启动或 `--codegen-all` 时某条的头文件 include 同目录尚未生成的兄弟 `.codegen.h`。
+    for row in CODEGEN_ANNOTATED:
+        _type_name, _owner_root = row[1], row[2]
+        _out_dir = gen_dir / _owner_root.replace("/", "_").replace("\\", "_")
+        _out_dir.mkdir(parents=True, exist_ok=True)
+        for _sfx in CODEGEN_PRODUCTS:
+            _out_path = _out_dir / f"{_type_name}.{_sfx}.h"
+            if not _out_path.exists():
+                try:
+                    _out_path.write_text(CODEGEN_PLACEHOLDER, encoding="utf-8")
+                except OSError:
+                    pass
+
     # 第一遍：按清单顺序判定要跑哪些条目，并把每一行的输入固化下来。判定必须串行（账本读取与"老布局
     # 搬迁"都动文件系统），而且它很便宜；昂贵的是第二遍的解析。
     plan: list[dict] = []
@@ -775,6 +789,21 @@ def codegen(force: bool = False) -> list[str]:
         with ThreadPoolExecutor(max_workers=workers) as pool:
             # map 保序：结果按清单顺序回来，写在下面第三遍。
             run_failures = list(pool.map(run_row, plan))
+
+        # 确定性单轮补跑：若本批部分条目成功、另有条目因同批兄弟 `.codegen.h` 尚未写实或并发改名
+        # 报退出码 6，在其余产物已全部落盘后串行重试一次，保证冷启动与 `--codegen-all` 单次构建即过。
+        known_gen_names = {f"{r[1]}.{sfx}.h" for r in CODEGEN_ANNOTATED for sfx in CODEGEN_PRODUCTS}
+        retry_indices = [
+            i for i, errs in enumerate(run_failures)
+            if errs and any(
+                "exit 6:" in msg and (".codegen.h" in msg or any(n in msg for n in known_gen_names))
+                for msg in errs
+            )
+        ]
+        if retry_indices and len(retry_indices) < len(plan):
+            print(f"  codegen: 检测到 {len(retry_indices)} 条同批生成头依赖冲突，执行确定性补跑...", flush=True)
+            for i in retry_indices:
+                run_failures[i] = run_row(plan[i])
 
     # 第三遍：按清单顺序汇总失败并记账 —— 日志与账本的顺序都不随并发调度变。
     for entry, entry_failures in zip(plan, run_failures):
@@ -1385,6 +1414,24 @@ def _check_bindings(product_dir: Path) -> list[str]:
 # Binding headers share value types and registry fragments. Cache the validated
 # set as a unit, with the same lifetime as the directory consumed by both sides.
 _BINDING_STAMP = '.bindings.stamp.json'
+_BINDING_ORPHAN_SUFFIXES = frozenset({".h", ".hpp", ".cpp", ".cs"})
+
+
+def prune_orphan_binding_files(product_dir: Path, expected_rel_paths: set[str]) -> list[str]:
+    """清理绑定产物目录下不在期望清单中的陈旧 `.h/.hpp/.cpp/.cs` 孤儿文件。"""
+    if not product_dir.is_dir():
+        return []
+    removed: list[str] = []
+    for path in sorted(product_dir.rglob("*")):
+        if not path.is_file() or path.name == _BINDING_STAMP:
+            continue
+        if path.suffix.lower() not in _BINDING_ORPHAN_SUFFIXES:
+            continue
+        rel = path.relative_to(product_dir).as_posix()
+        if rel not in expected_rel_paths:
+            path.unlink()
+            removed.append(rel)
+    return removed
 
 
 def _binding_products(directory: Path) -> dict[str, str]:
@@ -1497,8 +1544,12 @@ def _publish_package(root: Path, live: Path, headers, registries,
         try:
             saved = json.loads((live / _BINDING_STAMP).read_text(encoding="utf-8"))
             dependencies = set(saved["inputs"]["deps"])
-            hit = (dependencies and saved["inputs"] == inputs_for(dependencies)
-                   and saved["products"] == _binding_products(live))
+            inputs_match = bool(dependencies and saved["inputs"] == inputs_for(dependencies))
+            if inputs_match and isinstance(saved.get("products"), dict):
+                orphans = prune_orphan_binding_files(live, set(saved["products"].keys()))
+                for rel in orphans:
+                    print(f"  [绑定清理] 删除孤儿产物：{rel}", flush=True)
+            hit = inputs_match and saved["products"] == _binding_products(live)
         except (OSError, ValueError, KeyError, TypeError):
             hit = False
         if hit:
@@ -1527,6 +1578,14 @@ def _publish_package(root: Path, live: Path, headers, registries,
         for name, digest in products.items():
             if digest == _sha256_file(live / name):
                 shutil.copystat(live / name, stage / name)
+        if live.is_dir():
+            live_code = {
+                p.relative_to(live).as_posix()
+                for p in live.rglob("*")
+                if p.is_file() and p.suffix.lower() in _BINDING_ORPHAN_SUFFIXES
+            }
+            for rel in sorted(live_code - set(products.keys())):
+                print(f"  [绑定清理] 移除已下线产物：{rel}", flush=True)
         _publish_bindings(stage, live, previous)
     return []
 

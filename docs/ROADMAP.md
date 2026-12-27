@@ -338,7 +338,7 @@ GM-01 基线中，同为 80,000 B 的数据，D3D12 一千个 Buffer 分配 65,5
 
 **Vulkan 异步回读对称对齐（B3b 已归档 2026-12-27）。** 归档见 [`2026-12-27-async-vulkan-readback`](../openspec/changes/archive/2026-12-27-async-vulkan-readback/evidence/verification.md)。已移除 Vulkan `Readback` 入口 `PrepareImmediateAccess` 与末尾 `token->Wait()` 阻塞，以 `VulkanAsyncReadbackState` 复用 `SubmitGraphBatch`/`WaitGraphPoints`（并保留 `!HasGraphTimeline()` 围栏回退、主机缓存失效 `vmaInvalidateAllocation`、命令池互斥释放与关闭期 `DrainInFlightReadbacksLocked`），双后端异步读回回归、Debug 验证层与探针构建 `check_gpu_sync.py` / `check_gpu_queue_dependencies.py` 全通。
 
-**构建链与 CodeGen 工具清账（已立项 B4）。** 见 [`harden-build-and-codegen-hygiene`](../openspec/changes/harden-build-and-codegen-hygiene/proposal.md)。自动清理 `codegen/bindings/` 孤儿产物、加固 `--codegen-all` 冷启动确定性、修复 `Tools/CodeGen/check_hash_sources.py` 4 处误报并补齐 `--self-test`。
+**构建链与 CodeGen 工具清账（B4 已归档 2026-12-27）。** 归档见 [`2026-12-27-harden-build-and-codegen-hygiene`](../openspec/changes/archive/2026-12-27-harden-build-and-codegen-hygiene/evidence/verification.md)。已实现 `build.py` 的 `prune_orphan_binding_files` 孤儿绑定清理（命中缓存与全量发布双路径覆盖）、`codegen()` 全量预置占位与同批生成头退出码 6 确定性补跑，以及 `Tools/CodeGen/check_hash_sources.py` 通用规则修复（0 误报，退出码 0）与 `--self-test` 负控自检。
 
 **ImGui 退出多视口与初始化失败专项回归（已立项 B5）。** 见 [`verify-imgui-viewport-teardown`](../openspec/changes/verify-imgui-viewport-teardown/proposal.md)。补齐 `IMGUIContext` 空保护、初始化失败回滚与双后端 4 路径专项回归，确保 `IMGUIViewportContext` 池零泄漏。
 

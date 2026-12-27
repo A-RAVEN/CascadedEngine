@@ -48,28 +48,6 @@ P3a 已修正销毁顺序、输入解绑和字体所有权，Vulkan 与 D3D12 �
 
 **状态**：外部阻塞（`imgui-webview-spike` 已实测证伪、改走窗口模式 + CapturePreview，本项等上游，不是待修代码）。**问题**：composition 控制器只把网页视觉树挂进 DComp 由 DWM 合成，宿主拿不到网页像素——`WebView2.h`（NuGet 1.0.4370.26、2951155 字节）里 `SwapChain`/`IDXGI`/`D3D11` 零命中，`RootVisualTarget` 只收 IUnknown 视觉，官方 WinComp 示例无交换链无读回；[WebView2Feedback#20](https://github.com/MicrosoftEdge/WebView2Feedback/issues/20) 要 DXGI surface 至今 open。**为何**：上游没有暴露共享表面或交换链的接口，任何「读回宿主 D3D11 交换链」的设计都无从实现。**改法**：不修；实时帧需求已由 CEF 加速离屏路线满足（`cef-realtime-web-panel`，2026-12-04 归档），不再依赖 WebView2 composition。重提 composition 前先核对 issue #20 状态，并给出这次与已证伪方案的可核差异。**验收口径**：issue #20 关闭且 `WebView2.h` 出现共享表面接口（`SwapChain`/`IDXGI` 至少一处命中）才可重新评估；否则复用窗口模式捕获桥。**相关**：`openspec/changes/archive/2026-11-30-imgui-webview-spike/design.md`（Context 与 D6）、`docs/ROADMAP.md` 阶段 6 的 composition 交换链证伪记录。
 
-## [2026-11-05] check_hash_sources 把 std 别名 remove_cvref_t 当键类型点名（基线即红）｜工具（跨 change）
-
-**状态**：待修（基线 `1301768` 即红；本 change 只留档不改）。**条目**：`remove_cvref_t` 被 `check_hash_sources.py` 当作来源不明的哈希键类型点名（出现在 `Test/CoreTests/GeneratedHashTest.cpp`）；待修方向：扫描器展开 std 别名，或该测试改用显式类型。**相关**：`Tools/CodeGen/check_hash_sources.py`、`Test/CoreTests/GeneratedHashTest.cpp`、`openspec/changes/render-interface-merge/evidence/4.3-全量实测.txt`。
-
-## [2026-11-05] codegen 只写不删，输入面删除后旧产物留在构建目录｜构建系统（跨 change）
-
-**状态**：待修（跨 change）。**来源**：2026-11-05 的「绑定生成物期望检查」条目前半段（前缀通配，改名件可绕过）已由 `failure-visibility-hygiene` 修掉（`build.py` 逐接口期望检查改精确文件名），孤儿产物清理用户未点头收入本批，保留为独立条目。**条目**：codegen 只写不删，**输入面删除后旧产物留在构建目录**会被 `check_bindings` 当成真实接口（`render-interface-merge` 5.1 演练实测：孤儿 `IBindRegistry10.Bindings.cpp` 报"解析不到接口头"）；清理责任目前靠人。**相关**：`build.py` 的 codegen 段、`openspec/changes/render-interface-merge/evidence/5.1-演练.md`。
-
-## [2026-10-25] CodeGen 重编之后第一次全量跑，`VulkanCBufferBindingInfo` 会以退出码 6 失败｜构建系统（跨 change）
-
-**状态**：待修（不阻塞：再跑一次构建就过）。
-
-**问题**：`Tools/CodeGen/CodeGenMain.cpp` 一改，工具二进制就重编，随后 76 条反射规则**全部**重跑（日志里 `codegen: 重跑 76 条、跳过 0 条`）。这一轮里 `ShaderLibrary.h` 的解析在 `VulkanShaderFileInfo.codegen.h` 落盘之前发生，于是报
-`unresolved include (fatal): VulkanRenderBackendNew/private/ShaderLibrary/ShaderLibrary.h:245:10: fatal error: 'VulkanShaderFileInfo.codegen.h' file not found`，
-工具按"编译环境不完整"拒绝出码（退出码 6），构建失败。第二次跑（`重跑 5 条、跳过 71 条`）就成功。
-
-**为何**：增量判据只按"输入有没有变"排序，没有把"某条规则的头文件是另一条规则的产物"这条依赖写进去；平时只重跑少数几条，碰不到这个顺序。
-
-**改法**：把产品之间的依赖登记进 `build.py` 的 codegen 规则（或让 CodeGen 在解析失败且缺的是自己产出的头时先补跑那条）。**验收**：改 `Tools/CodeGen/CodeGenMain.cpp` 的注释触发工具重编，之后一次构建就 `BUILD SUCCESSFUL`（今天要两次）。
-
-**相关代码**：`build.py` 的 codegen 段、`Tools/CodeGen/CodeGenMain.cpp` 的 `--emit-all` 分派、日志里的 `[54/76] VulkanShaderFileInfo` / `[72/76] ShaderFileInfo` 两行。
-
 ---
 
 ## [2026-10-15] 哈希来源盘点脚本扫不到三类位置｜`require-explicit-hash-source` 后续
@@ -118,6 +96,10 @@ P3a 已修正销毁顺序、输入解绑和字体所有权，Vulkan 与 D3D12 �
 ---
 
 # 已解决记录（保留供追溯；对应条目上移至待办后此区为空可清理）
+
+## [2026-12-27] 构建链孤儿绑定清理、`--codegen-all` 冷启动与 `check_hash_sources.py` 误报已清账｜`harden-build-and-codegen-hygiene`
+
+已一次解决三项长期工具/构建欠账：① `build.py` 新增 `prune_orphan_binding_files` 并在缓存命中与全量发布双路径清理并报告 `codegen/bindings/` 孤儿文件；② `codegen()` 在并发解析前全量预置缺失占位，并对同批兄弟 `.codegen.h` 触发的退出码 6 执行确定性串行补跑，清空目录 + `--codegen-all` 80/80 一次通过；③ `Tools/CodeGen/check_hash_sources.py` 通过通用规则识别 `std::thread::id`、标量 `using` 别名、`std::remove_cvref_t` 及 Vulkan C 句柄（463 文件 0 误报，退出码 0），并新增 `--self-test` 固化未知结构体与注释 `CA_HASH_BY_BYTES` 反例。归档见 `openspec/changes/archive/2026-12-27-harden-build-and-codegen-hygiene/`。
 
 ## [2026-12-27] D3D12 外部纹理与非直读缓冲异步回读已落地｜`async-d3d12-readback`
 

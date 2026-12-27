@@ -828,3 +828,14 @@ out/build/x64-debug/bin/GPUBackendTester.exe --backend vulkan --test TestAsyncRe
 $env:CASCADED_ASYNC_READBACK_SHUTDOWN='1'; out/build/x64-debug/bin/GPUBackendTester.exe --backend vulkan --test TestAsyncReadback; Remove-Item Env:CASCADED_ASYNC_READBACK_SHUTDOWN
 $env:CASCADED_TEST_DISABLE_TIMELINE='1'; out/build/x64-debug/bin/GPUBackendTester.exe --backend vulkan --test TestAsyncReadback; Remove-Item Env:CASCADED_TEST_DISABLE_TIMELINE
 ```
+
+### CodeGen 与哈希来源盘点自检
+
+```powershell
+# 盘点仓库全部哈希键来源（干净仓库应返回 0 个来源不明，退出码 0）
+python -B Tools/CodeGen/check_hash_sources.py
+# 正反例自检（干净样本=0；未知自定义结构体=1；注释掉 CA_HASH_BY_BYTES=1）
+python -B Tools/CodeGen/check_hash_sources.py --self-test
+# 强制全量生成单次通过（自动预置占位 + 同批生成头依赖补跑 + 绑定孤儿产物清理）
+python build.py --codegen-all --no-configure --offline-fetch --with-tracy
+```
