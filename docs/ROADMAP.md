@@ -175,7 +175,7 @@
 
 **[ECS 材质与渲染管线](#ecs-材质与渲染管线)** MAT-01～05、ASSET-01～04 与场景组件前置 3D-02～04 已完成。Mesh3D 可选入 ECS 材质编辑，保留不依赖 ECS 的入口。[MAT-07A～D](#mat-07-审计后续) 已完成快照关停、上传失败处理、句柄分配与 D3D12 暂存页优化。
 
-**[GPU 资源同步与渲染质量收尾（当前优先 · 路线 B）](#gpu-内存统计与优化)** GM-07A/B、GS-01～04、GM-09 与 **GM-10A～F、GM-04、B1、B2 已归档**。接下来按 **B3 → B4** 推进：先推进 B3 [GM-05 Mesh3D 批量绘制与 MAT-07 热路径](#gpu-内存统计与优化)，再推进 B4 D3D12 异步读回对齐。GM-06 持久小 Buffer 子分配不依赖 Tight Alignment。
+**[GPU 资源同步与渲染质量收尾（当前优先 · 路线 B 组合一）](#gpu-内存统计与优化)** GM-07A/B、GS-01～04、GM-09 与 **GM-10A～F、GM-04、B1、B2 已归档**。按顺序推进组合一 5 项引擎后端与构建基础设施清账：**B3** [`async-d3d12-readback`](../openspec/changes/async-d3d12-readback/proposal.md) → **B3b** [`async-vulkan-readback`](../openspec/changes/async-vulkan-readback/proposal.md) → **B4** [`harden-build-and-codegen-hygiene`](../openspec/changes/harden-build-and-codegen-hygiene/proposal.md) → **B5** [`verify-imgui-viewport-teardown`](../openspec/changes/verify-imgui-viewport-teardown/proposal.md) → **B6** [`guard-legacy-shlib-texture-layouts`](../openspec/changes/guard-legacy-shlib-texture-layouts/proposal.md)；GM-05（Mesh3D 批量绘制）属于工程/示例端管线优化，不归入引擎图形后端缺陷。GM-06 持久小 Buffer 子分配不依赖 Tight Alignment。
 
 **[复审遗留问题](#复审遗留问题)** 编辑器主窗口已能正常退出。补测子视口和初始化失败路径，处理旧着色器库兼容性，再用 P3a 定位空场景卡顿。
 
@@ -323,7 +323,7 @@ GM-01 基线中，同为 80,000 B 的数据，D3D12 一千个 Buffer 分配 65,5
 | GM-04 · 已归档 | GM-02A | [Vulkan 上传页按需增长、对齐与超页上传](../openspec/changes/archive/2026-12-26-adapt-vulkan-upload-staging/execution.md) | 两槽小上传由 128 MiB 降到 128 KiB，突发峰值由 256 MiB 降到 160.125 MiB。超页图像、临时分配失败、跨队列保活与真实交换链读回通过。 |
 | GM-10E · 已归档 | GM-10D、GM-04 | [按完成证明回收图内存储并约束缓存预算](../openspec/changes/archive/2026-12-26-retire-graph-memory-by-budget/execution.md) | 按实际队列完成归还。D3D12 四槽相同负载峰值 1280 → 320 KiB，Vulkan 连续突发 160.125 → 80.125 MiB；受控压力每域每提交至多裁一页，回归覆盖真实窗口重建。 |
 | GM-10F · 已归档 | GM-10E（含 GM-10A 至 D、GM-04）、GS-04 | [双后端临时资源压力、碎片与同步成本审计](../openspec/changes/archive/2026-12-26-audit-transient-gpu-memory-scaling/execution.md) | [双后端临时资源审计](transient-gpu-memory-audit.html)收录 564 个普通矩阵进程、88 个历史进程、84 个实际寿命进程，完整保留旧拒绝。区分并存与已完成后复用、可写小块与可共页小块及跨队列等待成本。 |
-| GM-05 | GM-02A、MAT-07A 和 C 后的绘制复测 | Mesh3D 批量 StructuredBuffer | 由项目选择同类型记录成组、按变化区间上传和实例索引。比较对象数、描述符、复制次数、CPU 耗时与内存节省，保持着色与局部更新正确。与 MAT-07 的绘制优化待办合并评估。 |
+| GM-05 | GM-02A、MAT-07A 和 C 后的绘制复测 | Mesh3D 批量 StructuredBuffer（工程/示例端） | 由项目管线（`Samples/Mesh3D`）选择同类型记录成组、按变化区间上传和实例索引。比较对象数、描述符、复制次数、CPU 耗时与内存节省，保持着色与局部更新正确；属工程端绘制优化而非引擎图形后端缺陷。 |
 | GM-03 | GM-02A | D3D12 可选的 Tight Alignment | 按后端实例核对 SDK、D3D12MA、运行时及驱动支持。以关闭时的结果单独衡量开启后的增益，兼容性和基础内存预算均不依赖该能力。 |
 
 #### 临时资源分配与回收
@@ -333,6 +333,16 @@ GM-01 基线中，同为 80,000 B 的数据，D3D12 一千个 Buffer 分配 65,5
 **Vulkan 体纹理与子资源视图（B1 已归档 2026-12-26）。** 归档见 [`2026-12-26-fix-vulkan-3d-and-subresource-views`](../openspec/changes/archive/2026-12-26-fix-vulkan-3d-and-subresource-views/evidence/verification.md)。已统一 Vulkan 外部与图内 `e3D` 图像/视图/上传/屏障与 `VK_EXT_image_sliced_view_of_3d` 支持，修复 identity swizzle 丢弃子资源范围、图内纹理忽略 swizzle 与越界视图拒绝。双后端 `TestGraphVolumeViews`（5 份 `.u32` 逐字节全同）与 `TestTextureSubresourceViews` 均通过，Debug 验证层零 VUID。
 
 **公共接口与后端探针封装收敛（B2 已归档 2026-12-26）。** 归档见 [`2026-12-26-isolate-render-interface-probes`](../openspec/changes/archive/2026-12-26-isolate-render-interface-probes/evidence/verification.md)。已将 5 份测试探针头迁入 `Test/RenderProbes/` 并仅在 `CA_SHADER_LIFETIME_PROBES=ON` 时作为私有 include 目录注入，清除 `GraphCacheBudget.h` 故障注入宏与 36 处后端 `Tools/` 相对包含，普通构建双后端 DLL 不再导出 `InstallGraphDependencyProbe`。新增 `Tools/check_interface_encapsulation.py` 自动守卫；双模式（普通与探针构建）回归均通过。
+
+**D3D12 异步回读对齐（已立项 B3）。** 见 [`async-d3d12-readback`](../openspec/changes/async-d3d12-readback/proposal.md)。将 D3D12 外部纹理与非直读外部缓冲 `Readback` 改为真异步提交（复用 `GPUFrameManager` 队列围栏与 GPU 侧 `QueueWait`，移除 `Readback` 内 `WaitIdle` 阻塞，修复 `D3D12ReadbackToken` 的 `ComPtr` 释放与关闭期在途资源回收），补齐跨图覆写与门控异步回归，完成图形后端最后一项明确技术债收尾。
+
+**Vulkan 异步回读对称对齐（已立项 B3b）。** 见 [`async-vulkan-readback`](../openspec/changes/async-vulkan-readback/proposal.md)。移除 Vulkan `Readback` 入口 `PrepareImmediateAccess` 与末尾 `token->Wait()` 阻塞，复用时间线信号量 `SubmitToTimeline`/`WaitGraphPoints` 实现与 D3D12 完全对称的真异步回读与关闭期回收。
+
+**构建链与 CodeGen 工具清账（已立项 B4）。** 见 [`harden-build-and-codegen-hygiene`](../openspec/changes/harden-build-and-codegen-hygiene/proposal.md)。自动清理 `codegen/bindings/` 孤儿产物、加固 `--codegen-all` 冷启动确定性、修复 `Tools/CodeGen/check_hash_sources.py` 4 处误报并补齐 `--self-test`。
+
+**ImGui 退出多视口与初始化失败专项回归（已立项 B5）。** 见 [`verify-imgui-viewport-teardown`](../openspec/changes/verify-imgui-viewport-teardown/proposal.md)。补齐 `IMGUIContext` 空保护、初始化失败回滚与双后端 4 路径专项回归，确保 `IMGUIViewportContext` 池零泄漏。
+
+**旧 `shLib-v2` 纹理布局迁移保护（已立项 B6）。** 见 [`guard-legacy-shlib-texture-layouts`](../openspec/changes/guard-legacy-shlib-texture-layouts/proposal.md)。在挂载元信息中记录清单格式版本，对缺少 `target_layout` 的旧库强类型绑定给出明确迁移诊断并双后端验证 `float4`/`uint4` 纹理标量隔离。
 
 3924541b 的本机审计包含 44 个进程，29 个完成，15 个在提交前失败。以下数值仅作为回归输入和对照，不能成为生产准入条件。
 
@@ -365,7 +375,7 @@ GM-01 基线中，同为 80,000 B 的数据，D3D12 一千个 Buffer 分配 65,5
 | --- | --- | --- |
 | P1 | 常量读取方式 | GM-10C 完成后结合映射、复制和屏障成本，比较聚合目标与直接读取上传内存的适用范围。 |
 | P1 | 纹理上传 | 评估按复制布局共享暂存页，保留行距、子资源偏移及超大请求处理，验证混合上传内容。 |
-| P1 | 同步读回 | 评估有界读回池和异步完成证明，减少临时资源及全局排空，兼容现有同步调用。 |
+| P1 | 同步读回 | 已立项 **B3** [`async-d3d12-readback`](../openspec/changes/async-d3d12-readback/proposal.md)：将 D3D12 外部图像与非直读缓冲改为基于队列围栏的真异步回读，移除全设备排空并兼容既有同步直读与呈现前读回路径。 |
 | P2 | 显存预算 | 在 GM-01 分域统计及 GM-10E 临时缓存治理之外，评估持久资源与底层堆的预算响应、空池释放及失败恢复。 |
 | P3 | 碎片整理 | 先以同域实际分配失败或扩块证据确认碎片影响，再评估 D3D12MA 搬迁、描述符更新与在途版本安全。 |
 
