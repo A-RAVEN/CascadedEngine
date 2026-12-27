@@ -20,7 +20,7 @@
 | 层 | 载体 | 适合测什么 | 不适合测什么 |
 |---|---|---|---|
 | **① 纯逻辑** | `Test/CoreTests`（30 个 `.cpp`，`main` 在 `SerializerTest.cpp`） | 序列化字节、哈希值、反射与类型表、容器语义、绑定回调/嵌套镜像/公开值类型、原生五类表面的工厂与句柄往返、反向代理的结构（句柄 kind / releaseUser / 跳过方法 1013）、导入器退役/解耦（源码范围零命中 + 拉取式接口签名）这类**不碰模块、不开窗口、不需要 GPU**的判定 | 需要加载模块、需要真实后端、需要多进程或"启动即退出"的行为 |
-| **② 进程内行为** | `Test/GPUBackendTester`（当前 **87** 个测试，用例名、顺序与套件归属见 `Test/GPUBackendTester/TestSuites.inc`；其中 `TestEditorAssetBrowser`、`TestWebRenderSpike`、`TestSourceImporters`、`TestCodeSourceDisplay`、`TestUnifiedContentModel` 与 `TestImGuiBinding`、`TestImGuiDockingFrame`、`TestImGuiDockingLayout`、`TestImGuiSceneViewSpike`、`TestImGuiDockingSceneView`、`TestImGuiMultiViewport`、`TestImGuiWebViewPanel`、`TestImGuiAssetBrowser`、`TestEditorImGuiShell`、`TestEditorAgentControl`、`TestCefWebPanel` 等独立探针必须**独立进程**跑，见下） | 要真后端、真要窗口、要在引擎内部断言某模块的行为（例：`IScriptHost` 可用、`Tick` 回值正确、10 类窗口回调与生命周期、C# 提交三角形的真实像素、C# 按着色器参数驱动的常量色像素、C# 纹理采样的真实像素、C# 场景的序列化往返 / 生命周期 / 场景→图像素、C# 工厂/资源经反向代理被 C++ 调到、C# 导入器拉取式产资源 + 着色器导入器字节对拍、批式读写六条 I/O 失败路径、编辑器资产浏览的 list-assets 条目与 assets-changed、统一内容根的游戏程序集加载 / 内容根树 / 脚本资源注册、ImGui 窗内嵌 WebView2 的像素桥与 CDP 输入、编辑器 ImGui 壳的 C++ 帧宿主 / 场景外部纹理 / 资产面板 / 捕获节奏、CEF 实时面板的帧前进 / CDP oracle / 原生输入 / 回调内 p95、GPU 内存统计与临时资源分配/同步/退休回归、双后端 3D 体纹理与子资源/swizzle 视图回归） | 进程级失败（启动就该非零退出）、需要改环境变量的场景 |
+| **② 进程内行为** | `Test/GPUBackendTester`（当前 **88** 个测试，用例名、顺序与套件归属见 `Test/GPUBackendTester/TestSuites.inc`；其中 `TestEditorAssetBrowser`、`TestWebRenderSpike`、`TestSourceImporters`、`TestCodeSourceDisplay`、`TestUnifiedContentModel` 与 `TestImGuiBinding`、`TestImGuiDockingFrame`、`TestImGuiDockingLayout`、`TestImGuiSceneViewSpike`、`TestImGuiDockingSceneView`、`TestImGuiMultiViewport`、`TestImGuiWebViewPanel`、`TestImGuiAssetBrowser`、`TestEditorImGuiShell`、`TestEditorAgentControl`、`TestCefWebPanel` 等独立探针必须**独立进程**跑，见下） | 要真后端、真要窗口、要在引擎内部断言某模块的行为（例：`IScriptHost` 可用、`Tick` 回值正确、10 类窗口回调与生命周期、C# 提交三角形的真实像素、C# 按着色器参数驱动的常量色像素、C# 纹理采样的真实像素、C# 场景的序列化往返 / 生命周期 / 场景→图像素、C# 工厂/资源经反向代理被 C++ 调到、C# 导入器拉取式产资源 + 着色器导入器字节对拍、批式读写六条 I/O 失败路径、编辑器资产浏览的 list-assets 条目与 assets-changed、统一内容根的游戏程序集加载 / 内容根树 / 脚本资源注册、ImGui 窗内嵌 WebView2 的像素桥与 CDP 输入、编辑器 ImGui 壳的 C++ 帧宿主 / 场景外部纹理 / 资产面板 / 捕获节奏、CEF 实时面板的帧前进 / CDP oracle / 原生输入 / 回调内 p95、GPU 内存统计与临时资源分配/同步/退休回归、双后端 3D 体纹理与子资源/swizzle 视图回归） | 进程级失败（启动就该非零退出）、需要改环境变量的场景 |
 | **③ 进程级 / 多进程** | `check_*.py` 前缀共 14 个（`Tools/` 8 个 + `Tools/CodeGen/` 6 个），外加 `verify_readme.py`、`read_dump.py`、`spin_check.py` 三个助手 | "缺文件 / 版本不符 / ABI 不符 ⇒ 退出码与错误串"这类**一启动就失败**的路径；生成物与审计表的对账；两侧日志逐字段对拍；正常/负向像素报告的对账；`CSharpHost/README.md` 的 ABI 读数对拍 | 需要引擎内部状态的断言 |
 
 ## Python 验收脚本的优化模式回归
@@ -838,4 +838,13 @@ python -B Tools/CodeGen/check_hash_sources.py
 python -B Tools/CodeGen/check_hash_sources.py --self-test
 # 强制全量生成单次通过（自动预置占位 + 同批生成头依赖补跑 + 绑定孤儿产物清理）
 python build.py --codegen-all --no-configure --offline-fetch --with-tracy
+```
+
+### ImGui 退出与多视口清理专项回归（`TestImGuiTeardown`）
+
+`Test/GPUBackendTester/ImGuiTeardownTest.inc` 独立进程覆盖 4 条退出路径：① 未初始化/未链接上下文与重复 `Release()`、`ReleaseViewportContext(nullptr)`；② 空主窗口与空初始化图触发部分初始化失败回滚；③ 主窗口渲染后重复 `Release()`；④ 多视口次级 OS 平台视口（`Viewports.Size >= 2`）直接 `Release()`，验证 `IsViewportPoolEmpty() == true` 且 OS 窗口计数恢复初始基线。
+
+```powershell
+out/build/x64-debug/bin/GPUBackendTester.exe --backend vulkan --headless 1 --test TestImGuiTeardown
+out/build/x64-debug/bin/GPUBackendTester.exe --backend d3d12 --headless 1 --test TestImGuiTeardown
 ```

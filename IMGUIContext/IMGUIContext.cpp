@@ -1149,6 +1149,12 @@ namespace imgui_display
 		, GPUGraph* initializeGraph, ShaderInfo const& uiShader
 	)
 	{
+		if (!p_RenderBackend || !p_WindowSystem)
+			throw std::runtime_error("IMGUIContext::Initialize requires linked RenderBackend and WindowSystem");
+		if (!mainWindowHandle)
+			throw std::invalid_argument("IMGUIContext::Initialize requires a non-null mainWindowHandle");
+		if (!initializeGraph)
+			throw std::invalid_argument("IMGUIContext::Initialize requires a non-null initializeGraph");
 		m_UiShader = uiShader;
 		auto ui = graphics_backend::ShaderReference::Parse(uiShader.path.Get());
 		m_UiParams = ui.Qualify("ImguiContext");
@@ -1159,6 +1165,8 @@ namespace imgui_display
 		//p_WindowSystem = windowSystem;
 		if (m_OwnedContext) Release();
 		m_OwnedContext = ImGui::CreateContext();
+		try
+		{
 		ImGui::SetCurrentContext(m_OwnedContext);
 		ImGuiIO& io = ImGui::GetIO();
 		io.BackendPlatformUserData = this;
@@ -1284,6 +1292,12 @@ namespace imgui_display
 		p_WindowSystem->SetWindowCloseCallback(ImGui_ImplGlfw_WindowCloseCallback);
 		p_WindowSystem->SetWindowPosCallback(ImGui_ImplGlfw_WindowPosCallback);
 		p_WindowSystem->SetWindowSizeCallback(ImGui_ImplGlfw_WindowSizeCallback);
+		}
+		catch (...)
+		{
+			Release();
+			throw;
+		}
 	}
 
 
@@ -1301,8 +1315,12 @@ namespace imgui_display
 
 	void ImGui_Impl_DestroyWindow(ImGuiViewport* viewport)
 	{
+		if (!viewport) return;
 		if (auto* data = static_cast<IMGUIViewportContext*>(viewport->PlatformUserData))
-			data->pContext->ReleaseViewportContext(viewport);
+		{
+			if (data->pContext)
+				data->pContext->ReleaseViewportContext(viewport);
+		}
 	}
 	void ImGui_Impl_ShowWindow(ImGuiViewport* viewport)
 	{
@@ -1407,33 +1425,42 @@ namespace imgui_display
 		m_FrameCallback = nullptr;
 		CancelWebInput();
 		m_WebInput = nullptr;
-		if (m_LegacyInputCallbacks)
+		if (p_WindowSystem)
 		{
-			p_WindowSystem->SetWindowFocusCallback({});
-			p_WindowSystem->SetCursorEnterCallback({});
-			p_WindowSystem->SetCursorPosCallback({});
-			p_WindowSystem->SetMouseButtonCallback({});
-			p_WindowSystem->SetScrollCallback({});
-			p_WindowSystem->SetKeyCallback({});
-			p_WindowSystem->SetCharCallback({});
-			m_LegacyInputCallbacks = false;
+			if (m_LegacyInputCallbacks)
+			{
+				p_WindowSystem->SetWindowFocusCallback({});
+				p_WindowSystem->SetCursorEnterCallback({});
+				p_WindowSystem->SetCursorPosCallback({});
+				p_WindowSystem->SetMouseButtonCallback({});
+				p_WindowSystem->SetScrollCallback({});
+				p_WindowSystem->SetKeyCallback({});
+				p_WindowSystem->SetCharCallback({});
+			}
+			p_WindowSystem->SetWindowCloseCallback({});
+			p_WindowSystem->SetWindowPosCallback({});
+			p_WindowSystem->SetWindowSizeCallback({});
 		}
-		p_WindowSystem->SetWindowCloseCallback({});
-		p_WindowSystem->SetWindowPosCallback({});
-		p_WindowSystem->SetWindowSizeCallback({});
+		m_LegacyInputCallbacks = false;
 		for (auto* viewport : ImGui::GetPlatformIO().Viewports)
 		{
+			if (!viewport) continue;
 			auto* data = static_cast<IMGUIViewportContext*>(viewport->PlatformUserData);
-			if (data)
+			if (data && data->pWindowHandle)
 				if (auto* endpoint = dynamic_cast<WindowInputEndpoint*>(data->pWindowHandle.get())) endpoint->inputSink = nullptr;
 		}
 		m_Fontimage = {};
+		m_AgentCaptureTexture.reset();
 		m_TextureViewContexts.clear();
 		m_WindowHandles.clear();
 		ImGui::GetIO().BackendPlatformUserData = nullptr;
 		// DestroyContext dispatches Platform_DestroyWindow, including the main viewport.
 		ImGui::DestroyContext(owned);
 		if (previous != owned) ImGui::SetCurrentContext(previous);
+		if (p_RenderBackend)
+		{
+			try { p_RenderBackend->WaitIdle(); } catch (...) {}
+		}
 		CA_ASSERT(m_ViewportContextPool.IsEmpty(), "ImGui viewport pool still in use after shutdown");
 	}
 
@@ -1944,10 +1971,19 @@ namespace imgui_display
 
 	void IMGUIContext::ReleaseViewportContext(ImGuiViewport* viewport)
 	{
-		IMGUIViewportContext* viewportContext = (IMGUIViewportContext*)viewport->PlatformUserData;
-		if (m_WebWindow == viewportContext->pWindowHandle.get()) CancelWebInput();
-		if (auto* endpoint = dynamic_cast<WindowInputEndpoint*>(viewportContext->pWindowHandle.get())) endpoint->inputSink = nullptr;
-		viewportContext->pWindowHandle->CloseWindow();
+		if (!viewport) return;
+		IMGUIViewportContext* viewportContext = static_cast<IMGUIViewportContext*>(viewport->PlatformUserData);
+		if (!viewportContext)
+		{
+			viewport->PlatformHandle = nullptr;
+			return;
+		}
+		if (viewportContext->pWindowHandle)
+		{
+			if (m_WebWindow == viewportContext->pWindowHandle.get()) CancelWebInput();
+			if (auto* endpoint = dynamic_cast<WindowInputEndpoint*>(viewportContext->pWindowHandle.get())) endpoint->inputSink = nullptr;
+			viewportContext->pWindowHandle->CloseWindow();
+		}
 		m_ViewportContextPool.Release(viewportContext);
 		viewport->PlatformUserData = nullptr;
 		viewport->PlatformHandle = nullptr;

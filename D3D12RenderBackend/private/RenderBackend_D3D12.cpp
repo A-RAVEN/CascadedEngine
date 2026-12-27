@@ -644,6 +644,18 @@ namespace graphics_backend
 			auto memoryMutation = m_MemoryStats.Mutate();
 			m_GPUFrameManager.Collect();
 			CollectShaderPipelines();
+			for (auto itr = m_WindowContexts.begin(); itr != m_WindowContexts.end(); )
+			{
+				if (itr->first && itr->first->WindowShouldClose())
+				{
+					itr->second->Release();
+					itr = m_WindowContexts.erase(itr);
+				}
+				else
+				{
+					++itr;
+				}
+			}
 		}
 	}
 

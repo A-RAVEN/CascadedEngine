@@ -165,6 +165,7 @@ namespace imgui_display
 		void DrawView(int id = 0);
 		CRenderBackend* GetRenderBackend() const { return p_RenderBackend; }
 		IWindowSystem* GetWindowSystem() const { return p_WindowSystem; }
+		bool IsViewportPoolEmpty() const { return m_ViewportContextPool.IsEmpty(); }
 		castl::vector<castl::shared_ptr<graphics_backend::WindowHandle>> const& GetWindowHandles() const {
 			return m_WindowHandles;
 		}
@@ -293,9 +294,9 @@ namespace imgui_display
 		ShaderConstantsBuilder m_ImguiShaderConstantsBuilder;
 		ShaderBindingBuilder m_ImguiShaderBindingBuilder;
 		castl::vector<castl::shared_ptr<graphics_backend::WindowHandle>> m_WindowHandles;
-		threadsafe_utils::TThreadSafePointerPool<IMGUIViewportContext> m_ViewportContextPool;
+		mutable threadsafe_utils::TThreadSafePointerPool<IMGUIViewportContext> m_ViewportContextPool;
 		castl::deque<IMGUITextureViewContext> m_TextureViewContexts;
-		IWindowSystem* p_WindowSystem;
-		CRenderBackend* p_RenderBackend;
+		IWindowSystem* p_WindowSystem = nullptr;
+		CRenderBackend* p_RenderBackend = nullptr;
 	};
 }

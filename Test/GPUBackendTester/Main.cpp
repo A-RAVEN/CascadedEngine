@@ -15068,6 +15068,7 @@ namespace
 #include "GraphVolumeViewsTest.inc"
 #include "TextureSubresourceViewsTest.inc"
 #include "AsyncReadbackTest.inc"
+#include "ImGuiTeardownTest.inc"
 #include "GraphBlocksTest.inc"
 #include "GraphConstantsTest.inc"
 #include "GraphBuffersTest.inc"

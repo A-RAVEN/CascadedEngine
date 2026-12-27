@@ -340,7 +340,7 @@ GM-01 基线中，同为 80,000 B 的数据，D3D12 一千个 Buffer 分配 65,5
 
 **构建链与 CodeGen 工具清账（B4 已归档 2026-12-27）。** 归档见 [`2026-12-27-harden-build-and-codegen-hygiene`](../openspec/changes/archive/2026-12-27-harden-build-and-codegen-hygiene/evidence/verification.md)。已实现 `build.py` 的 `prune_orphan_binding_files` 孤儿绑定清理（命中缓存与全量发布双路径覆盖）、`codegen()` 全量预置占位与同批生成头退出码 6 确定性补跑，以及 `Tools/CodeGen/check_hash_sources.py` 通用规则修复（0 误报，退出码 0）与 `--self-test` 负控自检。
 
-**ImGui 退出多视口与初始化失败专项回归（已立项 B5）。** 见 [`verify-imgui-viewport-teardown`](../openspec/changes/verify-imgui-viewport-teardown/proposal.md)。补齐 `IMGUIContext` 空保护、初始化失败回滚与双后端 4 路径专项回归，确保 `IMGUIViewportContext` 池零泄漏。
+**ImGui 退出多视口与初始化失败专项回归（B5 已归档 2026-12-27）。** 归档见 [`2026-12-27-verify-imgui-viewport-teardown`](../openspec/changes/archive/2026-12-27-verify-imgui-viewport-teardown/evidence/verification.md)。已补齐 `IMGUIContext` 指针空保护、初始化前置校验与失败回滚、`RenderBackend_D3D12::WaitIdle()` 已关闭窗口上下文回收与只读 `IsViewportPoolEmpty()` 查询，双后端 Debug / RelWithDebInfo 通过 `TestImGuiTeardown`（4 条退出路径）、`TestImGuiBinding`、`TestImGuiDockingSceneView` 与 `TestImGuiMultiViewport`。
 
 **旧 `shLib-v2` 纹理布局迁移保护（已立项 B6）。** 见 [`guard-legacy-shlib-texture-layouts`](../openspec/changes/guard-legacy-shlib-texture-layouts/proposal.md)。在挂载元信息中记录清单格式版本，对缺少 `target_layout` 的旧库强类型绑定给出明确迁移诊断并双后端验证 `float4`/`uint4` 纹理标量隔离。
 
@@ -594,7 +594,7 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 
 | 顺序 | 方向 | 交付目标 |
 |---|---|---|
-| 1 | ImGui 退出清理 | 已修复视口和字体位图释放，双后端主窗口正常关窗。补测独立子视口、初始化失败、重复释放及句柄回收。 |
+| 1 | ImGui 退出清理 | **已归档 2026-12-27（B5）** [`2026-12-27-verify-imgui-viewport-teardown`](../openspec/changes/archive/2026-12-27-verify-imgui-viewport-teardown/evidence/verification.md)：双后端已通过未初始化/重复清理、部分初始化失败回滚、主窗口与独立次级平台视口直接关停及 OS 窗口计数回归。 |
 | 2 | 旧 shLib-v2 纹理布局迁移 | 旧库缺失纹理返回类型，不能只凭旧标识认定兼容。让工程能发现需重导的库，阻止错误绑定，并保留可验证的兼容路径。 |
 | 3 | 编辑器长帧定位 | 分开测启动、持续空闲和脚本重载，逐项解释 CEF 消息泵、脚本检查和呈现图资源处理的百毫秒尖峰，再按复现频率与影响决定优化顺序。 |
 

@@ -10,16 +10,6 @@
 
 <a id="review-20261217"></a>
 
-## [2026-12-17] 编辑器退出时归还 ImGui 视口（主窗口已修复，专项回归待补）
-
-P3a 已修正销毁顺序、输入解绑和字体所有权，Vulkan 与 D3D12 的编辑器主窗口均已实测正常关闭。仍需独立子视口、部分初始化失败、重复清理和句柄计数专项验收。
-
-修复前新旧交互样本都在退出时报 `IMGUIViewportContext` 池未清空。模块直接析构，跳过上下文清理。仅看进程退出码会漏报，也不能用这条断言推断每帧泄漏。
-
-- **处理**　先明确字体位图由 ImGui 字体图集持有，消除手动释放与上下文销毁时的重复释放风险。由宿主在 CEF、窗口及渲染模块仍存活时停止回调、解绑输入、归还视口、销毁上下文。允许未初始化、部分初始化和重复清理。
-- **验收**　用旧版本复现断言。Vulkan 和 D3D12 分别覆盖正常关窗、带独立子视口关窗和初始化失败退出。核对视口池归还数量、断言日志、句柄及残留子进程，保留字体显示、输入与停靠回归。
-- **入口**　`IMGUIContext::Initialize`、`IMGUIContext::Release`、`ReleaseViewportContext` 和测试宿主的 `TestContext`。
-
 ## [2026-12-17] 旧 shLib-v2 库缺少纹理返回类型（待立项）
 
 旧标识无法区分相同布局中的 float4、uint4 和其他纹理读取结果。已知用过非 float4 纹理或来源不明的旧工程，先从源文件重新导入着色器、重新导出双目标反射并生成 C# 参数，再重新编译脚本。已有 float4 标识保持不变。
@@ -96,6 +86,10 @@ P3a 已修正销毁顺序、输入解绑和字体所有权，Vulkan 与 D3D12 �
 ---
 
 # 已解决记录（保留供追溯；对应条目上移至待办后此区为空可清理）
+
+## [2026-12-27] ImGui 退出多视口、初始化失败回滚与重复清理专项验收已闭环｜`verify-imgui-viewport-teardown`
+
+已加固 `IMGUIContext::Initialize`（参数校验与异常回滚）、`IMGUIContext::Release`（`p_WindowSystem`/视口空保护、`m_AgentCaptureTexture` 清空与 `WaitIdle` 同步）、`ReleaseViewportContext` 空保护，并修复 `RenderBackend_D3D12::WaitIdle()` 对已关闭 `WindowContext` 的回收；新增双后端 `TestImGuiTeardown` 验证 4 条退出路径、视口池清空与 OS 窗口计数回归，保留 `TestImGuiBinding` / `TestImGuiDockingSceneView` / `TestImGuiMultiViewport` 全绿。归档见 `openspec/changes/archive/2026-12-27-verify-imgui-viewport-teardown/`。
 
 ## [2026-12-27] 构建链孤儿绑定清理、`--codegen-all` 冷启动与 `check_hash_sources.py` 误报已清账｜`harden-build-and-codegen-hygiene`
 
