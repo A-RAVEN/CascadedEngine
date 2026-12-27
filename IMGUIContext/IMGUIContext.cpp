@@ -959,27 +959,34 @@ namespace imgui_display
 		{
 			storage->SetBool(leftClickId, false);
 		}
-		else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+		else
 		{
-			bool const arm = hovered && !altDown && !rightActive && !altOrbitActive;
-			storage->SetBool(leftClickId, arm);
-			storage->SetFloat(leftClickXId, io.MousePos.x);
-			storage->SetFloat(leftClickYId, io.MousePos.y);
-		}
-		else if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
-		{
+			if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+			{
+				bool const arm = hovered && !altDown && !rightActive && !altOrbitActive;
+				storage->SetBool(leftClickId, arm);
+				storage->SetFloat(leftClickXId, io.MousePos.x);
+				storage->SetFloat(leftClickYId, io.MousePos.y);
+			}
 			if (storage->GetBool(leftClickId))
 			{
 				float const dx = io.MousePos.x - storage->GetFloat(leftClickXId);
 				float const dy = io.MousePos.y - storage->GetFloat(leftClickYId);
-				if (hovered && !altDown && !rightActive && !altOrbitActive && (dx * dx + dy * dy <= 16.0f))
-					leftClicked = true;
+				bool const withinThreshold = (dx * dx + dy * dy <= 16.0f);
+				if (altDown || rightActive || altOrbitActive || !withinThreshold)
+				{
+					storage->SetBool(leftClickId, false);
+				}
+				else if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+				{
+					if (hovered) leftClicked = true;
+					storage->SetBool(leftClickId, false);
+				}
+				else if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+				{
+					storage->SetBool(leftClickId, false);
+				}
 			}
-			storage->SetBool(leftClickId, false);
-		}
-		else if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
-		{
-			storage->SetBool(leftClickId, false);
 		}
 
 		uint32_t navFlags = kSceneViewNavNone;

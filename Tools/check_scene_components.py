@@ -73,7 +73,7 @@ def run():
          'public struct Bad { [System.Runtime.InteropServices.FieldOffset(0)] public int X; '
          '[System.Runtime.InteropServices.FieldOffset(0)] public int Y; }', "Explicit layout on 'X'"),
     ]
-    for declaration in ["public readonly int X;", "public string X;", "private int X;", "public int X {get;set;}",
+    for declaration in ["public readonly int X;", "public double X;", "private int X;", "public int X {get;set;}",
                         "public E X; } [System.Flags] public enum E { A", "public E X; } public enum E : byte { A",
                         "public E X; } public enum E { A=1,B=1"]:
         cases.append(('[SceneComponent("bad")] public struct Bad { ' + declaration + ' }', "X"))

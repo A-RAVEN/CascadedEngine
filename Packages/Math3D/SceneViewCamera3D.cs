@@ -218,8 +218,10 @@ public sealed class SceneViewCamera3D
         generation = -1;
         if (bytes.Length == 40 && BitConverter.ToUInt32(bytes.Slice(0, 4)) == StateMagicV2)
         {
-            generation = BitConverter.ToInt32(bytes.Slice(4, 4));
             var values = MemoryMarshal.Cast<byte, float>(bytes.Slice(8, 32));
+            for (int i = 0; i < 8; ++i)
+                if (!float.IsFinite(values[i])) return false;
+            generation = BitConverter.ToInt32(bytes.Slice(4, 4));
             Center = new Vector3(values[0], values[1], values[2]);
             Yaw = values[3];
             Pitch = Math.Clamp(values[4], MinPitch, MaxPitch);
@@ -231,8 +233,10 @@ public sealed class SceneViewCamera3D
         // Backward compatibility with legacy 32-byte payload: [generation:4][7 floats]
         if (bytes.Length == 32)
         {
-            generation = BitConverter.ToInt32(bytes.Slice(0, 4));
             var values = MemoryMarshal.Cast<byte, float>(bytes.Slice(4, 28));
+            for (int i = 0; i < 7; ++i)
+                if (!float.IsFinite(values[i])) return false;
+            generation = BitConverter.ToInt32(bytes.Slice(0, 4));
             Center = new Vector3(values[0], values[1], values[2]);
             Yaw = values[3];
             Pitch = Math.Clamp(values[4], MinPitch, MaxPitch);

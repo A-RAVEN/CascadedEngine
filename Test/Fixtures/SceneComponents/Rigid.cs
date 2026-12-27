@@ -12,6 +12,13 @@ public struct Body
     public Body() { }
 }
 
+[SceneComponent("fixture.tag")]
+public struct Tag
+{
+    public string Label = "default";
+    public Tag() { }
+}
+
 public static class ComponentSetup
 {
     public static void Install(SceneComponentRegistry registry)

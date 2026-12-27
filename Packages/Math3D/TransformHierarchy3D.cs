@@ -42,16 +42,19 @@ public sealed class TransformHierarchyResult
 {
     public IReadOnlyDictionary<string, Matrix4x4> WorldMatrices { get; }
     public IReadOnlyDictionary<string, Matrix4x4> LocalMatrices { get; }
+    public IReadOnlyDictionary<string, Matrix4x4> ParentWorldMatrices { get; }
     public IReadOnlyList<HierarchyDiagnostic> Diagnostics { get; }
     public bool HasDiagnostics => Diagnostics.Count > 0;
 
     internal TransformHierarchyResult(
         Dictionary<string, Matrix4x4> worldMatrices,
         Dictionary<string, Matrix4x4> localMatrices,
+        Dictionary<string, Matrix4x4> parentWorldMatrices,
         List<HierarchyDiagnostic> diagnostics)
     {
         WorldMatrices = worldMatrices;
         LocalMatrices = localMatrices;
+        ParentWorldMatrices = parentWorldMatrices;
         Diagnostics = diagnostics;
     }
 
@@ -60,6 +63,19 @@ public sealed class TransformHierarchyResult
         if (entityId != null && WorldMatrices.TryGetValue(entityId, out matrix))
             return true;
         matrix = Matrix4x4.Identity;
+        return false;
+    }
+
+    /// <summary>
+    /// Returns the effective acyclic parent world matrix used when solving entityId
+    /// (Matrix4x4.Identity for roots, missing parents, self-references, or broken cycle edges).
+    /// Guaranteed never to incorporate entityId's own local transform or scale.
+    /// </summary>
+    public bool TryGetParentWorldMatrix(string entityId, out Matrix4x4 parentWorld)
+    {
+        if (entityId != null && ParentWorldMatrices.TryGetValue(entityId, out parentWorld))
+            return true;
+        parentWorld = Matrix4x4.Identity;
         return false;
     }
 
@@ -99,9 +115,10 @@ public static class TransformHierarchy3D
         int count = nodes?.Count ?? 0;
         var worldMap = new Dictionary<string, Matrix4x4>(count, StringComparer.Ordinal);
         var localMap = new Dictionary<string, Matrix4x4>(count, StringComparer.Ordinal);
+        var parentWorldMap = new Dictionary<string, Matrix4x4>(count, StringComparer.Ordinal);
         var diagnostics = new List<HierarchyDiagnostic>();
         if (nodes == null || nodes.Count == 0)
-            return new TransformHierarchyResult(worldMap, localMap, diagnostics);
+            return new TransformHierarchyResult(worldMap, localMap, parentWorldMap, diagnostics);
 
         var indexById = new Dictionary<string, int>(count, StringComparer.Ordinal);
         var uniqueNodes = new List<TransformNodeInput>(count);
@@ -213,6 +230,7 @@ public static class TransformHierarchy3D
             for (int k = chain.Count - 1; k >= 0; --k)
             {
                 int idx = chain[k];
+                parentWorldMap[uniqueNodes[idx].Id] = parentWorld;
                 Matrix4x4 solved = locals[idx] * parentWorld;
                 if (!IsFinite(solved))
                 {
@@ -220,6 +238,7 @@ public static class TransformHierarchy3D
                         NormalizeParentId(uniqueNodes[idx].ParentId),
                         $"Entity '{uniqueNodes[idx].Id}' world matrix overflowed to non-finite; falling back to local matrix."));
                     solved = locals[idx];
+                    parentWorldMap[uniqueNodes[idx].Id] = Matrix4x4.Identity;
                 }
                 worlds[idx] = solved;
                 worldMap[uniqueNodes[idx].Id] = solved;
@@ -228,7 +247,7 @@ public static class TransformHierarchy3D
             }
         }
 
-        return new TransformHierarchyResult(worldMap, localMap, diagnostics);
+        return new TransformHierarchyResult(worldMap, localMap, parentWorldMap, diagnostics);
     }
 
     public static bool TryExtractWorldPose(Matrix4x4 worldMatrix, out RigidPose3D pose, out string? error)

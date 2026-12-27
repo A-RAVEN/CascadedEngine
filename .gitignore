@@ -40,6 +40,8 @@ vc140.pdb
 /Packages/**/obj/
 /Test/Jolt/**/bin/
 /Test/Jolt/**/obj/
+/Test/Math3DTests/bin/
+/Test/Math3DTests/obj/
 /Test/Fixtures/MeshRenderGame/obj/
 /Test/Fixtures/MeshRenderGame/bin/
 /Test/Fixtures/ProfilerGame/obj/

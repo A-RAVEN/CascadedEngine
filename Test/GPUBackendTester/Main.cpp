@@ -23379,10 +23379,15 @@ public sealed class Empty : IGameScript {
 	if (previewImage("new-orbit") == refocused) fail("E_EDITOR_NAVIGATION", "fresh orbit did not reactivate");
 	focusSearch();
 	auto whileEditing = previewImage("search-focused");
-	// 3D-01b: typing 'W'/'F' while text search has focus must not move SceneView camera.
+	// 3D-01b: hovering SceneView while text search has WantTextInput must block F (frame-selected) and W.
+	frameHost.mouseX = ImGui::GetMainViewport()->Pos.x + imageRect.x + imageRect.width * .5f;
+	frameHost.mouseY = ImGui::GetMainViewport()->Pos.y + imageRect.y + imageRect.height * .5f;
+	pointer(cawindow::InputKind::Move); runFrames(2);
+	sendKey(CA_KEY_F, 1); runFrames(1); sendKey(CA_KEY_F, 0); runFrames(2);
 	sendKey(CA_KEY_W, 1); runFrames(2); sendKey(CA_KEY_W, 0); runFrames(1);
 	if (previewImage("search-key-isolated") != whileEditing)
-		fail("E_EDITOR_NAVIGATION", "text focus leaked W key into SceneView");
+		fail("E_EDITOR_NAVIGATION", "text focus leaked F/W key into SceneView");
+	backspace(); runFrames(2);
 	backspace(); runFrames(2);
 	pointer(cawindow::InputKind::Move); pointer(cawindow::InputKind::Wheel, 0, 0, 1); runFrames(3);
 	if (previewImage("hover-zoom") == whileEditing) fail("E_EDITOR_NAVIGATION", "search focus swallowed scene wheel");
@@ -23576,6 +23581,12 @@ public sealed class Empty : IGameScript {
 		SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "cached");
 		if (gameImage() != gameBefore || previewImage("play-running") != dirtyPreview)
 			fail("E_PLAY_VIEW", "game and editor transforms or camera changed unexpectedly");
+		// 3D-06: SceneView left-click during Play must not alter editor document selection.
+		frameHost.syntheticMouse = true;
+		clickScene(8.f, 8.f);
+		frameHost.syntheticMouse = false;
+		if (readText("scene_selection") != firstEntity)
+			fail("E_EDITOR_PICKING", "SceneView click during Play altered selection: " + readText("scene_selection"));
 		expectEditError(R"({"action":"open","path":"Level.scene"})");
 		clickStop();
 		std::vector<unsigned char> productAfter;
@@ -23587,6 +23598,12 @@ public sealed class Empty : IGameScript {
 	}
 	SetEnvironmentVariableA("CASCADED_PLAY_ENTITY", nullptr);
 	assetAction("Level.scene");
+	// 3D-06: SceneView left-click while document is in pending switch confirmation must not alter selection.
+	frameHost.syntheticMouse = true;
+	clickScene(8.f, 8.f);
+	frameHost.syntheticMouse = false;
+	if (readText("scene_selection") != firstEntity)
+		fail("E_EDITOR_PICKING", "SceneView click during pending confirmation altered selection: " + readText("scene_selection"));
 	clickConfirmation(1);
 	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", nullptr);
 	SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", nullptr);

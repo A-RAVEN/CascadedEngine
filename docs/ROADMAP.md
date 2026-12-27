@@ -179,7 +179,7 @@
 
 **[复审遗留问题](#复审遗留问题)** ImGui 多视口/初始化失败退出清理（B5）与旧 `shLib-v2` 纹理布局迁移保护（B6）均已归档；后续用 P3a 定位编辑器空场景长帧尖峰。
 
-**[3D 游戏与编辑器（当前下一批 · 视口编辑与空间基础组合）](#3d-游戏与编辑器)** 路线 B 组合一与 **3D-01** [`2026-12-27-verify-3d-math-conventions`](../openspec/changes/archive/2026-12-27-verify-3d-math-conventions/evidence/verification.md) 已归档，接下来按顺序推进剩余 3 项已立项 3D 视口编辑与空间基础 change：**3D-01b** [`add-unity-sceneview-camera`](../openspec/changes/add-unity-sceneview-camera/proposal.md) → **3D-05** [`add-transform-3d-relations`](../openspec/changes/add-transform-3d-relations/proposal.md) → **3D-06** [`pick-meshes-in-scene-view`](../openspec/changes/pick-meshes-in-scene-view/proposal.md)，再接 `3D-07` Gizmo 与 `3D-10`～`3D-14` 物理沙盒。**[图形接口与性能](#通用性能插桩)** 已交付 P0 至 P3a，P4、P5 暂缓。**[多线程与任务调度](#多线程与任务调度)** 已完成原生调度（T0～T2）、C++/C# 异步接口（T3a～T5）及真实负载验证（T6～T10b）。
+**[3D 游戏与编辑器（视口编辑与空间基础组合已全部归档）](#3d-游戏与编辑器)** 路线 B 组合一与 3D 视口编辑与空间基础 4 项已全部按顺序归档：**3D-01** [`2026-12-27-verify-3d-math-conventions`](../openspec/changes/archive/2026-12-27-verify-3d-math-conventions/evidence/verification.md) → **3D-01b** [`2026-12-27-add-unity-sceneview-camera`](../openspec/changes/archive/2026-12-27-add-unity-sceneview-camera/evidence/verification.md) → **3D-05** [`2026-12-27-add-transform-3d-relations`](../openspec/changes/archive/2026-12-27-add-transform-3d-relations/evidence/verification.md) → **3D-06** [`2026-12-27-pick-meshes-in-scene-view`](../openspec/changes/archive/2026-12-27-pick-meshes-in-scene-view/evidence/verification.md)，后续进入 `3D-07` Gizmo 与 `3D-10`～`3D-14` 物理沙盒。**[图形接口与性能](#通用性能插桩)** 已交付 P0 至 P3a，P4、P5 暂缓。**[多线程与任务调度](#多线程与任务调度)** 已完成原生调度（T0～T2）、C++/C# 异步接口（T3a～T5）及真实负载验证（T6～T10b）。
 
 ### 全仓专项审计与整改
 

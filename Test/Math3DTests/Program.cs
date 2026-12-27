@@ -271,6 +271,20 @@ static class Program
         var fromLegacy = new SceneViewCamera3D();
         Require(fromLegacy.RestoreState(legacy, out int legGen) && legGen == 3, "legacy-restore-ok");
         RequireNear(fromLegacy.Center, new Vector3(1f, 2f, 3f), 1e-6f, "legacy-restore-center");
+
+        // 8. Corrupted NaN/Infinity payloads must be rejected without mutating camera state
+        byte[] badV2 = (byte[])saved.Clone();
+        BitConverter.TryWriteBytes(badV2.AsSpan(8), float.NaN);
+        var preservedCenter = restored.Center;
+        float preservedFly = restored.FlySpeed;
+        Require(!restored.RestoreState(badV2, out _), "v2-nan-rejected");
+        RequireNear(restored.Center, preservedCenter, 1e-6f, "v2-nan-state-untouched");
+        RequireNear(restored.FlySpeed, preservedFly, 1e-6f, "v2-nan-flyspeed-untouched");
+
+        byte[] badLegacy = (byte[])legacy.Clone();
+        BitConverter.TryWriteBytes(badLegacy.AsSpan(24), float.PositiveInfinity);
+        Require(!fromLegacy.RestoreState(badLegacy, out _), "legacy-inf-rejected");
+        RequireNear(fromLegacy.Center, new Vector3(1f, 2f, 3f), 1e-6f, "legacy-inf-state-untouched");
         Console.WriteLine("[math3d] sceneview_free_camera=PASS");
     }
 
@@ -340,7 +354,8 @@ static class Program
         var selfSolved = TransformHierarchy3D.Solve(new[] { selfNode });
         Require(selfSolved.Diagnostics.Any(d => d.Kind == HierarchyDiagnosticKind.SelfReference && d.Message.Contains("selfA")), "self-ref-diag");
         Require(TransformHierarchy3D.IsFinite(selfSolved.WorldMatrices["selfA"]), "self-ref-finite");
-        Require(!TransformHierarchy3D.TryReparent(new[] { selfNode }, "selfA", "selfA", true, out var selfRep) && selfRep.Error.Contains("selfA"), "self-reparent-rejected");
+        Require(!TransformHierarchy3D.TryReparent(new[] { selfNode }, "selfA", "selfA", true, out var selfRep) &&
+            selfRep.Error?.Contains("selfA") == true, "self-reparent-rejected");
 
         // 4. 2-node & 3-node cycles + rho-tail + healthy sibling
         var cycA = new TransformNodeInput("cycA", "cycB", new Vector3(1, 0, 0), Vector3.Zero, Vector3.One);
@@ -357,7 +372,25 @@ static class Program
 
         // Reparent creating a cycle must be rejected
         Require(!TransformHierarchy3D.TryReparent(new[] { root, mid, leaf }, "root", "leaf", true, out var cycRep) &&
-            cycRep.Error.Contains("cycle", StringComparison.OrdinalIgnoreCase), "reparent-cycle-rejected");
+            cycRep.Error?.Contains("cycle", StringComparison.OrdinalIgnoreCase) == true, "reparent-cycle-rejected");
+
+        // 4b. Zero-scale camera under self-reference and 2-node cycle (both orderings) must have acyclic parent world matrix
+        var zeroCamSelf = new TransformNodeInput("camSelf", "camSelf", new Vector3(1, 2, 3), new Vector3(0.1f, 0.2f, 0f), new Vector3(-2f, 0f, 3f));
+        var selfCamSolved = TransformHierarchy3D.Solve(new[] { zeroCamSelf });
+        Require(selfCamSolved.TryGetParentWorldMatrix("camSelf", out var selfCamParent) && selfCamParent == Matrix4x4.Identity,
+            "self-ref-camera-parent-identity");
+
+        var camCyc = new TransformNodeInput("camCyc", "rigA", new Vector3(1, 0, 0), Vector3.Zero, new Vector3(-2f, 0f, 3f));
+        var rigA = new TransformNodeInput("rigA", "camCyc", new Vector3(5, 0, 0), Vector3.Zero, Vector3.One);
+        foreach (var order in new[] { new[] { camCyc, rigA }, new[] { rigA, camCyc } })
+        {
+            var solvedCycCam = TransformHierarchy3D.Solve(order);
+            Require(solvedCycCam.TryGetParentWorldMatrix("camCyc", out var camParentWorld), "cycle-cam-parent-found");
+            var camRigidWorld = Space3D.CreatePoseMatrix(camCyc.Position, camCyc.RotationRadians) * camParentWorld;
+            Require(TransformHierarchy3D.TryExtractWorldPose(camRigidWorld, out var camWorldPose, out _),
+                "cycle-cam-rigid-pose-never-leaks-camera-zero-scale");
+            Require(Space3D.IsFinite(camWorldPose.Position), "cycle-cam-finite-pos");
+        }
 
         // 5. Missing/deleted parent falls back to root with diagnostic
         var orphan = new TransformNodeInput("orphan", "deleted-parent-uuid", new Vector3(4, 5, 6), Vector3.Zero, Vector3.One);

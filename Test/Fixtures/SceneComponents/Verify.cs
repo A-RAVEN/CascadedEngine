@@ -25,11 +25,14 @@ var table = new SceneComponentRegistry();
 ComponentSetup.Install(table);
 var box = table.Get<A.BoxCollider>();
 var body = table.Get<Body>();
-Check(table.Items.Count == 3 && table.Find("fixture.box") == box && box.Version == 2 &&
-    table.Get<B.BoxCollider>().CreateDefault().Layer == 47 && table.Find("fixture.zone").Version == 3);
+var tag = table.Get<Tag>();
+Check(table.Items.Count == 4 && table.Find("fixture.box") == box && box.Version == 2 &&
+    table.Get<B.BoxCollider>().CreateDefault().Layer == 47 && table.Find("fixture.zone").Version == 3 &&
+    tag.CreateDefault().Label == "default");
 Check(box.CreateDefault().Extents == new Vector3(1,2,3) && box.CreateDefault().Trigger &&
     body.CreateDefault() is { Awake: true, Mass: 5.5f, Layer: 8, Mode: BodyMode.Dynamic });
 Check(box.Fields.Single(f => f.Key == "Extents").Kind == FieldKind.Vector3 &&
+    tag.Fields.Single(f => f.Key == "Label").Kind == FieldKind.String &&
     body.Fields.Select(f => (f.Key, f.Kind)).SequenceEqual(new[] {
         ("Awake", FieldKind.Boolean), ("Layer", FieldKind.Int32), ("Mass", FieldKind.Single), ("Mode", FieldKind.Enum)
     }) && body.Fields.Last().Options.SequenceEqual(new[] { "Fixed", "Dynamic" }));
@@ -69,6 +72,12 @@ Reject(() => body.With(rigid, "Mass", float.NaN), "fixture.body.Mass");
 Reject(() => body.With(rigid, "Mode", (BodyMode)77), "fixture.body.Mode");
 Reject(() => box.With(original, "Extents", new Vector3(1,2,float.PositiveInfinity)), "fixture.box.Extents");
 Reject(() => body.WithField(input, "Layer", Json("1.2")), "fixture.body.Layer");
+Check(tag.Decode(Json("""{"Label":null}""")).Label == string.Empty);
+var renamedTag = tag.With(tag.CreateDefault(), "Label", "hero-parent");
+Check(tag.Get<string>(renamedTag, "Label") == "hero-parent");
+using (var tagJson = JsonDocument.Parse(tag.WithField(Json("""{"Label":"a"}"""), "Label", Json("\"b\""))))
+    Check(tagJson.RootElement.GetProperty("Label").GetString() == "b");
+Reject(() => tag.Decode(Json("""{"Label":42}""")), "fixture.tag.Label");
 Check(input.GetRawText() == text && original.Extents == new Vector3(-2,7,9.5f));
 Expect(rigid);
 Console.WriteLine("PASS: constructors, field access, independent JSON and rejected edits.");

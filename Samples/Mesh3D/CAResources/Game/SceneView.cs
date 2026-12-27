@@ -34,10 +34,11 @@ internal readonly record struct SceneView(Matrix4x4 View, float Fov, float Near,
         if (entity.Transform == null) throw new SceneRenderException($"Entity '{id}': invalid camera Transform");
         try
         {
-            // Camera view strictly uses scale-free rigid pose inverse; if parented, compose with parent world transform.
-            string parentId = SceneTransformHierarchy.ReadParentId(entity);
+            // Camera view strictly uses scale-free rigid pose inverse; if parented, compose with its solved
+            // acyclic parent world transform (never double-applying the camera or leaking camera scale on cycles).
             Matrix4x4 view;
-            if (!string.IsNullOrEmpty(parentId) && hierarchy != null && hierarchy.TryGetWorldMatrix(parentId, out var parentWorld))
+            if (hierarchy != null && hierarchy.TryGetParentWorldMatrix(entity.Id, out var parentWorld) &&
+                parentWorld != Matrix4x4.Identity)
             {
                 var worldCamera = Pose(entity.Transform) * parentWorld;
                 if (!TransformHierarchy3D.TryExtractWorldPose(worldCamera, out var worldPose, out var poseError))
