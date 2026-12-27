@@ -613,7 +613,7 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | 3D-02 | [`generate-scene-component-codecs`](../openspec/changes/archive/2026-12-20-generate-scene-component-codecs/proposal.md) | 已归档 2026-12-20 | 工程和包声明碰撞盒、刚体配置，即可生成读写和字段访问代码，无需运行时反射。 |
 | 3D-03 | [`persist-custom-scene-components`](../openspec/changes/archive/2026-12-20-persist-custom-scene-components/proposal.md) | 已归档 2026-12-20 | 自定义组件随实体保存，试玩隔离、重载回退和缺包保留成立，无扩展场景沿用 v1–v3。 |
 | 3D-04 | [`edit-custom-scene-components`](../openspec/changes/archive/2026-12-20-edit-custom-scene-components/proposal.md) | 已归档 2026-12-20 | 从 Inspector 添加、编辑和移除组件，未保存参数可直接试玩，重开后值一致。 |
-| 3D-05 | [`add-transform-3d-relations`](../openspec/changes/add-transform-3d-relations/proposal.md) | 01、03 | 可选 3D 包按 UUID 表达父子空间跟随，完成局部/世界变换传播、`Reparent`、循环与失效父引用保护及旧场景兼容。 |
+| 3D-05 | [`add-transform-3d-relations`](../openspec/changes/archive/2026-12-27-add-transform-3d-relations/evidence/verification.md) | 已归档 2026-12-27 | 通用场景组件 `String` 字段支持 + `Packages/Math3D/TransformHierarchy3D` 迭代式父子世界变换求解与 `Reparent`（环/自引用/缺失父引用/退化矩阵保护无 NaN）+ `[SceneComponent("transform.parent")]` 接入 `Samples/Mesh3D`（含 `MeshEcs` 与预览包围盒），双后端 `TestReferencedSceneMeshes` 与 `Math3DTests` 全绿。 |
 | 3D-06 | [`pick-meshes-in-scene-view`](../openspec/changes/pick-meshes-in-scene-view/proposal.md) | 01、01b、05 | 维度无关视口选中回调契约 + SceneView 左键射线拾取最近可见网格，联动 Inspector 与 `F` 聚焦且不与相机手势冲突。 |
 
 上述待实施 4 项（`3D-01` → `3D-01b` → `3D-05` → `3D-06`）完成后，编辑视口即具备完整 3D 数学校验、自由飞行/环绕/聚焦导航、父子空间层级与直接点选物体闭环；随后进入 `3D-07` Gizmo 与 `3D-10`～`3D-14` 物理沙盒。

@@ -149,6 +149,10 @@ internal sealed class ComponentInspector
                 bool value = data.GetBoolean();
                 if (ui.Checkbox(name + id, value) != value) Write(JsonDocumentValue(value ? "false" : "true"));
                 break;
+            case FieldKind.String:
+                if (ui.InputTextOnEnter(name + id, data.GetString() ?? ""))
+                    Write(JsonDocumentValue("\"" + JsonEncodedText.Encode(ui.AcceptedText()) + "\""));
+                break;
             case FieldKind.Enum:
                 fields.Choice(ui, id, name, data.GetString(), field.Options, selected =>
                     Write(JsonDocumentValue("\"" + JsonEncodedText.Encode(selected) + "\"")));

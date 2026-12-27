@@ -97,7 +97,7 @@ public sealed class ComponentGenerator : IIncrementalGenerator
         if (Schema.ReferenceTarget(type, field) is { } id)
             return $"Reference<{TypeName(((INamedTypeSymbol)type).TypeArguments[0])}>({Quote(id)})";
         string scalar = Schema.Scalar(type.SpecialType);
-        if (scalar is "Boolean" or "Int32" or "Single") return scalar;
+        if (scalar is "Boolean" or "Int32" or "Single" or "String") return scalar;
         if (TypeName(type) == "global::System.Numerics.Vector3") return "Vector3";
         if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum } e &&
             e.EnumUnderlyingType.SpecialType == SpecialType.System_Int32 &&

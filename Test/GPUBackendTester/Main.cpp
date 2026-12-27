@@ -11599,12 +11599,13 @@ void RunReferencedSceneMeshes(TestContext& ctx, void (*viewportCheck)(TestContex
     const Pixel red{255, 0, 0, 255}, green{0, 255, 0, 255}, blue{0, 0, 255, 255};
     struct Sample { float x, y; Pixel rgba; };
     auto cameraFrame = [&](char const* phase, std::initializer_list<Sample> samples,
-                           std::vector<std::string> diagnostic = {}) {
+                           std::vector<std::string> diagnostic = {},
+                           size_t expectedEntities = 6, size_t expectedBatches = 3) {
         int rc = 0;
         scene_evidence::Verified verified{};
         bool partial = !diagnostic.empty();
         if (!partial) rc = tick(phase);
-        else verified = observe(6, 3, std::move(diagnostic), [&] { return rc = tick(phase); });
+        else verified = observe(expectedEntities, expectedBatches, std::move(diagnostic), [&] { return rc = tick(phase); });
         check(rc == expectedTick, std::string(phase) + ": " + host->LastError());
         auto value = state();
         if (partial)
@@ -11669,6 +11670,12 @@ void RunReferencedSceneMeshes(TestContext& ctx, void (*viewportCheck)(TestContex
     check(sawDiagnostic && sawThreeDraws, "missingBlock expected current foreground diagnostic and three draws");
     cameraFrame("empty", {{-.4f,.2f,blue},{0,.1f,blue},{.48f,.1f,blue}});
     cameraFrame("reactivate", {{-.2f,.1f,blue},{.2f,.1f,blue}});
+    // 3D-05: parent-child world transform propagation, save/reload, play-copy isolation, and cycle/missing-parent resilience.
+    // Camera at origin looking -Z with 90deg FOV; parent at x=-0.5, z=-2 projects to NDC x=-0.25 (left).
+    cameraFrame("hierarchy", {{-.25f,0,red},{.25f,0,blue}});
+    cameraFrame("hierarchyMoveParent", {{-.25f,0,blue},{.25f,0,red}});
+    cameraFrame("hierarchyRestore", {{-.25f,0,red},{.25f,0,blue}});
+    cameraFrame("hierarchyCycle", {{-.25f,0,blue},{.25f,0,green}}, {"cycle", "missing-parent-id"}, 5, 1);
     tick("close");
     if (!ctx.quiet)
     {
@@ -22155,6 +22162,8 @@ void TestEditorAgentControl(TestContext& ctx)
 		for (auto const& entry : std::filesystem::directory_iterator(realProjectRoot / "Test/Fixtures/MeshRenderGame"))
 			if (entry.path().extension() == ".cs") std::filesystem::copy_file(entry.path(), game / entry.path().filename());
 		for (auto const& entry : std::filesystem::directory_iterator(realProjectRoot / "Samples/Mesh3D/CAResources/Game"))
+            if (entry.path().extension() == ".cs") std::filesystem::copy_file(entry.path(), game / entry.path().filename());
+		for (auto const& entry : std::filesystem::directory_iterator(realProjectRoot / "Packages/Math3D"))
             if (entry.path().extension() == ".cs") std::filesystem::copy_file(entry.path(), game / entry.path().filename());
         std::filesystem::copy_file(realProjectRoot / "Test/Fixtures/GameScriptReload/ReloadProbe.cs", game / "ReloadProbe.cs");
         // Simulate a script edited after the host was built, independent of checkout timestamps.

@@ -164,6 +164,22 @@ internal static class SceneMeshAcceptance
                     throw new Exception("retired scene instance controlled the fresh camera"); }
                 catch (SceneRenderException) { }
                 break;
+            case "hierarchy":
+                CreateHierarchyScene();
+                break;
+            case "hierarchyMoveParent":
+                SceneRuntime.Active.Entities.Single(e => e.Name == "parent").Transform.Position.x = .5f;
+                break;
+            case "hierarchyRestore":
+                var restoredHierarchy = ((SceneAsset)AssetDatabase.Current.Load("Levels/hierarchy.scene")).Instantiate();
+                Require(restoredHierarchy.Entities.Single(e => e.Name == "parent").Transform.Position.x == -.5f,
+                    "hierarchy play edit mutated saved asset");
+                SceneRuntime.Register(restoredHierarchy);
+                SceneRuntime.SelectCamera(restoredHierarchy, restoredHierarchy.Entities.Single(e => e.Name == "cam").Id);
+                break;
+            case "hierarchyCycle":
+                CreateCycleHierarchyScene();
+                break;
             case "empty":
                 SceneRuntime.Active.Entities.RemoveAll(entity => entity.MeshRenderer != null);
                 break;
@@ -251,6 +267,51 @@ internal static class SceneMeshAcceptance
         SceneRuntime.SelectCamera(b, front.Id);
         try { SceneRuntime.SelectCamera(a, back.Id); throw new Exception("selected from inactive scene"); }
         catch (SceneRenderException) { }
+    }
+
+    private static void CreateHierarchyScene()
+    {
+        var scene = Scene.Create("Hierarchy fixture");
+        var parent = scene.AddEntity("parent");
+        parent.Transform.Position = SceneValues.Vec(-.5f, 0, -2);
+        var child = scene.AddEntity("child");
+        child.Transform.Position = SceneValues.Vec(0, 0, 0);
+        child.Transform.Scale = SceneValues.Vec(.9f, .9f, .9f);
+        child.MeshRenderer = MeshRenderer.FromMesh(Shader, SceneValues.Vec(1, 0, 0), Key);
+        child.AddComponent(new Cascaded.Samples.Mesh3D.TransformParent { ParentId = parent.Id });
+        var cam = scene.AddEntity("cam");
+        cam.Camera = new Camera { VerticalFovDegrees = 90, NearClip = 0.5f, FarClip = 10 };
+
+        var db = AssetDatabase.Current;
+        const string assetKey = "Levels/hierarchy.scene";
+        var asset = db.SaveScene(assetKey, scene);
+        var bytes = asset.Serialize();
+        Require((int)JsonNode.Parse(bytes)["formatVersion"] == 4, "hierarchy v4 version");
+        var loaded = ((SceneAsset)db.Load(assetKey)).Instantiate();
+        var loadedChild = loaded.Entities.Single(e => e.Name == "child");
+        Require(loadedChild.TryGetComponent<Cascaded.Samples.Mesh3D.TransformParent>(out var rel) && rel.ParentId == parent.Id,
+            "hierarchy parent uuid lost on reload");
+        SceneRuntime.Register(loaded);
+        SceneRuntime.SelectCamera(loaded, loaded.Entities.Single(e => e.Name == "cam").Id);
+    }
+
+    private static void CreateCycleHierarchyScene()
+    {
+        var scene = Scene.Create("Cycle hierarchy fixture");
+        var cycA = scene.AddEntity("cycA");
+        var cycB = scene.AddEntity("cycB");
+        cycA.AddComponent(new Cascaded.Samples.Mesh3D.TransformParent { ParentId = cycB.Id });
+        cycB.AddComponent(new Cascaded.Samples.Mesh3D.TransformParent { ParentId = cycA.Id });
+        var orphan = scene.AddEntity("orphan");
+        orphan.AddComponent(new Cascaded.Samples.Mesh3D.TransformParent { ParentId = "missing-parent-id" });
+        var healthy = scene.AddEntity("healthy");
+        healthy.Transform.Position = SceneValues.Vec(.5f, 0, -2);
+        healthy.Transform.Scale = SceneValues.Vec(.9f, .9f, .9f);
+        healthy.MeshRenderer = MeshRenderer.FromMesh(Shader, SceneValues.Vec(0, 1, 0), Key);
+        var cam = scene.AddEntity("cam");
+        cam.Camera = new Camera { VerticalFovDegrees = 90, NearClip = 0.5f, FarClip = 10 };
+        SceneRuntime.Register(scene);
+        SceneRuntime.SelectCamera(scene, cam.Id);
     }
 
     private static void CheckSceneAsset(Scene scene)

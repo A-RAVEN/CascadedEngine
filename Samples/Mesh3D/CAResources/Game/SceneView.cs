@@ -26,7 +26,7 @@ internal readonly record struct SceneView(Matrix4x4 View, float Fov, float Near,
     internal static Matrix4x4 Model(Transform t) =>
         Space3D.CreateModelMatrix(Vector(t.Position), Vector(t.Rotation), Vector(t.Scale));
 
-    internal static SceneView FromEntity(Scene scene, string id)
+    internal static SceneView FromEntity(Scene scene, string id, TransformHierarchyResult hierarchy = null)
     {
         var entity = scene.Entities.Find(e => e?.Id == id);
         if (entity?.Camera is not Camera camera) throw new SceneRenderException($"Entity '{id}' has no Camera in this scene");
@@ -34,8 +34,20 @@ internal readonly record struct SceneView(Matrix4x4 View, float Fov, float Near,
         if (entity.Transform == null) throw new SceneRenderException($"Entity '{id}': invalid camera Transform");
         try
         {
-            // Camera view strictly uses scale-free rigid pose inverse.
-            var view = CameraProjection3D.CreateViewMatrix(Vector(entity.Transform.Position), Vector(entity.Transform.Rotation));
+            // Camera view strictly uses scale-free rigid pose inverse; if parented, compose with parent world transform.
+            string parentId = SceneTransformHierarchy.ReadParentId(entity);
+            Matrix4x4 view;
+            if (!string.IsNullOrEmpty(parentId) && hierarchy != null && hierarchy.TryGetWorldMatrix(parentId, out var parentWorld))
+            {
+                var worldCamera = Pose(entity.Transform) * parentWorld;
+                if (!TransformHierarchy3D.TryExtractWorldPose(worldCamera, out var worldPose, out var poseError))
+                    throw new InvalidOperationException(poseError);
+                view = CameraProjection3D.CreateViewMatrix(worldPose);
+            }
+            else
+            {
+                view = CameraProjection3D.CreateViewMatrix(Vector(entity.Transform.Position), Vector(entity.Transform.Rotation));
+            }
             return new(view, camera.VerticalFovDegrees, camera.NearClip, camera.FarClip);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)

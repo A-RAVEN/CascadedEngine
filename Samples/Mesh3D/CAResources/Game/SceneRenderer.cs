@@ -12,6 +12,7 @@ using CameraData = Cascaded.Samples.Mesh3D.Shaders.CameraData;
 using SceneObject = Cascaded.Samples.Mesh3D.Shaders.SceneObject;
 using Scripting.Managed.Assets;
 
+using Cascaded.Math3D;
 using Scripting.Managed;
 using Scripting.Managed.Scene;
 
@@ -77,29 +78,35 @@ namespace Cascaded.Samples.Mesh3D
                 return false;
             }
             var scene = frame.GetSceneSnapshot();
+            var hierarchy = SceneTransformHierarchy.Solve(scene);
             if (generation != frame.DocumentGeneration)
             {
                 ReleaseUnused(new());
                 meshCache.Clear();
                 GeometryUploads = MeshReads = 0;
                 if (frame.Purpose == ViewportPurpose.Preview)
-                    camera.Fit(scene, (float)frame.Width / frame.Height);
+                    camera.Fit(scene, hierarchy, (float)frame.Width / frame.Height);
                 generation = frame.DocumentGeneration;
             }
             if (scene == null && frame.Purpose == ViewportPurpose.Game) return false;
             SceneView view;
             if (frame.Purpose == ViewportPurpose.Preview)
             {
-                camera.Navigate(frame.Navigation, scene, frame.SelectedEntityId, frame.Width, frame.Height);
+                camera.Navigate(frame.Navigation, scene, hierarchy, frame.SelectedEntityId, frame.Width, frame.Height);
                 view = camera.View();
                 m_ClearColor = new Vector3(59, 65, 69) / 255f;
             }
             else
             {
-                view = SceneRuntime.SelectedCameraId is string id ? SceneView.FromEntity(scene, id) : SceneView.Compatibility;
+                view = SceneRuntime.SelectedCameraId is string id ? SceneView.FromEntity(scene, id, hierarchy) : SceneView.Compatibility;
                 m_ClearColor = Vector3.UnitZ;
             }
-            var draws = Snapshot(frame.Device, scene, out string diagnostic, out bool shaderFailure);
+            var draws = Snapshot(frame.Device, scene, hierarchy, out string diagnostic, out bool shaderFailure);
+            if (hierarchy.HasDiagnostics)
+            {
+                string hierarchyDiag = string.Join("; ", hierarchy.Diagnostics.Select(d => d.Message));
+                diagnostic = diagnostic.Length == 0 ? hierarchyDiag : diagnostic + "; " + hierarchyDiag;
+            }
             if (diagnostic.Length != 0)
             {
                 if (draws.Count == 0 && shaderFailure) throw new SceneRenderException(diagnostic);
@@ -154,17 +161,22 @@ namespace Cascaded.Samples.Mesh3D
             catch (InvalidOperationException error) { return (null, error.Message); }
         }
 
-        private static IEnumerable<MeshItem> Original(Scene scene)
+        private static IEnumerable<MeshItem> Original(Scene scene, TransformHierarchyResult hierarchy)
         {
             foreach (var entity in scene.Entities)
             {
                 if (entity == null) throw new SceneRenderException("Null scene entity");
                 if (entity.MeshRenderer is MeshRenderer renderer)
-                    yield return new(entity, SceneView.Model(entity.Transform ?? Transform.Identity()), SceneView.Vector(renderer.Color));
+                {
+                    var model = hierarchy != null && hierarchy.TryGetWorldMatrix(entity.Id, out var world)
+                        ? world
+                        : SceneView.Model(entity.Transform ?? Transform.Identity());
+                    yield return new(entity, model, SceneView.Vector(renderer.Color));
+                }
             }
         }
 
-        private List<Draw> Snapshot(Gfx.CRenderBackend device, Scene scene, out string diagnostics, out bool shaderFailure)
+        private List<Draw> Snapshot(Gfx.CRenderBackend device, Scene scene, TransformHierarchyResult hierarchy, out string diagnostics, out bool shaderFailure)
         {
             shaderFailure = false;
             List<Draw> draws = new();
@@ -172,7 +184,7 @@ namespace Cascaded.Samples.Mesh3D
             var bindings = new Dictionary<string, (Material Binding, string Error)>(StringComparer.Ordinal);
             var missing = new HashSet<string>(StringComparer.Ordinal);
             diagnostics = string.Empty;
-            var items = query != null ? query(scene, generation) : scene == null ? Array.Empty<MeshItem>() : Original(scene);
+            var items = query != null ? query(scene, generation) : scene == null ? Array.Empty<MeshItem>() : Original(scene, hierarchy);
             foreach (var item in items)
             {
                 if (item.Error != null) { missing.Add(item.Error); continue; }

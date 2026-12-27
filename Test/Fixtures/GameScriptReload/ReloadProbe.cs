@@ -64,8 +64,11 @@ public sealed partial class OtherSettings { public int Value; }
 // Copied into an isolated game project by the editor acceptance test.
 public sealed partial class ReloadProbe : IGameScript, IProjectSceneComponents
 {
-    public void RegisterSceneComponents(SceneComponentRegistry registry) =>
-        Cascaded.Generated.GameScripts.SceneComponents.Register(registry);
+    public void RegisterSceneComponents(SceneComponentRegistry registry)
+    {
+        if (registry.Find("fixture.coat") == null)
+            Cascaded.Generated.GameScripts.SceneComponents.Register(registry);
+    }
 
     private void VerifyReferences(string mode)
     {

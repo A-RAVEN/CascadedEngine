@@ -47,6 +47,7 @@ internal sealed partial class MeshView : IDisposable
             document = generation;
         }
         seen.Clear();
+        var hierarchy = SceneTransformHierarchy.Solve(scene);
         for (int i = 0; i < (scene?.Entities.Count ?? 0); ++i)
         {
             var source = scene.Entities[i];
@@ -54,7 +55,10 @@ internal sealed partial class MeshView : IDisposable
                 throw new SceneRenderException($"Invalid or duplicate scene identity '{source?.Id}'");
             if (!entities.TryGetValue(source.Id, out var entity))
                 entities.Add(source.Id, entity = World.Create());
-            Put(entity, new Pose(SceneView.Model(source.Transform ?? Transform.Identity())));
+            var worldMatrix = hierarchy.TryGetWorldMatrix(source.Id, out var solved)
+                ? solved
+                : SceneView.Model(source.Transform ?? Transform.Identity());
+            Put(entity, new Pose(worldMatrix));
             if (source.MeshRenderer is MeshRenderer mesh)
                 Put(entity, new Geometry(i, SceneView.Vector(mesh.Color)));
             else if (World.Has<Geometry>(entity)) World.Remove<Geometry>(entity);
@@ -88,15 +92,14 @@ internal sealed partial class MeshView : IDisposable
     }
 }
 
-public sealed partial class MeshProject : IProjectModules, IProjectSceneComponents, IProjectScenePreview, IDisposable
+public sealed partial class MeshProject : IProjectModules, IProjectScenePreview, IDisposable
 {
     private readonly MeshView preview = new();
     private readonly MeshView game = new();
     private PlayMeshes playing;
 
-    public void RegisterSceneComponents(SceneComponentRegistry registry)
+    partial void RegisterExtraSceneComponents(SceneComponentRegistry registry)
     {
-        global::Cascaded.Generated.GameScripts.SceneComponents.Register(registry);
         registry.ExclusiveReferences("材质", registry.Reference<StandardSurface, StandardMaterial>("标准"),
             registry.Reference<FoliageSurface, FoliageMaterial>("植被"));
     }

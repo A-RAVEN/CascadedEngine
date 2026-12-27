@@ -3,10 +3,18 @@ using Scripting.Managed.Scene;
 
 namespace Cascaded.Samples.Mesh3D;
 
-public sealed partial class MeshProject : IGameScript, IProjectRendering, Scripting.Managed.Editor.IMeshAuthoring
+public sealed partial class MeshProject : IGameScript, IProjectRendering, IProjectSceneComponents, Scripting.Managed.Editor.IMeshAuthoring
 {
     partial void SelectViews(ref MeshQuery previewQuery, ref MeshQuery gameQuery);
     partial void Simulate(GameUpdateContext update);
+    partial void RegisterExtraSceneComponents(SceneComponentRegistry registry);
+
+    public void RegisterSceneComponents(SceneComponentRegistry registry)
+    {
+        if (registry.Find(TransformParent.ComponentId) == null)
+            global::Cascaded.Generated.GameScripts.SceneComponents.Register(registry);
+        RegisterExtraSceneComponents(registry);
+    }
 
     public void RegisterPipelines(RenderPipelines pipelines)
     {

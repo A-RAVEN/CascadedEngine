@@ -61,7 +61,7 @@ public sealed partial class SceneComponentRegistry
     }
 }
 
-public enum FieldKind { Boolean, Int32, Single, Enum, Vector3, Reference }
+public enum FieldKind { Boolean, Int32, Single, Enum, Vector3, Reference, String }
 
 public sealed record FieldDescription(string Key, FieldKind Kind, IReadOnlyList<string> Options, string ReferenceType = null);
 
@@ -220,6 +220,11 @@ public static class FieldFormats
     public static readonly FieldFormat<bool> Boolean = new(FieldKind.Boolean, j => j.GetBoolean(), (w,v) => w.WriteBooleanValue(v));
     public static readonly FieldFormat<int> Int32 = new(FieldKind.Int32, j => j.GetInt32(), (w,v) => w.WriteNumberValue(v));
     public static readonly FieldFormat<float> Single = new(FieldKind.Single, Finite, (w,v) => w.WriteNumberValue(v));
+    public static readonly FieldFormat<string> String = new(FieldKind.String,
+        j => j.ValueKind == JsonValueKind.Null ? string.Empty
+            : j.ValueKind == JsonValueKind.String ? (j.GetString() ?? string.Empty)
+            : throw new JsonException("Expected string."),
+        (w, v) => w.WriteStringValue(v ?? string.Empty));
 
     private static float Finite(JsonElement j)
     {

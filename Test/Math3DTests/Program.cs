@@ -274,6 +274,121 @@ static class Program
         Console.WriteLine("[math3d] sceneview_free_camera=PASS");
     }
 
+    private static void RequireMatrixNear(Matrix4x4 actual, Matrix4x4 expected, float tol, string label)
+    {
+        float[] a = {
+            actual.M11, actual.M12, actual.M13, actual.M14,
+            actual.M21, actual.M22, actual.M23, actual.M24,
+            actual.M31, actual.M32, actual.M33, actual.M34,
+            actual.M41, actual.M42, actual.M43, actual.M44
+        };
+        float[] e = {
+            expected.M11, expected.M12, expected.M13, expected.M14,
+            expected.M21, expected.M22, expected.M23, expected.M24,
+            expected.M31, expected.M32, expected.M33, expected.M34,
+            expected.M41, expected.M42, expected.M43, expected.M44
+        };
+        for (int i = 0; i < 16; ++i)
+            RequireNear(a[i], e[i], tol, $"{label}[{i}]");
+    }
+
+    private static void TestTransformHierarchy3D()
+    {
+        // 1. 3-level Root -> Mid -> Leaf with non-uniform scale & rotation, intentionally listed child-first
+        var root = new TransformNodeInput("root", "", new Vector3(1f, 2f, -3f), new Vector3(0.2f, 0.5f, -0.1f), new Vector3(2f, 0.5f, 1.5f));
+        var mid = new TransformNodeInput("mid", "root", new Vector3(-2f, 3f, 1f), new Vector3(-0.3f, 0.4f, 0.6f), new Vector3(1.25f, 2f, 0.75f));
+        var leaf = new TransformNodeInput("leaf", "mid", new Vector3(0.5f, -1f, 2f), new Vector3(0.7f, -0.2f, 0.3f), new Vector3(1f, 1.5f, 2f));
+        var solved = TransformHierarchy3D.Solve(new[] { leaf, mid, root });
+        Require(!solved.HasDiagnostics, "healthy-hierarchy-no-diagnostics");
+
+        var mRoot = Space3D.CreateModelMatrix(root.Position, root.RotationRadians, root.Scale);
+        var mMid = Space3D.CreateModelMatrix(mid.Position, mid.RotationRadians, mid.Scale);
+        var mLeaf = Space3D.CreateModelMatrix(leaf.Position, leaf.RotationRadians, leaf.Scale);
+        var expectedLeafWorld = mLeaf * mMid * mRoot;
+        Require(solved.TryGetWorldMatrix("leaf", out var actualLeafWorld), "leaf-world-found");
+        RequireMatrixNear(actualLeafWorld, expectedLeafWorld, 1e-4f, "3-level-leaf-world");
+
+        // Modifying Root updates Leaf world matrix accurately
+        var rootMoved = root with { Position = root.Position + new Vector3(10f, -5f, 2f) };
+        var solvedMoved = TransformHierarchy3D.Solve(new[] { leaf, mid, rootMoved });
+        var expectedMoved = mLeaf * mMid * Space3D.CreateModelMatrix(rootMoved.Position, rootMoved.RotationRadians, rootMoved.Scale);
+        RequireMatrixNear(solvedMoved.WorldMatrices["leaf"], expectedMoved, 1e-4f, "root-moved-leaf-world");
+
+        // 2. Reparent(keepWorldPose: true) preserves exact world matrix (uniform-scale parents)
+        var pA = new TransformNodeInput("pA", "", new Vector3(2f, 1f, -4f), new Vector3(0.25f, 0.7f, -0.2f), new Vector3(2f, 2f, 2f));
+        var pB = new TransformNodeInput("pB", "", new Vector3(-5f, 3f, 2f), new Vector3(-0.4f, 1.1f, 0.3f), new Vector3(0.5f, 0.5f, 0.5f));
+        var child = new TransformNodeInput("child", "pA", new Vector3(1f, -2f, 0.5f), new Vector3(0.3f, -0.5f, 0.2f), new Vector3(1.5f, 0.8f, 1.2f));
+        var beforeReparent = TransformHierarchy3D.Solve(new[] { pA, pB, child });
+        Require(TransformHierarchy3D.TryReparent(new[] { pA, pB, child }, "child", "pB", keepWorldPose: true, out var reparentOk), "reparent-keep-world-ok");
+        Require(reparentOk.NewParentId == "pB" && reparentOk.Error == null, "reparent-new-parent");
+        var childAfter = new TransformNodeInput("child", reparentOk.NewParentId, reparentOk.LocalPosition, reparentOk.LocalRotationRadians, reparentOk.LocalScale);
+        var afterReparent = TransformHierarchy3D.Solve(new[] { pA, pB, childAfter });
+        RequireMatrixNear(afterReparent.WorldMatrices["child"], beforeReparent.WorldMatrices["child"], 1e-3f, "reparent-world-preserved");
+
+        // Detach to root preserving world pose
+        Require(TransformHierarchy3D.TryReparent(new[] { pA, pB, childAfter }, "child", "", keepWorldPose: true, out var detachOk), "detach-keep-world-ok");
+        var childDetached = new TransformNodeInput("child", detachOk.NewParentId, detachOk.LocalPosition, detachOk.LocalRotationRadians, detachOk.LocalScale);
+        var afterDetach = TransformHierarchy3D.Solve(new[] { pA, pB, childDetached });
+        RequireMatrixNear(afterDetach.WorldMatrices["child"], beforeReparent.WorldMatrices["child"], 1e-3f, "detach-world-preserved");
+
+        // keepWorldPose: false preserves local coordinates verbatim
+        Require(TransformHierarchy3D.TryReparent(new[] { pA, pB, child }, "child", "pB", keepWorldPose: false, out var localKeep), "reparent-keep-local");
+        RequireNear(localKeep.LocalPosition, child.Position, 1e-6f, "reparent-keep-local-pos");
+
+        // 3. Self-reference detection & Reparent rejection
+        var selfNode = new TransformNodeInput("selfA", "selfA", new Vector3(3f, 0f, 0f), Vector3.Zero, Vector3.One);
+        var selfSolved = TransformHierarchy3D.Solve(new[] { selfNode });
+        Require(selfSolved.Diagnostics.Any(d => d.Kind == HierarchyDiagnosticKind.SelfReference && d.Message.Contains("selfA")), "self-ref-diag");
+        Require(TransformHierarchy3D.IsFinite(selfSolved.WorldMatrices["selfA"]), "self-ref-finite");
+        Require(!TransformHierarchy3D.TryReparent(new[] { selfNode }, "selfA", "selfA", true, out var selfRep) && selfRep.Error.Contains("selfA"), "self-reparent-rejected");
+
+        // 4. 2-node & 3-node cycles + rho-tail + healthy sibling
+        var cycA = new TransformNodeInput("cycA", "cycB", new Vector3(1, 0, 0), Vector3.Zero, Vector3.One);
+        var cycB = new TransformNodeInput("cycB", "cycC", new Vector3(0, 1, 0), Vector3.Zero, Vector3.One);
+        var cycC = new TransformNodeInput("cycC", "cycA", new Vector3(0, 0, 1), Vector3.Zero, Vector3.One);
+        var tail = new TransformNodeInput("tail", "cycA", new Vector3(2, 0, 0), Vector3.Zero, Vector3.One);
+        var healthy = new TransformNodeInput("healthy", "", new Vector3(7, 8, 9), Vector3.Zero, Vector3.One);
+        var cycSolved = TransformHierarchy3D.Solve(new[] { tail, cycA, cycB, cycC, healthy });
+        Require(cycSolved.Diagnostics.Any(d => d.Kind == HierarchyDiagnosticKind.Cycle && d.Message.Contains("cycA")), "3-cycle-diag");
+        foreach (var kv in cycSolved.WorldMatrices)
+            Require(TransformHierarchy3D.IsFinite(kv.Value), $"cycle-finite-{kv.Key}");
+        RequireNear(new Vector3(cycSolved.WorldMatrices["healthy"].M41, cycSolved.WorldMatrices["healthy"].M42, cycSolved.WorldMatrices["healthy"].M43),
+            new Vector3(7, 8, 9), 1e-6f, "healthy-sibling-unaffected");
+
+        // Reparent creating a cycle must be rejected
+        Require(!TransformHierarchy3D.TryReparent(new[] { root, mid, leaf }, "root", "leaf", true, out var cycRep) &&
+            cycRep.Error.Contains("cycle", StringComparison.OrdinalIgnoreCase), "reparent-cycle-rejected");
+
+        // 5. Missing/deleted parent falls back to root with diagnostic
+        var orphan = new TransformNodeInput("orphan", "deleted-parent-uuid", new Vector3(4, 5, 6), Vector3.Zero, Vector3.One);
+        var orphanSolved = TransformHierarchy3D.Solve(new[] { orphan });
+        Require(orphanSolved.Diagnostics.Any(d => d.Kind == HierarchyDiagnosticKind.MissingParent &&
+            d.Message.Contains("orphan") && d.Message.Contains("deleted-parent-uuid")), "missing-parent-diag");
+        RequireMatrixNear(orphanSolved.WorldMatrices["orphan"], Space3D.CreateModelMatrix(orphan.Position, orphan.RotationRadians, orphan.Scale),
+            1e-6f, "orphan-fallback-local");
+
+        // 6. Degenerate zero-scale parent rejects Reparent(keepWorldPose: true) without NaN
+        var zeroParent = new TransformNodeInput("zeroP", "", Vector3.Zero, Vector3.Zero, new Vector3(0f, 1f, 1f));
+        var normalChild = new TransformNodeInput("normC", "", new Vector3(1, 2, 3), Vector3.Zero, Vector3.One);
+        Require(!TransformHierarchy3D.TryReparent(new[] { zeroParent, normalChild }, "normC", "zeroP", keepWorldPose: true, out var zeroRep) &&
+            zeroRep.Error != null && Space3D.IsFinite(zeroRep.LocalPosition), "degenerate-parent-rejected-no-nan");
+
+        // 7. Non-finite local transform produces diagnostic and finite fallback
+        var badLocal = new TransformNodeInput("nanNode", "", new Vector3(float.NaN, 0, 0), Vector3.Zero, Vector3.One);
+        var badSolved = TransformHierarchy3D.Solve(new[] { badLocal });
+        Require(badSolved.Diagnostics.Any(d => d.Kind == HierarchyDiagnosticKind.NonFiniteTransform && d.EntityId == "nanNode"), "nan-local-diag");
+        Require(TransformHierarchy3D.IsFinite(badSolved.WorldMatrices["nanNode"]), "nan-local-fallback-finite");
+
+        // 8. 1000-level deep chain stress (iterative solver: zero stack overflow)
+        var deep = new TransformNodeInput[1000];
+        for (int i = 0; i < deep.Length; ++i)
+            deep[i] = new TransformNodeInput($"n{i}", i == 0 ? "" : $"n{i - 1}", new Vector3(1f, 0f, 0f), Vector3.Zero, Vector3.One);
+        var deepSolved = TransformHierarchy3D.Solve(deep);
+        Require(!deepSolved.HasDiagnostics, "deep-chain-no-diag");
+        RequireNear(deepSolved.WorldMatrices["n999"].M41, 1000f, 1e-3f, "deep-chain-translation");
+        Console.WriteLine("[math3d] transform_hierarchy_3d=PASS");
+    }
+
     static int Main(string[] args)
     {
         if (args.Contains("--negative"))
@@ -294,6 +409,7 @@ static class Program
         TestEulerQuaternionAndPoseRoundTrip();
         TestCameraProjectionAndScaleIsolation();
         TestSceneViewFreeCamera();
+        TestTransformHierarchy3D();
         TestNoJoltDependency();
         Console.WriteLine("Math3DTests: ALL PASSED");
         return 0;
