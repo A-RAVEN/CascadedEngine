@@ -45,9 +45,9 @@ internal sealed class GameScriptCompiler : IDisposable
     internal long DotnetBuilds => Interlocked.Read(ref builds);
     internal string Status => $"游戏脚本 · 当前版本 {(active == 0 ? "启动版本" : active.ToString())}\n{status}";
 
-    internal GameScriptCompiler(string content) : this(content, []) { }
+    internal GameScriptCompiler(string content) : this(content, [], false) { }
 
-    internal GameScriptCompiler(string content, string[] backends)
+    internal GameScriptCompiler(string content, string[] backends, bool skipInitialScan = false)
     {
         this.content = Path.TrimEndingDirectorySeparator(Path.GetFullPath(content));
         this.backends = backends;
@@ -74,6 +74,17 @@ internal sealed class GameScriptCompiler : IDisposable
             Watch(this.content, true);
             Watch(game, true);
             if (backends.Length != 0) Watch(root, false, "ShaderProject.json");
+            if (skipInitialScan)
+            {
+                var baseline = new ProjectInputs(this.content, game, backends.Length != 0);
+                baseline.Capture();
+                previous = baseline;
+                tracked = new HashSet<string>(baseline.Paths, StringComparer.OrdinalIgnoreCase);
+                observed = revision;
+                nextScan = long.MaxValue;
+                if (backends.Length != 0) WatchDependencies(baseline);
+                status = "就绪（使用启动程序集，等待源码变更）";
+            }
         }
         catch { Dispose(); throw; }
     }

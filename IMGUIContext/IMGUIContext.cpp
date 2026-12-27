@@ -1493,7 +1493,6 @@ namespace imgui_display
 	ImVec2 ImGui_Impl_GetWindowSize(ImGuiViewport* viewport)
 	{
 		IMGUIViewportContext* pUserData = (IMGUIViewportContext*)viewport->PlatformUserData;
-		pUserData->IgnoreWindowSizeEventFrame = ImGui::GetFrameCount();
 		int sizeX, sizeY;
 		pUserData->pWindowHandle->GetWindowSize(sizeX, sizeY);
 		return ImVec2((float)sizeX, (float)sizeY);
@@ -1502,6 +1501,7 @@ namespace imgui_display
 	static void ImGui_Impl_SetWindowSize(ImGuiViewport* viewport, ImVec2 size)
 	{
 		IMGUIViewportContext* pUserData = (IMGUIViewportContext*)viewport->PlatformUserData;
+		pUserData->IgnoreWindowSizeEventFrame = ImGui::GetFrameCount();
 		pUserData->pWindowHandle->SetWindowSize(size.x, size.y);
 	}
 
@@ -1807,16 +1807,18 @@ namespace imgui_display
 	void IMGUIContext::PrepareSingleViewGUIResources(ImGuiViewport* viewPort, GPUGraph* renderGraph)
 	{
 		ImGuiIO& io = ImGui::GetIO();
-		glm::vec4 meshScale_Pos = glm::vec4(2.0f / viewPort->Size.x, 2.0f / viewPort->Size.y, viewPort->Pos.x, viewPort->Pos.y);
 		ImDrawData* imDrawData = viewPort->DrawData;
 		IMGUIViewportContext* pUserData = (IMGUIViewportContext*)viewPort->PlatformUserData;
 		pUserData->Reset();
 
-		pUserData->m_Draw = !(viewPort->Flags & ImGuiViewportFlags_IsMinimized);
+		pUserData->m_Draw = !(viewPort->Flags & ImGuiViewportFlags_IsMinimized)
+			&& viewPort->Size.x > 0.0f && viewPort->Size.y > 0.0f
+			&& imDrawData != nullptr;
 		if (!pUserData->m_Draw)
 		{
 			return;
 		}
+		glm::vec4 meshScale_Pos = glm::vec4(2.0f / viewPort->Size.x, 2.0f / viewPort->Size.y, viewPort->Pos.x, viewPort->Pos.y);
 
 		size_t vertexBufferSize = imDrawData->TotalVtxCount * sizeof(ImDrawVert);
 		size_t indexBufferSize = imDrawData->TotalIdxCount * sizeof(ImDrawIdx);
@@ -2105,7 +2107,7 @@ namespace imgui_display
 		viewportContext->pWindowSurface = surface;
 		viewportContext->pContext = this;
 		viewport->PlatformUserData = viewportContext;
-		viewport->PlatformHandle = viewportContext;
+		viewport->PlatformHandle = pWindow.get();
 
 		if (!mainWindow)
 		{

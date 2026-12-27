@@ -508,7 +508,6 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
         {
             emptyPresentation ??= WindowOutput.CreateClearGraph(device, target);
             if (device.SubmitOutput(emptyPresentation, OutputKind.ClearPresent) != 0) throw new InvalidOperationException(device.GetLastError());
-            device.WaitIdle();
             PresentationGraphSelf = emptyPresentation.NativeSelf;
             if (staging != null) WindowOutput.Clear(device, staging);
             return;
@@ -536,7 +535,6 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
             catch { graph.Dispose(); source?.Dispose(); source = null; throw; }
         }
         if (device.SubmitOutput(presentation, OutputKind.Present) != 0) throw new InvalidOperationException(device.GetLastError());
-        device.WaitIdle();
         PresentationGraphSelf = presentation.NativeSelf;
     }
 
@@ -557,6 +555,8 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
     {
         lock (GameAssembly.RenderGate)
         {
+            if (staging != null || presentation != null || emptyPresentation != null)
+                ScriptRenderBackend.Current?.WaitIdle();
             GameAssembly.Rendering?.Release(this);
             ReleaseAutomatic();
             retainedGraph?.ReleaseReference();

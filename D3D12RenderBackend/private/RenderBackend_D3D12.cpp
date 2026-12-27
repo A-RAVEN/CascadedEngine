@@ -717,7 +717,6 @@ namespace graphics_backend
 		{
 			if (itr->first->WindowShouldClose())
 			{
-				itr->second->Release();
 				itr = m_WindowContexts.erase(itr);
 			}
 			else

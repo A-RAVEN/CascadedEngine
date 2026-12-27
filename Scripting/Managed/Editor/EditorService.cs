@@ -336,7 +336,7 @@ namespace Scripting.Managed.Editor
                         if (TryResolveContentRoot(out _, out var content, out compilerError))
                         {
                             shaderSession = new ProjectShaderSession(content, shellBackend.Native);
-                            compiler = new GameScriptCompiler(content, shaderSession.Targets);
+                            compiler = new GameScriptCompiler(content, shaderSession.Targets, ShouldSkipInitialScriptBuild());
                         }
                     }
                     catch (Exception ex) { compilerError = ex.Message; }
@@ -394,14 +394,36 @@ namespace Scripting.Managed.Editor
         // 启动 / 关闭
         // ------------------------------------------------------------------------------------
 
+        private static bool ShouldSkipInitialScriptBuild()
+        {
+            if (!GameAssembly.Loaded) return false;
+            if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CASCADED_PROJECT_SHADER_STATUS"))) return false;
+            string[] forceVars =
+            {
+                "CASCADED_FORCE_INITIAL_COMPILE",
+                "CASCADED_SHADER_EDITOR_CASE",
+                "CASCADED_RELOAD_ACCEPTANCE",
+                "CASCADED_GAME_MODULE_EDITOR",
+                "CASCADED_MESH_VIEWS",
+                "CASCADED_VIEWPORT_RELOAD",
+            };
+            foreach (string key in forceVars)
+            {
+                string val = Environment.GetEnvironmentVariable(key);
+                if (!string.IsNullOrEmpty(val) && val != "0") return false;
+            }
+            return true;
+        }
+
         private static void StartService()
         {
             s_started = true;
             // 读数落盘（不依赖 --headless 的 stdout 重定向）：测试给一个文件路径，每帧追加一行。
             // 可见窗口模式（不带 --headless）也能读到读数行；未设置时只走宿主日志。
             s_readingsPath = Environment.GetEnvironmentVariable("CASCADED_EDITOR_READINGS_FILE") ?? string.Empty;
-            FrameDiagnostics = !ImGuiShellEnabled ||
-                Environment.GetEnvironmentVariable("CASCADED_EDITOR_FRAME_DIAGNOSTICS") != "0";
+            bool cdpOptIn = Environment.GetEnvironmentVariable("CASCADED_EDITOR_FRAME_DIAGNOSTICS") == "1" ||
+                !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(CefPanelHost.CdpPortVariable));
+            FrameDiagnostics = !ImGuiShellEnabled || cdpOptIn;
             FrameReadingsDue = true;
             nextReadings = Environment.TickCount64 + 1000;
             // 渲染原型通道（PROTOCOL.md §7）：只有门控开着才识别那三类消息；关着时它们按未知类型回

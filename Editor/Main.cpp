@@ -19,11 +19,13 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -327,6 +329,85 @@ int DispatchCefSubprocessIfAny()
 	if (dispatch == nullptr) return -1;
 	return dispatch();
 }
+
+double ReadSlowFrameThresholdMs()
+{
+	std::string text = EnvTextA("CASCADED_EDITOR_SLOW_FRAME_MS");
+	if (text.empty()) return 100.0;
+	char* end = nullptr;
+	double value = std::strtod(text.c_str(), &end);
+	if (!end || *end != '\0' || !(value > 0.0)) return 100.0;
+	return value;
+}
+
+bool PathsEquivalentSafe(fs::path const& a, fs::path const& b)
+{
+	if (a.empty() || b.empty()) return false;
+	std::error_code ec;
+	bool eq = fs::equivalent(a, b, ec);
+	return !ec && eq;
+}
+
+struct ModalSizeMoveTracker
+{
+	HWND hwnd = nullptr;
+	WNDPROC prevProc = nullptr;
+	bool inModalLoop = false;
+	bool sawModalThisFrame = false;
+
+	static constexpr wchar_t const* kPropName = L"CascadedEditorModalSizeMove";
+
+	static LRESULT CALLBACK SubclassProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
+	{
+		auto* self = reinterpret_cast<ModalSizeMoveTracker*>(::GetPropW(hWnd, kPropName));
+		if (self)
+		{
+			if (msg == WM_ENTERSIZEMOVE)
+			{
+				self->inModalLoop = true;
+				self->sawModalThisFrame = true;
+			}
+			else if (msg == WM_EXITSIZEMOVE)
+			{
+				self->inModalLoop = false;
+				self->sawModalThisFrame = true;
+			}
+			WNDPROC next = self->prevProc;
+			if (msg == WM_NCDESTROY)
+			{
+				self->Detach();
+			}
+			return ::CallWindowProcW(next, hWnd, msg, wParam, lParam);
+		}
+		return ::DefWindowProcW(hWnd, msg, wParam, lParam);
+	}
+
+	void Attach(HWND target)
+	{
+		if (!target || hwnd) return;
+		hwnd = target;
+		::SetPropW(hwnd, kPropName, this);
+		prevProc = reinterpret_cast<WNDPROC>(::SetWindowLongPtrW(
+			hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&ModalSizeMoveTracker::SubclassProc)));
+	}
+
+	void Detach()
+	{
+		if (!hwnd) return;
+		if (prevProc)
+		{
+			::SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(prevProc));
+		}
+		::RemovePropW(hwnd, kPropName);
+		hwnd = nullptr;
+		prevProc = nullptr;
+	}
+
+	~ModalSizeMoveTracker()
+	{
+		Detach();
+	}
+};
 } // namespace
 
 int main(int argc, char** argv)
@@ -365,11 +446,22 @@ int main(int argc, char** argv)
 	fs::path const exeDir = ResolveExecutableDir();
 	fs::path const editorConfigDir = FindEditorConfigsDir(exeDir);
 	ProjectManifest const manifest = LoadProjectManifest(projectRoot);
-	ReloadRelease const release = TrySelectReloadRelease(projectRoot, opt.backend);
+	ReloadRelease release = TrySelectReloadRelease(projectRoot, opt.backend);
 
 	std::string initialScene = !opt.sceneKey.empty() ? opt.sceneKey : manifest.defaultScene;
 
+	fs::path manifestAssembly;
+	if (!manifest.gameAssembly.empty())
+	{
+		std::error_code candEc;
+		fs::path candidate = ResolveNormalizedPath(projectRoot / manifest.gameAssembly, candEc);
+		if (!candEc && !candidate.empty() && fs::is_regular_file(candidate, candEc))
+			manifestAssembly = candidate;
+	}
+
 	// Resolve project GameScripts.dll in deterministic priority order.
+	// Whenever a caller override or newer manifest assembly overrides a cached ReloadRelease,
+	// invalidate BOTH release.assembly AND release.library atomically to prevent DLL/shLib split-brain.
 	fs::path gameAssembly;
 	if (!opt.assemblyPath.empty())
 	{
@@ -380,24 +472,44 @@ int main(int argc, char** argv)
 			std::cerr << "Error: --assembly file not found: " << opt.assemblyPath << "\n";
 			return 1;
 		}
+		if (!PathsEquivalentSafe(gameAssembly, release.assembly))
+			release = {};
 	}
 	else if (auto envAsm = EnvTextA("CASCADED_GAME_ASSEMBLY"); !envAsm.empty() && fs::is_regular_file(envAsm, pathEc))
 	{
 		gameAssembly = fs::path(envAsm);
+		if (!PathsEquivalentSafe(gameAssembly, release.assembly))
+			release = {};
 	}
 	else if (!release.assembly.empty())
 	{
-		gameAssembly = release.assembly;
+		bool manifestNewer = false;
+		if (!manifestAssembly.empty())
+		{
+			std::error_code mEc, rEc;
+			auto const mTime = fs::last_write_time(manifestAssembly, mEc);
+			auto const rTime = fs::last_write_time(release.assembly, rEc);
+			if (!mEc && !rEc && mTime > rTime)
+				manifestNewer = true;
+		}
+		if (manifestNewer)
+		{
+			gameAssembly = manifestAssembly;
+			release = {};
+		}
+		else
+		{
+			gameAssembly = release.assembly;
+		}
+	}
+	else if (!manifestAssembly.empty())
+	{
+		gameAssembly = manifestAssembly;
 	}
 	else if (!manifest.gameAssembly.empty())
 	{
-		std::error_code candEc;
-		fs::path candidate = ResolveNormalizedPath(projectRoot / manifest.gameAssembly, candEc);
-		if (!candEc && !candidate.empty() && fs::is_regular_file(candidate, candEc))
-			gameAssembly = candidate;
-		else
-			std::cerr << "Warning: EditorProject.json gameAssembly not found (" << (projectRoot / manifest.gameAssembly).string()
-					  << "); starting editor without prebuilt game assembly.\n";
+		std::cerr << "Warning: EditorProject.json gameAssembly not found (" << (projectRoot / manifest.gameAssembly).string()
+				  << "); starting editor without prebuilt game assembly.\n";
 	}
 	if (gameAssembly.empty())
 	{
@@ -442,6 +554,12 @@ int main(int argc, char** argv)
 		SetEnvironmentVariableA("CASCADED_EDITOR_INITIAL_SCENE", initialScene.c_str());
 	else
 		SetEnvironmentVariableA("CASCADED_EDITOR_INITIAL_SCENE", nullptr);
+
+	// Enable VSync by default in visible interactive mode (unless explicitly overridden).
+	if (opt.headlessFrames == 0 && EnvTextA("CASCADED_VSYNC").empty() && EnvTextA("CASCADED_DISABLE_VSYNC") != "1")
+	{
+		SetEnvironmentVariableA("CASCADED_VSYNC", "1");
+	}
 
 	// Pick a non-conflicting local editor service port if caller did not specify one.
 	if (EnvTextA("CASCADED_EDITOR_PORT").empty())
@@ -562,23 +680,49 @@ int main(int argc, char** argv)
 		bool callbackBound = false;
 		int renderedFrames = 0;
 		int boundFrames = 0;
+		int slowFrames = 0;
+		double const slowThresholdMs = ReadSlowFrameThresholdMs();
+		std::vector<double> steadyFrameMs;
+		steadyFrameMs.reserve(256);
+
+		ModalSizeMoveTracker modalTracker;
+		if (showWindow)
+		{
+			if (auto* hwndPtr = static_cast<HWND*>(window->GetNativeWindowHandle()))
+			{
+				if (*hwndPtr) modalTracker.Attach(*hwndPtr);
+			}
+		}
+
 		auto lastTime = std::chrono::steady_clock::now();
+		using SteadyClock = std::chrono::steady_clock;
+		auto toMs = [](SteadyClock::time_point a, SteadyClock::time_point b) -> double {
+			return std::chrono::duration<double, std::milli>(b - a).count();
+		};
 
 		while (true)
 		{
+			auto const t0 = SteadyClock::now();
+			modalTracker.sawModalThisFrame = modalTracker.inModalLoop;
+
 			pWindowSystem->UpdateSystem();
+			auto const t1 = SteadyClock::now();
 			if (window->WindowShouldClose()) break;
+
 			pThreadManager->PumpMainThread(64);
+			auto const t2 = SteadyClock::now();
 
 			double dt = 1.0 / 60.0;
 			if (showWindow)
 			{
-				auto now = std::chrono::steady_clock::now();
+				auto now = SteadyClock::now();
 				dt = std::clamp(std::chrono::duration<double>(now - lastTime).count(), 1e-4, 0.1);
 				lastTime = now;
 			}
+			ImGui::GetIO().DeltaTime = static_cast<float>(dt);
 
 			int32_t tickRc = pScriptHost->Tick(dt);
+			auto const t3 = SteadyClock::now();
 			if (tickRc < 0)
 			{
 				std::cerr << "Error: Managed host Tick failed: " << pScriptHost->LastError() << "\n";
@@ -606,6 +750,18 @@ int main(int argc, char** argv)
 				}
 			}
 
+			int clientW = 0, clientH = 0;
+			window->GetWindowSize(clientW, clientH);
+			bool const mainMinimized = showWindow && (window->GetWindowMinimized() || clientW <= 0 || clientH <= 0);
+			if (mainMinimized)
+			{
+				if (pWindowSystem->GetWindowCount() <= 1)
+				{
+					std::this_thread::sleep_for(std::chrono::milliseconds(16));
+				}
+				continue;
+			}
+
 			pImGui->UpdateIMGUI();
 			auto scheduler = pThreadManager->NewScheduler();
 			auto graph = castl::make_shared<graphics_backend::GPUGraph>();
@@ -615,12 +771,37 @@ int main(int argc, char** argv)
 			{
 				graph->Present(graphics_backend::ImageHandle(surface));
 			}
+			auto const t4 = SteadyClock::now();
 			if (!graph->GetGraphStages().empty() || !graph->GetFinalizePass().m_PresentBackBuffers.empty())
 			{
 				pBackend->ExecuteGraph(scheduler.get(), graph);
 			}
+			auto const t5 = SteadyClock::now();
+
 			++renderedFrames;
 			if (callbackBound) ++boundFrames;
+
+			double const totalMs = toMs(t0, t5);
+			bool const modalResize = modalTracker.sawModalThisFrame || modalTracker.inModalLoop;
+			if (callbackBound && boundFrames > 10 && !modalResize)
+			{
+				steadyFrameMs.push_back(totalMs);
+			}
+			if (!modalResize && totalMs > slowThresholdMs)
+			{
+				++slowFrames;
+				std::cerr << std::fixed << std::setprecision(2)
+						  << "[CascadedEditor][SlowFrame] frame=" << renderedFrames
+						  << " bound=" << boundFrames
+						  << " totalMs=" << totalMs
+						  << " windowPump=" << toMs(t0, t1)
+						  << " mainPump=" << toMs(t1, t2)
+						  << " scriptTick=" << toMs(t2, t3)
+						  << " imgui=" << toMs(t3, t4)
+						  << " gpuExecute=" << toMs(t4, t5)
+						  << " modalResize=" << (modalResize ? 1 : 0)
+						  << std::endl;
+			}
 
 			if (opt.headlessFrames > 0 && callbackBound && boundFrames >= opt.headlessFrames)
 				break;
@@ -630,6 +811,20 @@ int main(int argc, char** argv)
 				exitCode = 1;
 				break;
 			}
+		}
+
+		modalTracker.Detach();
+
+		double steadyMaxFrameMs = 0.0;
+		double steadyP95FrameMs = 0.0;
+		if (!steadyFrameMs.empty())
+		{
+			std::sort(steadyFrameMs.begin(), steadyFrameMs.end());
+			steadyMaxFrameMs = steadyFrameMs.back();
+			size_t const p95Index = std::min(
+				steadyFrameMs.size() - 1,
+				static_cast<size_t>(std::ceil(static_cast<double>(steadyFrameMs.size()) * 0.95)) - 1);
+			steadyP95FrameMs = steadyFrameMs[p95Index];
 		}
 
 		// Clean ordered teardown (mirrors B5 multi-viewport & CEF shutdown guarantees).
@@ -645,7 +840,14 @@ int main(int argc, char** argv)
 		pScriptHost->Shutdown();
 		pImGui->Release();
 		window.reset();
-		std::cout << "[CascadedEditor] clean exit (frames=" << renderedFrames << ", boundFrames=" << boundFrames << ", callbackBound=" << (callbackBound ? 1 : 0) << ")" << std::endl;
+		std::cout << std::fixed << std::setprecision(2)
+				  << "[CascadedEditor] clean exit (frames=" << renderedFrames
+				  << ", boundFrames=" << boundFrames
+				  << ", callbackBound=" << (callbackBound ? 1 : 0)
+				  << ", steadySamples=" << steadyFrameMs.size()
+				  << ", steadyMaxFrameMs=" << steadyMaxFrameMs
+				  << ", steadyP95FrameMs=" << steadyP95FrameMs
+				  << ", slowFrames=" << slowFrames << ")" << std::endl;
 	}
 
 	return exitCode;

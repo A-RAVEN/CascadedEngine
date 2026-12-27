@@ -388,7 +388,9 @@ namespace Scripting.Managed.Editor
         {
             s_windowSceneView = 0;
             bool frameReady = false;
-            if (s_scene != null)
+            bool collapsedOrHidden = s_hasSceneRect &&
+                (!s_lastSceneRect.visible || s_lastSceneRect.width < 1.0f || s_lastSceneRect.height < 1.0f);
+            if (s_scene != null && !collapsedOrHidden)
             {
                 int targetWidth = s_hasSceneRect ? (int)Math.Round(s_lastSceneRect.width) : s_scene.Width;
                 int targetHeight = s_hasSceneRect ? (int)Math.Round(s_lastSceneRect.height) : s_scene.Height;
@@ -414,8 +416,10 @@ namespace Scripting.Managed.Editor
             }
             if (!frameReady && s_scene?.Ready == true)
             {
-                // Keep measuring the panel while collapsed so a positive size can resume requests.
-                WindowOutput.Clear(s_scene.Backend, s_scene.Target);
+                // Keep measuring the panel while collapsed so a positive size can resume requests
+                // without submitting redundant GPU clears every frame.
+                if (!collapsedOrHidden)
+                    WindowOutput.Clear(s_scene.Backend, s_scene.Target);
                 frameReady = true;
             }
             if (frameReady)

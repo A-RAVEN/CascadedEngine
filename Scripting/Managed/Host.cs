@@ -465,6 +465,19 @@ namespace Scripting.Managed
             return ErrException;
         }
 
+        private static double ReadSlowTickThresholdMs()
+        {
+            string text = Environment.GetEnvironmentVariable("CASCADED_EDITOR_SLOW_FRAME_MS");
+            if (!string.IsNullOrEmpty(text) &&
+                double.TryParse(text, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out double value) &&
+                value > 0.0)
+            {
+                return value;
+            }
+            return 100.0;
+        }
+
         [UnmanagedCallersOnly]
         public static int Tick(double deltaSeconds)
         {
@@ -475,6 +488,13 @@ namespace Scripting.Managed
                     s_lastError = "Tick 在 Boot 之前被调用";
                     return ErrAbiNull;
                 }
+
+                long tickStartTs = System.Diagnostics.Stopwatch.GetTimestamp();
+                double tickFreqMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                double gameMs = 0.0;
+                double editorServiceTotalMs = 0.0;
+                double cefMs = 0.0;
+                double sceneMs = 0.0;
 
                 RefreshRenderBackend();
                 RefreshSnapshotOwners();
@@ -492,8 +512,12 @@ namespace Scripting.Managed
 
                 s_tickCount++;
                 bool profileEditor = Editor.EditorService.Enabled;
-                using (profileEditor ? Profiler.Scope("Host.TickLog") : default)
-                    LogLine($"Tick #{s_tickCount}：dt = {deltaSeconds:F3} 秒");
+                bool verboseFrameLogs = Environment.GetEnvironmentVariable("CASCADED_VERBOSE_FRAME_LOGS") == "1";
+                if (s_tickCount <= 3 || verboseFrameLogs || !profileEditor)
+                {
+                    using (profileEditor ? Profiler.Scope("Host.TickLog") : default)
+                        LogLine($"Tick #{s_tickCount}：dt = {deltaSeconds:F3} 秒");
+                }
                 bool offscreen = Environment.GetEnvironmentVariable("CASCADED_TEST_OFFSCREEN") == "1";
                 if (offscreen)
                 {
@@ -524,6 +548,7 @@ namespace Scripting.Managed
                 AssetBrowserProbe.Tick(s_api);
                 // unified-content-resource-model 1.2：游戏层的每帧钩子。`EnsureBound` 里已经调过
                 // OnEngineReady / OnStart；这里只在引擎就绪之后才把 dt 转给游戏（不会让游戏看到半绑定态）。
+                long gameStartTs = System.Diagnostics.Stopwatch.GetTimestamp();
                 if (offscreen) s_gameSession.CloseWindow();
                 bool waitingForScripts;
                 using (profileEditor ? Profiler.Scope("Editor.AdvanceScripts") : default)
@@ -543,6 +568,7 @@ namespace Scripting.Managed
                     using var gameUpdate = profileEditor ? Profiler.Scope("Host.GameUpdate") : default;
                     GameAssembly.Update(update);
                 }
+                gameMs += (System.Diagnostics.Stopwatch.GetTimestamp() - gameStartTs) * tickFreqMs;
                 if (Environment.GetEnvironmentVariable("CASCADED_DUAL_PHASE") is { Length: > 0 } phase)
                     GraphBuilderProbe.RecordDual(update.Modules, phase);
                 if (s_tickCount == 1)
@@ -562,8 +588,11 @@ namespace Scripting.Managed
                 // 引擎调用只在这里（主线程）发生，监听线程只碰网络（D1）。
                 if (s_system != null)
                 {
+                    long editorStartTs = System.Diagnostics.Stopwatch.GetTimestamp();
                     using var editorTick = profileEditor ? Profiler.Scope("Editor.ServiceTick") : default;
                     Editor.EditorService.Tick(s_system, s_renderBackend, s_renderTablesBound);
+                    editorServiceTotalMs = (System.Diagnostics.Stopwatch.GetTimestamp() - editorStartTs) * tickFreqMs;
+                    cefMs = Editor.CefPanelHost.LastTickMs;
                 }
                 // 渲染探针有独立的调用标记与开关（csharp-render-backend-triangle 任务 3.2）：
                 // 它不依赖 `OnEngineReady` 那一次，也不会被更早的脚本调用消耗。
@@ -624,8 +653,10 @@ namespace Scripting.Managed
                 //   无活动场景时 Tick 立即返回：不调钩子、不建图、不提交、不打日志（默认关零行为）。
                 //   位置在 `EditorService.Tick` 之后 —— 探针先注册、同一帧就能翻译成图。
                 RunSceneProbe();
+                long sceneStartTs = System.Diagnostics.Stopwatch.GetTimestamp();
                 using (profileEditor ? Profiler.Scope("Host.SceneTick") : default)
                     SceneNS.SceneRuntime.Tick(update);
+                sceneMs = (System.Diagnostics.Stopwatch.GetTimestamp() - sceneStartTs) * tickFreqMs;
                 bool gameView = !waitingForScripts && (
                     (Environment.GetEnvironmentVariable("CASCADED_PIPELINE_PROBE") == "1" &&
                      !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CASCADED_TEST_VIEWPORT_PURPOSE"))) ||
@@ -633,12 +664,14 @@ namespace Scripting.Managed
                     !Editor.EditorService.Enabled && (session.HasWindow || GameAssembly.Rendering?.Has(ViewportPurpose.Game) == true));
                 if (gameView && (offscreen || s_system != null))
                 {
+                    long renderStartTs = System.Diagnostics.Stopwatch.GetTimestamp();
                     if (!s_renderTablesBound) BindRenderInterfaces();
                     if (offscreen) EnsureTestSceneTarget();
                     var window = offscreen || (s_engineWindowClosed && !session.HasWindow) ? null : session.GetPresentationWindow(s_system, s_window);
                     using var submission = SceneNS.SceneProbe.ObserveSubmissions(s_tickCount, session.Viewport);
                     session.Render(s_renderBackend, window, offscreen ? s_testSceneTarget : null);
                     submission?.Complete();
+                    gameMs += (System.Diagnostics.Stopwatch.GetTimestamp() - renderStartTs) * tickFreqMs;
                 }
                 else if (s_testSceneTarget != null)
                 {
@@ -655,6 +688,15 @@ namespace Scripting.Managed
                 {
                     // 本帧完成后的状态读数（用例按最后一行核对计数 / 图 / 捕获目标 / 顶点）。
                     SceneNS.SceneProbe.EmitState("scene-state");
+                }
+                double totalTickMs = (System.Diagnostics.Stopwatch.GetTimestamp() - tickStartTs) * tickFreqMs;
+                if (profileEditor && totalTickMs > ReadSlowTickThresholdMs())
+                {
+                    double pureEditorServiceMs = Math.Max(0.0, editorServiceTotalMs - cefMs);
+                    Console.Error.WriteLine(string.Format(
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        "[CascadedHost][SlowTick] tick={0} totalMs={1:F2} editorService={2:F2} cef={3:F2} scene={4:F2} game={5:F2}",
+                        s_tickCount, totalTickMs, pureEditorServiceMs, cefMs, sceneMs, gameMs));
                 }
                 return s_tickCount; // 回值就是本次是第几次 Tick，引擎侧据此逐字比对
             }

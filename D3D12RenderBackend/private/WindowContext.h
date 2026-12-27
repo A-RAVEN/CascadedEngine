@@ -4,7 +4,6 @@
 #include <CAWindow/WindowSystem.h>
 #include <ResourceManagment/GPUResourceStates.h>
 #include <Utils/D3D12SubobjectBase.h>
-#include <semaphore>
 
 namespace graphics_backend
 {
@@ -23,14 +22,6 @@ namespace graphics_backend
 		void ApplyCurrentBackBufferResourceState(ResourceState const& resourceState);
 		HRESULT Present();
 		GPUResourceAccess& GraphAccess() { return m_BackBuffers[m_BackBufferIndex].graphAccess; }
-		void Aquire()
-		{
-			m_Semaphore.acquire();
-		}
-		void Release()
-		{
-			m_Semaphore.release();
-		}
 	private:
 		void UpdateBackBufferExtent();
 		struct BackbufferData
@@ -41,7 +32,6 @@ namespace graphics_backend
 			GPUResourceAccess graphAccess;
 		};
 
-		mutable castl::binary_semaphore m_Semaphore;
 		mutable castl::shared_mutex m_Mutex;
 		GPUTextureDescriptor m_BackBufferDesc;
 		castl::shared_ptr<cawindow::IWindow> m_WindowHandle;

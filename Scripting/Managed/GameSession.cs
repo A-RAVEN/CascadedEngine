@@ -36,21 +36,36 @@ namespace Scripting.Managed
         {
             Viewport.Executions = Viewport.LastPresentCount = 0;
             var target = offscreen;
+            uint renderWidth = 0, renderHeight = 0;
             if (surface != null)
             {
                 var (width, height) = surface.GetWindowSize();
-                if (width <= 0 || height <= 0) { Viewport.ReleaseOutput(); return; }
-                if (windowTarget?.GetWidth() != width || windowTarget.GetHeight() != height)
+                if (width <= 0 || height <= 0)
                 {
-                    Viewport.ReleaseOutput();
                     backend.WaitIdle();
-                    windowTarget?.Dispose();
+                    Viewport.ReleaseOutput();
+                    return;
+                }
+                if (windowTarget == null)
+                {
                     windowTarget = backend.GetWindowTarget(surface) ?? throw new SceneRenderException(backend.GetLastError());
                 }
                 target = windowTarget;
+                renderWidth = (uint)width;
+                renderHeight = (uint)height;
             }
-            if (target == null || target.GetWidth() == 0 || target.GetHeight() == 0) { Viewport.ReleaseOutput(); return; }
-            bool drawn = Viewport.Draw(target, target.GetWidth(), target.GetHeight(), out _,
+            else if (target != null)
+            {
+                renderWidth = target.GetWidth();
+                renderHeight = target.GetHeight();
+            }
+            if (target == null || renderWidth == 0 || renderHeight == 0)
+            {
+                backend.WaitIdle();
+                Viewport.ReleaseOutput();
+                return;
+            }
+            bool drawn = Viewport.Draw(target, renderWidth, renderHeight, out _,
                 SceneRuntime.Snapshot, SceneRuntime.Generation);
             Viewport.Finish(backend, target, drawn);
             Viewport.LastPresentCount = target.IsBackbuffer() ? 1 : 0;
@@ -58,6 +73,8 @@ namespace Scripting.Managed
 
         internal void ReleaseSurfaces()
         {
+            if (windowTarget != null)
+                ScriptRenderBackend.Current?.WaitIdle();
             Viewport.Dispose();
             windowTarget?.Dispose();
             windowTarget = null;

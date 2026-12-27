@@ -77,8 +77,19 @@ namespace graphics_backend
 	{
 		if (m_Window)
 		{
+			if (m_Window->GetWindowMinimized())
+				return uint2{ 0, 0 };
+#if defined(_WIN32)
+			if (auto* hwndPtr = static_cast<HWND*>(m_Window->GetNativeWindowHandle()))
+			{
+				if (*hwndPtr && ::IsIconic(*hwndPtr))
+					return uint2{ 0, 0 };
+			}
+#endif
 			int width = 0, height = 0;
 			m_Window->GetWindowSize(width, height);
+			if (width <= 0 || height <= 0)
+				return uint2{ 0, 0 };
 			return uint2{ static_cast<uint32_t>(width), static_cast<uint32_t>(height) };
 		}
 		return uint2{ 800, 600 };
@@ -123,6 +134,12 @@ namespace graphics_backend
 
 		// Choose extent
 		m_Extent = ChooseSwapchainExtent(capabilities);
+		if (m_Extent.width == 0 || m_Extent.height == 0)
+		{
+			m_SwapchainOutdated = true;
+			m_AcquireFailed = true;
+			return;
+		}
 
 		// Image count
 		uint32_t imageCount = capabilities.minImageCount + 1;
@@ -305,6 +322,10 @@ namespace graphics_backend
 
 	vk::PresentModeKHR VulkanWindowHandle::ChoosePresentMode(castl::vector<vk::PresentModeKHR> const& availableModes)
 	{
+		if (InteractiveVsyncEnabled())
+		{
+			return vk::PresentModeKHR::eFifo;
+		}
 		for (auto const& mode : availableModes)
 		{
 			if (mode == vk::PresentModeKHR::eMailbox)
@@ -344,6 +365,12 @@ namespace graphics_backend
 		// {eSuccess, eTimeout, eNotReady, eSuboptimalKHR} — OUT_OF_DATE / SURFACE_LOST /
 		// DEVICE_LOST throw instead of returning, so they must be caught here or the
 		// swapchain-rebuild path would be unreachable dead code.
+		if (!m_Swapchain)
+		{
+			m_SwapchainOutdated = true;
+			m_AcquireFailed = true;
+			return vk::Result::eErrorOutOfDateKHR;
+		}
 		try
 		{
 			auto result = GetDevice().acquireNextImageKHR(m_Swapchain, 5000000000ULL, semaphore, fence);
@@ -470,11 +497,24 @@ namespace graphics_backend
 
 	void VulkanWindowHandle::RecreateSwapchain()
 	{
+		auto const targetSize = GetSizeSafe();
+		if (targetSize.x == 0 || targetSize.y == 0)
+		{
+			m_SwapchainOutdated = true;
+			m_AcquireFailed = true;
+			return;
+		}
 		GetDevice().waitIdle();
 		GetApp()->ReleaseCompletedGraphContexts();
 		WaitForPresentFences();
 		CleanupSwapchain();
 		CreateSwapchain();
+		if (!m_Swapchain)
+		{
+			m_SwapchainOutdated = true;
+			m_AcquireFailed = true;
+			return;
+		}
 		CreateImageViews();
 		m_SwapchainOutdated = false;
 		m_AcquireFailed = false; // R4-2: keep symmetric with m_SwapchainOutdated

@@ -157,6 +157,7 @@ namespace Scripting.Managed.Editor
         private static string s_mouseError = "-";
 
         internal static bool Active => s_started && !s_shutdown;
+        internal static double LastTickMs { get; private set; }
         internal static string LastError => s_error;
         internal static bool Displayed => s_display != 0;
         internal static int FrameCount => s_frameCount;
@@ -281,10 +282,12 @@ namespace Scripting.Managed.Editor
         /// <summary>每帧推进（壳的 Tick 调一次；在 Host.Tick 之前已调过 OnFrame？本方法自己泵 CEF）。</summary>
         internal static void Tick()
         {
+            LastTickMs = 0.0;
             if (!s_started || s_shutdown)
             {
                 return;
             }
+            long startTicks = System.Diagnostics.Stopwatch.GetTimestamp();
             using var scope = Profiler.Scope("Editor.CefTick");
             ++s_tick;
             try
@@ -326,16 +329,20 @@ namespace Scripting.Managed.Editor
             {
                 s_error = "E_CEF_PANEL_TICK：" + ex.GetType().Name + ":" + ex.Message;
             }
-            if (!EditorService.FrameReadingsDue) return;
-            try
+            if (EditorService.FrameReadingsDue)
             {
-                using var readings = Profiler.Scope("Editor.CefReadings");
-                WriteBlock();
+                try
+                {
+                    using var readings = Profiler.Scope("Editor.CefReadings");
+                    WriteBlock();
+                }
+                catch (Exception ex)
+                {
+                    s_error = "E_CEF_PANEL_READINGS：" + ex.GetType().Name + ":" + ex.Message;
+                }
             }
-            catch (Exception ex)
-            {
-                s_error = "E_CEF_PANEL_READINGS：" + ex.GetType().Name + ":" + ex.Message;
-            }
+            LastTickMs = (System.Diagnostics.Stopwatch.GetTimestamp() - startTicks) * 1000.0 /
+                         System.Diagnostics.Stopwatch.Frequency;
         }
 
         /// <summary>壳的 OnFrame 调：把 CEF 纹理画进 `SceneView("资产浏览器", 1, tex)`；错误态画显式文本。</summary>
@@ -504,8 +511,17 @@ namespace Scripting.Managed.Editor
         // oracle（C# 迷你 CDP 客户端）
         // ------------------------------------------------------------------------------------
 
+        private static bool CdpAllowed =>
+            Environment.GetEnvironmentVariable("CASCADED_EDITOR_FRAME_DIAGNOSTICS") == "1" ||
+            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(CdpPortVariable));
+
         private static bool EnsureCdp()
         {
+            if (!CdpAllowed)
+            {
+                s_cdpError = "CDP disabled (opt-in)";
+                return false;
+            }
             if (s_cdp != null && s_cdp.Connected)
             {
                 return true;

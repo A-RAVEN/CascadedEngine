@@ -78,7 +78,8 @@ namespace graphics_backend
 			m_MappedPtr = m_AllocationInfo.pMappedData;
 		}
 
-		CA_LOG_INFO("VulkanBuffer created: size={}, name={}", descriptor.SizeInByte(), m_Name.c_str());
+		if (VerboseFrameLogsEnabled())
+			CA_LOG_INFO("VulkanBuffer created: size={}, name={}", descriptor.SizeInByte(), m_Name.c_str());
 	}
 
 	void VulkanBuffer::Release()

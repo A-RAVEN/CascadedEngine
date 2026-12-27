@@ -1,5 +1,6 @@
 #include <PipelineLibrary/PipelineLibraryCache.h>
 #include <RenderBackend_Vulkan.h>
+#include <Utils/VulkanDebug.h>
 #include <CACore/CAHash.h>
 
 namespace graphics_backend
@@ -110,7 +111,8 @@ namespace graphics_backend
 		if (it != m_PipelineCache.end())
 		{
 			++m_CacheHits;
-			CA_LOG_INFO("PipelineLibraryCache: Cache hit for key {}", hashKey);
+			if (VerboseFrameLogsEnabled())
+				CA_LOG_INFO("PipelineLibraryCache: Cache hit for key {}", hashKey);
 			return it->second;
 		}
 

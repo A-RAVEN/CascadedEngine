@@ -730,7 +730,20 @@ namespace cs_script
 			}
 			else
 			{
-				CA_LOG("托管侧 Tick #{} 回值 {}（引擎侧计数与之一致）", m_expectedTick, value);
+				bool const verbose = []() {
+					char buf[16]{};
+					return GetEnvironmentVariableA("CASCADED_VERBOSE_FRAME_LOGS", buf, sizeof(buf)) > 0
+						&& buf[0] == '1' && buf[1] == '\0';
+				}();
+				bool const inEditor = []() {
+					char buf[16]{};
+					return GetEnvironmentVariableA("CASCADED_EDITOR", buf, sizeof(buf)) > 0
+						&& buf[0] == '1' && buf[1] == '\0';
+				}();
+				if (m_expectedTick <= 3 || verbose || !inEditor)
+				{
+					CA_LOG("托管侧 Tick #{} 回值 {}（引擎侧计数与之一致）", m_expectedTick, value);
+				}
 			}
 			return value;
 		}

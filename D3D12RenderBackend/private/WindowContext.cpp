@@ -7,10 +7,23 @@ namespace graphics_backend
     namespace
     {
         constexpr UINT kSwapchainBufferCount = 3;
+
+        bool InteractiveVsyncEnabled()
+        {
+            char disableBuf[16]{};
+            if (GetEnvironmentVariableA("CASCADED_DISABLE_VSYNC", disableBuf, sizeof(disableBuf)) > 0
+                && disableBuf[0] == '1' && disableBuf[1] == '\0')
+            {
+                return false;
+            }
+            char vsyncBuf[16]{};
+            return GetEnvironmentVariableA("CASCADED_VSYNC", vsyncBuf, sizeof(vsyncBuf)) > 0
+                && vsyncBuf[0] == '1' && vsyncBuf[1] == '\0';
+        }
     }
 
 	WindowContext::WindowContext(RenderBackend_D3D12* app, castl::shared_ptr<cawindow::IWindow> windowHandle)
-        : D3D12SubobjectBase(app), m_Semaphore(1)
+        : D3D12SubobjectBase(app)
 	{
 		m_WindowHandle = windowHandle;
 
@@ -117,7 +130,8 @@ namespace graphics_backend
     }
     HRESULT WindowContext::Present()
     {
-        HRESULT hr = m_Swapchain->Present(0, 0);
+        UINT const syncInterval = InteractiveVsyncEnabled() ? 1u : 0u;
+        HRESULT hr = m_Swapchain->Present(syncInterval, 0);
         if (SUCCEEDED(hr))
             m_BackBufferIndex = m_Swapchain->GetCurrentBackBufferIndex();
         return hr;

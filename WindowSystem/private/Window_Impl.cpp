@@ -191,7 +191,12 @@ namespace cawindow
 	}
 	float WindowImpl::GetDpiScale() const
 	{
-		return 0.0f;
+		if (!m_Window) return 1.0f;
+		float xScale = 1.0f, yScale = 1.0f;
+		glfwGetWindowContentScale(m_Window, &xScale, &yScale);
+		if (xScale > 0.0f) return xScale;
+		if (yScale > 0.0f) return yScale;
+		return 1.0f;
 	}
 	IWindowSystem* WindowImpl::GetWindowSystem()
 	{

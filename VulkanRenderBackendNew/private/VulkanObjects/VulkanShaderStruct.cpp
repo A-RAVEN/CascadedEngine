@@ -1,6 +1,7 @@
 #include <VulkanObjects/VulkanShaderStruct.h>
 #include <ShaderBindings.h>
 #include <RenderBackend_Vulkan.h>
+#include <Utils/VulkanDebug.h>
 #include <algorithm>
 
 namespace graphics_backend
@@ -79,7 +80,8 @@ namespace graphics_backend
 		// is deferred to the BuildResources stage, which belongs to a subsequent change.
 		// VulkanShaderStruct will not hold any descriptor Vulkan objects until BuildResources is implemented.
 
-		CA_LOG_INFO("VulkanShaderStruct initialized for type: {}", m_StructTypeName.c_str());
+		if (VerboseFrameLogsEnabled())
+			CA_LOG_INFO("VulkanShaderStruct initialized for type: {}", m_StructTypeName.c_str());
 	}
 
 	void VulkanShaderStruct::Release()

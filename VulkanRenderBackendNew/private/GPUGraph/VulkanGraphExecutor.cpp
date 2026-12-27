@@ -1,4 +1,6 @@
 #include <Utils/BackendProbes.h>
+#include <Utils/VulkanDebug.h>
+#include <atomic>
 #ifdef CA_SHADER_LIFETIME_PROBES
 #include <GpuSyncPlacement.h>
 #endif
@@ -627,7 +629,8 @@ namespace graphics_backend
 		if (m_LocalResourceManager.GetApp())
 			m_LocalResourceManager.Release();
 		m_ConstantBufferManager.Release();
-		CA_LOG_INFO("VulkanGraphExecutor released");
+		if (VerboseFrameLogsEnabled())
+			CA_LOG_INFO("VulkanGraphExecutor released");
 	}
 
 	void VulkanGraphExecutor::ReleaseCompleted(GPUCompletionSet const& proof)
@@ -711,7 +714,8 @@ namespace graphics_backend
 		VulkanGPUFrameManager::PFrameContext&& frameContext)
 	{
 		graph_probe::Span phase(CA_GRAPH_STAGE("compile"));
-		CA_LOG_INFO("VulkanGraphExecutor: CompileAndExecute entry");
+		if (VerboseFrameLogsEnabled())
+			CA_LOG_INFO("VulkanGraphExecutor: CompileAndExecute entry");
 		if (!graph)
 		{
 			m_Submission.Fail(GraphError::Validation);
@@ -754,7 +758,11 @@ namespace graphics_backend
 		// Task 1.4: Validate compute queue availability for asyncCompute
 		if (m_ComputeQueueFamily == static_cast<int>(vk::QueueFamilyIgnored))
 		{
-			CA_LOG_WARN("VulkanGraphExecutor: No dedicated compute queue family available; asyncCompute will be degraded to synchronous");
+			static std::atomic<bool> s_computeDegradeLogged{ false };
+			if (!s_computeDegradeLogged.exchange(true, std::memory_order_relaxed) || VerboseFrameLogsEnabled())
+			{
+				CA_LOG_WARN("VulkanGraphExecutor: No dedicated compute queue family available; asyncCompute will be degraded to synchronous");
+			}
 		}
 
 		if (HasBorrowedTextures(*graph))
@@ -775,7 +783,7 @@ namespace graphics_backend
 		for (auto const& image : presented)
 		{
 			auto* window = image.GetWindowPtr<VulkanWindowHandle>();
-			if (!window || !window->IsValid() || !windows.insert(window).second)
+			if (!window || !window->GetSurface() || !windows.insert(window).second)
 			{
 				m_Submission.Fail(GraphError::Acquire);
 				return;
@@ -787,8 +795,13 @@ namespace graphics_backend
 				return;
 			}
 			auto const current = window->GetSwapchainExtent();
-			if (window->NeedsRecreation() || current.width != requested.x || current.height != requested.y)
+			if (!window->IsValid() || window->NeedsRecreation() || current.width != requested.x || current.height != requested.y)
 				window->RecreateSwapchain();
+			if (!window->IsValid())
+			{
+				m_Submission.Fail(GraphError::Acquire);
+				return;
+			}
 		}
 
 		phase.Next(CA_GRAPH_STAGE("resources"));
@@ -955,7 +968,8 @@ namespace graphics_backend
 		// Phase 7: Execute
 		phase.Next(CA_GRAPH_STAGE("record"));
 		auto executeStart = std::chrono::high_resolution_clock::now();
-		CA_LOG_INFO("VulkanGraphExecutor: Execute entry, batches={}", m_ExecutionBatches.size());
+		if (VerboseFrameLogsEnabled())
+			CA_LOG_INFO("VulkanGraphExecutor: Execute entry, batches={}", m_ExecutionBatches.size());
 		Execute(*graph);
 		m_ExecuteTime = std::chrono::duration_cast<std::chrono::microseconds>(
 			std::chrono::high_resolution_clock::now() - executeStart).count();
@@ -1011,8 +1025,9 @@ namespace graphics_backend
 		// Task 3.6: Reset frame-level temporary data
 		Reset();
 
-		CA_LOG_INFO("VulkanGraphExecutor: Prepare={}us, Execute={}us, Batches={}",
-			m_PrepareTime, m_ExecuteTime, m_ExecutionBatches.size());
+		if (VerboseFrameLogsEnabled())
+			CA_LOG_INFO("VulkanGraphExecutor: Prepare={}us, Execute={}us, Batches={}",
+				m_PrepareTime, m_ExecuteTime, m_ExecutionBatches.size());
 	}
 
 	void VulkanGraphExecutor::Prepare(GPUGraph const& graph)
@@ -2607,7 +2622,8 @@ namespace graphics_backend
 	// Task 3.5: Staging buffer allocation via LinearMemoryManager
 	void VulkanGraphExecutor::RecordBatchCommands(VulkanGPUExecutionBatch& batch, GPUGraph const& graph, bool afterDirectBatch)
 	{
-		CA_LOG_INFO("VulkanGraphExecutor: RecordBatchCommands entry");
+		if (VerboseFrameLogsEnabled())
+			CA_LOG_INFO("VulkanGraphExecutor: RecordBatchCommands entry");
 		auto& resourceManager = m_CurrentFrameContext->GetResourceManager();
 		auto& cmdListManager = resourceManager.GetCommandListManager();
 		auto device = GetDevice();

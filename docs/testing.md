@@ -913,3 +913,10 @@ out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe --project Samples/PhysicsS
 python Tools/check_editor_launcher.py --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe
 python Tools/check_editor_launcher.py --exe out/build/x64-debug/bin/CascadedEditor.exe
 ```
+
+### 编辑器运行时响应性、慢帧自诊断与热路径日志门控（`ED-01`）
+
+- **纯净默认环境零阻塞**：ImGui 壳路径的 CEF CDP 与逐帧诊断统一为显式 opt-in（`CASCADED_EDITOR_FRAME_DIAGNOSTICS=1` 或 `CASCADED_CEF_CDP_PORT`），未设置时默认关闭、零 15 秒连接超时；带预编译 `GameScripts.dll` 启动时 `GameScriptCompiler` 仅采样初始源码指纹并在真实磁盘改动后触发后台编译。
+- **交互 VSync 与最小化节流**：可见窗口模式下 `CascadedEditor.exe` 默认启用 `CASCADED_VSYNC=1`（Vulkan `eFifo` / D3D12 `Present(1, 0)`，可通过 `CASCADED_DISABLE_VSYNC=1` 关闭以测无上限帧率）；主窗口最小化（`0x0`）时跳过 ImGui 与 SceneView 3D GPU 提交并节流休眠。
+- **双层慢帧看门狗**：非模态单帧超过阈值（默认 `100ms`，可通过 `CASCADED_EDITOR_SLOW_FRAME_MS` 覆盖）时，C++ 侧在 stderr 输出 `[CascadedEditor][SlowFrame]`（`windowPump`/`mainPump`/`scriptTick`/`imgui`/`gpuExecute`/`modalResize`），托管侧在 stderr 输出 `[CascadedHost][SlowTick]`（`editorService`/`cef`/`scene`/`game`）；退出行输出 `steadyMaxFrameMs` 与 `steadyP95FrameMs`。
+- **热路径日志开关**：Vulkan、D3D12、`CSharpHost` 与 `Host.cs` 的高频逐帧调试日志默认关闭，需要排查帧细节时可显式设 `CASCADED_VERBOSE_FRAME_LOGS=1` 重新开启。

@@ -205,7 +205,8 @@ namespace graphics_backend
 		}
 
 		m_CurrentLayout = vk::ImageLayout::eUndefined;
-		CA_LOG_INFO("VulkanTexture created: {}x{}, format={}", descriptor.width, descriptor.height, (int)descriptor.format);
+		if (VerboseFrameLogsEnabled())
+			CA_LOG_INFO("VulkanTexture created: {}x{}, format={}", descriptor.width, descriptor.height, (int)descriptor.format);
 	}
 
 	vk::ComponentMapping VulkanTexture::ConvertComponentMapping(GPUTextureSwizzle const& swizzle)

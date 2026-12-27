@@ -3,6 +3,7 @@
 #include <ResourceManagement/VulkanPlacementRules.h>
 #include <ResourceManagement/VulkanPlacementProbe.h>
 #include <Utils/BackendProbes.h>
+#include <Utils/VulkanDebug.h>
 #include <algorithm>
 #include <stdexcept>
 #include <GPUGraph/VulkanGraphLocalResourceManager.h>
@@ -190,14 +191,16 @@ namespace graphics_backend
 		m_AliasingManager.Init();
 		m_NextResourceId = 1;
 		m_Ready = false;
-		CA_LOG_INFO("VulkanGraphLocalResourceManager initialized");
+		if (VerboseFrameLogsEnabled())
+			CA_LOG_INFO("VulkanGraphLocalResourceManager initialized");
 	}
 
 	void VulkanGraphLocalResourceManager::Release()
 	{
 		ReleaseAllResources();
 		m_AliasingManager.Release();
-		CA_LOG_INFO("VulkanGraphLocalResourceManager released");
+		if (VerboseFrameLogsEnabled())
+			CA_LOG_INFO("VulkanGraphLocalResourceManager released");
 	}
 
 	uint64_t VulkanGraphLocalResourceManager::RegisterTemporaryBuffer(GPUBufferDescriptor const& desc,
@@ -753,7 +756,8 @@ namespace graphics_backend
 #if defined(CA_SHADER_LIFETIME_PROBES)
 				if (injectBindFailure()) return false;
 #endif
-				CA_LOG_INFO("Vulkan graph standalone allocation ({})", StandaloneReason(buffer, local.dedicated));
+				if (VerboseFrameLogsEnabled())
+					CA_LOG_INFO("Vulkan graph standalone allocation ({})", StandaloneReason(buffer, local.dedicated));
 				VmaAllocationCreateInfo create{};
 				if (local.dedicated) create.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
 				VmaAllocationInfo info{};
@@ -1054,7 +1058,8 @@ namespace graphics_backend
 		m_AliasingManager.FreeAliasedPool();
 		m_Ready = false;
 
-		CA_LOG_INFO("VulkanGraphLocalResourceManager: Released all resources");
+		if (VerboseFrameLogsEnabled())
+			CA_LOG_INFO("VulkanGraphLocalResourceManager: Released all resources");
 	}
 
 	void VulkanGraphLocalResourceManager::RegisterBufferHandle(BufferHandle const& handle, uint64_t resourceId)

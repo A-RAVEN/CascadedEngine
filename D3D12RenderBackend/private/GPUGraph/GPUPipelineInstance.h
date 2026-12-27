@@ -85,30 +85,38 @@ namespace graphics_backend
 				&& m_VertexInputBindingData == other.m_VertexInputBindingData;
 			if (!result)
 			{
-				CA_LOG("Not Equal");
-				if (m_ShaderInfo != other.m_ShaderInfo)
+				static bool const verboseLogs = []() {
+					char buf[16]{};
+					return GetEnvironmentVariableA("CASCADED_VERBOSE_FRAME_LOGS", buf, sizeof(buf)) > 0
+						&& buf[0] == '1' && buf[1] == '\0';
+				}();
+				if (verboseLogs)
 				{
-					CA_LOG("Shader Info Not Equal");
-				}
-				if (m_PipelineStates != other.m_PipelineStates)
-				{
-					CA_LOG("Pipeline States Not Equal");
-				}
-				if (m_InputAssemblyStates != other.m_InputAssemblyStates)
-				{
-					CA_LOG("Input Assembly States Not Equal");
-				}
-				if (m_AttachmentFormats != other.m_AttachmentFormats)
-				{
-					CA_LOG("Attachment Formats Not Equal");
-				}
-				if (m_DepthFormat != other.m_DepthFormat)
-				{
-					CA_LOG("Depth Format Not Equal");
-				}
-				if (m_VertexInputBindingData != other.m_VertexInputBindingData)
-				{
-					CA_LOG("Vertex Input Binding Data Not Equal");
+					CA_LOG("Not Equal");
+					if (m_ShaderInfo != other.m_ShaderInfo)
+					{
+						CA_LOG("Shader Info Not Equal");
+					}
+					if (m_PipelineStates != other.m_PipelineStates)
+					{
+						CA_LOG("Pipeline States Not Equal");
+					}
+					if (m_InputAssemblyStates != other.m_InputAssemblyStates)
+					{
+						CA_LOG("Input Assembly States Not Equal");
+					}
+					if (m_AttachmentFormats != other.m_AttachmentFormats)
+					{
+						CA_LOG("Attachment Formats Not Equal");
+					}
+					if (m_DepthFormat != other.m_DepthFormat)
+					{
+						CA_LOG("Depth Format Not Equal");
+					}
+					if (m_VertexInputBindingData != other.m_VertexInputBindingData)
+					{
+						CA_LOG("Vertex Input Binding Data Not Equal");
+					}
 				}
 			}
 			return result;
