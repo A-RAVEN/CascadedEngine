@@ -535,23 +535,31 @@ public sealed partial class AssetDatabase
                     throw new IOException($"目标产物或登记已存在 {newKey}");
             }
 
+            string oldMeta = AssetMeta.MetaPathFor(source);
+            bool hasMeta = File.Exists(oldMeta);
+            if (hasMeta && (File.GetAttributes(oldMeta) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException($"不支持链接 .meta 文件 {oldMeta}");
+
             byte[] bytes = File.ReadAllBytes(source);
             string freshGuid = AssetMeta.NewGuid();
             if (AssetMeta.IsEngineStructuredAsset(oldKey, source) &&
                 AssetMeta.TryReadHeaderGuid(bytes, out _, out _))
             {
-                bool indented = oldKey.EndsWith(".scene", StringComparison.OrdinalIgnoreCase);
-                bytes = AssetMeta.WithHeaderGuid(bytes, freshGuid, indented);
+                if (oldKey.EndsWith(".scene", StringComparison.OrdinalIgnoreCase))
+                {
+                    var parsedScene = Scene.SceneCodec.Decode(bytes, source);
+                    parsedScene.AssetGuid = freshGuid;
+                    bytes = Scene.SceneCodec.Encode(parsedScene);
+                }
+                else
+                {
+                    bytes = AssetMeta.WithHeaderGuid(bytes, freshGuid, indented: false);
+                }
             }
             AssetMeta.WriteBytesAtomic(dest, bytes);
 
-            string oldMeta = AssetMeta.MetaPathFor(source);
-            if (File.Exists(oldMeta) && AssetMeta.CanHaveSidecarMeta(newKey, dest))
-            {
-                if ((File.GetAttributes(oldMeta) & FileAttributes.ReparsePoint) != 0)
-                    throw new IOException($"不支持链接 .meta 文件 {oldMeta}");
+            if (hasMeta && AssetMeta.CanHaveSidecarMeta(newKey, dest))
                 AssetMeta.WriteSidecarMeta(dest, freshGuid);
-            }
             return newKey;
         }
     }

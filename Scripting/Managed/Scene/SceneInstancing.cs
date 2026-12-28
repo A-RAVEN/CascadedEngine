@@ -791,34 +791,46 @@ namespace Scripting.Managed.Scene
             string key,
             IReadOnlyDictionary<string, string> runtimeToSrc)
         {
+            bool applied = false;
             if (key == SceneInstanceOverrides.Name)
             {
                 src.Name = inst.Name;
-                return;
+                applied = true;
             }
-            src.Transform ??= Transform.Identity();
-            var instT = inst.Transform ?? Transform.Identity();
-            if (key == SceneInstanceOverrides.TransformPosition) { src.Transform.Position = instT.Position; return; }
-            if (key == SceneInstanceOverrides.TransformRotation) { src.Transform.Rotation = instT.Rotation; return; }
-            if (key == SceneInstanceOverrides.TransformScale) { src.Transform.Scale = instT.Scale; return; }
-            if (key == SceneInstanceOverrides.MeshRenderer) { src.MeshRenderer = inst.MeshRenderer?.Snapshot(); return; }
-            if (key == SceneInstanceOverrides.Camera) { src.Camera = inst.Camera?.Snapshot(); return; }
-            if (key.StartsWith(SceneInstanceOverrides.ComponentPrefix, StringComparison.Ordinal))
+            else
             {
-                string compId = key[SceneInstanceOverrides.ComponentPrefix.Length..];
-                var instComp = inst.FindComponent(compId);
-                if (instComp == null) return;
-                var remapped = RemapSingleComponent(instComp, runtimeToSrc);
-                var updated = src.Components.Where(c => !string.Equals(c.Id, compId, StringComparison.Ordinal)).Append(remapped);
-                src.InitializeComponents(updated);
-                return;
+                src.Transform ??= Transform.Identity();
+                var instT = inst.Transform ?? Transform.Identity();
+                if (key == SceneInstanceOverrides.TransformPosition) { src.Transform.Position = instT.Position; applied = true; }
+                else if (key == SceneInstanceOverrides.TransformRotation) { src.Transform.Rotation = instT.Rotation; applied = true; }
+                else if (key == SceneInstanceOverrides.TransformScale) { src.Transform.Scale = instT.Scale; applied = true; }
+                else if (key == SceneInstanceOverrides.MeshRenderer) { src.MeshRenderer = inst.MeshRenderer?.Snapshot(); applied = true; }
+                else if (key == SceneInstanceOverrides.Camera) { src.Camera = inst.Camera?.Snapshot(); applied = true; }
+                else if (key.StartsWith(SceneInstanceOverrides.ComponentPrefix, StringComparison.Ordinal))
+                {
+                    string compId = key[SceneInstanceOverrides.ComponentPrefix.Length..];
+                    var instComp = inst.FindComponent(compId);
+                    if (instComp != null)
+                    {
+                        var remapped = RemapSingleComponent(instComp, runtimeToSrc);
+                        var updated = src.Components.Where(c => !string.Equals(c.Id, compId, StringComparison.Ordinal)).Append(remapped);
+                        src.InitializeComponents(updated);
+                        applied = true;
+                    }
+                }
+                else if (key.StartsWith(SceneInstanceOverrides.ComponentRemovedPrefix, StringComparison.Ordinal))
+                {
+                    string compId = key[SceneInstanceOverrides.ComponentRemovedPrefix.Length..];
+                    var updated = src.Components.Where(c => !string.Equals(c.Id, compId, StringComparison.Ordinal));
+                    src.InitializeComponents(updated);
+                    applied = true;
+                }
             }
-            if (key.StartsWith(SceneInstanceOverrides.ComponentRemovedPrefix, StringComparison.Ordinal))
-            {
-                string compId = key[SceneInstanceOverrides.ComponentRemovedPrefix.Length..];
-                var updated = src.Components.Where(c => !string.Equals(c.Id, compId, StringComparison.Ordinal));
-                src.InitializeComponents(updated);
-            }
+            // If the target source entity is itself a nested sub-scene instance (e.g. Level -> Room -> Crate),
+            // preserve the applied override on the intermediate template so subsequent recursive SyncScene
+            // does not overwrite it back from the upstream source.
+            if (applied && src.SceneInstance != null)
+                MarkOverride(src, key);
         }
 
         private static HashSet<string> FindTopLevelRoots(IReadOnlyList<Entity> entities)

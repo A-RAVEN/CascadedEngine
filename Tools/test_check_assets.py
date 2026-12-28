@@ -58,6 +58,16 @@ def main() -> int:
         errs, _ = validate_content_root(bad)
         assert any("E_MALFORMED_META" in e for e in errs), errs
 
+        # 4b. Boolean formatVersion: true must be rejected as E_MALFORMED_META
+        bad_bool = root / "MalformedBool" / "CAResources"
+        shutil.copytree(cr, bad_bool)
+        (bad_bool / "Textures" / "Wood.png.meta").write_text(
+            json.dumps({"formatVersion": True, "guid": "11111111-1111-4111-8111-111111111111"}),
+            encoding="utf-8",
+        )
+        errs, _ = validate_content_root(bad_bool)
+        assert any("E_MALFORMED_META" in e for e in errs), errs
+
         # 5. Broken dual-write reference detection (both GUID and path missing)
         broken = root / "BrokenRef" / "CAResources"
         shutil.copytree(cr, broken)

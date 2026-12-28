@@ -670,7 +670,7 @@ internal sealed class EditorSceneDocument
             }
             return;
         }
-        ui.Text("来源：" + (link.SourceScenePath ?? "-"));
+        ui.TextWrapped("来源：" + (link.SourceScenePath ?? "-"));
         ui.Text($"覆盖字段：{link.Overrides?.Count ?? 0}");
         foreach (var diag in syncDiagnostics)
         {

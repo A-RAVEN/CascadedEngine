@@ -162,6 +162,23 @@ internal static class AssetIdentityTests
             try { AssetDatabase.MoveEntry(root, "Archive/Wood.mat", "../escape", products); }
             catch (ArgumentException) { escMoveThrew = true; }
             Require(escMoveThrew, "moving outside contentRoot must throw");
+
+            // 8. Regression: EnsureIdentity on legacy v1 and v4 .scene files must upgrade cleanly to loadable v5.
+            var legacyV1 = SceneModel.Create("LegacyV1");
+            var v1Ent = legacyV1.AddEntity("Tri");
+            v1Ent.MeshRenderer = new MeshRenderer
+            {
+                ShaderPath = "Shaders/Basic",
+                Color = SceneValues.Vec(1, 0, 0),
+                Vertices = new[] { 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f }
+            };
+            string v1File = Path.Combine(root, "Props", "LegacyV1.scene");
+            SceneCodec.Save(legacyV1, v1File);
+            string v1Guid = AssetIdentityIndex.EnsureIdentity(root, "Props/LegacyV1.scene");
+            var loadedV1 = SceneCodec.Load(v1File);
+            Require(loadedV1.AssetGuid == v1Guid && loadedV1.Entities.Count == 1,
+                "EnsureIdentity on legacy v1 .scene must upgrade to loadable v5");
+            Require(!File.Exists(v1File + ".meta"), "Upgraded v1 .scene must not create sidecar .meta");
         }
         finally
         {

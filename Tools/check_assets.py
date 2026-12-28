@@ -132,7 +132,7 @@ def validate_content_root(content_root: Path) -> tuple[list[str], dict[str, int]
             errors.append(f"E_MALFORMED_META: {rel_meta} (root is not a JSON object)")
             continue
         ver = data.get("formatVersion")
-        if not isinstance(ver, int) or ver < 1 or ver > 1:
+        if isinstance(ver, bool) or not isinstance(ver, int) or ver < 1 or ver > 1:
             errors.append(f"E_MALFORMED_META: {rel_meta} (unsupported formatVersion={ver!r})")
             continue
         norm_guid = is_valid_uuid(data.get("guid"))

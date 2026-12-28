@@ -1272,7 +1272,7 @@ function showContextMenu(target: MenuTarget): void {
 }
 
 function askContextMenu(e: MouseEvent, target: Omit<MenuTarget, 'x' | 'y'>): void {
-  if (createRequest || renameRequest || deleteRequest) return;
+  if (createRequest || renameRequest || moveRequest || deleteRequest) return;
   if (!enabled && target.targetKind === 'blank') return;
   if (target.directory.split('/').some(isLibraryDirectory) && target.targetKind === 'blank') return;
   e.preventDefault();

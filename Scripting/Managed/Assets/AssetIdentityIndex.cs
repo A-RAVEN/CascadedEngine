@@ -316,8 +316,19 @@ public sealed class AssetIdentityIndex
             if (AssetMeta.TryReadHeaderGuid(bytes, out string existing, out _))
                 return existing;
             string fresh = AssetMeta.NewGuid();
-            bool indented = relativePath.EndsWith(".scene", StringComparison.OrdinalIgnoreCase);
-            byte[] updated = AssetMeta.WithHeaderGuid(bytes, fresh, indented);
+            byte[] updated;
+            if (relativePath.EndsWith(".scene", StringComparison.OrdinalIgnoreCase))
+            {
+                // Upgrade legacy v1–v4 .scene files cleanly to valid v5 (formatVersion=5 + components arrays)
+                // so SceneCodec.Load never rejects assetGuid on version < 5.
+                var parsedScene = Scene.SceneCodec.Decode(bytes, full);
+                parsedScene.AssetGuid = fresh;
+                updated = Scene.SceneCodec.Encode(parsedScene);
+            }
+            else
+            {
+                updated = AssetMeta.WithHeaderGuid(bytes, fresh, indented: false);
+            }
             AssetMeta.WriteBytesAtomic(full, updated);
             return fresh;
         }

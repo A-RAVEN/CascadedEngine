@@ -126,6 +126,7 @@ internal sealed class ComponentInspector
             var records = entity.Components.Where(r => group.Contains(r.Id)).ToArray();
             if (records.Any(r => !r.Available(registry))) { ui.Text("包含不兼容的记录 · 只读"); continue; }
             if (records.Length > 1) ui.Text("引用冲突 · 请保留一项");
+            var beforeIds = records.Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
             foreach (var option in group.Options)
             {
                 var record = records.FirstOrDefault(r => r.Id == option.Codec.Id);
@@ -136,7 +137,20 @@ internal sealed class ComponentInspector
                     records.Length > 1 || record != null && value.ValueKind == JsonValueKind.Null);
                 if (changed)
                 {
-                    SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.Component(option.Codec.Id));
+                    if (entity.SceneInstance != null)
+                    {
+                        var afterIds = entity.Components
+                            .Where(r => group.Contains(r.Id))
+                            .Select(r => r.Id)
+                            .ToHashSet(StringComparer.Ordinal);
+                        foreach (string removedId in beforeIds)
+                        {
+                            if (!afterIds.Contains(removedId))
+                                SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.ComponentRemoved(removedId));
+                        }
+                        foreach (string activeId in afterIds)
+                            SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.Component(activeId));
+                    }
                     dirty = true;
                     ImGuiEditorShell.References.Invalidate();
                     return;

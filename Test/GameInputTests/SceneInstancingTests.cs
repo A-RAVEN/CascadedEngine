@@ -44,6 +44,7 @@ internal static class SceneInstancingTests
     {
         TestMultiEntityInstantiationAndInternalRemapping();
         TestThreeLevelRecursiveNestingAndCycleRejection();
+        TestThreeLevelApplyToSourceAndDiamondDag();
         TestOverridesMoveTrackingApplyRevertAndUnpack();
         TestExtractSubSceneAndMissingSourceGracefulPreservation();
         TestSceneCodecV5AndBackwardCompatibility();
@@ -210,6 +211,65 @@ internal static class SceneInstancingTests
             Check(cycleSync.Diagnostics.Exists(d => d.Kind == SceneSyncDiagnosticKind.CycleDetected),
                 "SyncScene must emit CycleDetected diagnostic on cyclic graph");
             Check(forcedCycle.Entities.Count == 1, "Cyclic SyncScene must preserve existing entities");
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    private static void TestThreeLevelApplyToSourceAndDiamondDag()
+    {
+        string root = TempRoot();
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "Prefabs"));
+            Directory.CreateDirectory(Path.Combine(root, "Scenes"));
+
+            var crate = SceneModel.Create("Crate");
+            crate.AssetGuid = AssetMeta.NewGuid();
+            var crateBody = MakeMeshEntity("CrateBody", 1f, 0f, 0f);
+            crate.Entities.Add(crateBody);
+            string crateFile = Path.Combine(root, "Prefabs", "Crate.scene");
+            SceneCodec.Save(crate, crateFile);
+
+            // RoomA & RoomB both instantiate Crate (Diamond DAG)
+            var roomA = SceneModel.Create("RoomA");
+            roomA.AssetGuid = AssetMeta.NewGuid();
+            SceneInstancing.Instantiate(roomA, crate, "Prefabs/Crate.scene", SceneValues.Vec(1, 0, 0), root, null, "Prefabs/RoomA.scene");
+            string roomAFile = Path.Combine(root, "Prefabs", "RoomA.scene");
+            SceneCodec.Save(roomA, roomAFile);
+
+            var roomB = SceneModel.Create("RoomB");
+            roomB.AssetGuid = AssetMeta.NewGuid();
+            SceneInstancing.Instantiate(roomB, crate, "Prefabs/Crate.scene", SceneValues.Vec(2, 0, 0), root, null, "Prefabs/RoomB.scene");
+            string roomBFile = Path.Combine(root, "Prefabs", "RoomB.scene");
+            SceneCodec.Save(roomB, roomBFile);
+
+            var level = SceneModel.Create("DiamondLevel");
+            level.AssetGuid = AssetMeta.NewGuid();
+            var instA = SceneInstancing.Instantiate(level, roomA, "Prefabs/RoomA.scene", SceneValues.Vec(0, 0, 0), root, null, "Scenes/DiamondLevel.scene")[0];
+            var instB = SceneInstancing.Instantiate(level, roomB, "Prefabs/RoomB.scene", SceneValues.Vec(5, 0, 0), root, null, "Scenes/DiamondLevel.scene")[0];
+
+            // Mutate Crate.scene -> Diamond DAG sync must succeed with 0 cycle errors and update both branches
+            crateBody.MeshRenderer.Color = SceneValues.Vec(0f, 1f, 0f);
+            SceneCodec.Save(crate, crateFile);
+            var diamondSync = SceneInstancing.SyncScene(level, root, null, "Scenes/DiamondLevel.scene");
+            Check(!diamondSync.HasErrors && instA.MeshRenderer.Color.y == 1f && instB.MeshRenderer.Color.y == 1f,
+                "Diamond DAG must not false-positive as cycle and must sync both branches");
+
+            // Regression (3-level ApplyToSourceScene): Override Scale=3 on Level -> Apply back to RoomA ->
+            // RoomA must mark transform.scale override so trailing SyncScene does NOT reset Level back to Scale=1!
+            instA.Transform.Scale = SceneValues.Vec(3f, 3f, 3f);
+            SceneInstancing.MarkOverride(instA, SceneInstanceOverrides.TransformScale);
+            var applyRes = SceneInstancing.ApplyToSourceScene(level, instA.SceneInstance.InstanceId, root, applyRootPosition: false, currentScenePath: "Scenes/DiamondLevel.scene");
+            Check(!applyRes.HasErrors, "3-level ApplyToSourceScene must succeed");
+            var reloadedRoomA = SceneCodec.Load(roomAFile);
+            Check(reloadedRoomA.Entities[0].SceneInstance.HasOverride(SceneInstanceOverrides.TransformScale),
+                "Intermediate RoomA entity must record transform.scale override after ApplyToSourceScene");
+            Check(reloadedRoomA.Entities[0].Transform.Scale.x == 3f, "RoomA on disk must hold Scale=3");
+            Check(instA.Transform.Scale.x == 3f, "Level instance Scale must stay 3 after 3-level ApplyToSourceScene + SyncScene");
+            Check(instB.Transform.Scale.x == 1f, "Unrelated RoomB branch Scale must stay 1");
         }
         finally
         {
