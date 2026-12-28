@@ -818,7 +818,22 @@ int main(int argc, char** argv)
 			auto const t4 = SteadyClock::now();
 			if (!isMainWindowMinimized() && (!graph->GetGraphStages().empty() || !graph->GetFinalizePass().m_PresentBackBuffers.empty()))
 			{
-				pBackend->ExecuteGraph(scheduler.get(), graph);
+				auto const outcome = pBackend->ExecuteGraphWithResult(scheduler.get(), graph);
+				bool const failed =
+					outcome.status != graphics_backend::GraphStatus::Success &&
+					outcome.status != graphics_backend::GraphStatus::Empty;
+				if (failed)
+				{
+					bool const benignMinimizeAcquire =
+						outcome.error == graphics_backend::GraphError::Acquire && isMainWindowMinimized();
+					if (!benignMinimizeAcquire)
+					{
+						std::cerr << "[CascadedEditor] graph failed: status="
+								  << static_cast<int>(outcome.status)
+								  << ", error=" << static_cast<int>(outcome.error)
+								  << ", accepted=" << outcome.submissions << std::endl;
+					}
+				}
 			}
 			auto const t5 = SteadyClock::now();
 

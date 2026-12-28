@@ -545,6 +545,20 @@ imgui_display::IImGui	forward	208	live	ItemActive	ItemActive	imgui_display::IImG
 imgui_display::IImGui	forward	216	live	InteractionCancelled	InteractionCancelled	imgui_display::IImGui::InteractionCancelled() -> bool
 imgui_display::IImGui	forward	224	live	PrimaryDown	PrimaryDown	imgui_display::IImGui::PrimaryDown() -> bool
 imgui_display::IImGui	forward	232	live	LastItemRect	LastItemRect	imgui_display::IImGui::LastItemRect() -> imgui_display::ItemRect
+imgui_display::IImGui	forward	240	live	BeginMainMenuBar	BeginMainMenuBar	imgui_display::IImGui::BeginMainMenuBar() -> bool
+imgui_display::IImGui	forward	248	live	EndMainMenuBar	EndMainMenuBar	imgui_display::IImGui::EndMainMenuBar() -> void
+imgui_display::IImGui	forward	256	live	BeginMenu	BeginMenu	imgui_display::IImGui::BeginMenu(const std::basic_string<char> &,bool) -> bool
+imgui_display::IImGui	forward	264	live	EndMenu	EndMenu	imgui_display::IImGui::EndMenu() -> void
+imgui_display::IImGui	forward	272	live	MenuItem	MenuItem	imgui_display::IImGui::MenuItem(const std::basic_string<char> &,bool,bool) -> bool
+imgui_display::IImGui	forward	280	live	Separator	Separator	imgui_display::IImGui::Separator() -> void
+imgui_display::IImGui	forward	288	live	BeginDisabled	BeginDisabled	imgui_display::IImGui::BeginDisabled(bool) -> void
+imgui_display::IImGui	forward	296	live	EndDisabled	EndDisabled	imgui_display::IImGui::EndDisabled() -> void
+imgui_display::IImGui	forward	304	live	BeginTopBar	BeginTopBar	imgui_display::IImGui::BeginTopBar(const std::basic_string<char> &,float) -> bool
+imgui_display::IImGui	forward	312	live	EndTopBar	EndTopBar	imgui_display::IImGui::EndTopBar() -> void
+imgui_display::IImGui	forward	320	live	SetCursorPosX	SetCursorPosX	imgui_display::IImGui::SetCursorPosX(float) -> void
+imgui_display::IImGui	forward	328	live	ContentRegionWidth	ContentRegionWidth	imgui_display::IImGui::ContentRegionWidth() -> float
+imgui_display::IImGui	forward	336	live	FocusWindow	FocusWindow	imgui_display::IImGui::FocusWindow(const std::basic_string<char> &) -> void
+imgui_display::IImGui	forward	344	live	RequestResetDockLayout	RequestResetDockLayout	imgui_display::IImGui::RequestResetDockLayout() -> void
 imgui_display::IImGuiUI	reverse	0	live	OnFrame	OnFrame	imgui_display::IImGuiUI::OnFrame() -> void
 imgui_display::IImGuiUI	reverse	8	live	TakeLastError	TakeLastError	@TakeLastError
 ns1::Device	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode

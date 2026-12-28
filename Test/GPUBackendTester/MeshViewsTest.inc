@@ -90,7 +90,7 @@ SetEnvironmentVariableA("CASCADED_TEST_VIEWPORT_PURPOSE", nullptr);
 selectFirstEntity();
 setCoordinate(0,"0.375");
 capture("moved");
-const float componentTop = line + 4 * control + 2 * section;
+const float componentTop = line + 3 * control + 2 * section;
 auto row = [&](int index, float x = 14) { clickRow("Inspector", x, componentTop + (index + .5f) * control); };
 row(1);
 row(4, 90); replaceInput("1");

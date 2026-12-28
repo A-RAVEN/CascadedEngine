@@ -1098,6 +1098,43 @@ namespace imgui_display
 		return m_Context->DrawSceneView(title, id, tex);
 	}
 
+	bool IMGUIContext::BeginTopBar(castl::string const& id, float height)
+	{
+		ImGuiViewport* viewport = ImGui::GetMainViewport();
+		ImGuiWindowFlags const flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNavFocus;
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 4.0f));
+		bool const open = ImGui::BeginViewportSideBar(id.c_str(), viewport, ImGuiDir_Up, height, flags);
+		ImGui::PopStyleVar(2);
+		return open;
+	}
+
+	void IMGUIContext::EndTopBar()
+	{
+		ImGui::End();
+	}
+
+	void IMGUIContext::RequestResetDockLayout()
+	{
+		m_DockLayoutBuilt = false;
+	}
+
+	bool ImGuiBinding::BeginTopBar(castl::string const& id, float height)
+	{
+		if (m_Context == nullptr) return false;
+		return m_Context->BeginTopBar(id, height);
+	}
+
+	void ImGuiBinding::EndTopBar()
+	{
+		if (m_Context != nullptr) m_Context->EndTopBar();
+	}
+
+	void ImGuiBinding::RequestResetDockLayout()
+	{
+		if (m_Context != nullptr) m_Context->RequestResetDockLayout();
+	}
+
 	void ShowExampleAppDockSpace(bool* p_open)
 	{
 		// READ THIS !!!

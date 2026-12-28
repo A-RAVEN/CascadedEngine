@@ -91,14 +91,21 @@ public sealed class FixedStepClock
     }
 
     public bool Paused { get; set; }
+    public int PendingSingleSteps { get; private set; }
     public double Accumulator { get; private set; }
     public double Alpha => Math.Clamp(Accumulator / fixedDeltaSeconds, 0.0, 1.0);
     public ulong StepIndex { get; private set; }
     public double ElapsedFixedTime { get; private set; }
     public ulong ClampedCatchUpCount { get; private set; }
 
+    public void RequestSingleStep()
+    {
+        if (Paused) ++PendingSingleSteps;
+    }
+
     public void Reset()
     {
+        PendingSingleSteps = 0;
         Accumulator = 0.0;
         StepIndex = 0;
         ElapsedFixedTime = 0.0;
@@ -111,7 +118,20 @@ public sealed class FixedStepClock
             throw new ArgumentOutOfRangeException(nameof(frameDeltaSeconds), frameDeltaSeconds,
                 "Frame delta seconds must be finite and non-negative.");
 
-        if (Paused || timeScale == 0.0 || frameDeltaSeconds == 0.0)
+        if (Paused)
+        {
+            if (PendingSingleSteps <= 0)
+                return new FixedStepResult(0, Alpha, Accumulator, false, StepIndex, ElapsedFixedTime);
+            --PendingSingleSteps;
+            double stepDtSingle = fixedDeltaSeconds;
+            ++StepIndex;
+            ElapsedFixedTime += stepDtSingle;
+            onStep?.Invoke(new FixedStepContext(StepIndex, stepDtSingle, ElapsedFixedTime, 0, 1));
+            return new FixedStepResult(1, Alpha, Accumulator, false, StepIndex, ElapsedFixedTime);
+        }
+
+        PendingSingleSteps = 0;
+        if (timeScale == 0.0 || frameDeltaSeconds == 0.0)
         {
             return new FixedStepResult(0, Alpha, Accumulator, false, StepIndex, ElapsedFixedTime);
         }

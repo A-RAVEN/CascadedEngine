@@ -157,6 +157,35 @@ namespace Scripting.Managed.Editor
         private static SceneViewRect s_lastSceneRect;
         private static bool s_hasSceneRect;
         private static string s_lastReadingsStateKey = string.Empty;
+        private static bool s_showSceneView = true;
+        private static bool s_showHierarchy = true;
+        private static bool s_showInspector = true;
+        private static bool s_showAssetBrowser = true;
+        private static bool s_showConsole = true;
+        private static bool s_fileMenuWasOpen;
+        private static string s_cachedScenesRoot = string.Empty;
+        private static System.Collections.Generic.List<string> s_cachedProjectScenes = new();
+        private static ItemRect? s_menuFileRect;
+        private static ItemRect? s_menuWindowRect;
+        private static ItemRect? s_menuSaveRect;
+        private static ItemRect? s_menuCloseRect;
+        private static ItemRect? s_toolbarPlayRect;
+        private static ItemRect? s_toolbarPauseRect;
+        private static ItemRect? s_toolbarStepRect;
+
+        private static string ResolveContentRoot()
+        {
+            if (!string.IsNullOrWhiteSpace(Document.Root)) return Document.Root;
+            if (!string.IsNullOrWhiteSpace(EditorService.ContentRootCache)) return EditorService.ContentRootCache;
+            string projectRoot = Environment.GetEnvironmentVariable("CASCADED_EDITOR_PROJECT_ROOT")
+                ?? Environment.GetEnvironmentVariable("CASCADED_MOUNTED_PROJECT_ROOT");
+            if (!string.IsNullOrWhiteSpace(projectRoot))
+            {
+                string candidate = Path.Combine(projectRoot, "CAResources");
+                if (Directory.Exists(candidate)) return candidate;
+            }
+            return null;
+        }
 
         private static string CurrentStateKey()
         {
@@ -164,7 +193,11 @@ namespace Scripting.Managed.Editor
             string rect = s_hasSceneRect ? RectText(s_lastSceneRect) : "-";
             lock (Document)
             {
-                return rt + "|" + rect + "|" + Document.Selection + "|" + (Document.Play.Busy ? "1" : "0");
+                return rt + "|" + rect + "|" + Document.Key + "|" + (Document.Instance?.Entities.Count ?? 0) + "|" +
+                       Document.Selection + "|" + (Document.Dirty ? "1" : "0") + "|" +
+                       (Document.Play.Busy ? "1" : "0") + "|" + (Document.Play.Paused ? "1" : "0") + "|" +
+                       (Document.PendingConfirm ? "1" : "0") + "|" + (Document.SaveAsOpen ? "1" : "0") + "|" +
+                       (s_fileMenuWasOpen ? "1" : "0");
             }
         }
 
@@ -177,15 +210,29 @@ namespace Scripting.Managed.Editor
             string svRect = s_hasSceneRect ? RectText(s_lastSceneRect) : "-";
             string selection;
             int play;
-            string runRect;
-            string stopRect;
+            int paused;
+            int hasDocument;
+            int pendingConfirm;
+            int saveAsOpen;
+            string confirmSaveRect;
+            string confirmDiscardRect;
+            string confirmCancelRect;
+            string emptyNewRect;
+            string emptyOpenDefaultRect;
             string playTransformsDigest = "-";
             lock (Document)
             {
                 selection = Document.Selection ?? "-";
                 play = Document.Play.Busy ? 1 : 0;
-                runRect = Document.RunButtonRect is { } r ? ItemRectText(r) : "-";
-                stopRect = Document.StopButtonRect is { } s ? ItemRectText(s) : "-";
+                paused = Document.Play.Paused ? 1 : 0;
+                hasDocument = Document.Instance != null ? 1 : 0;
+                pendingConfirm = Document.PendingConfirm ? 1 : 0;
+                saveAsOpen = Document.SaveAsOpen ? 1 : 0;
+                confirmSaveRect = Document.ConfirmSaveRect is { } cs ? ItemRectText(cs) : "-";
+                confirmDiscardRect = Document.ConfirmDiscardRect is { } cd ? ItemRectText(cd) : "-";
+                confirmCancelRect = Document.ConfirmCancelRect is { } cc ? ItemRectText(cc) : "-";
+                emptyNewRect = Document.EmptyNewSceneRect is { } en ? ItemRectText(en) : "-";
+                emptyOpenDefaultRect = Document.EmptyOpenDefaultRect is { } eo ? ItemRectText(eo) : "-";
                 if (Document.Play.Busy && Scene.SceneRuntime.Active is { } activePlayScene)
                 {
                     ulong h = 14695981039346656037UL;
@@ -209,10 +256,24 @@ namespace Scripting.Managed.Editor
                 ["shell_rect_sceneview"] = svRect,
                 ["scene_selection"] = selection,
                 ["scene_play"] = play,
+                ["scene_paused"] = paused,
+                ["scene_has_document"] = hasDocument,
+                ["scene_pending_confirm"] = pendingConfirm,
+                ["scene_save_as_open"] = saveAsOpen,
                 ["scene_play_transforms_digest"] = playTransformsDigest,
                 ["dpi_scale"] = Host.MainWindowDpiScale(),
-                ["inspector_run_rect"] = runRect,
-                ["inspector_stop_rect"] = stopRect,
+                ["toolbar_play_rect"] = s_toolbarPlayRect is { } tpr ? ItemRectText(tpr) : "-",
+                ["toolbar_pause_rect"] = s_toolbarPauseRect is { } tpar ? ItemRectText(tpar) : "-",
+                ["toolbar_step_rect"] = s_toolbarStepRect is { } tsr ? ItemRectText(tsr) : "-",
+                ["menu_file_rect"] = s_menuFileRect is { } mfr ? ItemRectText(mfr) : "-",
+                ["menu_window_rect"] = s_menuWindowRect is { } mwr ? ItemRectText(mwr) : "-",
+                ["menu_save_rect"] = s_menuSaveRect is { } msr ? ItemRectText(msr) : "-",
+                ["menu_close_rect"] = s_menuCloseRect is { } mcr ? ItemRectText(mcr) : "-",
+                ["confirm_save_rect"] = confirmSaveRect,
+                ["confirm_discard_rect"] = confirmDiscardRect,
+                ["confirm_cancel_rect"] = confirmCancelRect,
+                ["empty_new_scene_rect"] = emptyNewRect,
+                ["empty_open_default_rect"] = emptyOpenDefaultRect,
             };
         }
 
@@ -360,6 +421,10 @@ namespace Scripting.Managed.Editor
             s_shutdown = true;
             s_initialSceneAttempted = false;
             s_initialSceneError = string.Empty;
+            s_showSceneView = s_showHierarchy = s_showInspector = s_showAssetBrowser = s_showConsole = true;
+            s_fileMenuWasOpen = false;
+            s_cachedScenesRoot = string.Empty;
+            s_cachedProjectScenes.Clear();
             Environment.SetEnvironmentVariable("CASCADED_EDITOR_UI_HANDLE", null);
             FinishPlay();
             lock (Document) { References.Begin(null, null, null); AssetsPanel.Shutdown(); }
@@ -403,6 +468,152 @@ namespace Scripting.Managed.Editor
             }
         }
 
+        private static void DrawMainMenuBar(string contentRoot)
+        {
+            s_menuFileRect = null;
+            s_menuWindowRect = null;
+            s_menuSaveRect = null;
+            s_menuCloseRect = null;
+            bool fileMenuOpenThisFrame = false;
+            if (!s_imgui.BeginMainMenuBar()) return;
+            bool fileMenu = s_imgui.BeginMenu("文件", true);
+            s_menuFileRect = s_imgui.LastItemRect();
+            if (fileMenu)
+            {
+                fileMenuOpenThisFrame = true;
+                if (!s_fileMenuWasOpen || !string.Equals(s_cachedScenesRoot, contentRoot ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+                {
+                    s_cachedScenesRoot = contentRoot ?? string.Empty;
+                    s_cachedProjectScenes = EditorSceneDocument.ListProjectScenes(contentRoot);
+                }
+                lock (Document)
+                {
+                    bool locked = Document.Play.Busy || Document.PendingConfirm;
+                    bool hasDoc = Document.Instance != null;
+                    if (s_imgui.MenuItem("新建场景", false, !locked && !string.IsNullOrWhiteSpace(contentRoot)))
+                    {
+                        Document.RequestNew(contentRoot);
+                        AssetsPanel.Deselect();
+                    }
+                    if (s_imgui.BeginMenu("打开场景", !locked && !string.IsNullOrWhiteSpace(contentRoot)))
+                    {
+                        if (s_cachedProjectScenes.Count == 0)
+                        {
+                            s_imgui.MenuItem("(无 .scene 文件)", false, false);
+                        }
+                        else
+                        {
+                            foreach (string sceneRel in s_cachedProjectScenes)
+                            {
+                                bool isCurrent = string.Equals(Document.Key, sceneRel, StringComparison.OrdinalIgnoreCase);
+                                if (s_imgui.MenuItem(sceneRel, isCurrent, true))
+                                {
+                                    Document.RequestOpen(contentRoot, sceneRel);
+                                    AssetsPanel.Deselect();
+                                }
+                            }
+                        }
+                        s_imgui.EndMenu();
+                    }
+                    s_imgui.Separator();
+                    bool clickSave = s_imgui.MenuItem("保存", false, !locked && hasDoc);
+                    s_menuSaveRect = s_imgui.LastItemRect();
+                    if (clickSave) Document.RequestSave(contentRoot);
+                    if (s_imgui.MenuItem("另存为...", false, !locked && hasDoc))
+                        Document.OpenSaveAsDialog(contentRoot);
+                    s_imgui.Separator();
+                    bool clickClose = s_imgui.MenuItem("关闭场景", false, !locked && hasDoc);
+                    s_menuCloseRect = s_imgui.LastItemRect();
+                    if (clickClose) Document.RequestClose();
+                }
+                s_imgui.EndMenu();
+            }
+            s_fileMenuWasOpen = fileMenuOpenThisFrame;
+
+            bool winMenu = s_imgui.BeginMenu("窗口", true);
+            s_menuWindowRect = s_imgui.LastItemRect();
+            if (winMenu)
+            {
+                if (s_imgui.MenuItem("SceneView", s_showSceneView, true))
+                {
+                    s_showSceneView = !s_showSceneView;
+                    if (s_showSceneView) s_imgui.FocusWindow(SceneViewWindow);
+                }
+                if (s_imgui.MenuItem("Hierarchy", s_showHierarchy, true))
+                {
+                    s_showHierarchy = !s_showHierarchy;
+                    if (s_showHierarchy) s_imgui.FocusWindow(HierarchyWindow);
+                }
+                if (s_imgui.MenuItem("Inspector", s_showInspector, true))
+                {
+                    s_showInspector = !s_showInspector;
+                    if (s_showInspector) s_imgui.FocusWindow(InspectorWindow);
+                }
+                if (s_imgui.MenuItem("资产浏览器", s_showAssetBrowser, true))
+                {
+                    s_showAssetBrowser = !s_showAssetBrowser;
+                    if (s_showAssetBrowser) s_imgui.FocusWindow("资产浏览器");
+                }
+                if (s_imgui.MenuItem("Console", s_showConsole, true))
+                {
+                    s_showConsole = !s_showConsole;
+                    if (s_showConsole) s_imgui.FocusWindow(ConsoleWindow);
+                }
+                s_imgui.Separator();
+                if (s_imgui.MenuItem("重置默认布局", false, true))
+                {
+                    s_showSceneView = s_showHierarchy = s_showInspector = s_showAssetBrowser = s_showConsole = true;
+                    s_imgui.RequestResetDockLayout();
+                }
+                s_imgui.EndMenu();
+            }
+            s_imgui.EndMainMenuBar();
+        }
+
+        private static void DrawToolbar()
+        {
+            s_toolbarPlayRect = null;
+            s_toolbarPauseRect = null;
+            s_toolbarStepRect = null;
+            if (s_imgui.BeginTopBar("##EditorTransportToolbar", 34.0f))
+            {
+                float avail = s_imgui.ContentRegionWidth();
+                float startX = Math.Max(8.0f, (avail - 180.0f) * 0.5f);
+                s_imgui.SetCursorPosX(startX);
+                lock (Document)
+                {
+                    bool hasDoc = Document.Instance != null;
+                    bool playing = Document.Play.Busy;
+                    bool paused = Document.Play.Paused;
+                    bool canTogglePlay = playing || (hasDoc && !Document.PendingConfirm);
+                    s_imgui.BeginDisabled(!canTogglePlay);
+                    bool clickPlay = s_imgui.Button(playing ? "停止##ToolbarPlay" : "运行##ToolbarPlay");
+                    s_toolbarPlayRect = s_imgui.LastItemRect();
+                    s_imgui.EndDisabled();
+                    if (clickPlay)
+                    {
+                        if (playing) Document.Play.RequestStop();
+                        else Document.StartPlay();
+                    }
+
+                    s_imgui.SameLine();
+                    s_imgui.BeginDisabled(!hasDoc && !playing);
+                    bool clickPause = s_imgui.Button(paused ? "继续##ToolbarPause" : "暂停##ToolbarPause");
+                    s_toolbarPauseRect = s_imgui.LastItemRect();
+                    s_imgui.EndDisabled();
+                    if (clickPause) Document.Play.TogglePause();
+
+                    s_imgui.SameLine();
+                    s_imgui.BeginDisabled(!playing);
+                    bool clickStep = s_imgui.Button("单步##ToolbarStep");
+                    s_toolbarStepRect = s_imgui.LastItemRect();
+                    s_imgui.EndDisabled();
+                    if (clickStep) Document.Play.RequestStep();
+                }
+            }
+            s_imgui.EndTopBar();
+        }
+
         private static void Draw()
         {
             s_draw = 0;
@@ -411,42 +622,73 @@ namespace Scripting.Managed.Editor
                 return;
             }
             TryOpenInitialScene();
+            string contentRoot = ResolveContentRoot();
+            string defaultScene = Environment.GetEnvironmentVariable("CASCADED_EDITOR_INITIAL_SCENE");
+            DrawMainMenuBar(contentRoot);
+            DrawToolbar();
+
             using (Profiler.Scope("Editor.SceneView"))
-                lock (Document) DrawSceneView();
+            {
+                if (s_showSceneView) lock (Document) DrawSceneView(contentRoot, defaultScene);
+                else s_windowSceneView = 0;
+            }
             using (Profiler.Scope("Editor.AssetBrowser"))
-                DrawAssetBrowser();
+            {
+                if (s_showAssetBrowser) DrawAssetBrowser();
+                else s_windowAsset = 0;
+            }
             using var panels = Profiler.Scope("Editor.Panels");
-            if (s_imgui.Begin(HierarchyWindow, 0))
+            if (s_showHierarchy)
             {
-                lock (Document) Document.DrawHierarchy(s_imgui, AssetsPanel.Deselect);
-            }
-            s_imgui.End();
-            s_windowHierarchy = 1;
-            if (s_imgui.Begin(ConsoleWindow, 0))
-            {
-                s_imgui.Text(EditorService.ScriptStatus);
-                string status = Environment.GetEnvironmentVariable("CASCADED_PROJECT_SHADER_STATUS");
-                projectShaderConsole = status;
-                if (!string.IsNullOrEmpty(status)) s_imgui.Text(status);
-                if (!string.IsNullOrEmpty(s_initialSceneError)) s_imgui.Text(s_initialSceneError);
-                if (!string.IsNullOrEmpty(s_sceneError)) s_imgui.Text(s_sceneError);
-            }
-            s_imgui.End();
-            s_windowConsole = 1;
-            if (s_imgui.Begin(InspectorWindow, 0))
-            {
-                lock (Document)
+                if (s_imgui.Begin(HierarchyWindow, 0))
                 {
-                    var root = AssetsPanel.Root ?? Document.Root;
-                    string target = Document.Play.Busy ? null :
-                        $"{GameAssembly.Instance}:{AssetsPanel.Epoch}:{Document.Generation}:{Document.Selection}";
-                    References.Begin(s_imgui, root, target);
-                    if (!AssetsPanel.Draw(s_imgui, Document.Play)) Document.DrawInspector(s_imgui);
+                    lock (Document) Document.DrawHierarchy(s_imgui, AssetsPanel.Deselect, contentRoot, defaultScene);
                 }
+                s_imgui.End();
+                s_windowHierarchy = 1;
             }
-            else lock (Document) { AssetsPanel.CancelInteraction(); References.Begin(null, null, null); }
-            s_imgui.End();
-            s_windowInspector = 1;
+            else s_windowHierarchy = 0;
+
+            if (s_showConsole)
+            {
+                if (s_imgui.Begin(ConsoleWindow, 0))
+                {
+                    s_imgui.Text(EditorService.ScriptStatus);
+                    string status = Environment.GetEnvironmentVariable("CASCADED_PROJECT_SHADER_STATUS");
+                    projectShaderConsole = status;
+                    if (!string.IsNullOrEmpty(status)) s_imgui.Text(status);
+                    if (!string.IsNullOrEmpty(s_initialSceneError)) s_imgui.Text(s_initialSceneError);
+                    if (!string.IsNullOrEmpty(s_sceneError)) s_imgui.Text(s_sceneError);
+                }
+                s_imgui.End();
+                s_windowConsole = 1;
+            }
+            else s_windowConsole = 0;
+
+            if (s_showInspector)
+            {
+                if (s_imgui.Begin(InspectorWindow, 0))
+                {
+                    lock (Document)
+                    {
+                        var root = AssetsPanel.Root ?? Document.Root;
+                        string target = Document.Play.Busy ? null :
+                            $"{GameAssembly.Instance}:{AssetsPanel.Epoch}:{Document.Generation}:{Document.Selection}";
+                        References.Begin(s_imgui, root, target);
+                        if (!AssetsPanel.Draw(s_imgui, Document.Play)) Document.DrawInspector(s_imgui);
+                    }
+                }
+                else lock (Document) { AssetsPanel.CancelInteraction(); References.Begin(null, null, null); }
+                s_imgui.End();
+                s_windowInspector = 1;
+            }
+            else
+            {
+                lock (Document) { AssetsPanel.CancelInteraction(); References.Begin(null, null, null); }
+                s_windowInspector = 0;
+            }
+
+            lock (Document) Document.DrawGlobalDialogs(s_imgui, contentRoot);
             s_draw = 1;
         }
 
@@ -454,7 +696,7 @@ namespace Scripting.Managed.Editor
         /// SceneView（id=0）：先按上一帧内容区尺寸 1:1 重建/推进场景纹理并渲一帧，再交给 SceneView 显示。
         /// 首帧还没有内容区矩形时用 `DockingSceneTarget.InitialSize`，下一帧收敛到内容区（D4）。
         /// </summary>
-        private static void DrawSceneView()
+        private static void DrawSceneView(string contentRoot, string defaultScene)
         {
             s_windowSceneView = 0;
             bool frameReady = false;
@@ -494,6 +736,27 @@ namespace Scripting.Managed.Editor
             }
             if (frameReady)
             {
+                if (Document.Instance == null && !Document.Play.Busy &&
+                    !string.IsNullOrWhiteSpace(contentRoot) &&
+                    (!s_hasSceneRect || (s_lastSceneRect.visible && s_lastSceneRect.width >= 160.0f)))
+                {
+                    if (s_imgui.Begin(SceneViewWindow, NoScrollbarFlags))
+                    {
+                        s_imgui.Text("未打开场景");
+                        s_imgui.SameLine();
+                        s_imgui.BeginDisabled(Document.Play.Busy || Document.PendingConfirm);
+                        if (s_imgui.Button("新建场景##SceneViewEmptyNew"))
+                            Document.RequestNew(contentRoot);
+                        if (!string.IsNullOrWhiteSpace(defaultScene))
+                        {
+                            s_imgui.SameLine();
+                            if (s_imgui.Button("打开默认场景##SceneViewEmptyOpen"))
+                                Document.RequestOpen(contentRoot, defaultScene);
+                        }
+                        s_imgui.EndDisabled();
+                    }
+                    s_imgui.End();
+                }
                 using var scope = Profiler.Scope("Editor.SceneImage");
                 SceneViewRect rect =
                     s_imgui.SceneView(SceneViewWindow, SceneViewSceneId, s_scene.Texture);
@@ -594,6 +857,20 @@ namespace Scripting.Managed.Editor
                 Append(block, "scene_selection", Document.Selection);
                 Append(block, "scene_dirty", Document.Dirty ? 1 : 0);
                 Append(block, "scene_play", Document.Play.Busy ? 1 : 0);
+                Append(block, "scene_paused", Document.Play.Paused ? 1 : 0);
+                Append(block, "scene_has_document", Document.Instance != null ? 1 : 0);
+                Append(block, "scene_pending_confirm", Document.PendingConfirm ? 1 : 0);
+                Append(block, "scene_save_as_open", Document.SaveAsOpen ? 1 : 0);
+                Append(block, "toolbar_play_rect", s_toolbarPlayRect is { } tpr ? ItemRectText(tpr) : "-");
+                Append(block, "toolbar_pause_rect", s_toolbarPauseRect is { } tpar ? ItemRectText(tpar) : "-");
+                Append(block, "toolbar_step_rect", s_toolbarStepRect is { } tsr ? ItemRectText(tsr) : "-");
+                Append(block, "menu_file_rect", s_menuFileRect is { } mfr ? ItemRectText(mfr) : "-");
+                Append(block, "menu_window_rect", s_menuWindowRect is { } mwr ? ItemRectText(mwr) : "-");
+                Append(block, "menu_save_rect", s_menuSaveRect is { } msr ? ItemRectText(msr) : "-");
+                Append(block, "menu_close_rect", s_menuCloseRect is { } mcr ? ItemRectText(mcr) : "-");
+                Append(block, "confirm_save_rect", Document.ConfirmSaveRect is { } csr ? ItemRectText(csr) : "-");
+                Append(block, "confirm_discard_rect", Document.ConfirmDiscardRect is { } cdr ? ItemRectText(cdr) : "-");
+                Append(block, "confirm_cancel_rect", Document.ConfirmCancelRect is { } ccr ? ItemRectText(ccr) : "-");
                 if (Document.Play.Busy) Append(block, "scene_play_graph", Document.Play.Session?.Viewport.LastGraphSelf ?? 0);
                 Append(block, "scene_play_error", Document.Play.Error ?? "-");
                 Append(block, "scene_edit_error", Document.Error);

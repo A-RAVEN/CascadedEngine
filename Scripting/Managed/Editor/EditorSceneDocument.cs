@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using Scripting.Generated.Bindings.ImguiDisplay;
 using Scripting.Managed.Assets;
@@ -16,8 +17,17 @@ public interface IMeshAuthoring
 
 internal sealed class EditorSceneDocument
 {
+    private enum PendingActionKind { None, New, Open, Close }
+
+    // ImGuiWindowFlags_NoCollapse (32) | ImGuiWindowFlags_AlwaysAutoResize (64) | ImGuiWindowFlags_NoDocking (1024)
+    private const int FloatingDialogFlags = 32 | 64 | 1024;
+
     private string root, key, selection, error, nextRoot, nextKey;
     private bool dirty, pending;
+    private PendingActionKind pendingKind = PendingActionKind.None;
+    private bool saveAsOpen;
+    private bool pendingAfterSaveAs;
+    private string saveAsDraft = "Scenes/NewScene.scene";
     private string previewEditEntityId;
     private Scripting.Generated.Bindings.GraphicsBackend.float3 preEditPosition, preEditRotation, preEditScale;
     private bool preEditDirty;
@@ -27,16 +37,24 @@ internal sealed class EditorSceneDocument
     {
         Instance = initialScene;
     }
+
     internal SceneModel Instance { get; private set; }
-    internal string Key => key ?? "-";
+    internal string Key => key ?? (Instance != null ? "Untitled.scene" : "-");
+    internal bool HasSavedKey => !string.IsNullOrEmpty(key);
     internal string Root => root;
     internal string Selection => selection ?? "-";
     internal bool Dirty => dirty;
+    internal bool PendingConfirm => pending;
+    internal bool SaveAsOpen => saveAsOpen;
     internal string Error => error ?? "-";
-    internal ItemRect? RunButtonRect { get; private set; }
-    internal ItemRect? StopButtonRect { get; private set; }
+    internal ItemRect? ConfirmSaveRect { get; private set; }
+    internal ItemRect? ConfirmDiscardRect { get; private set; }
+    internal ItemRect? ConfirmCancelRect { get; private set; }
+    internal ItemRect? EmptyNewSceneRect { get; private set; }
+    internal ItemRect? EmptyOpenDefaultRect { get; private set; }
     internal int Generation { get; private set; }
     internal EditorScenePlay Play { get; } = new();
+
     internal string Apply(int generation, string action, string contentRoot, string path)
     {
         if (Play.Busy) throw new InvalidOperationException("请先停止试玩");
@@ -47,8 +65,8 @@ internal sealed class EditorSceneDocument
         if (action == "open" && path.EndsWith(".scene", StringComparison.OrdinalIgnoreCase))
         {
             CancelActivePreviewEditIfAny();
-            Request(contentRoot, path);
-            return pending ? "请在 Inspector 确认未保存的修改" : "已打开场景";
+            Request(PendingActionKind.Open, contentRoot, path);
+            return pending ? "请确认未保存的修改" : "已打开场景";
         }
         if (action != "add-mesh" || !path.EndsWith(".obj", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("动作与源文件类型不匹配");
@@ -64,36 +82,139 @@ internal sealed class EditorSceneDocument
         return "已添加网格";
     }
 
-    private void Request(string newRoot, string newKey)
+    internal void RequestNew(string contentRoot)
+    {
+        if (Play.Busy || pending) return;
+        error = null;
+        Request(PendingActionKind.New, contentRoot, null);
+    }
+
+    internal void RequestOpen(string contentRoot, string path)
+    {
+        if (Play.Busy || pending || string.IsNullOrWhiteSpace(contentRoot) || string.IsNullOrWhiteSpace(path)) return;
+        error = null;
+        try
+        {
+            string source = AssetDatabase.ContentPath(contentRoot, path);
+            if (!File.Exists(source)) throw new FileNotFoundException("找不到源文件", source);
+            Request(PendingActionKind.Open, contentRoot, path);
+        }
+        catch (Exception ex) { error = ex.Message; }
+    }
+
+    internal void RequestClose()
+    {
+        if (Play.Busy || pending || Instance == null) return;
+        error = null;
+        Request(PendingActionKind.Close, null, null);
+    }
+
+    internal void RequestSave(string fallbackContentRoot)
+    {
+        if (Play.Busy || Instance == null) return;
+        error = null;
+        try
+        {
+            if (HasSavedKey)
+            {
+                SaveCurrent(fallbackContentRoot);
+            }
+            else
+            {
+                OpenSaveAsDialog(fallbackContentRoot, completePendingAfter: false);
+            }
+        }
+        catch (Exception ex) { error = ex.Message; }
+    }
+
+    internal void OpenSaveAsDialog(string fallbackContentRoot, bool completePendingAfter = false)
+    {
+        if (Play.Busy || Instance == null) return;
+        if (string.IsNullOrWhiteSpace(root) && !string.IsNullOrWhiteSpace(fallbackContentRoot))
+            root = fallbackContentRoot;
+        saveAsDraft = HasSavedKey ? key : "Scenes/NewScene.scene";
+        saveAsOpen = true;
+        pendingAfterSaveAs = completePendingAfter;
+        error = null;
+    }
+
+    internal void StartPlay()
+    {
+        if (Play.Busy || Instance == null || pending) return;
+        CancelActivePreviewEditIfAny();
+        componentInspector.Reset();
+        Play.Request(Instance, Key);
+    }
+
+    private void Request(PendingActionKind kind, string newRoot, string newKey)
     {
         CancelActivePreviewEditIfAny();
-        if (dirty)
+        if (dirty && Instance != null)
         {
+            pendingKind = kind;
             nextRoot = newRoot;
             nextKey = newKey;
             pending = true;
         }
-        else Switch(newRoot, newKey);
+        else ExecuteSwitch(kind, newRoot, newKey);
     }
 
-    private void Switch(string newRoot, string newKey)
+    private void ExecuteSwitch(PendingActionKind kind, string newRoot, string newKey)
     {
-        var instance = newKey == null ? null : AssetDatabase.Current.OpenScene(newRoot, newKey).Instantiate();
         componentInspector.Reset();
+        if (kind == PendingActionKind.New)
+        {
+            var fresh = new SceneModel();
+            fresh.ContentRoot = newRoot;
+            Instance = fresh;
+            root = newRoot;
+            key = null;
+            selection = error = previewEditEntityId = null;
+            dirty = true;
+            pending = preEditDirty = saveAsOpen = pendingAfterSaveAs = false;
+            pendingKind = PendingActionKind.None;
+            Generation++;
+            return;
+        }
+        var instance = kind == PendingActionKind.Open && newKey != null
+            ? AssetDatabase.Current.OpenScene(newRoot, newKey).Instantiate()
+            : null;
         if (instance != null) instance.ContentRoot = newRoot;
         Instance = instance;
-        root = newRoot;
-        key = newKey;
+        root = kind == PendingActionKind.Open ? newRoot : null;
+        key = kind == PendingActionKind.Open ? newKey : null;
         selection = error = previewEditEntityId = null;
-        dirty = pending = preEditDirty = false;
+        dirty = pending = preEditDirty = saveAsOpen = pendingAfterSaveAs = false;
+        pendingKind = PendingActionKind.None;
         Generation++;
     }
 
-    private void ConfirmSwitch(bool save)
+    private void ConfirmSwitch(bool save, string fallbackContentRoot)
     {
-        if (save) Save();
-        pending = false;
-        Switch(nextRoot, nextKey);
+        try
+        {
+            if (save)
+            {
+                if (!HasSavedKey)
+                {
+                    OpenSaveAsDialog(fallbackContentRoot, completePendingAfter: true);
+                    return;
+                }
+                SaveCurrent(fallbackContentRoot);
+            }
+            var kind = pendingKind;
+            var targetRoot = nextRoot;
+            var targetKey = nextKey;
+            pending = false;
+            pendingKind = PendingActionKind.None;
+            ExecuteSwitch(kind, targetRoot, targetKey);
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            pending = false;
+            pendingKind = PendingActionKind.None;
+        }
     }
 
     private void CancelActivePreviewEditIfAny()
@@ -110,13 +231,75 @@ internal sealed class EditorSceneDocument
         previewEditEntityId = null;
     }
 
-    private void Save()
+    private void SaveCurrent(string fallbackContentRoot)
     {
         CancelActivePreviewEditIfAny();
-        AssetDatabase.Current.SaveScene(key, Instance, root);
+        string targetRoot = !string.IsNullOrWhiteSpace(root) ? root : fallbackContentRoot;
+        AssetDatabase.Current.SaveScene(key, Instance, targetRoot);
+        root = targetRoot;
+        if (Instance != null) Instance.ContentRoot = targetRoot;
         ImGuiEditorShell.References.Invalidate();
         dirty = false;
         error = null;
+    }
+
+    internal bool TrySaveAs(string contentRoot, string rawRelativePath)
+    {
+        if (Play.Busy || Instance == null) return false;
+        try
+        {
+            string targetRoot = !string.IsNullOrWhiteSpace(contentRoot) ? contentRoot : root;
+            if (string.IsNullOrWhiteSpace(targetRoot))
+                throw new InvalidOperationException("当前工程缺少 CAResources 内容根");
+            string normalized = (rawRelativePath ?? string.Empty).Trim().Replace('\\', '/');
+            if (string.IsNullOrWhiteSpace(normalized) || !normalized.EndsWith(".scene", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("场景路径必须以 .scene 结尾");
+            // Validate strictly stays inside contentRoot (rejects .., rooted paths, etc.)
+            _ = AssetDatabase.ContentPath(targetRoot, normalized);
+            CancelActivePreviewEditIfAny();
+            AssetDatabase.Current.SaveScene(normalized, Instance, targetRoot);
+            root = targetRoot;
+            key = normalized;
+            Instance.ContentRoot = targetRoot;
+            ImGuiEditorShell.References.Invalidate();
+            dirty = false;
+            saveAsOpen = false;
+            error = null;
+            if (pendingAfterSaveAs && pending)
+            {
+                pendingAfterSaveAs = false;
+                var kind = pendingKind;
+                var nr = nextRoot;
+                var nk = nextKey;
+                pending = false;
+                pendingKind = PendingActionKind.None;
+                ExecuteSwitch(kind, nr, nk);
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    internal static List<string> ListProjectScenes(string contentRoot)
+    {
+        var results = new List<string>();
+        if (string.IsNullOrWhiteSpace(contentRoot) || !Directory.Exists(contentRoot))
+            return results;
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(contentRoot, "*.scene", SearchOption.AllDirectories))
+            {
+                string rel = Path.GetRelativePath(contentRoot, file).Replace('\\', '/');
+                if (!string.IsNullOrWhiteSpace(rel)) results.Add(rel);
+            }
+            results.Sort(StringComparer.OrdinalIgnoreCase);
+        }
+        catch (Exception) { }
+        return results;
     }
 
     internal bool SelectFromPreview(string entityId, Action onSelected)
@@ -196,9 +379,89 @@ internal sealed class EditorSceneDocument
         return true;
     }
 
-    internal void DrawHierarchy(IImGui ui, Action selected)
+    internal void DrawGlobalDialogs(IImGui ui, string fallbackContentRoot)
     {
-        if (Instance == null) { ui.Text("尚未打开场景"); return; }
+        ConfirmSaveRect = null;
+        ConfirmDiscardRect = null;
+        ConfirmCancelRect = null;
+
+        if (pending && !saveAsOpen)
+        {
+            if (ui.Begin("未保存的修改##SceneConfirm", FloatingDialogFlags))
+            {
+                ui.Text("当前场景有未保存的修改：" + Key);
+                bool doSave = ui.Button("保存并继续");
+                ConfirmSaveRect = ui.LastItemRect();
+                ui.SameLine();
+                bool doDiscard = ui.Button("放弃修改");
+                ConfirmDiscardRect = ui.LastItemRect();
+                ui.SameLine();
+                bool doCancel = ui.Button("留在当前场景");
+                ConfirmCancelRect = ui.LastItemRect();
+
+                if (doSave) ConfirmSwitch(true, fallbackContentRoot);
+                else if (doDiscard) ConfirmSwitch(false, fallbackContentRoot);
+                else if (doCancel)
+                {
+                    pending = false;
+                    pendingKind = PendingActionKind.None;
+                }
+            }
+            ui.End();
+        }
+
+        if (saveAsOpen)
+        {
+            if (ui.Begin("另存场景##SceneSaveAs", FloatingDialogFlags))
+            {
+                ui.Text("输入相对于 CAResources 的 .scene 路径，按 Enter 确认：");
+                if (ui.InputTextOnEnter("路径##SceneSaveAsPath", saveAsDraft))
+                {
+                    string accepted = ui.AcceptedText();
+                    saveAsDraft = accepted;
+                    TrySaveAs(fallbackContentRoot, accepted);
+                }
+                if (ui.Button("保存##SceneSaveAsSubmit"))
+                {
+                    TrySaveAs(fallbackContentRoot, saveAsDraft);
+                }
+                ui.SameLine();
+                if (ui.Button("取消##SceneSaveAsCancel"))
+                {
+                    saveAsOpen = false;
+                    pendingAfterSaveAs = false;
+                }
+                if (error != null) ui.Text(error);
+            }
+            ui.End();
+        }
+    }
+
+    internal void DrawHierarchy(IImGui ui, Action selected, string contentRoot, string defaultScene)
+    {
+        EmptyNewSceneRect = null;
+        EmptyOpenDefaultRect = null;
+        if (Instance == null)
+        {
+            ui.Text("当前未打开场景");
+            ui.BeginDisabled(Play.Busy || pending);
+            if (!string.IsNullOrWhiteSpace(contentRoot))
+            {
+                bool clickNew = ui.Button("新建场景##HierarchyNew");
+                EmptyNewSceneRect = ui.LastItemRect();
+                if (clickNew) RequestNew(contentRoot);
+            }
+            if (!string.IsNullOrWhiteSpace(contentRoot) && !string.IsNullOrWhiteSpace(defaultScene))
+            {
+                ui.SameLine();
+                bool clickOpen = ui.Button("打开默认场景##HierarchyOpenDefault");
+                EmptyOpenDefaultRect = ui.LastItemRect();
+                if (clickOpen) RequestOpen(contentRoot, defaultScene);
+            }
+            ui.EndDisabled();
+            ui.TextWrapped("也可通过顶部「文件 → 打开场景」或在底部资产浏览器双击 .scene 打开。");
+            return;
+        }
         ui.SeparatorText($"对象  ·  {Instance.Entities.Count}");
         foreach (var entity in Instance.Entities)
         {
@@ -213,85 +476,61 @@ internal sealed class EditorSceneDocument
 
     internal void DrawInspector(IImGui ui)
     {
-        RunButtonRect = null;
-        StopButtonRect = null;
         try
         {
-            if (Instance == null) { ui.Text("从资产浏览器打开场景"); return; }
-            ui.Text(key + (dirty ? " *" : ""));
+            if (Instance == null)
+            {
+                ui.TextWrapped("当前未打开场景。请通过顶部「文件」菜单或双击资产浏览器中的 .scene 打开。");
+                return;
+            }
+            ui.Text(Key + (dirty ? " *" : ""));
             if (Play.Busy)
             {
-                bool stop = ui.Button("停止");
-                StopButtonRect = ui.LastItemRect();
-                if (stop) Play.RequestStop();
                 ComponentInspector.DrawReadOnly(ui, Instance.Entities.Find(e => e.Id == selection));
                 return;
             }
-            if (pending)
-            {
-                componentInspector.Reset();
-                ui.Text("当前场景有未保存的修改");
-                if (ui.Button("保存并继续")) ConfirmSwitch(true);
-                else if (ui.Button("放弃修改")) ConfirmSwitch(false);
-                else if (ui.Button("留在当前场景")) pending = false;
-            }
+            var selected = Instance.Entities.Find(entity => entity.Id == selection);
+            if (selected == null) ui.Text("在 Hierarchy 或 SceneView 选择对象");
             else
             {
-                if (ui.Button("保存")) Save();
-                ui.SameLine();
-                if (ui.Button("关闭")) { Request(null, null); return; }
-                ui.SameLine();
-                bool run = ui.Button("运行");
-                RunButtonRect = ui.LastItemRect();
-                var selected = Instance.Entities.Find(entity => entity.Id == selection);
-                if (selected == null) ui.Text("在 Hierarchy 选择对象");
-                else
+                ui.SeparatorText(selected.Name + " · 位置");
+                var pos = selected.Transform.Position;
+                float x = ui.InputFloat("X##" + selected.Id, pos.x);
+                float y = ui.InputFloat("Y##" + selected.Id, pos.y);
+                float z = ui.InputFloat("Z##" + selected.Id, pos.z);
+                if (!float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(z))
+                    error = "Position 必须是有限数值";
+                else if (x != pos.x || y != pos.y || z != pos.z)
                 {
-                    ui.SeparatorText(selected.Name + " · 位置");
-                    var pos = selected.Transform.Position;
-                    float x = ui.InputFloat("X##" + selected.Id, pos.x);
-                    float y = ui.InputFloat("Y##" + selected.Id, pos.y);
-                    float z = ui.InputFloat("Z##" + selected.Id, pos.z);
-                    if (!float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(z))
-                        error = "Position 必须是有限数值";
-                    else if (x != pos.x || y != pos.y || z != pos.z)
-                    {
-                        selected.Transform.Position = SceneValues.Vec(x, y, z);
-                        dirty = true;
-                        error = null;
-                    }
-                    componentInspector.Draw(ui, selected, Generation, root, ref dirty);
-                    ui.SeparatorText("旋转 / 缩放");
-                    var rot = selected.Transform.Rotation;
-                    float rx = ui.InputFloat("RX##" + selected.Id, rot.x);
-                    float ry = ui.InputFloat("RY##" + selected.Id, rot.y);
-                    float rz = ui.InputFloat("RZ##" + selected.Id, rot.z);
-                    if (!float.IsFinite(rx) || !float.IsFinite(ry) || !float.IsFinite(rz))
-                        error = "Rotation 必须是有限数值";
-                    else if (rx != rot.x || ry != rot.y || rz != rot.z)
-                    {
-                        selected.Transform.Rotation = SceneValues.Vec(rx, ry, rz);
-                        dirty = true;
-                        error = null;
-                    }
-                    var scl = selected.Transform.Scale;
-                    float sx = ui.InputFloat("SX##" + selected.Id, scl.x);
-                    float sy = ui.InputFloat("SY##" + selected.Id, scl.y);
-                    float sz = ui.InputFloat("SZ##" + selected.Id, scl.z);
-                    if (!float.IsFinite(sx) || !float.IsFinite(sy) || !float.IsFinite(sz))
-                        error = "Scale 必须是有限数值";
-                    else if (sx != scl.x || sy != scl.y || sz != scl.z)
-                    {
-                        selected.Transform.Scale = SceneValues.Vec(sx, sy, sz);
-                        dirty = true;
-                        error = null;
-                    }
+                    selected.Transform.Position = SceneValues.Vec(x, y, z);
+                    dirty = true;
+                    error = null;
                 }
-                if (run)
+                componentInspector.Draw(ui, selected, Generation, root, ref dirty);
+                ui.SeparatorText("旋转 / 缩放");
+                var rot = selected.Transform.Rotation;
+                float rx = ui.InputFloat("RX##" + selected.Id, rot.x);
+                float ry = ui.InputFloat("RY##" + selected.Id, rot.y);
+                float rz = ui.InputFloat("RZ##" + selected.Id, rot.z);
+                if (!float.IsFinite(rx) || !float.IsFinite(ry) || !float.IsFinite(rz))
+                    error = "Rotation 必须是有限数值";
+                else if (rx != rot.x || ry != rot.y || rz != rot.z)
                 {
-                    CancelActivePreviewEditIfAny();
-                    componentInspector.Reset();
-                    Play.Request(Instance, Key);
+                    selected.Transform.Rotation = SceneValues.Vec(rx, ry, rz);
+                    dirty = true;
+                    error = null;
+                }
+                var scl = selected.Transform.Scale;
+                float sx = ui.InputFloat("SX##" + selected.Id, scl.x);
+                float sy = ui.InputFloat("SY##" + selected.Id, scl.y);
+                float sz = ui.InputFloat("SZ##" + selected.Id, scl.z);
+                if (!float.IsFinite(sx) || !float.IsFinite(sy) || !float.IsFinite(sz))
+                    error = "Scale 必须是有限数值";
+                else if (sx != scl.x || sy != scl.y || sz != scl.z)
+                {
+                    selected.Transform.Scale = SceneValues.Vec(sx, sy, sz);
+                    dirty = true;
+                    error = null;
                 }
             }
         }

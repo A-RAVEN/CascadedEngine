@@ -10,8 +10,11 @@ internal sealed class EditorScenePlay
 {
     private SceneModel copy;
     private bool stopRequested;
+    private bool paused;
+    private int pendingStepsBeforeSession;
     internal GameSession Session { get; private set; }
     internal bool Busy => copy != null;
+    internal bool Paused => Session != null ? Session.Simulation.Paused : paused;
     internal string Error { get; private set; }
 
     internal void Request(SceneModel document, string key)
@@ -29,6 +32,27 @@ internal sealed class EditorScenePlay
 
     internal void RequestStop() => stopRequested = Busy;
 
+    internal void TogglePause()
+    {
+        paused = !Paused;
+        if (Session != null) Session.Simulation.Paused = paused;
+    }
+
+    internal void RequestStep()
+    {
+        if (!Busy) return;
+        paused = true;
+        if (Session != null)
+        {
+            Session.Simulation.Paused = true;
+            Session.Simulation.RequestSingleStep();
+        }
+        else
+        {
+            ++pendingStepsBeforeSession;
+        }
+    }
+
     internal GameSession Advance(IWindowSystem windows, IWindow host, bool offscreen)
     {
         if (!Busy) return null;
@@ -40,9 +64,19 @@ internal sealed class EditorScenePlay
             {
                 SceneRuntime.RegisterIfIdle(copy);
                 Session = new GameSession();
+                Session.Simulation.Paused = paused;
+                while (pendingStepsBeforeSession > 0)
+                {
+                    --pendingStepsBeforeSession;
+                    Session.Simulation.RequestSingleStep();
+                }
                 if (!offscreen && Session.GetPresentationWindow(windows, host) == null)
                     throw new InvalidOperationException("游戏窗口尺寸不可用");
                 Session.StartModules(GameAssembly.Modules);
+            }
+            else
+            {
+                paused = Session.Simulation.Paused;
             }
         }
         catch (Exception ex) { Finish(ex.Message); }
@@ -59,6 +93,8 @@ internal sealed class EditorScenePlay
         Session = null;
         copy = null;
         stopRequested = false;
+        paused = false;
+        pendingStepsBeforeSession = 0;
         Error = error;
     }
 }

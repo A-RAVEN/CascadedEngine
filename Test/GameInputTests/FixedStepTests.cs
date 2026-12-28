@@ -62,7 +62,27 @@ internal static class FixedStepTests
         CheckNear(clock.Accumulator, accBeforePause, 1e-12, "paused preserves accumulator");
         CheckNear(clock.Alpha, alphaBeforePause, 1e-12, "paused preserves alpha");
         Check(clock.StepIndex == stepBeforePause, "paused preserves step index");
+
+        // 3a. Single-step while paused executes exactly 1 fixed step and stays paused
+        double elapsedBeforeStep = clock.ElapsedFixedTime;
+        clock.RequestSingleStep();
+        Check(clock.PendingSingleSteps == 1, "single step queued");
+        int singleStepCallbacks = 0;
+        var rs1 = clock.Advance(0.5, ctx =>
+        {
+            ++singleStepCallbacks;
+            Check(ctx.StepIndex == stepBeforePause + 1, "single step index increments by 1");
+            CheckNear(ctx.FixedDeltaSeconds, 1.0 / 60.0, 1e-12, "single step fixed dt");
+        });
+        Check(rs1.StepsExecuted == 1 && singleStepCallbacks == 1 && clock.PendingSingleSteps == 0 && clock.Paused,
+            "single step executes 1 step and stays paused");
+        CheckNear(clock.ElapsedFixedTime, elapsedBeforeStep + 1.0 / 60.0, 1e-12, "single step advances elapsed time");
+        CheckNear(clock.Accumulator, accBeforePause, 1e-12, "single step preserves accumulator");
+        var rs2 = clock.Advance(0.5, _ => ++singleStepCallbacks);
+        Check(rs2.StepsExecuted == 0 && singleStepCallbacks == 1, "subsequent paused frame executes 0 steps");
         clock.Paused = false;
+        clock.RequestSingleStep();
+        Check(clock.PendingSingleSteps == 0, "RequestSingleStep ignored when unpaused");
 
         // 3b. Pausing mid-frame inside onStep stops remaining substeps immediately
         clock.Reset();

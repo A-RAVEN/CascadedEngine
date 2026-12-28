@@ -197,7 +197,7 @@ auto click = [&](char const* title, float x, float y) {
 	frameHost.syntheticMouse = false;
 };
 click("Hierarchy", 14, section + ImGui::GetFontSize()/2);
-click("Inspector", 44, line + control + section + control/2);
+click("Inspector", 44, line + section + control/2);
 auto key = [&](int code, int action, int mods = 0) {
 	cawindow::WindowEvent event{cawindow::InputKind::Key};
 	event.key = event.physicalKey = code; event.action = action; event.mods = mods;
@@ -398,15 +398,27 @@ save(shader, "rgb");
 save(renderer, "scarlet");
 publish(red, true);
 
+auto clickRect = [&](char const* keyName) {
+	float rx = 0, ry = 0, rw = 0, rh = 0;
+	auto text = readText(keyName);
+	check(std::sscanf(text.c_str(), "%f,%f,%f,%f", &rx, &ry, &rw, &rh) == 4 && rw > 0 && rh > 0, std::string(keyName) + "=" + text);
+	auto origin = ImGui::GetMainViewport()->Pos;
+	frameHost.syntheticMouse = true;
+	frameHost.mouseX = origin.x + rx + rw * 0.5f;
+	frameHost.mouseY = origin.y + ry + rh * 0.5f;
+	pointer(cawindow::InputKind::Move); advance(2);
+	frameHost.mouseDown = true; pointer(cawindow::InputKind::Button, 1); unchanged();
+	frameHost.mouseDown = false; pointer(cawindow::InputKind::Button, 0); unchanged();
+	frameHost.syntheticMouse = false;
+};
 auto play = [&] {
-	float button = ImGui::CalcTextSize("保存").x + 2 * style.FramePadding.x + style.ItemSpacing.x;
-	click("Inspector", 2 * button + 12, line + control/2);
+	clickRect("toolbar_play_rect");
 	advance(3);
 	gameExpected = true;
 	unchanged();
 };
 auto stop = [&] {
-	click("Inspector", 14, line + control/2);
+	clickRect("toolbar_play_rect");
 	gameExpected = false;
 };
 begin("play-old");

@@ -15,7 +15,7 @@ auto shot = [&](std::string const& name) {
 	std::filesystem::copy_file(png, "test_output/component-" + name + ".png",
 		std::filesystem::copy_options::overwrite_existing);
 };
-const float componentTop = line + 4 * control + 2 * section;
+const float componentTop = line + 3 * control + 2 * section;
 auto row = [&](int index, float x = 14) {
 	clickRow("Inspector", x, componentTop + (index + .5f) * control);
 };

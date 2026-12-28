@@ -44,6 +44,29 @@ namespace imgui_display
 			ImVec2 const size = ImGui::GetItemRectSize();
 			return { lo.x - origin.x, lo.y - origin.y, size.x, size.y };
 		}
+		bool BeginMainMenuBar() override { return ImGui::BeginMainMenuBar(); }
+		void EndMainMenuBar() override { ImGui::EndMainMenuBar(); }
+		bool BeginMenu(castl::string const& label, bool enabled) override
+		{
+			return ImGui::BeginMenu(label.c_str(), enabled);
+		}
+		void EndMenu() override { ImGui::EndMenu(); }
+		bool MenuItem(castl::string const& label, bool selected, bool enabled) override
+		{
+			return ImGui::MenuItem(label.c_str(), nullptr, selected, enabled);
+		}
+		void Separator() override { ImGui::Separator(); }
+		void BeginDisabled(bool disabled) override { ImGui::BeginDisabled(disabled); }
+		void EndDisabled() override { ImGui::EndDisabled(); }
+		bool BeginTopBar(castl::string const& id, float height) override;
+		void EndTopBar() override;
+		void SetCursorPosX(float x) override { ImGui::SetCursorPosX(x); }
+		float ContentRegionWidth() override { return ImGui::GetContentRegionAvail().x; }
+		void FocusWindow(castl::string const& name) override
+		{
+			if (!name.empty()) ImGui::SetWindowFocus(name.c_str());
+		}
+		void RequestResetDockLayout() override;
 		void CancelInteraction() { m_Cancelled = true; }
 		void EndInputFrame() { m_Cancelled = false; if (m_Press < 0) CancelPress(); }
 

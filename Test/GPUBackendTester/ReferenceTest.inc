@@ -104,7 +104,7 @@ hideFile(products / "Models/Tile.tex","product","unimported");
 probeRef("preview","preview");
 std::filesystem::copy_file(content / "Level.scene",content / "Refs.scene",std::filesystem::copy_options::overwrite_existing);
 assetAction("Refs.scene"); selectFirstEntity();
-float add = line+control+section+control*3+section+control/2;
+float add = line+section+control*3+section+control/2;
 clickRow("Inspector",18,add); refShot("add");
 clickRow("Inspector",18,add + control/2 + line/2);
 refShot("component");

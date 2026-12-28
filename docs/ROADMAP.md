@@ -630,7 +630,7 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
-| ED-03 | [`refactor-editor-menu-toolbar-and-scene-lifecycle`](../openspec/changes/refactor-editor-menu-toolbar-and-scene-lifecycle/proposal.md) | ED-01、ED-02 | 参考 Unity 重构场景开关与主框架（维度无关，2D/3D 共用）：通用 `IImGui` 菜单/工具栏/焦点原语、顶部主菜单栏（`文件` 新建/打开/保存/另存/关闭、`窗口` 面板显隐与重置默认布局）、顶部居中 `Play / Pause / Step` 工具栏联动 `FixedStepClock.RequestSingleStep()`、移出 Inspector 全局按钮、全局未保存修改确认、空态引导入口与资产浏览器双击 `.scene` 打开，消除硬编码文本偏移测试。 |
+| ED-03 | [`refactor-editor-menu-toolbar-and-scene-lifecycle`](../openspec/changes/archive/2026-12-28-refactor-editor-menu-toolbar-and-scene-lifecycle/evidence/verification.md) | 已归档 2026-12-28 | 参考 Unity 重构场景开关与主框架（维度无关，2D/3D 共用）：通用 `IImGui` 菜单/工具栏/焦点原语、顶部主菜单栏（`文件` 新建/打开/保存/另存/关闭、`窗口` 面板显隐与重置默认布局）、顶部居中 `Play / Pause / Step` 工具栏联动 `FixedStepClock.RequestSingleStep()`、移出 Inspector 全局按钮、全局未保存修改确认、Hierarchy/SceneView 空态引导入口与资产浏览器双击 `.scene` 打开，消除硬编码文本偏移测试，通过双配置静默门禁与双后端真桌面 `--interactive` 门禁。 |
 | ED-04 | [`add-docked-game-view-panel`](../openspec/changes/add-docked-game-view-panel/proposal.md) | ED-03 | 参考 Unity 新增内嵌停靠 `Game` 视口（`sceneId=2`，默认与 `SceneView` 同中央节点页签且显式默认选中 `SceneView`，支持自由拖出并排/浮动）：编辑态按需主相机预览与宽高比预设、点击 Play 自动切至并聚焦 `Game` 视口、焦点门控键盘输入路由（协同中文 IME 禁用与失焦释放）、Pause/Step 联动与 `SceneView` 试玩期实时观察，同时保留可选独立 OS 试玩窗模式供阶段 7 复用。 |
 
 #### 后续候选 change

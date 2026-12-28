@@ -114,6 +114,9 @@ namespace imgui_display
 		// `IImGui::SceneView`（ImGuiBinding）转发到这里。
 		SceneViewRect DrawSceneView(castl::string const& title, int32_t id,
 			castl::shared_ptr<GPUTexture> const& texture);
+		bool BeginTopBar(castl::string const& id, float height);
+		void EndTopBar();
+		void RequestResetDockLayout();
 
 		// ---- 结构化读数（3.1 / 5.1 用例用，生产不调）----
 		// 最近一次门控帧提交的**中央节点**矩形（SceneView 的节点，屏幕坐标）；节点不存在返回 false。

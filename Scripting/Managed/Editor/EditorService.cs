@@ -1638,6 +1638,8 @@ namespace Scripting.Managed.Editor
         /// 工程根 → 内容根 `CAResources`。任一步失败返回 false 并给点名原因；成功时 `resourceRoot` 是
         /// 资源根（shLib 所在）、`contentRoot` 是枚举/详情根。全部在主线程命令执行内做完。
         /// </summary>
+        internal static string ContentRootCache { get; private set; }
+
         private static bool TryResolveContentRoot(out string resourceRoot, out string contentRoot,
             out string errorMessage)
         {
@@ -1676,6 +1678,7 @@ namespace Scripting.Managed.Editor
                                ContentRootName + "（工程根 " + projectRoot + "）";
                 return false;
             }
+            ContentRootCache = contentRoot;
             return true;
         }
 

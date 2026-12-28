@@ -421,6 +421,18 @@ tree.addEventListener('mousedown', (e) => {
     request: author({ action: 'drag', generation, path, gesture }) };
 });
 tree.addEventListener('dragstart', (e) => e.preventDefault());
+tree.addEventListener('dblclick', (e) => {
+  const row = (e.target as Element)?.closest<HTMLElement>('.tree-file');
+  const path = row?.dataset.path;
+  if (!sceneEditing || !path || !/\.scene$/i.test(path)) return;
+  if (socket?.readyState !== WebSocket.OPEN || sceneRequest) return;
+  sceneRequest = nextRequestId++;
+  sceneActionPath = path;
+  const command: CommandMessage = {
+    type: 'command', requestId: sceneRequest, command: 'scene-asset-action', args: { action: 'open', path }
+  };
+  socket.send(JSON.stringify(command));
+});
 window.addEventListener('mousemove', (e) => {
   if (!press || !(e.buttons & 1)) return;
   if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < 5) return;

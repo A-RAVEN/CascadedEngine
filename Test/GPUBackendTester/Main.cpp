@@ -22405,25 +22405,26 @@ void TestEditorAgentControl(TestContext& ctx)
 				<< "\"; internal static readonly bool MissingCounter = " << (missingCounter ? "true" : "false") << "; }\n";
 			if (!source) fail("E_MODULE_SOURCE", "could not save FixtureVersion.cs");
 		};
-		auto click = [&](bool play) {
-			auto inspector = panelOrigin("Inspector");
-			auto const& style = ImGui::GetStyle();
-			float const line = ImGui::GetFontSize() + style.ItemSpacing.y;
-			float const button = ImGui::CalcTextSize("保存").x + 2 * style.FramePadding.x + style.ItemSpacing.x;
+		auto clickRect = [&](char const* keyName) {
+			float rx = 0, ry = 0, rw = 0, rh = 0;
+			auto text = readText(keyName);
+			if (std::sscanf(text.c_str(), "%f,%f,%f,%f", &rx, &ry, &rw, &rh) != 4 || rw <= 0 || rh <= 0)
+				fail("E_MODULE_RECT", std::string(keyName) + "=" + text);
+			auto origin = ImGui::GetMainViewport()->Pos;
 			frameHost.syntheticMouse = true;
-			frameHost.mouseX = inspector.x + (play ? 2 * button + 12 : 14);
-			frameHost.mouseY = inspector.y + line + (line + 2 * style.FramePadding.y) / 2;
+			frameHost.mouseX = origin.x + rx + rw * 0.5f;
+			frameHost.mouseY = origin.y + ry + rh * 0.5f;
 			frameHost.mouseDown = false; runFrames(2);
 			frameHost.mouseDown = true; runFrames(1);
 			frameHost.mouseDown = false; runFrames(3);
 			frameHost.syntheticMouse = false;
 		};
 		auto play = [&] {
-			click(true);
+			clickRect("toolbar_play_rect");
 			if (readInt("scene_play") != 1) fail("E_MODULE_PLAY", readText("scene_play_error"));
 		};
 		auto stop = [&] {
-			click(false);
+			clickRect("toolbar_play_rect");
 			if (readInt("scene_play") || FindInputTestGameWindow()) fail("E_MODULE_STOP", "game session still active");
 		};
 
@@ -22455,7 +22456,7 @@ void TestEditorAgentControl(TestContext& ctx)
 		for (auto failure : {"throw", "null"}) {
 			phase(failure);
 			SetEnvironmentVariableA("CASCADED_GAME_MODULE_FACTORY_FAILURE", failure);
-			click(true);
+			clickRect("toolbar_play_rect");
 			if (readInt("scene_play") || readText("scene_play_error").find("Fixture.Sampler.ISampler") == std::string::npos)
 				fail("E_MODULE_FAILURE", readText("scene_play_error"));
 		}
@@ -22573,22 +22574,26 @@ void TestEditorAgentControl(TestContext& ctx)
         auto open = sendCommand(890, agentCommandJson(890, "scene-asset-action", R"({"action":"open","path":"Level.scene"})"));
         if (open.find("\"ok\":true") == open.npos || readText("scene_document") != "Level.scene")
             fail("E_VIEWPORT_DOCUMENT", open);
-        auto inspector = panelOrigin("Inspector");
-        auto& style = ImGui::GetStyle();
-        auto click = [&](float x) {
+        auto clickRect = [&](char const* keyName) {
+            float rx = 0, ry = 0, rw = 0, rh = 0;
+            auto text = readText(keyName);
+            if (std::sscanf(text.c_str(), "%f,%f,%f,%f", &rx, &ry, &rw, &rh) != 4 || rw <= 0 || rh <= 0)
+                fail("E_VIEWPORT_RECT", std::string(keyName) + "=" + text);
+            auto origin = ImGui::GetMainViewport()->Pos;
             frameHost.syntheticMouse = true;
-            frameHost.mouseX = inspector.x + x;
-            frameHost.mouseY = inspector.y + ImGui::GetFontSize() + style.ItemSpacing.y +
-                (ImGui::GetFontSize() + style.ItemSpacing.y + 2*style.FramePadding.y)/2;
+            frameHost.mouseX = origin.x + rx + rw * 0.5f;
+            frameHost.mouseY = origin.y + ry + rh * 0.5f;
             frameHost.mouseDown = false; runFrames(2);
             frameHost.mouseDown = true; runFrames(1);
             frameHost.mouseDown = false; runFrames(2);
             frameHost.syntheticMouse = false;
         };
-        click(14);
+        clickRect("menu_file_rect");
+        runFrames(1);
+        clickRect("menu_save_rect");
         if (!std::filesystem::exists(products / "Level.scene")) fail("E_VIEWPORT_SAVE", "missing product");
         SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", "1");
-        click(2 * (ImGui::CalcTextSize("保存").x + 2*style.FramePadding.x + style.ItemSpacing.x) + 12);
+        clickRect("toolbar_play_rect");
         pumpUntil([&] { return readInt("scene_play") == 1; }, 10000, "start optional game rendering");
         verify(nullptr, empty ? blank : blue);
         if ((readInt("scene_play_graph") != 0) == empty) fail("E_VIEWPORT_GAME", "unexpected play output");
@@ -22640,7 +22645,7 @@ public sealed class Switch : IGameScript, IProjectRendering, IViewportPipeline {
                 "pending renderer generation");
             verify(nullptr, blue);
         }
-        click(14);
+        clickRect("toolbar_play_rect");
         pumpUntil([&] { return readInt("scene_play") == 0; }, 10000, "stop optional game rendering");
         SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", nullptr);
         if (!empty)
@@ -22782,25 +22787,30 @@ public sealed class Empty : IGameScript {
 		}
 		// Click the actual Save button, then reopen through the scene-asset command.
 		auto inspector = panelOrigin("Inspector");
-		auto& style = ImGui::GetStyle();
-		auto clickInspector = [&](float x) {
+		auto clickRect = [&](char const* keyName) {
+			float rx = 0, ry = 0, rw = 0, rh = 0;
+			auto text = readText(keyName);
+			if (std::sscanf(text.c_str(), "%f,%f,%f,%f", &rx, &ry, &rw, &rh) != 4 || rw <= 0 || rh <= 0)
+				fail("E_SHADER_RECT", std::string(keyName) + "=" + text);
+			auto origin = ImGui::GetMainViewport()->Pos;
 			frameHost.syntheticMouse = true;
-			frameHost.mouseX = inspector.x + x;
-			frameHost.mouseY = inspector.y + ImGui::GetFontSize() + style.ItemSpacing.y +
-				(ImGui::GetFontSize() + style.ItemSpacing.y + 2*style.FramePadding.y)/2;
+			frameHost.mouseX = origin.x + rx + rw * 0.5f;
+			frameHost.mouseY = origin.y + ry + rh * 0.5f;
 			frameHost.mouseDown = false; runFrames(2);
 			frameHost.mouseDown = true; runFrames(1);
 			frameHost.mouseDown = false; runFrames(2);
 			frameHost.syntheticMouse = false;
 		};
-		clickInspector(14);
+		clickRect("menu_file_rect");
+		runFrames(1);
+		clickRect("menu_save_rect");
 		if (!std::filesystem::exists(products / "Level.scene")) fail("E_SHADER_SCENE_SAVE", "missing saved scene");
 		open();
 		if (readInt("scene_entities") != (mixed ? 2 : 1)) fail("E_SHADER_SCENE_REOPEN", shaderCase);
 		if (shaderCase == "green" || shaderCase == "third")
 		{
 			SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", "1");
-			clickInspector(2 * (ImGui::CalcTextSize("保存").x + 2*style.FramePadding.x + style.ItemSpacing.x) + 12);
+			clickRect("toolbar_play_rect");
 			pumpUntil([&] { return readInt("scene_play_graph") != 0; }, 10000, "play graph");
 			HostProbeReadings game;
 			game.values["graphSelf"] = readText("scene_play_graph");
@@ -22811,7 +22821,7 @@ public sealed class Empty : IGameScript {
 			if (!ok) fail("E_SHADER_PLAY", "no readback");
 			auto color = PixelAtRGBA(pixels, desc.width, desc.height, desc.width/2, desc.height/2);
 			if (color[1] < 250 || color[0] > 5) fail("E_SHADER_PLAY", DescribeRGBA(color));
-			clickInspector(14);
+			clickRect("toolbar_play_rect");
 		}
 		client.Close();
 		SetEnvironmentVariableA("CASCADED_EDITOR_STOP", "1");
@@ -23180,7 +23190,14 @@ public sealed class Empty : IGameScript {
 	clickClose();
 	if (readText("scene_document") != "-") fail("E_EDITOR_CLOSE", readText("scene_document"));
 	checkGeometry("closed", false, false, false);
-	assetAction("Level.scene");
+	// ED-03: verify double-clicking a .scene entry in the Asset Browser opens it directly.
+	{
+		auto dbl = pageEval("(()=>{let r=document.querySelector('.tree-file[data-path=\"Level.scene\"]');"
+			"if(!r)return 'absent';r.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));return 'dblclicked'})()");
+		if (dbl.find("dblclicked") == std::string::npos) fail("E_EDITOR_DBLCLICK", dbl);
+		pumpUntil([&] { return readText("scene_document") == "Level.scene"; }, 8000, "dblclick reopen Level.scene");
+		runFrames(3);
+	}
 	checkGeometry("reopened", false, true, true);
 	assetAction("Models/Diamond.obj");
 	assetAction("Level.scene"); // dirty open
@@ -23486,11 +23503,10 @@ public sealed class Empty : IGameScript {
 		frameHost.syntheticMouse = false;
 	}
 	auto clickPlay = [&]() {
-		float buttonWidth = ImGui::CalcTextSize("保存").x + 2 * style.FramePadding.x + style.ItemSpacing.x;
-		clickRow("Inspector", 2 * buttonWidth + 12, line + control / 2);
+		clickRectKey("toolbar_play_rect");
 		runFrames(2);
 	};
-	auto clickStop = [&]() { clickRow("Inspector", 14, line + control / 2); runFrames(2); };
+	auto clickStop = [&]() { clickRectKey("toolbar_play_rect"); runFrames(2); };
 	clickPlay();
 	if (readInt("scene_play") || readText("scene_play_error") == "-" || gameImage() != gameBefore)
 		fail("E_PLAY_OCCUPIED", "play replaced an active game or failed silently");

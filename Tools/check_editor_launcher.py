@@ -1092,7 +1092,7 @@ def run_interactive_backend(
                 time.sleep(0.1)
         require(main_hwnd != 0 and ws is not None, f"CascadedEditor ({backend}) window/WS did not become ready")
 
-        # Wait until shell is bound and SceneView + Inspector Run button are laid out
+        # Wait until shell is bound and SceneView + top toolbar/menu are laid out
         ready_deadline = time.monotonic() + 15.0
         cpp, shell = {}, {}
         while time.monotonic() < ready_deadline:
@@ -1101,15 +1101,16 @@ def run_interactive_backend(
                 if (
                     parse_size(str(shell.get("shell_scene_rt", ""))) not in (None, (0, 0))
                     and parse_rect(str(shell.get("shell_rect_sceneview", ""))) is not None
-                    and parse_rect(str(shell.get("inspector_run_rect", ""))) is not None
+                    and parse_rect(str(shell.get("toolbar_play_rect", ""))) is not None
+                    and parse_rect(str(shell.get("menu_file_rect", ""))) is not None
                 ):
                     break
             except Exception:
                 pass
             time.sleep(0.15)
         require(
-            parse_rect(str(shell.get("inspector_run_rect", ""))) is not None,
-            f"Editor ({backend}) inspector_run_rect not ready: shell={shell}",
+            parse_rect(str(shell.get("toolbar_play_rect", ""))) is not None,
+            f"Editor ({backend}) toolbar_play_rect not ready: shell={shell}",
         )
 
         # Foreground desktop guard -> ENVIRONMENT_BLOCKED (exit code 3) if locked/denied
@@ -1160,7 +1161,7 @@ def run_interactive_backend(
 
         # 4. Custom resize via SW_SHOWNORMAL + SetWindowPos -> <= 1.0s sync
         user32.ShowWindow(ctypes.c_void_p(main_hwnd), SW_SHOWNORMAL)
-        user32.SetWindowPos(ctypes.c_void_p(main_hwnd), None, 80, 60, 1120, 680, SWP_NOZORDER)
+        user32.SetWindowPos(ctypes.c_void_p(main_hwnd), None, 80, 60, 1120, 740, SWP_NOZORDER)
         cpp_cust, shell_cust, cust_elapsed = wait_scene_rt_sync(ws, timeout_s=1.0, max_client_w=1150)
         cust_sv = parse_rect(str(shell_cust["shell_rect_sceneview"]))
         require(cust_sv is not None, "Missing SceneView rect after custom resize")
@@ -1219,8 +1220,8 @@ def run_interactive_backend(
         require(str(sh_after_keys.get("scene_selection", "-")) != "-", "Selection unexpectedly cleared after tool keys")
         print(f"[interactive:{backend}] 6_sendinput_camera_and_keys=PASS (orbitDiff={cam_diff:.2f}, wheelDiff={wheel_diff:.2f}, frameKeyDiff={frame_diff:.2f})")
 
-        # Helper: click Inspector Run / Stop using exact rect from ui-query (zero hardcoded coordinates)
-        def click_inspector_button(field_name: str) -> None:
+        # Helper: click any top menu/toolbar button using exact rect from ui-query (zero hardcoded coordinates)
+        def click_ui_rect(field_name: str) -> None:
             require(try_bring_foreground(main_hwnd, timeout_s=2.0), f"Lost foreground before clicking {field_name}")
             _, sh_btn = query_editor(ws)
             btn_rect = parse_rect(str(sh_btn.get(field_name, "-")))
@@ -1246,8 +1247,32 @@ def run_interactive_backend(
                 time.sleep(0.1)
             raise RuntimeError(f"Timed out waiting for scene_play={expected_play} ({backend})")
 
+        # 6b. File menu Close Scene -> empty state -> reopen via real SendInput click on Hierarchy empty-state button
+        click_ui_rect("menu_file_rect")
+        time.sleep(0.15)
+        click_ui_rect("menu_close_rect")
+        dl_close = time.monotonic() + 5.0
+        while time.monotonic() < dl_close:
+            _, sh_cl = query_editor(ws)
+            if int(sh_cl.get("scene_has_document", 1)) == 0 and parse_rect(str(sh_cl.get("empty_open_default_rect", "-"))) is not None:
+                break
+            time.sleep(0.08)
+        _, sh_closed = query_editor(ws)
+        require(int(sh_closed.get("scene_has_document", -1)) == 0, f"File->Close did not close scene ({backend}): {sh_closed}")
+        require(parse_rect(str(sh_closed.get("empty_open_default_rect", "-"))) is not None, f"Missing empty-state reopen button: {sh_closed}")
+        click_ui_rect("empty_open_default_rect")
+        dl_reopen = time.monotonic() + 6.0
+        while time.monotonic() < dl_reopen:
+            _, sh_ro = query_editor(ws)
+            if int(sh_ro.get("scene_has_document", 0)) == 1:
+                break
+            time.sleep(0.1)
+        _, sh_reopened = query_editor(ws)
+        require(int(sh_reopened.get("scene_has_document", 0)) == 1, f"Empty-state button did not reopen Sandbox.scene: {sh_reopened}")
+        print(f"[interactive:{backend}] 6b_file_close_and_empty_reopen=PASS")
+
         # 7a. Play window -> capture before -> W/Space input -> verify transform digest & pixel diff -> Resize -> capture -> Close via OS X (WM_CLOSE)
-        click_inspector_button("inspector_run_rect")
+        click_ui_rect("toolbar_play_rect")
         play_hwnd = wait_play_state(1, timeout_s=10.0)
         require(try_bring_foreground(play_hwnd, timeout_s=3.0), f"Failed to foreground Play window ({backend})")
         time.sleep(0.30)
@@ -1295,14 +1320,24 @@ def run_interactive_backend(
             f"(digestChanged=True, playPixelDiff={play_diff:.2f}, resized={play_img_resized[0]}x{play_img_resized[1]})"
         )
 
-        # 7b. Play window again -> Close via Inspector Stop button (zero hardcoded coords)
-        click_inspector_button("inspector_run_rect")
+        # 7b. Play window again -> Toolbar Pause + Step -> Close via Toolbar Stop button (zero hardcoded coords)
+        click_ui_rect("toolbar_play_rect")
         play_hwnd2 = wait_play_state(1, timeout_s=10.0)
         require(play_hwnd2 != 0, f"Second Play window did not open ({backend})")
         time.sleep(0.20)
-        click_inspector_button("inspector_stop_rect")
+        click_ui_rect("toolbar_pause_rect")
+        time.sleep(0.15)
+        _, sh_paused = query_editor(ws)
+        require(int(sh_paused.get("scene_paused", 0)) == 1, f"Toolbar Pause did not pause Play ({backend}): {sh_paused}")
+        click_ui_rect("toolbar_step_rect")
+        time.sleep(0.15)
+        _, sh_stepped = query_editor(ws)
+        require(int(sh_stepped.get("scene_paused", 0)) == 1, f"Toolbar Step unexpectedly unpaused Play ({backend}): {sh_stepped}")
+        click_ui_rect("toolbar_play_rect")
         wait_play_state(0, timeout_s=10.0)
-        print(f"[interactive:{backend}] 7b_play_inspector_stop=PASS")
+        _, sh_stopped = query_editor(ws)
+        require(int(sh_stopped.get("scene_paused", 1)) == 0, f"Stop did not reset scene_paused ({backend}): {sh_stopped}")
+        print(f"[interactive:{backend}] 7b_play_toolbar_pause_step_stop=PASS")
 
         # 8. Clean close main window -> verify exit code 0, zero scene mutation, zero lingering
         ws.close()
@@ -1325,7 +1360,10 @@ def run_interactive_backend(
         err_txt = full_err[-1000:]
         require(proc.returncode == 0, f"CascadedEditor ({backend}) non-zero exit rc={proc.returncode}:\n{err_txt}")
         require(
-            "Vulkan ordinary graph failed" not in full_out and "GraphError::Acquire" not in full_out and "GraphError::Acquire" not in full_err,
+            "Vulkan ordinary graph failed" not in full_out
+            and "[CascadedEditor] graph failed" not in full_err
+            and "GraphError::Acquire" not in full_out
+            and "GraphError::Acquire" not in full_err,
             f"Interactive run ({backend}) logged GPU graph acquire/execution failure:\n{full_out[-1200:]}\n{err_txt}",
         )
         require(sandbox_scene.read_bytes() == scene_before, f"Sandbox.scene was mutated during interactive run ({backend})!")

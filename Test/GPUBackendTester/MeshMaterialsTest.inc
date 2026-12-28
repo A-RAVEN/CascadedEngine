@@ -53,7 +53,7 @@ auto snapshot = [&](std::string stage,bool game = false) {
 			if (std::filesystem::exists(root/path)) std::filesystem::copy_file(root/path,dir/std::filesystem::path(path).filename());
 	}
 };
-const float top = line + 4*control + 2*section;
+const float top = line + 3*control + 2*section;
 const float stdY = top + control + section + .5f*control;
 const float leafY = stdY + control + line;
 auto choose = [&](float y,int index) {

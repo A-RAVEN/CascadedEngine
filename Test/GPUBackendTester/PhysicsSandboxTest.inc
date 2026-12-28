@@ -264,12 +264,11 @@ void TestPhysicsSandbox3D(TestContext& ctx)
 	previewBefore = capturePreview("preview-restored");
 
 	auto clickPlay = [&]() {
-		float buttonWidth = ImGui::CalcTextSize("保存").x + 2 * style.FramePadding.x + style.ItemSpacing.x;
-		clickRow("Inspector", 2 * buttonWidth + 12, line + control / 2);
+		clickRectKey("toolbar_play_rect");
 		runFrames(3);
 	};
 	auto clickStop = [&]() {
-		clickRow("Inspector", 14, line + control / 2);
+		clickRectKey("toolbar_play_rect");
 		runFrames(3);
 	};
 

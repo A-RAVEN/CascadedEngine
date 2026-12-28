@@ -135,5 +135,19 @@ namespace imgui_display
 		virtual bool InteractionCancelled() = 0;
 		virtual bool PrimaryDown() = 0;
 		virtual ItemRect LastItemRect() = 0;
+		virtual bool BeginMainMenuBar() = 0;
+		virtual void EndMainMenuBar() = 0;
+		virtual bool BeginMenu(castl::string const& label, bool enabled) = 0;
+		virtual void EndMenu() = 0;
+		virtual bool MenuItem(castl::string const& label, bool selected, bool enabled) = 0;
+		virtual void Separator() = 0;
+		virtual void BeginDisabled(bool disabled) = 0;
+		virtual void EndDisabled() = 0;
+		virtual bool BeginTopBar(castl::string const& id, float height) = 0;
+		virtual void EndTopBar() = 0;
+		virtual void SetCursorPosX(float x) = 0;
+		virtual float ContentRegionWidth() = 0;
+		virtual void FocusWindow(castl::string const& name) = 0;
+		virtual void RequestResetDockLayout() = 0;
 	};
 }
