@@ -4,7 +4,7 @@
 > 进度以 `openspec/changes/<change>/tasks.md` 为准，日常欠账见 `docs/backlog.md`。
 > 影响既有验收结论的全仓审计发现按编号列在本页，便于追溯到整改 change。
 
-**最后更新**：2026-12-27
+**最后更新**：2026-12-28
 **维护规则**：见 `CLAUDE.md` 的「文档维护」一节
 
 ---
@@ -625,6 +625,13 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | 3D-15 | [`add-standalone-editor-launcher`](../openspec/changes/archive/2026-12-27-add-standalone-editor-launcher/evidence/verification.md) | 已归档 2026-12-27 | 默认构建产出项目无关、维度无关的独立可执行程序 `CascadedEditor.exe`（必填 `--project`，支持 `EditorProject.json` 自声明 `defaultScene`/`gameAssembly`、`--scene`/`--assembly`/`--backend`/`--headless`、CEF 子进程分派与有序关停），双后端（RelWithDebInfo 与 Debug）通过 `Tools/check_editor_launcher.py` 验证纯 2D（`TwoPass2D`）与 3D 物理沙盒自动打开 `Scenes/Sandbox.scene` 及四类负向行为。 |
 
 上述第一批视口编辑与空间基础 4 项（`3D-01` → `3D-01b` → `3D-05` → `3D-06`）、第二批物理与角色控制核心链 4 项（`3D-10` → `3D-11` → `3D-12` → `3D-13`）与第三批交互可视化与可玩沙盒闭环 3 项（`3D-07` → `3D-14` → `3D-15`）已全部归档完成；后续候选按需推进 `3D-08`（稳定资源身份）与 `3D-09`（Prefab 复用）。
+
+#### 已立项待执行（Unity 风格编辑器工作台与停靠 `Game` 视口）
+
+| 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
+| --- | --- | --- | --- |
+| ED-03 | [`refactor-editor-menu-toolbar-and-scene-lifecycle`](../openspec/changes/refactor-editor-menu-toolbar-and-scene-lifecycle/proposal.md) | ED-01、ED-02 | 参考 Unity 重构场景开关与主框架（维度无关，2D/3D 共用）：通用 `IImGui` 菜单/工具栏/焦点原语、顶部主菜单栏（`文件` 新建/打开/保存/另存/关闭、`窗口` 面板显隐与重置默认布局）、顶部居中 `Play / Pause / Step` 工具栏联动 `FixedStepClock.RequestSingleStep()`、移出 Inspector 全局按钮、全局未保存修改确认、空态引导入口与资产浏览器双击 `.scene` 打开，消除硬编码文本偏移测试。 |
+| ED-04 | [`add-docked-game-view-panel`](../openspec/changes/add-docked-game-view-panel/proposal.md) | ED-03 | 参考 Unity 新增内嵌停靠 `Game` 视口（`sceneId=2`，默认与 `SceneView` 同中央节点页签且显式默认选中 `SceneView`，支持自由拖出并排/浮动）：编辑态按需主相机预览与宽高比预设、点击 Play 自动切至并聚焦 `Game` 视口、焦点门控键盘输入路由（协同中文 IME 禁用与失焦释放）、Pause/Step 联动与 `SceneView` 试玩期实时观察，同时保留可选独立 OS 试玩窗模式供阶段 7 复用。 |
 
 #### 后续候选 change
 
