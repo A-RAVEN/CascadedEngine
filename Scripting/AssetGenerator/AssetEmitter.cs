@@ -62,7 +62,7 @@ internal sealed partial class AssetEmitter
         if (shape.Type.IsReferenceType)
             Line("if (value is null) { writer.WriteNullValue(); return; }");
         if (shape.Reference != null)
-            Line("writer.WriteStringValue(value.Key);");
+            Line("value.WriteJson(writer);");
         else if (shape.Vector > 0)
         {
             Line("writer.WriteStartArray();");
@@ -104,7 +104,7 @@ internal sealed partial class AssetEmitter
         if (shape.Type.IsReferenceType)
             Line("if (reader.TokenType == JsonTokenType.Null) return null;");
         if (shape.Reference != null)
-            Line($"return {type}.FromKey(reader.GetString());");
+            Line($"return {type}.FromJson(ref reader);");
         else if (shape.Vector > 0)
         {
             Line("if (reader.TokenType != JsonTokenType.StartArray) throw new JsonException(\"Expected vector.\");");

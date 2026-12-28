@@ -214,7 +214,7 @@ public static class FieldFormats
 {
     public static FieldFormat<Assets.AssetRef<T>> Reference<T>(string id)
         where T : global::Scripting.Generated.Bindings.ResourceManagement.ResourceBase =>
-        new(FieldKind.Reference, j => Assets.AssetRef<T>.FromKey(j.GetString()), (w,v) => w.WriteStringValue(v.Key))
+        new(FieldKind.Reference, Assets.AssetRef<T>.FromJsonElement, (w, v) => v.WriteJson(w))
         { ReferenceType = id };
 
     public static readonly FieldFormat<bool> Boolean = new(FieldKind.Boolean, j => j.GetBoolean(), (w,v) => w.WriteBooleanValue(v));

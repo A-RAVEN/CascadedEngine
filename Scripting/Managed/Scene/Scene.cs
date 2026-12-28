@@ -13,12 +13,14 @@ namespace Scripting.Managed.Scene
         /// <summary>Optional authoring origin of this snapshot. Never serialized.</summary>
         public string ContentRoot { get; internal set; }
         public long ReferenceRevision { get; internal set; }
+        /// <summary>Godot 4 混合模型内嵌于 .scene 顶层的稳定资产 GUID（旧版 v1–v4 为 null）。</summary>
+        public string AssetGuid;
         public string Name = string.Empty;
         public List<Entity> Entities = new List<Entity>();
 
         internal Scene Snapshot()
         {
-            var copy = new Scene { Name = Name, ContentRoot = ContentRoot, ReferenceRevision = ReferenceRevision, Entities = new List<Entity>(Entities.Count) };
+            var copy = new Scene { Name = Name, AssetGuid = AssetGuid, ContentRoot = ContentRoot, ReferenceRevision = ReferenceRevision, Entities = new List<Entity>(Entities.Count) };
             foreach (var entity in Entities) copy.Entities.Add(entity?.Snapshot());
             return copy;
         }
@@ -109,10 +111,14 @@ namespace Scripting.Managed.Scene
         public const int VertexFloatCount = VertexCount * ComponentsPerVertex;
 
         public string ShaderPath = string.Empty;
+        /// <summary>可选着色器稳定 GUID（3D-08，为空时沿用纯 ShaderPath）。</summary>
+        public string ShaderGuid;
         public float3 Color;
         public float[] Vertices;
         /// <summary>资源根相对路径。使用内联 Vertices 时为 null。</summary>
         public string MeshPath;
+        /// <summary>可选网格稳定 GUID（3D-08，为空时沿用纯 MeshPath）。</summary>
+        public string MeshGuid;
         private static readonly char[] InvalidPathChars = System.IO.Path.GetInvalidFileNameChars();
 
         internal MeshRenderer Snapshot()

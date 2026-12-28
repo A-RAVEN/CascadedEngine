@@ -23,6 +23,7 @@ internal static class Program
         if (Array.IndexOf(args, "--script-compiler") >= 0) GameScriptCompilerTests.Run();
         AssetAuthoringTests.Run();
         AssetCapabilitiesTests.Run();
+        AssetIdentityTests.Run();
         ReferenceTests.Run();
         EditorPlayTests.Run();
         FixedStepTests.Run();

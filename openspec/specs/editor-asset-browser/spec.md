@@ -6,12 +6,12 @@
 ## Requirements
 ### Requirement: 资产浏览器必须是底部通栏独立 dock 浏览资源根下的 ② 阶段文件
 
-编辑器 MUST 有**底部通栏独立资产浏览器 dock**（沿用现有 CEF 面板与可配高度 `CASCADED_EDITOR_DOCK_HEIGHT`，保留原布局。MUST NOT 在浏览器内直接编辑文本文件内容或执行任意未授权导入。仅在宿主显式开启项目资产创作能力 `assetAuthoring` 时，MAY 通过受控 `asset-authoring` 命令创建内置/已声明/扩展注册的资源与文件夹、在内容根内安全重命名或删除条目、以及在交互桌面下定位文件，且将选择或拖动交给宿主）。浏览改**源文件文件夹树**（Unity Project 式）：**枚举根改内容根 CAResources**（不再 CAAssets），源文件按目录派生可展开树、文件叶子，同时 `list-assets` 结果以纯加法提供 `directories: string[]` 以使新建空文件夹可见。**未知扩展名 MUST 落 file 种类（保留现有行为，不静默丢）**；.hdr/.fbx/.hlsl/.hslang/.txt 均显示。**产物按 kind 隐藏**（shader-library/script/texture/mesh 不进树），不按扩展名白名单丢弃。`AssetEntry` 条目仍极简 path+kind（path 相对 CAResources）。刷新/空根空态/门面失败显式 E_ASSET_ROOT 保留。
+编辑器 MUST 有**底部通栏独立资产浏览器 dock**（沿用现有 CEF 面板与可配高度 `CASCADED_EDITOR_DOCK_HEIGHT`，保留原布局。MUST NOT 在浏览器内直接编辑文本文件内容或执行任意未授权导入。仅在宿主显式开启项目资产创作能力 `assetAuthoring` 时，MAY 通过受控 `asset-authoring` 命令创建内置/已声明/扩展注册的资源与文件夹、在内容根内安全重命名、跨目录移动或删除条目、以及在交互桌面下定位文件，且将选择或拖动交给宿主）。浏览改**源文件文件夹树**（Unity Project 式）：**枚举根改内容根 CAResources**（不再 CAAssets），源文件按目录派生可展开树、文件叶子，同时 `list-assets` 结果以纯加法提供 `directories: string[]` 以使新建空文件夹可见，且自动隐藏内部旁路 `*.meta` 元数据文件不污染资产树。**未知扩展名 MUST 落 file 种类（保留现有行为，不静默丢）**；.hdr/.fbx/.hlsl/.hslang/.txt 均显示。**产物按 kind 隐藏**（shader-library/script/texture/mesh 不进树），不按扩展名白名单丢弃。`AssetEntry` 条目仍极简 path+kind（path 相对 CAResources）。刷新/空根空态/门面失败显式 E_ASSET_ROOT 保留。
 
-#### Scenario: 文件夹树派生、空目录枚举与产物按 kind 隐藏
+#### Scenario: 文件夹树派生、空目录枚举、隐藏 `.meta` 与产物按 kind 隐藏
 
-- **WHEN** 内容根预置功能文件夹（Foo.cs/Foo.slang/Foo.png）+ 空目录 `EmptySub` + 产物（shLib/.tex）+ 未知 Notes.txt，list-assets 渲染
-- **THEN** MUST 返回文件条目（源文件叶子 + Notes.txt kind=file）并在 `directories` 中包含 `EmptySub`；MUST NOT 显示 shLib/.tex 产物条目；未知扩展名 MUST NOT 静默消失
+- **WHEN** 内容根预置功能文件夹（Foo.cs/Foo.slang/Foo.png + 旁路 Foo.png.meta）+ 空目录 `EmptySub` + 产物（shLib/.tex）+ 未知 Notes.txt，list-assets 渲染
+- **THEN** MUST 返回文件条目（源文件叶子 + Notes.txt kind=file）并在 `directories` 中包含 `EmptySub`；MUST NOT 显示 `Foo.png.meta` 及 shLib/.tex 产物条目；未知扩展名 MUST NOT 静默消失
 
 #### Scenario: 源条目与真实源文件逐条一致
 
@@ -30,12 +30,12 @@
 
 ### Requirement: 协议加法必须以 PROTOCOL.md 为唯一事实源且三处镜像一致
 
-新增 MUST 仅为加法：命令 `list-assets`（非对象作用域，返回 `assets` 与可选加法字段 `directories`）、事件 `assets-changed`（无 objectId，`fields: { added: number; removed: number }`）、类型 `AssetEntry`（**path/kind 两字段，极简**——用户裁定条目只有资源路径+资源类型）、错误码 `E_ASSET_ROOT`；asset-browser-v2 加：命令 `asset-details`、错误码 `E_ASSET_DETAILS`、握手测试门控字段 `assetV2`；editor-agent-control 加：命令 `ui-screenshot`/`ui-action`/`ui-query`（门控 `CASCADED_EDITOR_AGENT`，行为见 editor-agent-control 能力）、错误码 `E_AGENT_DISABLED` 与 `E_AGENT_MINIMIZED`、args 扩展字段 `target`/`expression`。MUST 先改 `Scripting/Managed/Editor/PROTOCOL.md`，再镜像 `EditorWeb/src/protocol.ts` 与 `EditorProtocol.cs`，字段名/错误码逐字一致。协议版本 MUST 保持 1。**路径基准只有一套**（unified-content-resource-model D6）：所有条目 `path` 相对内容根 `CAResources`；`source-omitted` 的 path 是取回目录（相对工程根）；`shader-module` 的 path 是虚拟路径（库文件名 + `/` + 内容根相对源路径），仅作树分组与 asset-details 查询键，不对应磁盘文件。既有命令/错误码的形状语义 MUST NOT 改动；本批增加非对象作用域命令 `scene-asset-action`（参数 action、path）和错误码 `E_SCENE_EDIT`。welcome 可加可选布尔能力字段 `sceneEditing`，仅为 true 时网页提供场景操作。增加可选 welcome.assetAuthoring 和非对象作用域命令 `asset-authoring`，新增错误码 E_ASSET_AUTHORING。请求按 action 区分 `catalog`、`create`、`select`、`drag`、`rename`、`delete` 与 `reveal`：`catalog` 返回统一菜单（含内置、已声明 `[GameAsset]` 与扩展创建器，带 `source` 与 `defaultName`/`isDirectory`）；`create` 提交声明版本、类型 ID、目录和叶名；`select` 传源路径与选择序号；`drag` 携带源键和短期手势标识；`rename` 传 `path` 与 `newName`；`delete` 与 `reveal` 传 `path`。后续功能按能力协商启用，未启用操作须拒绝。命令集十二条、事件集三条、错误码十二条。
+新增 MUST 仅为加法：命令 `list-assets`（非对象作用域，返回 `assets` 与可选加法字段 `directories`）、事件 `assets-changed`（无 objectId，`fields: { added: number; removed: number }`）、类型 `AssetEntry`（**path/kind 两字段，极简**——用户裁定条目只有资源路径+资源类型）、错误码 `E_ASSET_ROOT`；asset-browser-v2 加：命令 `asset-details`、错误码 `E_ASSET_DETAILS`、握手测试门控字段 `assetV2`；editor-agent-control 加：命令 `ui-screenshot`/`ui-action`/`ui-query`（门控 `CASCADED_EDITOR_AGENT`，行为见 editor-agent-control 能力）、错误码 `E_AGENT_DISABLED` 与 `E_AGENT_MINIMIZED`、args 扩展字段 `target`/`expression`。MUST 先改 `Scripting/Managed/Editor/PROTOCOL.md`，再镜像 `EditorWeb/src/protocol.ts` 与 `EditorProtocol.cs`，字段名/错误码逐字一致。协议版本 MUST 保持 1。**路径基准只有一套**（unified-content-resource-model D6）：所有条目 `path` 相对内容根 `CAResources`；`source-omitted` 的 path 是取回目录（相对工程根）；`shader-module` 的 path 是虚拟路径（库文件名 + `/` + 内容根相对源路径），仅作树分组与 asset-details 查询键，不对应磁盘文件。既有命令/错误码的形状语义 MUST NOT 改动；本批增加非对象作用域命令 `scene-asset-action`（参数 action、path）和错误码 `E_SCENE_EDIT`。welcome 可加可选布尔能力字段 `sceneEditing`，仅为 true 时网页提供场景操作。增加可选 welcome.assetAuthoring 和非对象作用域命令 `asset-authoring`，新增错误码 E_ASSET_AUTHORING。请求按 action 区分 `catalog`、`create`、`select`、`drag`、`rename`、`move`、`delete` 与 `reveal`：`catalog` 返回统一菜单（含内置、已声明 `[GameAsset]` 与扩展创建器，带 `source` 与 `defaultName`/`isDirectory`）；`create` 提交声明版本、类型 ID、目录和叶名；`select` 传源路径与选择序号；`drag` 携带源键和短期手势标识；`rename` 传 `path` 与 `newName`；`move` 传 `path` 与目标 `directory`（成功返回新相对 `path`）；`delete` 与 `reveal` 传 `path`。后续功能按能力协商启用，未启用操作须拒绝。命令集十二条、事件集三条、错误码十二条。
 
 #### Scenario: 三处镜像逐字一致
 
 - **WHEN** 按字段表逐一核对 PROTOCOL.md / protocol.ts / EditorProtocol.cs 的命令与错误码定义
-- **THEN** 字段名与错误码 MUST 逐字一致（字段表比对，非名字计数）；协议版本 MUST 均为 1；既有命令形状不变；命令集 MUST 为十二条、错误码 MUST 为十二条（含 E_ASSET_ROOT、E_ASSET_DETAILS、E_AGENT_DISABLED、E_AGENT_MINIMIZED、E_ASSET_AUTHORING）
+- **THEN** 字段名与错误码（含 `asset-authoring` 的 `move` 动作）MUST 逐字一致（字段表比对，非名字计数）；协议版本 MUST 均为 1；既有命令形状不变；命令集 MUST 为十二条、错误码 MUST 为十二条（含 E_ASSET_ROOT、E_ASSET_DETAILS、E_AGENT_DISABLED、E_AGENT_MINIMIZED、E_ASSET_AUTHORING）
 
 #### Scenario: 路径基准单一口径
 

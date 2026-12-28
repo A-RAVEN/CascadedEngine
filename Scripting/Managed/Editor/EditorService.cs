@@ -1154,8 +1154,9 @@ namespace Scripting.Managed.Editor
                                  command.LeafName.EndsWith(".shlib", StringComparison.OrdinalIgnoreCase)))
                                 throw new InvalidOperationException("目标名称不能为构建或虚拟目录名");
                         }
-                        if ((command.AssetAction == "rename" || command.AssetAction == "delete" ||
-                             command.AssetAction == "reveal") && IsRestrictedAssetPath(command.DetailPath))
+                        if ((command.AssetAction == "rename" || command.AssetAction == "move" ||
+                             command.AssetAction == "delete" || command.AssetAction == "reveal") &&
+                            IsRestrictedAssetPath(command.DetailPath))
                             throw new InvalidOperationException("不能操作构建或虚拟目录中的条目");
                         if (command.AssetAction == "rename")
                         {
@@ -1745,8 +1746,8 @@ namespace Scripting.Managed.Editor
                 {
                     continue;
                 }
-                // 构建产物目录（obj / bin）整枝不显示：与「产物按 kind 隐藏」同一诉求（它们是生成物）。
-                if (IsBuildArtifactPath(relative))
+                // 构建产物目录（obj / bin）整枝不显示；内部旁路 .meta 元数据文件对用户隐藏。
+                if (IsBuildArtifactPath(relative) || Assets.AssetMeta.IsMetaPath(relative))
                 {
                     continue;
                 }

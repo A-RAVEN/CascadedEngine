@@ -237,6 +237,8 @@ public sealed partial class AssetDatabase
         lock (SceneIO)
         {
             string oldKey = NormalizeRelativePath(relativePath);
+            if (AssetMeta.IsMetaPath(oldKey))
+                throw new ArgumentException("不能直接重命名内部 .meta 文件");
             string source = AuthoringPath(contentRoot, oldKey);
             bool isFile = File.Exists(source);
             bool isDir = !isFile && Directory.Exists(source);
@@ -251,6 +253,8 @@ public sealed partial class AssetDatabase
                 if (!string.IsNullOrEmpty(oldExt) && !finalName.Contains('.'))
                     finalName += oldExt;
                 CheckSegment(finalName);
+                if (AssetMeta.IsMetaPath(finalName))
+                    throw new ArgumentException("不能将文件重命名为 .meta 后缀");
             }
 
             int slash = oldKey.LastIndexOf('/');
@@ -271,7 +275,18 @@ public sealed partial class AssetDatabase
 
             if (isFile)
             {
+                string oldMeta = AssetMeta.MetaPathFor(source);
+                string newMeta = AssetMeta.MetaPathFor(dest);
+                bool hasMeta = File.Exists(oldMeta);
+                if (hasMeta)
+                {
+                    if ((File.GetAttributes(oldMeta) & FileAttributes.ReparsePoint) != 0)
+                        throw new IOException($"不支持链接 .meta 文件 {oldMeta}");
+                    if (File.Exists(newMeta))
+                        throw new IOException($"目标 .meta 已存在 {newKey}.meta");
+                }
                 File.Move(source, dest);
+                if (hasMeta) File.Move(oldMeta, newMeta);
                 releaseRegistered?.Invoke(oldKey);
                 if (!string.IsNullOrEmpty(resourceRoot))
                 {
@@ -326,6 +341,8 @@ public sealed partial class AssetDatabase
         lock (SceneIO)
         {
             string key = NormalizeRelativePath(relativePath);
+            if (AssetMeta.IsMetaPath(key))
+                throw new ArgumentException("不能直接删除内部 .meta 文件");
             string target = AuthoringPath(contentRoot, key);
             bool isFile = File.Exists(target);
             bool isDir = !isFile && Directory.Exists(target);
@@ -334,7 +351,12 @@ public sealed partial class AssetDatabase
 
             if (isFile)
             {
+                string metaPath = AssetMeta.MetaPathFor(target);
+                bool hasMeta = File.Exists(metaPath);
+                if (hasMeta && (File.GetAttributes(metaPath) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException($"不支持链接 .meta 文件 {metaPath}");
                 File.Delete(target);
+                if (hasMeta) File.Delete(metaPath);
                 releaseRegistered?.Invoke(key);
                 if (!string.IsNullOrEmpty(resourceRoot))
                 {
@@ -375,6 +397,165 @@ public sealed partial class AssetDatabase
         }
     }
 
+    internal static string MoveEntry(string contentRoot, string relativePath, string targetDirectory,
+        string resourceRoot = null, Func<string, bool> hasRegistered = null, Action<string> releaseRegistered = null)
+    {
+        lock (SceneIO)
+        {
+            string oldKey = NormalizeRelativePath(relativePath);
+            if (AssetMeta.IsMetaPath(oldKey))
+                throw new ArgumentException("不能直接移动内部 .meta 文件");
+            string normDir = NormalizeDirectory(targetDirectory ?? string.Empty);
+            string source = AuthoringPath(contentRoot, oldKey);
+            bool isFile = File.Exists(source);
+            bool isDir = !isFile && Directory.Exists(source);
+            if (!isFile && !isDir)
+                throw new FileNotFoundException($"找不到要移动的目标：{oldKey}");
+
+            string destDirFull = normDir.Length == 0 ? Path.GetFullPath(contentRoot) : AuthoringPath(contentRoot, normDir);
+            if (!Directory.Exists(destDirFull))
+                throw new DirectoryNotFoundException($"目标目录不存在：{normDir}");
+
+            var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (isDir && (string.Equals(normDir, oldKey, cmp) || normDir.StartsWith(oldKey + "/", cmp)))
+                throw new ArgumentException($"不能将目录 {oldKey} 移动到自身或子目录 {normDir} 下");
+
+            int slash = oldKey.LastIndexOf('/');
+            string leaf = slash >= 0 ? oldKey[(slash + 1)..] : oldKey;
+            string newKey = normDir.Length == 0 ? leaf : normDir + "/" + leaf;
+            if (string.Equals(oldKey, newKey, cmp))
+                throw new ArgumentException("目标目录与原所在目录相同");
+
+            string dest = AuthoringPath(contentRoot, newKey);
+            if (File.Exists(dest) || Directory.Exists(dest))
+                throw new IOException($"目标已存在 {newKey}");
+            if (!string.IsNullOrEmpty(resourceRoot))
+            {
+                string newProd = AuthoringPath(resourceRoot, newKey);
+                if (File.Exists(newProd) || Directory.Exists(newProd) || hasRegistered?.Invoke(newKey) == true)
+                    throw new IOException($"目标产物或登记已存在 {newKey}");
+            }
+
+            if (isFile)
+            {
+                string oldMeta = AssetMeta.MetaPathFor(source);
+                string newMeta = AssetMeta.MetaPathFor(dest);
+                bool hasMeta = File.Exists(oldMeta);
+                if (hasMeta)
+                {
+                    if ((File.GetAttributes(oldMeta) & FileAttributes.ReparsePoint) != 0)
+                        throw new IOException($"不支持链接 .meta 文件 {oldMeta}");
+                    if (File.Exists(newMeta))
+                        throw new IOException($"目标 .meta 已存在 {newKey}.meta");
+                }
+                File.Move(source, dest);
+                if (hasMeta) File.Move(oldMeta, newMeta);
+                releaseRegistered?.Invoke(oldKey);
+                if (!string.IsNullOrEmpty(resourceRoot))
+                {
+                    string oldProd = AuthoringPath(resourceRoot, oldKey);
+                    string newProd = AuthoringPath(resourceRoot, newKey);
+                    if (File.Exists(oldProd) && !string.Equals(oldProd, source, cmp))
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(newProd));
+                        File.Move(oldProd, newProd);
+                    }
+                }
+            }
+            else
+            {
+                EnsureNoReparsePointInSubtree(source);
+                string oldProdDir = null;
+                string newProdDir = null;
+                bool moveProdDir = false;
+                if (!string.IsNullOrEmpty(resourceRoot))
+                {
+                    oldProdDir = AuthoringPath(resourceRoot, oldKey);
+                    newProdDir = AuthoringPath(resourceRoot, newKey);
+                    if (Directory.Exists(oldProdDir) && !string.Equals(oldProdDir, source, cmp))
+                    {
+                        EnsureNoReparsePointInSubtree(oldProdDir);
+                        moveProdDir = true;
+                    }
+                }
+                if (releaseRegistered != null)
+                {
+                    foreach (string child in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+                    {
+                        string childKey = Path.GetRelativePath(contentRoot, child).Replace('\\', '/');
+                        if (!AssetMeta.IsMetaPath(childKey)) releaseRegistered(childKey);
+                    }
+                }
+                Directory.Move(source, dest);
+                if (moveProdDir)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(newProdDir));
+                    Directory.Move(oldProdDir, newProdDir);
+                }
+            }
+            return newKey;
+        }
+    }
+
+    internal static string DuplicateEntry(string contentRoot, string relativePath, string newName,
+        string resourceRoot = null, Func<string, bool> hasRegistered = null)
+    {
+        lock (SceneIO)
+        {
+            string oldKey = NormalizeRelativePath(relativePath);
+            if (AssetMeta.IsMetaPath(oldKey))
+                throw new ArgumentException("不能直接复制内部 .meta 文件");
+            string source = AuthoringPath(contentRoot, oldKey);
+            if (!File.Exists(source))
+                throw new FileNotFoundException($"找不到要复制的源文件：{oldKey}");
+
+            CheckSegment(newName);
+            string finalName = newName;
+            string oldExt = Path.GetExtension(oldKey);
+            if (!string.IsNullOrEmpty(oldExt) && !finalName.Contains('.'))
+                finalName += oldExt;
+            CheckSegment(finalName);
+            if (AssetMeta.IsMetaPath(finalName))
+                throw new ArgumentException("副本不能使用 .meta 后缀");
+
+            int slash = oldKey.LastIndexOf('/');
+            string parentRel = slash >= 0 ? oldKey[..slash] : string.Empty;
+            string newKey = parentRel.Length == 0 ? finalName : parentRel + "/" + finalName;
+            var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (string.Equals(oldKey, newKey, cmp))
+                throw new ArgumentException("副本名称不能与原文件相同");
+
+            string dest = AuthoringPath(contentRoot, newKey);
+            if (File.Exists(dest) || Directory.Exists(dest))
+                throw new IOException($"目标已存在 {newKey}");
+            if (!string.IsNullOrEmpty(resourceRoot))
+            {
+                string newProd = AuthoringPath(resourceRoot, newKey);
+                if (File.Exists(newProd) || Directory.Exists(newProd) || hasRegistered?.Invoke(newKey) == true)
+                    throw new IOException($"目标产物或登记已存在 {newKey}");
+            }
+
+            byte[] bytes = File.ReadAllBytes(source);
+            string freshGuid = AssetMeta.NewGuid();
+            if (AssetMeta.IsEngineStructuredAsset(oldKey, source) &&
+                AssetMeta.TryReadHeaderGuid(bytes, out _, out _))
+            {
+                bool indented = oldKey.EndsWith(".scene", StringComparison.OrdinalIgnoreCase);
+                bytes = AssetMeta.WithHeaderGuid(bytes, freshGuid, indented);
+            }
+            AssetMeta.WriteBytesAtomic(dest, bytes);
+
+            string oldMeta = AssetMeta.MetaPathFor(source);
+            if (File.Exists(oldMeta) && AssetMeta.CanHaveSidecarMeta(newKey, dest))
+            {
+                if ((File.GetAttributes(oldMeta) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException($"不支持链接 .meta 文件 {oldMeta}");
+                AssetMeta.WriteSidecarMeta(dest, freshGuid);
+            }
+            return newKey;
+        }
+    }
+
     internal static string ResolveRevealPath(string contentRoot, string relativePath)
     {
         string key = NormalizeRelativePath(relativePath);
@@ -400,6 +581,24 @@ public sealed partial class AssetDatabase
                 if (m_registry.HasResource(key)) m_registry.ReleaseResource(key);
                 GameResourceReload.Entries.GetOrCreateValue(m_registry).Remove(key);
             });
+    }
+
+    internal string MoveEntry(string contentRoot, string relativePath, string targetDirectory)
+    {
+        string resRoot = m_registry.GetResourceRootPath();
+        return MoveEntry(contentRoot, relativePath, targetDirectory, resRoot,
+            key => m_registry.HasResource(key),
+            key =>
+            {
+                if (m_registry.HasResource(key)) m_registry.ReleaseResource(key);
+                GameResourceReload.Entries.GetOrCreateValue(m_registry).Remove(key);
+            });
+    }
+
+    internal string DuplicateEntry(string contentRoot, string relativePath, string newName)
+    {
+        string resRoot = m_registry.GetResourceRootPath();
+        return DuplicateEntry(contentRoot, relativePath, newName, resRoot, key => m_registry.HasResource(key));
     }
 
     internal void DeleteEntry(string contentRoot, string relativePath)

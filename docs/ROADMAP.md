@@ -648,7 +648,7 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
-| 3D-08 | [`track-stable-asset-references`](../openspec/changes/track-stable-asset-references/proposal.md) | ED-05、ED-06 | Godot 4 混合资源身份（自有文件头 `assetGuid` + 外部旁路 `.meta` + 目录零 `.meta`）、`AssetIdentityIndex` 冲突/孤儿诊断、`AssetRef<T>` 与 `SceneCodec` 双写 `{ guid, path }` 引用及旧版纯路径兼容、受控跨目录 `move` / 副本重签 `DuplicateEntry` 与 `.meta` 自动联动（资产浏览器隐藏 `.meta`），以及只读静态校验脚本 `Tools/check_assets.py`。 |
+| 3D-08 | [`track-stable-asset-references`](../openspec/changes/archive/2026-12-28-track-stable-asset-references/evidence/verification.md) | 已归档 2026-12-28 | Godot 4 混合资源身份（自有文件头 `assetGuid` + 外部旁路 `.meta` + 目录零 `.meta`）、`AssetIdentityIndex` 冲突/孤儿诊断、`AssetRef<T>` 与 `SceneCodec` v5 双写 `{ guid, path }` 引用及旧版纯路径兼容、受控跨目录 `move` / 副本重签 `DuplicateEntry` 与 `.meta` 自动联动（资产浏览器隐藏 `.meta` 并在右键支持移动到目录），以及只读静态校验脚本 `Tools/check_assets.py`（双配置构建、全量测试与静默门禁全绿）。 |
 | 3D-09 | [`instantiate-nested-scenes`](../openspec/changes/instantiate-nested-scenes/proposal.md) | 3D-08 | 统一 `.scene` 实体集合复用（零 `.prefab` 双轨格式）：单/多实体子 `.scene` 多次实例化、通用内部实体引用重映射（如 `transform.parent` 不串台）、多层递归嵌套与循环引用强拦截、`SceneCodec` v5 `SceneInstanceLink` 覆盖清单与同步/提取/回写/还原/解包（含源 `.scene` 改名移动不断链与缺源保护），以及资产浏览器「实例化到当前场景」/Inspector 集成与试玩隔离。 |
 
 #### 后续候选 change

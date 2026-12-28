@@ -7,16 +7,23 @@ using Scripting.Managed.Assets.Importers;
 
 namespace Scripting.Managed.Assets;
 
-/// <summary>Persistent content-relative source key. default means no reference.</summary>
+/// <summary>
+/// 持久强类型资源引用：兼容旧版纯相对路径字符串与 Godot 4 风格双写 { guid, path } 对象。
+/// default 表示空引用。
+/// </summary>
 public readonly record struct AssetRef<T> where T : ResourceBase
 {
     public string Key { get; }
-    public bool IsEmpty => Key == null;
+    public string Guid { get; }
+    public bool IsEmpty => Key == null && Guid == null;
 
-    public AssetRef(string key)
+    public AssetRef(string key) : this(key, null) { }
+
+    public AssetRef(string key, string guid)
     {
         AssetDatabase.CheckReferenceKey(key);
         Key = key;
+        Guid = string.IsNullOrEmpty(guid) ? null : AssetMeta.NormalizeGuid(guid);
     }
 
     public static AssetRef<T> FromKey(string key)
@@ -24,44 +31,171 @@ public readonly record struct AssetRef<T> where T : ResourceBase
         try { return new(key); }
         catch (ArgumentException e) { throw new JsonException(e.Message, e); }
     }
+
+    public static AssetRef<T> FromKeyAndGuid(string key, string guid)
+    {
+        try { return new(key, guid); }
+        catch (ArgumentException e) { throw new JsonException(e.Message, e); }
+    }
+
+    public static AssetRef<T> FromJson(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType == JsonTokenType.Null) return default;
+        if (reader.TokenType == JsonTokenType.String) return FromKey(reader.GetString());
+        if (reader.TokenType != JsonTokenType.StartObject)
+            throw new JsonException("Expected asset reference string, object, or null.");
+
+        string guid = null;
+        string path = null;
+        bool seenGuid = false, seenPath = false;
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+            string prop = reader.GetString();
+            if (!reader.Read()) throw new JsonException("Incomplete asset reference object.");
+            switch (prop)
+            {
+                case "guid" when !seenGuid:
+                    if (reader.TokenType != JsonTokenType.Null && reader.TokenType != JsonTokenType.String)
+                        throw new JsonException("Asset reference guid must be string or null.");
+                    guid = reader.TokenType == JsonTokenType.Null ? null : reader.GetString();
+                    seenGuid = true;
+                    break;
+                case "path" when !seenPath:
+                    if (reader.TokenType != JsonTokenType.Null && reader.TokenType != JsonTokenType.String)
+                        throw new JsonException("Asset reference path must be string or null.");
+                    path = reader.TokenType == JsonTokenType.Null ? null : reader.GetString();
+                    seenPath = true;
+                    break;
+                default:
+                    throw new JsonException($"Unexpected or duplicate asset reference property '{prop}'.");
+            }
+        }
+        if (reader.TokenType != JsonTokenType.EndObject)
+            throw new JsonException("Incomplete asset reference object.");
+        if (string.IsNullOrEmpty(guid) && string.IsNullOrEmpty(path))
+            throw new JsonException("Asset reference object requires guid or path.");
+        return FromKeyAndGuid(path, guid);
+    }
+
+    public static AssetRef<T> FromJsonElement(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Null) return default;
+        if (element.ValueKind == JsonValueKind.String) return FromKey(element.GetString());
+        if (element.ValueKind != JsonValueKind.Object)
+            throw new JsonException("Expected asset reference string, object, or null.");
+
+        string guid = null;
+        string path = null;
+        bool seenGuid = false, seenPath = false;
+        foreach (var prop in element.EnumerateObject())
+        {
+            switch (prop.Name)
+            {
+                case "guid" when !seenGuid:
+                    if (prop.Value.ValueKind != JsonValueKind.Null && prop.Value.ValueKind != JsonValueKind.String)
+                        throw new JsonException("Asset reference guid must be string or null.");
+                    guid = prop.Value.ValueKind == JsonValueKind.Null ? null : prop.Value.GetString();
+                    seenGuid = true;
+                    break;
+                case "path" when !seenPath:
+                    if (prop.Value.ValueKind != JsonValueKind.Null && prop.Value.ValueKind != JsonValueKind.String)
+                        throw new JsonException("Asset reference path must be string or null.");
+                    path = prop.Value.ValueKind == JsonValueKind.Null ? null : prop.Value.GetString();
+                    seenPath = true;
+                    break;
+                default:
+                    throw new JsonException($"Unexpected or duplicate asset reference property '{prop.Name}'.");
+            }
+        }
+        if (string.IsNullOrEmpty(guid) && string.IsNullOrEmpty(path))
+            throw new JsonException("Asset reference object requires guid or path.");
+        return FromKeyAndGuid(path, guid);
+    }
+
+    public void WriteJson(Utf8JsonWriter writer)
+    {
+        if (IsEmpty)
+        {
+            writer.WriteNullValue();
+            return;
+        }
+        if (string.IsNullOrEmpty(Guid))
+        {
+            writer.WriteStringValue(Key);
+            return;
+        }
+        writer.WriteStartObject();
+        writer.WriteString("guid", Guid);
+        if (Key != null) writer.WriteString("path", Key);
+        writer.WriteEndObject();
+    }
 }
 
 public sealed partial class AssetDatabase
 {
-    // A probe never mutates the registry. Validate both sides even when a runtime reader is alive.
-    private ResourceBase ReadReference(string root, string key, string expected)
+    public AssetReferenceResolution ResolveReference(string contentRoot, string key, string guid = null)
     {
-        if (key == null) throw new InvalidOperationException("引用为空");
-        var source = AuthoringPath(root, key);
-        if (!File.Exists(source)) throw new FileNotFoundException("源文件缺失 " + key);
-        bool png = key.EndsWith(TextureImport.SourceExtension, StringComparison.OrdinalIgnoreCase);
+        lock (SceneIO)
+        {
+            if (string.IsNullOrWhiteSpace(key) && string.IsNullOrWhiteSpace(guid))
+                return new AssetReferenceResolution(AssetReferenceResolutionKind.Empty, null, null, null, null);
+            var index = AssetIdentityIndex.Build(contentRoot);
+            return index.Resolve(guid, key);
+        }
+    }
+
+    private string ResolveEffectiveKey(string root, string key, string guid)
+    {
+        if (string.IsNullOrEmpty(guid))
+        {
+            if (key == null) throw new InvalidOperationException("引用为空");
+            return key;
+        }
+        var resolution = AssetIdentityIndex.Build(root).Resolve(guid, key);
+        return resolution.Kind switch
+        {
+            AssetReferenceResolutionKind.ResolvedByGuid => resolution.ResolvedPath,
+            AssetReferenceResolutionKind.ResolvedByPathFallback => resolution.ResolvedPath,
+            AssetReferenceResolutionKind.Conflict => throw new InvalidDataException(resolution.Diagnostic),
+            _ => throw new FileNotFoundException(resolution.Diagnostic ?? ("源文件缺失 " + (key ?? guid))),
+        };
+    }
+
+    // A probe never mutates the registry. Validate both sides even when a runtime reader is alive.
+    private ResourceBase ReadReference(string root, string key, string expected, out string resolvedKey, string guid = null)
+    {
+        resolvedKey = ResolveEffectiveKey(root, key, guid);
+        var source = AuthoringPath(root, resolvedKey);
+        if (!File.Exists(source)) throw new FileNotFoundException("源文件缺失 " + resolvedKey);
+        bool png = resolvedKey.EndsWith(TextureImport.SourceExtension, StringComparison.OrdinalIgnoreCase);
         bool texture = expected == Texture2DFactory.TypeName;
-        string product = AuthoringPath(m_registry.GetResourceRootPath(), png ? TextureImport.ProductKey(key) : key);
-        var bytes = ReadAllBytes(key, source);
+        string product = AuthoringPath(m_registry.GetResourceRootPath(), png ? TextureImport.ProductKey(resolvedKey) : resolvedKey);
+        var bytes = ReadAllBytes(resolvedKey, source);
         if (png)
         {
             if (!texture) throw new InvalidDataException($"期望 {expected}，实际 Texture2D");
-            if (!File.Exists(product)) throw new FileNotFoundException("纹理尚未导入 " + key);
-            return TextureImport.ReadProduct(key, bytes, ReadAllBytes(key, product));
+            if (!File.Exists(product)) throw new FileNotFoundException("纹理尚未导入 " + resolvedKey);
+            return TextureImport.ReadProduct(resolvedKey, bytes, ReadAllBytes(resolvedKey, product));
         }
 
+        string currentKey = resolvedKey;
         ResourceBase Read(byte[] input)
         {
-            var actual = GeneratedAssetCodec.ReadHeader(input, key);
+            var actual = GeneratedAssetCodec.ReadHeader(input, currentKey);
             if (actual.Id != expected)
                 throw new InvalidDataException($"期望 {expected}，实际 {actual.Id}");
-            if (actual.Extension != null && !key.EndsWith(actual.Extension, StringComparison.OrdinalIgnoreCase))
+            if (actual.Extension != null && !currentKey.EndsWith(actual.Extension, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"后缀与 {actual.Id} 不符");
-            return GeneratedAssetCodec.Decode(input, key);
+            return GeneratedAssetCodec.Decode(input, currentKey);
         }
         var original = Read(bytes);
-        if (!File.Exists(product)) throw new FileNotFoundException("缺少资产产物 " + key);
-        return source == product ? original : Read(ReadAllBytes(key, product));
+        if (!File.Exists(product)) throw new FileNotFoundException("缺少资产产物 " + resolvedKey);
+        return source == product ? original : Read(ReadAllBytes(resolvedKey, product));
     }
 
-    public void ValidateReference(string contentRoot, string key, string expected)
+    public void ValidateReference(string contentRoot, string key, string expected, string guid = null)
     {
-        lock (SceneIO) ReadReference(contentRoot, key, expected);
+        lock (SceneIO) ReadReference(contentRoot, key, expected, out _, guid);
     }
 
     public IReadOnlyList<string> ReferenceChoices(string contentRoot, string expected)
@@ -73,8 +207,10 @@ public sealed partial class AssetDatabase
             AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true };
         foreach (string file in Directory.EnumerateFiles(contentRoot, "*", options))
         {
+            if (AssetMeta.IsMetaPath(file)) continue;
             if (suffix != null && !file.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) continue;
             var key = Path.GetRelativePath(contentRoot, file).Replace('\\', '/');
+            if (AssetMeta.IsRestrictedSegmentPath(key)) continue;
             try { ValidateReference(contentRoot, key, expected); keys.Add(key); }
             catch (Exception) { /* A stale candidate is not selectable. Assignment always revalidates. */ }
         }
@@ -87,10 +223,9 @@ public sealed partial class AssetDatabase
     {
         lock (SceneIO)
         {
-            string key = reference.Key;
             bool texture = typeof(T) == typeof(Texture2D);
             string id = texture ? Texture2DFactory.TypeName : GeneratedAssetCodec.IdFor(typeof(T));
-            var value = ReadReference(contentRoot, key, id);
+            var value = ReadReference(contentRoot, reference.Key, id, out string key, reference.Guid);
             if (texture) return (T)value;
             if (m_registry.HasResource(key))
                 return GetLoadedGameResource(key) as T ?? throw new InvalidDataException($"登记不是 {id} {key}");

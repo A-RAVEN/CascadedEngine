@@ -81,19 +81,44 @@ internal sealed class ReferenceFields
         drop = Drag.Frame(ui?.EmbeddedPress() ?? 0, root, target);
     }
 
+    private static (string Key, string Guid) ParseRefJson(JsonElement current)
+    {
+        if (current.ValueKind == JsonValueKind.Null) return (null, null);
+        if (current.ValueKind == JsonValueKind.String) return (current.GetString(), null);
+        if (current.ValueKind == JsonValueKind.Object)
+        {
+            string k = current.TryGetProperty("path", out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
+            string g = current.TryGetProperty("guid", out var ge) && ge.ValueKind == JsonValueKind.String ? ge.GetString() : null;
+            return (k, g);
+        }
+        return (null, null);
+    }
+
     internal void Draw(IImGui ui, string id, string name, string expected, JsonElement current, Action<JsonElement> set, bool allowSame = false)
     {
         var db = AssetDatabase.Current;
-        string key = current.GetString();
-        LastValue = key ?? "-";
+        var (key, guid) = ParseRefJson(current);
+        string displayKey = key ?? guid;
+        LastValue = displayKey ?? "-";
         void Assign(string value)
         {
             try
             {
-                if (value != null) db.ValidateReference(root, value, expected);
-                if (key != value || allowSame)
+                string targetGuid = null;
+                if (value != null)
                 {
-                    set(InspectorFields.JsonDocumentValue(value == null ? "null" : "\"" + JsonEncodedText.Encode(value) + "\""));
+                    db.ValidateReference(root, value, expected);
+                    if (AssetIdentityIndex.Build(root).TryGetGuid(value, out string foundGuid))
+                        targetGuid = foundGuid;
+                }
+                if (key != value || guid != targetGuid || allowSame)
+                {
+                    string json = value == null
+                        ? "null"
+                        : targetGuid != null
+                            ? "{\"guid\":\"" + JsonEncodedText.Encode(targetGuid) + "\",\"path\":\"" + JsonEncodedText.Encode(value) + "\"}"
+                            : "\"" + JsonEncodedText.Encode(value) + "\"";
+                    set(InspectorFields.JsonDocumentValue(json));
                     LastValue = value ?? "-";
                     ++Changes;
                 }
@@ -117,7 +142,7 @@ internal sealed class ReferenceFields
         }
         ui.SameLine();
         if (ui.Button("清空##clear:" + id)) Assign(null);
-        ui.TextWrapped(key ?? "未指定");
+        ui.TextWrapped(displayKey ?? "未指定");
         if (open)
         {
             try
@@ -140,18 +165,19 @@ internal sealed class ReferenceFields
                 }
         }
 
-        if (key != null)
+        if (displayKey != null)
         {
-            if (!diagnostics.TryGetValue(id, out var status) || status.Key != key)
+            string cacheKey = (guid ?? string.Empty) + "|" + (key ?? string.Empty);
+            if (!diagnostics.TryGetValue(id, out var status) || status.Key != cacheKey)
             {
-                try { db.ValidateReference(root, key, expected); status = (key, null); }
-                catch (Exception ex) { status = (key, ex.Message); }
+                try { db.ValidateReference(root, key, expected, guid); status = (cacheKey, null); }
+                catch (Exception ex) { status = (cacheKey, ex.Message); }
                 diagnostics[id] = status;
             }
             if (status.Error != null)
             {
                 Status = status.Error;
-                ui.TextWrapped(Status.EndsWith(" " + key, StringComparison.Ordinal) ?
+                ui.TextWrapped(key != null && Status.EndsWith(" " + key, StringComparison.Ordinal) ?
                     Status[..^(key.Length + 1)] : Status);
             }
         }

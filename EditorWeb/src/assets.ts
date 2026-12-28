@@ -88,6 +88,7 @@ let catalogRequest = 0;
 let selectRequest = 0;
 let createRequest = 0;
 let renameRequest = 0;
+let moveRequest = 0;
 let deleteRequest = 0;
 let revealRequest = 0;
 let sceneRequest = 0;
@@ -96,6 +97,7 @@ let selectionSerial = 0;
 let beforeCreate = 0;
 let lastCreateIsDirectory = false;
 let renameTargetPath = '';
+let moveTargetPath = '';
 
 interface MenuTarget {
   x: number;
@@ -897,6 +899,34 @@ function handleAuthoring(message: ResultMessage): boolean {
     requestAssets();
     return true;
   }
+  if (moveRequest && message.requestId === moveRequest) {
+    moveRequest = 0;
+    const oldTarget = moveTargetPath;
+    moveTargetPath = '';
+    if (!message.ok) {
+      notice.textContent = message.error.message;
+      return true;
+    }
+    const newPath = message.value.path!;
+    notice.textContent = `已移动到：${newPath}`;
+    const rewritePath = (p: string): string => {
+      if (!oldTarget || !p) return p;
+      if (p === oldTarget) return newPath;
+      if (p.startsWith(oldTarget + '/')) return newPath + p.slice(oldTarget.length);
+      return p;
+    };
+    selectedPath = rewritePath(selectedPath);
+    currentDirectory = rewritePath(currentDirectory);
+    selectedDirectory = rewritePath(selectedDirectory);
+    if (oldTarget) {
+      const updatedOpen = new Map<string, boolean>();
+      for (const [k, v] of explicitOpen.entries()) updatedOpen.set(rewritePath(k), v);
+      explicitOpen.clear();
+      for (const [k, v] of updatedOpen.entries()) explicitOpen.set(k, v);
+    }
+    requestAssets();
+    return true;
+  }
   if (deleteRequest && message.requestId === deleteRequest) {
     deleteRequest = 0;
     if (!message.ok) {
@@ -1070,6 +1100,64 @@ function showRenameDialog(targetPath: string, x: number, y: number): void {
   input.select();
 }
 
+function showMoveDialog(targetPath: string, x: number, y: number): void {
+  menu.replaceChildren();
+  menu.hidden = false;
+  const box = document.createElement('div');
+  box.className = 'dialog-box';
+  const title = document.createElement('div');
+  title.className = 'dialog-path';
+  title.textContent = `移动：${targetPath}`;
+
+  const row = document.createElement('div');
+  row.className = 'dialog-row';
+  const input = document.createElement('input');
+  input.placeholder = '目标目录（留空为 CAResources 根）';
+  input.setAttribute('aria-label', '目标目录');
+  const slash = targetPath.lastIndexOf('/');
+  input.value = slash >= 0 ? targetPath.slice(0, slash) : '';
+  const listId = 'move-dir-list';
+  input.setAttribute('list', listId);
+  const datalist = document.createElement('datalist');
+  datalist.id = listId;
+  const rootOpt = document.createElement('option');
+  rootOpt.value = '';
+  rootOpt.label = 'CAResources（根目录）';
+  datalist.append(rootOpt);
+  for (const dir of directories) {
+    if (dir === targetPath || dir.startsWith(targetPath + '/')) continue;
+    const opt = document.createElement('option');
+    opt.value = dir;
+    datalist.append(opt);
+  }
+  row.append(input, datalist);
+
+  const actions = document.createElement('div');
+  actions.className = 'dialog-actions';
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.textContent = '取消';
+  cancelBtn.onclick = dismissMenu;
+  const submitBtn = document.createElement('button');
+  submitBtn.type = 'submit';
+  submitBtn.className = 'primary';
+  submitBtn.textContent = '移动';
+  actions.append(cancelBtn, submitBtn);
+
+  box.append(title, row, actions);
+  menu.append(box);
+  menu.onsubmit = (e) => {
+    e.preventDefault();
+    if (moveRequest) return;
+    moveTargetPath = targetPath;
+    moveRequest = author({ action: 'move', path: targetPath, directory: input.value.trim() });
+    dismissMenu();
+  };
+  positionMenu(x, y);
+  input.focus();
+  input.select();
+}
+
 function showDeleteDialog(targetPath: string, x: number, y: number): void {
   menu.replaceChildren();
   menu.hidden = false;
@@ -1128,6 +1216,7 @@ function showContextMenu(target: MenuTarget): void {
     }
     if (enabled && canMutateTarget) {
       addAction('重命名 (F2)', () => showRenameDialog(target.targetPath, target.x, target.y));
+      addAction('移动到目录…', () => showMoveDialog(target.targetPath, target.x, target.y));
       addAction('在资源管理器中显示', () => {
         dismissMenu();
         revealRequest = author({ action: 'reveal', path: target.targetPath });
@@ -1138,6 +1227,7 @@ function showContextMenu(target: MenuTarget): void {
     addAction('在右侧浏览此目录', () => { dismissMenu(); navigateDirectory(target.targetPath); });
     if (enabled && canMutateTarget) {
       addAction('重命名', () => showRenameDialog(target.targetPath, target.x, target.y));
+      addAction('移动到目录…', () => showMoveDialog(target.targetPath, target.x, target.y));
       addAction('在资源管理器中显示', () => {
         dismissMenu();
         revealRequest = author({ action: 'reveal', path: target.targetPath });
@@ -1399,7 +1489,7 @@ function connect(): void {
   press = null;
   catalog = [];
   extensions = [];
-  catalogRequest = selectRequest = createRequest = renameRequest = deleteRequest = revealRequest = 0;
+  catalogRequest = selectRequest = createRequest = renameRequest = moveRequest = deleteRequest = revealRequest = 0;
   rootNew.hidden = menu.hidden = true;
   notice.textContent = '';
   sceneEditing = false;

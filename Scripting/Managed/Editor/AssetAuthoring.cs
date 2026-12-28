@@ -75,6 +75,11 @@ internal static class AssetAuthoring
                 string renamed = ImGuiEditorShell.RenameAsset(root, command.DetailPath, command.NewName);
                 return new { path = renamed };
             }
+            case "move":
+            {
+                string moved = ImGuiEditorShell.MoveAsset(root, command.DetailPath, command.Directory);
+                return new { path = moved };
+            }
             case "delete":
             {
                 ImGuiEditorShell.DeleteAsset(root, command.DetailPath);

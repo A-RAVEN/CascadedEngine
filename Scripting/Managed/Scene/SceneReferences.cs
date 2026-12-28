@@ -66,7 +66,13 @@ public sealed partial class Entity
         var previous = Components.Where(c => group.Contains(c.Id)).ToArray();
         if (previous.Any(c => !group.Options.Any(o => o.Codec.Id == c.Id && o.Codec.Version == c.Version)))
             throw new InvalidOperationException("不兼容的记录只读");
-        string key = value.GetString();
+        string key = value.ValueKind == JsonValueKind.Null
+            ? null
+            : value.ValueKind == JsonValueKind.String
+                ? value.GetString()
+                : value.ValueKind == JsonValueKind.Object && value.TryGetProperty("path", out var p) && p.ValueKind == JsonValueKind.String
+                    ? p.GetString()
+                    : throw new InvalidOperationException("引用值格式非法");
         var codec = option.Codec;
         if (key == null) return RemoveComponent(codec);
         using var data = JsonDocument.Parse(codec.DefaultData());

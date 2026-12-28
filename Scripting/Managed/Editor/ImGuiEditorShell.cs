@@ -123,6 +123,20 @@ namespace Scripting.Managed.Editor
             }
         }
 
+        internal static string MoveAsset(string root, string path, string targetDirectory)
+        {
+            lock (Document)
+            {
+                if (!Active) throw new InvalidOperationException("资产编辑器未启用");
+                if (Document.Play.Busy) throw new InvalidOperationException("试玩期间资产只读，不能移动");
+                if (IsProtectedOpenScenePath(path))
+                    throw new InvalidOperationException("不能移动当前已打开的场景或其所在目录，请先关闭场景");
+                string moved = Assets.AssetDatabase.Current.MoveEntry(root, path, targetDirectory);
+                AssetsPanel.Deselect();
+                return moved;
+            }
+        }
+
         internal static void DeleteAsset(string root, string path)
         {
             lock (Document)

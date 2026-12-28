@@ -635,6 +635,7 @@ namespace Scripting.Managed.Editor
                             seq.TryGetInt32(out parsed.Sequence) && parsed.Sequence > 0,
                         "drag" => parsed.DetailPath != null && parsed.Gesture != null,
                         "rename" => !string.IsNullOrEmpty(parsed.DetailPath) && !string.IsNullOrEmpty(parsed.NewName),
+                        "move" => !string.IsNullOrEmpty(parsed.DetailPath) && parsed.Directory != null,
                         "delete" => !string.IsNullOrEmpty(parsed.DetailPath),
                         "reveal" => !string.IsNullOrEmpty(parsed.DetailPath),
                         _ => false

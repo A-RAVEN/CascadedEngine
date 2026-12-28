@@ -35,8 +35,8 @@ namespace Scripting.Managed.Scene
     /// <summary>场景 JSON 编解码。所有字段显式读写；任何结构问题都抛 <see cref="SceneFormatException"/>。</summary>
     public static class SceneCodec
     {
-        /// <summary>当前支持的文件版本。与 CodeGen 的 FormatVersion 无关（design D2）。</summary>
-        public const int FormatVersion = 4;
+        /// <summary>当前支持的文件版本（v5 新增可选 assetGuid / 渲染 GUID / 子场景实例关联，v1–v4 完全兼容）。</summary>
+        public const int FormatVersion = 5;
 
         /// <summary>把场景写到 <paramref name="path"/>（UTF-8 JSON，缩进可读）。</summary>
         public static void Save(Scene scene, string path)
@@ -129,7 +129,16 @@ namespace Scripting.Managed.Scene
             bool referenced = scene.Entities?.Exists(entity => entity?.MeshRenderer?.MeshPath != null) == true;
             bool hasCamera = scene.Entities?.Exists(entity => entity?.Camera != null) == true;
             bool extended = scene.Entities?.Exists(entity => entity?.Components.Count > 0) == true;
-            writer.WriteNumber("formatVersion", extended ? FormatVersion : hasCamera ? 3 : referenced ? 2 : 1);
+            bool hasV5 = !string.IsNullOrEmpty(scene.AssetGuid) ||
+                         scene.Entities?.Exists(entity =>
+                             !string.IsNullOrEmpty(entity?.MeshRenderer?.MeshGuid) ||
+                             !string.IsNullOrEmpty(entity?.MeshRenderer?.ShaderGuid)) == true;
+            int version = hasV5 ? 5 : extended ? 4 : hasCamera ? 3 : referenced ? 2 : 1;
+            writer.WriteNumber("formatVersion", version);
+            if (!string.IsNullOrEmpty(scene.AssetGuid))
+            {
+                writer.WriteString("assetGuid", Assets.AssetMeta.NormalizeGuid(scene.AssetGuid));
+            }
             writer.WritePropertyName("scene");
             writer.WriteStartObject();
             writer.WriteString("name", scene.Name ?? string.Empty);
@@ -137,12 +146,12 @@ namespace Scripting.Managed.Scene
             writer.WriteStartArray();
             if (scene.Entities != null)
             {
-                var ids = extended ? new HashSet<string>(StringComparer.Ordinal) : null;
+                var ids = version >= 4 ? new HashSet<string>(StringComparer.Ordinal) : null;
                 foreach (Entity entity in scene.Entities)
                 {
                     if (entity != null && ids?.Add(IdentityKey(entity.Id)) == false)
                         throw new ArgumentException($"Duplicate entity id: {entity.Id}.");
-                    WriteEntity(writer, entity, extended);
+                    WriteEntity(writer, entity, version >= 4);
                 }
             }
             writer.WriteEndArray();
@@ -230,11 +239,15 @@ namespace Scripting.Managed.Scene
             writer.WriteStartObject();
             _ = ShaderReference.Parse(renderer.ShaderPath);
             writer.WriteString("shaderPath", renderer.ShaderPath);
+            if (!string.IsNullOrEmpty(renderer.ShaderGuid))
+                writer.WriteString("shaderGuid", Assets.AssetMeta.NormalizeGuid(renderer.ShaderGuid));
             writer.WritePropertyName("color");
             WriteFloat3(writer, renderer.Color);
             if (renderer.MeshPath != null)
             {
                 writer.WriteString("meshPath", renderer.MeshPath);
+                if (!string.IsNullOrEmpty(renderer.MeshGuid))
+                    writer.WriteString("meshGuid", Assets.AssetMeta.NormalizeGuid(renderer.MeshGuid));
                 writer.WriteEndObject();
                 return;
             }
@@ -281,13 +294,22 @@ namespace Scripting.Managed.Scene
                 throw Format($"字段 scene 不是 JSON 对象：{path}");
             }
             Scene scene = new Scene();
+            if (root.TryGetProperty("assetGuid", out JsonElement guidElement) && guidElement.ValueKind != JsonValueKind.Null)
+            {
+                if (version < 5)
+                    throw Format($"顶层 assetGuid 需要 formatVersion >= 5：{path}");
+                if (guidElement.ValueKind != JsonValueKind.String ||
+                    !Assets.AssetMeta.TryNormalizeGuid(guidElement.GetString(), out string normGuid))
+                    throw Format($"顶层 assetGuid 不是合法 UUID：{path}");
+                scene.AssetGuid = normGuid;
+            }
             scene.Name = ReadString(sceneElement, "name", "scene", path);
             JsonElement entities = RequireProperty(sceneElement, "entities", "scene", path);
             if (entities.ValueKind != JsonValueKind.Array)
             {
                 throw Format($"字段 scene.entities 不是数组：{path}");
             }
-            var ids = version == 4 ? new HashSet<string>(StringComparer.Ordinal) : null;
+            var ids = version >= 4 ? new HashSet<string>(StringComparer.Ordinal) : null;
             int index = 0;
             foreach (JsonElement item in entities.EnumerateArray())
             {
@@ -397,6 +419,14 @@ namespace Scripting.Managed.Scene
             }
             try { _ = ShaderReference.Parse(mesh.ShaderPath); }
             catch (FormatException ex) { throw Format($"{rendererLabel}.shaderPath: {ex.Message} ({path})"); }
+            if (renderer.TryGetProperty("shaderGuid", out JsonElement shaderGuidEl) && shaderGuidEl.ValueKind != JsonValueKind.Null)
+            {
+                if (version < 5) throw Format($"{rendererLabel}.shaderGuid requires v5 ({path})");
+                if (shaderGuidEl.ValueKind != JsonValueKind.String ||
+                    !Assets.AssetMeta.TryNormalizeGuid(shaderGuidEl.GetString(), out string normShaderGuid))
+                    throw Format($"{rendererLabel}.shaderGuid: invalid uuid ({path})");
+                mesh.ShaderGuid = normShaderGuid;
+            }
             mesh.Color = ReadFloat3(renderer, "color", rendererLabel, path);
             if (version >= 2 && renderer.TryGetProperty("meshPath", out JsonElement resource))
             {
@@ -405,9 +435,19 @@ namespace Scripting.Managed.Scene
                     throw Format($"Invalid {rendererLabel}.meshPath or conflicting vertices: {path}");
                 mesh.Vertices = null;
                 mesh.MeshPath = resource.GetString();
+                if (renderer.TryGetProperty("meshGuid", out JsonElement meshGuidEl) && meshGuidEl.ValueKind != JsonValueKind.Null)
+                {
+                    if (version < 5) throw Format($"{rendererLabel}.meshGuid requires v5 ({path})");
+                    if (meshGuidEl.ValueKind != JsonValueKind.String ||
+                        !Assets.AssetMeta.TryNormalizeGuid(meshGuidEl.GetString(), out string normMeshGuid))
+                        throw Format($"{rendererLabel}.meshGuid: invalid uuid ({path})");
+                    mesh.MeshGuid = normMeshGuid;
+                }
                 entity.MeshRenderer = mesh;
                 return entity;
             }
+            if (renderer.TryGetProperty("meshGuid", out _))
+                throw Format($"{rendererLabel}.meshGuid requires meshPath ({path})");
             JsonElement vertices = RequireProperty(renderer, "vertices", rendererLabel, path);
             mesh.Vertices = ReadFloatArray(vertices, MeshRenderer.VertexFloatCount,
                 rendererLabel + ".vertices", path);
@@ -464,6 +504,62 @@ namespace Scripting.Managed.Scene
                 ++index;
             }
             return values;
+        }
+
+        /// <summary>按 3D-08 稳定 GUID 解析场景中已移动/改名的网格与着色器路径（原地刷新路径并返回诊断列表）。</summary>
+        public static IReadOnlyList<Assets.AssetReferenceResolution> ResolveAssetReferences(
+            Scene scene, string contentRoot, Assets.AssetIdentityIndex index = null)
+        {
+            ArgumentNullException.ThrowIfNull(scene);
+            var diagnostics = new List<Assets.AssetReferenceResolution>();
+            if (string.IsNullOrWhiteSpace(contentRoot) || !Directory.Exists(contentRoot)) return diagnostics;
+            index ??= Assets.AssetIdentityIndex.Build(contentRoot);
+            foreach (var entity in scene.Entities)
+            {
+                var mr = entity?.MeshRenderer;
+                if (mr == null) continue;
+                if (!string.IsNullOrEmpty(mr.ShaderGuid))
+                {
+                    string shaderFile = mr.ShaderPath.EndsWith(".slang", StringComparison.OrdinalIgnoreCase)
+                        ? mr.ShaderPath
+                        : mr.ShaderPath + ".slang";
+                    var res = index.Resolve(mr.ShaderGuid, shaderFile);
+                    if (res.Kind == Assets.AssetReferenceResolutionKind.ResolvedByGuid)
+                    {
+                        mr.ShaderPath = res.ResolvedPath.EndsWith(".slang", StringComparison.OrdinalIgnoreCase)
+                            ? res.ResolvedPath[..^6]
+                            : res.ResolvedPath;
+                    }
+                    else if (res.Kind is Assets.AssetReferenceResolutionKind.Conflict or Assets.AssetReferenceResolutionKind.Missing
+                             or Assets.AssetReferenceResolutionKind.ResolvedByPathFallback)
+                    {
+                        diagnostics.Add(res);
+                    }
+                }
+                if (!string.IsNullOrEmpty(mr.MeshGuid))
+                {
+                    var res = index.Resolve(mr.MeshGuid, mr.MeshPath);
+                    if (res.Kind == Assets.AssetReferenceResolutionKind.ResolvedByGuid)
+                    {
+                        string resolved = res.ResolvedPath;
+                        if (resolved.EndsWith(".obj", StringComparison.OrdinalIgnoreCase) &&
+                            mr.MeshPath != null && mr.MeshPath.EndsWith(".mesh", StringComparison.OrdinalIgnoreCase))
+                        {
+                            mr.MeshPath = resolved[..^4] + ".mesh";
+                        }
+                        else
+                        {
+                            mr.MeshPath = resolved;
+                        }
+                    }
+                    else if (res.Kind is Assets.AssetReferenceResolutionKind.Conflict or Assets.AssetReferenceResolutionKind.Missing
+                             or Assets.AssetReferenceResolutionKind.ResolvedByPathFallback)
+                    {
+                        diagnostics.Add(res);
+                    }
+                }
+            }
+            return diagnostics;
         }
 
         private static SceneFormatException Format(string message)

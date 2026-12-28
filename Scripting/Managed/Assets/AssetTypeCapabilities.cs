@@ -282,6 +282,7 @@ public static class AssetTypeCapabilities
         public byte[] CreateContent(AssetCreationContext context)
         {
             var scene = SceneModel.Create(context.LeafName);
+            scene.AssetGuid = AssetMeta.NewGuid();
             return SceneCodec.Encode(scene);
         }
     }

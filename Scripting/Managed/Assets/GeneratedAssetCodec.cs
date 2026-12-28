@@ -156,6 +156,7 @@ public abstract class GeneratedAssetCodec
             if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) throw new JsonException("Expected asset object.");
             string id = null;
             int? version = null;
+            string assetGuid = null;
             int start = -1, end = -1;
             while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
             {
@@ -168,6 +169,11 @@ public abstract class GeneratedAssetCodec
                         break;
                     case "version" when version == null:
                         version = reader.GetInt32();
+                        break;
+                    case "assetGuid" when assetGuid == null:
+                        if (reader.TokenType != JsonTokenType.String ||
+                            !AssetMeta.TryNormalizeGuid(reader.GetString(), out assetGuid))
+                            throw new JsonException("Invalid assetGuid.");
                         break;
                     case "data" when start < 0:
                         start = checked((int)reader.TokenStartIndex);
@@ -221,6 +227,7 @@ public sealed class GeneratedAssetCodec<T> : GeneratedAssetCodec where T : Resou
         var root = Decode(bytes, key, out var actual);
         if (actual != this || apply == null) throw new AssetFormatException(key, "Stale or read-only codec.");
         var field = Fields.FirstOrDefault(f => f.Key == key) ?? throw new AssetFormatException(key, "Unknown field.");
+        string preservedGuid = AssetMeta.TryReadHeaderGuid(bytes, out string existingGuid, out _) ? existingGuid : null;
         try
         {
             if (field.Kind == AssetFieldKind.Enum && !field.Choices.Any(c => c.Number == input.GetRawText()))
@@ -229,7 +236,7 @@ public sealed class GeneratedAssetCodec<T> : GeneratedAssetCodec where T : Resou
             reader.Read();
             apply((T)root, key, ref reader);
             if (reader.Read()) throw new JsonException("Unexpected input.");
-            return Encode((T)root);
+            return Encode((T)root, preservedGuid);
         }
         catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException or ArgumentException)
         {
@@ -237,7 +244,9 @@ public sealed class GeneratedAssetCodec<T> : GeneratedAssetCodec where T : Resou
         }
     }
 
-    public byte[] Encode(T value)
+    public byte[] Encode(T value) => Encode(value, null);
+
+    public byte[] Encode(T value, string assetGuid)
     {
         ArgumentNullException.ThrowIfNull(value);
         var buffer = new ArrayBufferWriter<byte>();
@@ -245,6 +254,8 @@ public sealed class GeneratedAssetCodec<T> : GeneratedAssetCodec where T : Resou
         writer.WriteStartObject();
         writer.WriteString("type", Id);
         writer.WriteNumber("version", Version);
+        if (!string.IsNullOrEmpty(assetGuid))
+            writer.WriteString("assetGuid", AssetMeta.NormalizeGuid(assetGuid));
         writer.WritePropertyName("data");
         write(writer, value);
         writer.WriteEndObject();

@@ -257,6 +257,7 @@ S→C  {"type":"result","requestId":22,"ok":true,"value":{"action":"select-tab",
 | select | generation、path、sequence（连接内递增的正整数） | `path`、`typeId`、`sequence` |
 | drag | path、gesture、generation、可选 ticket | 仅 `welcome.assetDrag` 为 true 时启用。按下时提交本连接递增的十进制 gesture，宿主返回一次性 ticket，越过拖动阈值后相同手势带回 ticket 确认。未开启、非活跃按压、失效或重放返回 `E_ASSET_AUTHORING` |
 | rename | path（内容根相对路径）、newName（同目录新名称，不含路径分隔符） | `path` 为重命名后的新相对路径。试玩期间、越界、含符号链接、虚拟/构建条目、重名冲突或当前已打开场景（及其父目录）一律返回 `E_ASSET_AUTHORING` |
+| move | path（内容根相对路径）、directory（目标目录相对路径，空串表示内容根） | `path` 为移动后的新相对路径（同步联动旁路 `.meta` 保留稳定 GUID）。试玩期间、越界、目录自嵌、含符号链接、虚拟/构建条目、重名冲突或当前已打开场景（及其父目录）一律返回 `E_ASSET_AUTHORING` |
 | delete | path（内容根相对路径） | `path` 为已删除的相对路径。试玩期间、越界、含符号链接（含目录子树内 junction）、虚拟/构建条目或当前已打开场景（及其父目录）一律返回 `E_ASSET_AUTHORING` |
 | reveal | path（内容根相对路径） | `path`（规范绝对路径）、`revealed`（布尔值；仅在非静默交互桌面下调系统资源管理器定位，静默/测试模式下返回 `revealed: false` 且不弹窗） |
 
