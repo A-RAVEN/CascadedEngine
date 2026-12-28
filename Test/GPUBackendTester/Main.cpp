@@ -23802,8 +23802,7 @@ public sealed class Empty : IGameScript {
 		expectGame("1,1,0");
 		// Defocus Game by clicking Inspector -> W must not reach GameInput.
 		auto inspPos = panelOrigin("Inspector");
-		auto vpOrigin = ImGui::GetMainViewport()->Pos;
-		clickPoint(inspPos.x + 24.f - vpOrigin.x, inspPos.y + 24.f - vpOrigin.y);
+		clickPoint(inspPos.x + 24.f, inspPos.y + 24.f);
 		runFrames(2);
 		if (readInt("shell_game_focused") != 0)
 			fail("E_DOCKED_GAME_DEFOCUS", "Game remained focused after clicking Inspector");

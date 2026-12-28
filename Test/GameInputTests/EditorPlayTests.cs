@@ -132,6 +132,69 @@ internal static class EditorPlayTests
         Check(!edRollback.Dirty && boxA.Transform.Position.x == 1f,
             "selection switch must roll back uncommitted preview edit");
 
-        Console.WriteLine("PASS: play snapshot, rollback, retry, activation ownership, RequestSelection and RequestTransformEdit guards");
+        // ED-03: EditorSceneDocument NewScene, TrySaveAs validation + persistence, dirty confirmation, and pre-armed Pause.
+        string tempRoot = System.IO.Path.Combine(Scripting.Managed.CascadedTemp.Root, "cascaded-ed03-unit-" + Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var lifecycle = new EditorSceneDocument();
+            lifecycle.RequestNew(tempRoot);
+            Check(lifecycle.Instance != null && lifecycle.Dirty && !lifecycle.HasSavedKey && lifecycle.Key == "Untitled.scene",
+                "RequestNew must create dirty untitled scene");
+
+            // Reject path traversal, rooted paths, and non-.scene extensions BEFORE touching storage.
+            foreach (string badPath in new[] { "../escape.scene", "..\\escape.scene", "C:\\evil.scene", "/abs.scene", "Scenes/note.txt", "" })
+            {
+                lifecycle.OpenSaveAsDialog(tempRoot);
+                Check(!lifecycle.TrySaveAs(tempRoot, badPath) && lifecycle.Error != null &&
+                      !lifecycle.Error.Contains("active host", StringComparison.OrdinalIgnoreCase) &&
+                      lifecycle.SaveAsOpen && lifecycle.Dirty,
+                    "TrySaveAs must reject invalid path at validation: " + badPath + " got: " + lifecycle.Error);
+            }
+
+            // Valid path passes validation (reaches host storage; without native host, failure preserves dirty & retryable SaveAs).
+            lifecycle.OpenSaveAsDialog(tempRoot);
+            Check(!lifecycle.TrySaveAs(tempRoot, "Scenes/SavedCopy.scene") &&
+                  lifecycle.Error != null && lifecycle.Error.Contains("active host", StringComparison.OrdinalIgnoreCase) &&
+                  lifecycle.Dirty && lifecycle.SaveAsOpen,
+                "TrySaveAs valid path must pass validation and preserve dirty state on storage error: " + lifecycle.Error);
+
+            // Dirty leave confirmation: Save opens SaveAs on untitled; Discard closes cleanly.
+            lifecycle.RequestClose();
+            Check(lifecycle.PendingConfirm && lifecycle.Instance != null, "dirty close must enter PendingConfirm");
+            lifecycle.ConfirmSwitch(true, tempRoot);
+            Check(lifecycle.SaveAsOpen && lifecycle.PendingConfirm, "Save-and-continue on untitled must open SaveAs");
+            lifecycle.ConfirmSwitch(false, tempRoot);
+            Check(!lifecycle.PendingConfirm && lifecycle.Instance == null && lifecycle.Key == "-",
+                "Discard confirmation must close document cleanly");
+
+            // Pre-armed Pause before Play -> frame 0 starts paused, RequestStep advances exactly 1 fixed step.
+            var armedPlay = new EditorScenePlay { DockedMode = true };
+            armedPlay.TogglePause();
+            Check(armedPlay.Paused, "TogglePause in edit mode must arm pause");
+            armedPlay.Request(document, "Level.scene");
+            var armedSession = armedPlay.Advance(null, null, offscreen: false);
+            Check(armedSession != null && armedSession.Simulation.Paused && armedPlay.Paused,
+                "pre-armed pause must start play session paused");
+            int steps = 0;
+            armedSession.Simulation.Advance(0.05, _ => ++steps);
+            Check(steps == 0 && armedSession.Simulation.StepIndex == 0, "paused session must execute 0 steps");
+            armedPlay.RequestStep();
+            armedSession.Simulation.Advance(0.05, _ => ++steps);
+            Check(steps == 1 && armedSession.Simulation.StepIndex == 1 && armedSession.Simulation.Paused,
+                "RequestStep must execute exactly 1 fixed step and stay paused");
+            armedSession.Simulation.Advance(0.05, _ => ++steps);
+            Check(steps == 1 && armedSession.Simulation.StepIndex == 1, "subsequent paused frame must stay frozen");
+            armedPlay.Finish();
+            Check(!armedPlay.Busy && !armedPlay.Paused && SceneRuntime.Active == null,
+                "Finish must reset armed pause and active scene");
+        }
+        finally
+        {
+            if (System.IO.Directory.Exists(tempRoot))
+                System.IO.Directory.Delete(tempRoot, recursive: true);
+        }
+
+        Console.WriteLine("PASS: play snapshot, rollback, retry, activation ownership, RequestSelection, RequestTransformEdit and ED-03/04 lifecycle guards");
     }
 }

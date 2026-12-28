@@ -122,6 +122,8 @@ namespace imgui_display
 
 		// Enter commits. Read the accepted UTF-8 text before the next InputTextOnEnter.
 		virtual bool InputTextOnEnter(castl::string const& label, castl::string const& value) = 0;
+		// Live edit text input. Returns true on edit; read updated UTF-8 text via AcceptedText().
+		virtual bool InputText(castl::string const& label, castl::string const& value) = 0;
 		virtual castl::string AcceptedText() const = 0;
 		virtual ColorValue ColorEdit(castl::string const& label, ColorValue value, bool alpha) = 0;
 		virtual float SliderFloat(castl::string const& label, float value, float minimum, float maximum) = 0;

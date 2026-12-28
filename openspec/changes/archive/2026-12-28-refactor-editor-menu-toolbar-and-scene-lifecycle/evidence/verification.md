@@ -31,9 +31,11 @@
 | 锁屏阻塞门禁 | `python -O Tools/check_editor_launcher.py --interactive --simulate-blocked` | **PASS**（退出码 `3`，输出 `ENVIRONMENT_BLOCKED`） |
 | 真实桌面交互门禁（双后端） | `python -O Tools/check_editor_launcher.py --interactive --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe --backends vulkan d3d12` | **PASS**（Vulkan + D3D12 全部 10 阶段 PASS：1_initial_and_dpi, 2_maximize_sync, 3_minimize_restore, 4_custom_resize, 5_sendinput_pick_gizmo `gizmoPixels=47`, 6_sendinput_camera_and_keys, 6b_file_close_and_empty_reopen, 7a_play_input_resize_os_close, 7b_play_toolbar_pause_step_stop, 8_clean_exit_and_scene_intact `0 graph errors`） |
 
-## 3. 人工目检关键态截图确认
+## 3. 人工目检关键态截图确认与复审整改补闭环
 
-已通过多模态读图核对双后端真桌面截图（`tmp/interactive-shots-{vulkan,d3d12}/{02_maximized,03_picked_gizmo}.png`）：
+已通过多模态读图核对双后端真桌面截图（`tmp/interactive-shots-{vulkan,d3d12}/{02_maximized,03_picked_gizmo,06_game_docked_before,09_game_preset_1280x720}.png`）：
 - 顶部主菜单栏（`文件` / `窗口`）与下方居中播放控制条（`运行` / `暂停` / `单步`）完整可见、无重叠，且与停靠面板区零遮挡；
 - `Inspector` 仅保留当前场景路径与实体属性/组件控件，不再含 `保存 / 关闭 / 运行 / 停止`；
 - `SceneView` 清晰绘制场景几何与 RGB 位移 Gizmo，底部 `资产浏览器` 正确展示 `Sandbox.scene`。
+- **双独立复审整改闭环**：新增通用 `IImGui::InputText`（`bindable-audit.md` 更新至 18 接口 / 207 方法 / 0 问题）修复 Save As 点击「保存」按钮实时落盘用户输入路径；`IMGUIContext.cpp` 补全全部 206 个编辑器中文 UI 字形（含 `嵌`）；`EditorPlayTests.cs` 补齐 `RequestNew` / `TrySaveAs` 越界与扩展名拒绝 / 脏切换确认 / 预置暂停单步单测；`check_editor_launcher.py --interactive` 收紧 `StepIndex + 1`、`Window -> Console` 显隐与 `重置默认布局` 断言。
+

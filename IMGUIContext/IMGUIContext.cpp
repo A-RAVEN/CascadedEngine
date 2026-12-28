@@ -594,6 +594,7 @@ namespace imgui_display
 	void IMGUIContext::UpdateDockingFrame()
 	{
 		m_TextureViewContexts.clear();
+		m_SceneViewContentRects.clear();
 		// editor-agent-control 1.2 / 2.1（design D2 / D3）：agent 三命令的轮询点。放在 `NewFrame` **之前** ——
 		// 页签注入必须在新帧开始前进 io 事件队列（design D3 的注入点），上一帧的捕获 RT 也要在开帧前读回。
 		// 门控关（或没有请求）时这里只多读一个环境变量：不建 RT、不跑捕获 pass。
@@ -1463,7 +1464,8 @@ namespace imgui_display
 				static ImVector<ImWchar> s_cjkGlyphRanges;
 				ImFontGlyphRangesBuilder glyphBuilder;
 				glyphBuilder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
-				glyphBuilder.AddText("资产浏览器层级列表选择对象视口等待场景就绪日志未接入");
+				glyphBuilder.AddText("资产浏览器层级列表选择对象视口等待场景就绪日志未接入"
+					"一不与中为也于产以件位作例保修值做停先入全关兼内册写冲击函切初到前加动包匹单占双取口句另只可号后含启器围图在场型壳复外失始字存实容寸对少就尺尾局层嵌工已布常并底建开异弃式引当录径待必恢戏或打找择按换撤擎收改放数文新旋无是景暂有期未本板柄染根格模止正步没法注浏消添渲游源版独玩理用留登的相确移程空突窗立端符等管类糖纹线组结继绪续编缩缺网置能自节范菜行表视览认记试请读象败资路转辑输过运选通部配重销闭间限除面顶项须默预");
 				glyphBuilder.BuildRanges(&s_cjkGlyphRanges);
 				io.Fonts->AddFontFromFileTTF(cjkFontPath.c_str(), fontSize, &cjkConfig, s_cjkGlyphRanges.Data);
 				CA_LOG("IMGUIContext：测试中文字体已并入字形图集（{}；范围=常用简体 + 窗标题「资产浏览器」）",

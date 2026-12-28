@@ -1329,24 +1329,36 @@ def run_interactive_backend(
             f"Docked Game view pixels did not visibly change after W/Space ({backend}): meanAbsDiff={game_diff:.2f}",
         )
 
-        # Toolbar Pause -> verify freeze -> Step -> verify stays paused
+        # Toolbar Pause -> verify freeze -> Step -> verify StepIndex advances by exact +1 and stays paused
         click_ui_rect("toolbar_pause_rect")
         time.sleep(0.15)
         _, sh_paused = query_editor(ws)
         require(int(sh_paused.get("scene_paused", 0)) == 1, f"Toolbar Pause did not pause docked Play ({backend}): {sh_paused}")
+        step_before = int(sh_paused.get("scene_play_step_index", -1))
+        require(step_before >= 0, f"Missing scene_play_step_index while paused ({backend}): {sh_paused}")
         digest_paused_1 = str(sh_paused.get("scene_play_transforms_digest", "-"))
         time.sleep(0.20)
         _, sh_paused_2 = query_editor(ws)
         require(
-            str(sh_paused_2.get("scene_play_transforms_digest", "-")) == digest_paused_1,
-            f"Transforms moved while docked Play was paused ({backend})",
+            int(sh_paused_2.get("scene_play_step_index", -1)) == step_before
+            and str(sh_paused_2.get("scene_play_transforms_digest", "-")) == digest_paused_1,
+            f"Simulation advanced while docked Play was paused ({backend}): before={step_before} after={sh_paused_2.get('scene_play_step_index')}",
         )
         click_ui_rect("toolbar_step_rect")
-        time.sleep(0.15)
-        _, sh_stepped = query_editor(ws)
-        require(int(sh_stepped.get("scene_paused", 0)) == 1, f"Toolbar Step unexpectedly unpaused docked Play ({backend}): {sh_stepped}")
+        dl_step = time.monotonic() + 3.0
+        sh_stepped = sh_paused_2
+        while time.monotonic() < dl_step:
+            _, sh_stepped = query_editor(ws)
+            if int(sh_stepped.get("scene_play_step_index", -1)) == step_before + 1:
+                break
+            time.sleep(0.05)
+        require(
+            int(sh_stepped.get("scene_paused", 0)) == 1
+            and int(sh_stepped.get("scene_play_step_index", -1)) == step_before + 1,
+            f"Toolbar Step did not advance exactly +1 fixed step while staying paused ({backend}): before={step_before} after={sh_stepped}",
+        )
 
-        # Unpause and test focus-loss input isolation by clicking Inspector
+        # Unpause and test focus-loss input isolation by clicking Inspector + focus-regain restoration
         click_ui_rect("toolbar_pause_rect")
         time.sleep(0.10)
         f_insp, _ = query_editor(ws)
@@ -1357,8 +1369,37 @@ def run_interactive_backend(
         time.sleep(0.15)
         _, sh_defoc = query_editor(ws)
         require(int(sh_defoc.get("shell_game_focused", 1)) == 0, f"Game stayed focused after clicking Inspector ({backend}): {sh_defoc}")
-        send_key(ord("W"), hold_s=0.15)
-        time.sleep(0.10)
+        # Wait briefly for any residual physics velocity from earlier jump to settle, then verify unfocused W does NOT move player
+        dl_settle = time.monotonic() + 3.0
+        settled_digest = str(sh_defoc.get("scene_play_transforms_digest", "-"))
+        while time.monotonic() < dl_settle:
+            time.sleep(0.15)
+            _, sh_s = query_editor(ws)
+            cur_d = str(sh_s.get("scene_play_transforms_digest", "-"))
+            if cur_d == settled_digest and cur_d != "-":
+                break
+            settled_digest = cur_d
+        send_key(ord("W"), hold_s=0.25)
+        time.sleep(0.12)
+        _, sh_after_unfocused_w = query_editor(ws)
+        require(
+            int(sh_after_unfocused_w.get("shell_game_focused", 1)) == 0
+            and str(sh_after_unfocused_w.get("scene_play_transforms_digest", "-")) == settled_digest,
+            f"Unfocused W leaked into docked Game input ({backend}): before={settled_digest} after={sh_after_unfocused_w}",
+        )
+        # Click back inside Game viewport -> verify focus restored and W drives transforms again
+        gx, gy = client_to_screen(main_hwnd, game_crop[0] + game_crop[2] * 0.5, game_crop[1] + game_crop[3] * 0.5)
+        send_mouse_click(gx, gy, "left", hold_s=0.05)
+        time.sleep(0.12)
+        _, sh_refoc = query_editor(ws)
+        require(int(sh_refoc.get("shell_game_focused", 0)) == 1, f"Clicking Game viewport did not restore focus ({backend}): {sh_refoc}")
+        send_key(ord("W"), hold_s=0.30)
+        time.sleep(0.12)
+        _, sh_after_refoc_w = query_editor(ws)
+        require(
+            str(sh_after_refoc_w.get("scene_play_transforms_digest", "-")) != settled_digest,
+            f"Refocused Game viewport did not respond to W ({backend}): digest stayed {settled_digest}",
+        )
         # Stop docked Play
         click_ui_rect("toolbar_play_rect")
         dl_stop = time.monotonic() + 8.0
@@ -1411,6 +1452,23 @@ def run_interactive_backend(
         time.sleep(0.20)
         user32.PostMessageW(ctypes.c_void_p(play_hwnd), WM_CLOSE, 0, 0)
         wait_play_state(0, timeout_s=10.0)
+        click_ui_rect("game_mode_toggle_rect")
+        time.sleep(0.12)
+        _, sh_back_docked = query_editor(ws)
+        require(str(sh_back_docked.get("scene_play_mode", "")) == "docked", f"Failed restoring docked play mode ({backend}): {sh_back_docked}")
+        # Verify Window menu panel hide (Console) + Reset Default Layout restoration
+        click_ui_rect("menu_window_rect")
+        time.sleep(0.12)
+        click_ui_rect("menu_window_console_rect")
+        time.sleep(0.15)
+        _, sh_hide_console = query_editor(ws)
+        require(int(sh_hide_console.get("shell_window_console", -1)) == 0, f"Window->Console did not hide Console ({backend}): {sh_hide_console}")
+        click_ui_rect("menu_window_rect")
+        time.sleep(0.12)
+        click_ui_rect("menu_window_reset_rect")
+        time.sleep(0.20)
+        _, sh_reset_layout = query_editor(ws)
+        require(int(sh_reset_layout.get("shell_window_console", 0)) == 1, f"Window->Reset Default Layout did not restore Console ({backend}): {sh_reset_layout}")
         print(f"[interactive:{backend}] 7b_game_edit_preview_presets_and_popup_smoke=PASS")
 
         # 8. Clean close main window -> verify exit code 0, zero scene mutation, zero lingering

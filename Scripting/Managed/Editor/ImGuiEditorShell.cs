@@ -195,6 +195,8 @@ namespace Scripting.Managed.Editor
         private static ItemRect? s_menuWindowRect;
         private static ItemRect? s_menuSaveRect;
         private static ItemRect? s_menuCloseRect;
+        private static ItemRect? s_menuWindowConsoleRect;
+        private static ItemRect? s_menuWindowResetRect;
         private static ItemRect? s_toolbarPlayRect;
         private static ItemRect? s_toolbarPauseRect;
         private static ItemRect? s_toolbarStepRect;
@@ -225,6 +227,7 @@ namespace Scripting.Managed.Editor
             string gameRect = s_hasGameRect && s_lastGameRect.visible ? RectText(s_lastGameRect) : "-";
             lock (Document)
             {
+                ulong stepIdx = Document.Play.Session?.Simulation.StepIndex ?? 0UL;
                 return rt + "|" + rect + "|" + gameRt + "|" + gameRect + "|" +
                        (s_hasGameRect && s_lastGameRect.visible ? "1" : "0") + "|" +
                        (GameInputAllowed ? "1" : "0") + "|" +
@@ -232,6 +235,7 @@ namespace Scripting.Managed.Editor
                        Document.Key + "|" + (Document.Instance?.Entities.Count ?? 0) + "|" +
                        Document.Selection + "|" + (Document.Dirty ? "1" : "0") + "|" +
                        (Document.Play.Busy ? "1" : "0") + "|" + (Document.Play.Paused ? "1" : "0") + "|" +
+                       stepIdx + "|" + s_windowConsole + "|" +
                        (Document.PendingConfirm ? "1" : "0") + "|" + (Document.SaveAsOpen ? "1" : "0") + "|" +
                        (s_fileMenuWasOpen ? "1" : "0");
             }
@@ -254,6 +258,7 @@ namespace Scripting.Managed.Editor
             string selection;
             int play;
             int paused;
+            ulong playStepIndex;
             string playMode;
             int hasDocument;
             int pendingConfirm;
@@ -269,6 +274,7 @@ namespace Scripting.Managed.Editor
                 selection = Document.Selection ?? "-";
                 play = Document.Play.Busy ? 1 : 0;
                 paused = Document.Play.Paused ? 1 : 0;
+                playStepIndex = Document.Play.Session?.Simulation.StepIndex ?? 0UL;
                 playMode = Document.Play.DockedMode ? "docked" : "popup";
                 hasDocument = Document.Instance != null ? 1 : 0;
                 pendingConfirm = Document.PendingConfirm ? 1 : 0;
@@ -300,6 +306,7 @@ namespace Scripting.Managed.Editor
                 ["shell_scene_rt"] = rt,
                 ["shell_rect_sceneview"] = svRect,
                 ["shell_window_game"] = s_windowGame,
+                ["shell_window_console"] = s_windowConsole,
                 ["shell_rect_game"] = gameRect,
                 ["shell_game_rt"] = gameRt,
                 ["shell_game_renders"] = s_gameRenders,
@@ -314,6 +321,7 @@ namespace Scripting.Managed.Editor
                 ["scene_selection"] = selection,
                 ["scene_play"] = play,
                 ["scene_paused"] = paused,
+                ["scene_play_step_index"] = playStepIndex,
                 ["scene_has_document"] = hasDocument,
                 ["scene_pending_confirm"] = pendingConfirm,
                 ["scene_save_as_open"] = saveAsOpen,
@@ -326,6 +334,8 @@ namespace Scripting.Managed.Editor
                 ["menu_window_rect"] = s_menuWindowRect is { } mwr ? ItemRectText(mwr) : "-",
                 ["menu_save_rect"] = s_menuSaveRect is { } msr ? ItemRectText(msr) : "-",
                 ["menu_close_rect"] = s_menuCloseRect is { } mcr ? ItemRectText(mcr) : "-",
+                ["menu_window_console_rect"] = s_menuWindowConsoleRect is { } mwc ? ItemRectText(mwc) : "-",
+                ["menu_window_reset_rect"] = s_menuWindowResetRect is { } mwrst ? ItemRectText(mwrst) : "-",
                 ["confirm_save_rect"] = confirmSaveRect,
                 ["confirm_discard_rect"] = confirmDiscardRect,
                 ["confirm_cancel_rect"] = confirmCancelRect,
@@ -547,6 +557,8 @@ namespace Scripting.Managed.Editor
             s_menuWindowRect = null;
             s_menuSaveRect = null;
             s_menuCloseRect = null;
+            s_menuWindowConsoleRect = null;
+            s_menuWindowResetRect = null;
             bool fileMenuOpenThisFrame = false;
             if (!s_imgui.BeginMainMenuBar()) return;
             bool fileMenu = s_imgui.BeginMenu("文件", true);
@@ -632,13 +644,17 @@ namespace Scripting.Managed.Editor
                     s_showAssetBrowser = !s_showAssetBrowser;
                     if (s_showAssetBrowser) s_imgui.FocusWindow("资产浏览器");
                 }
-                if (s_imgui.MenuItem("Console", s_showConsole, true))
+                bool clickConsole = s_imgui.MenuItem("Console", s_showConsole, true);
+                s_menuWindowConsoleRect = s_imgui.LastItemRect();
+                if (clickConsole)
                 {
                     s_showConsole = !s_showConsole;
                     if (s_showConsole) s_imgui.FocusWindow(ConsoleWindow);
                 }
                 s_imgui.Separator();
-                if (s_imgui.MenuItem("重置默认布局", false, true))
+                bool clickReset = s_imgui.MenuItem("重置默认布局", false, true);
+                s_menuWindowResetRect = s_imgui.LastItemRect();
+                if (clickReset)
                 {
                     s_showSceneView = s_showGameView = s_showHierarchy = s_showInspector = s_showAssetBrowser = s_showConsole = true;
                     s_imgui.RequestResetDockLayout();
@@ -663,7 +679,7 @@ namespace Scripting.Managed.Editor
                     bool hasDoc = Document.Instance != null;
                     bool playing = Document.Play.Busy;
                     bool paused = Document.Play.Paused;
-                    bool canTogglePlay = playing || (hasDoc && !Document.PendingConfirm);
+                    bool canTogglePlay = playing || (hasDoc && !Document.PendingConfirm && !Document.SaveAsOpen);
                     s_imgui.BeginDisabled(!canTogglePlay);
                     bool clickPlay = s_imgui.Button(playing ? "停止##ToolbarPlay" : "运行##ToolbarPlay");
                     s_toolbarPlayRect = s_imgui.LastItemRect();
@@ -948,6 +964,8 @@ namespace Scripting.Managed.Editor
             if (modeClicked && !playing)
                 Document.Play.DockedMode = !Document.Play.DockedMode;
 
+            bool zeroSized = s_hasGameRect && s_lastGameRect.visible &&
+                (s_lastGameRect.width < 1.0f || s_lastGameRect.height < 1.0f);
             float availW = s_hasGameRect && s_lastGameRect.width >= 1.0f ? s_lastGameRect.width : DockingSceneTarget.InitialSize;
             float availH = s_hasGameRect && s_lastGameRect.height >= 1.0f ? s_lastGameRect.height : DockingSceneTarget.InitialSize;
             var (targetW, targetH) = ComputeGameTargetSize(availW, availH);
@@ -957,7 +975,7 @@ namespace Scripting.Managed.Editor
             bool hasGamePipeline = GameAssembly.Rendering?.Has(ViewportPurpose.Game) == true;
             bool frameReady = false;
 
-            if (s_gameTarget != null)
+            if (s_gameTarget != null && !zeroSized)
             {
                 if (dockedPlay)
                 {
@@ -1018,6 +1036,12 @@ namespace Scripting.Managed.Editor
                         frameReady = true;
                     }
                 }
+            }
+            if (!frameReady && zeroSized && s_gameTarget?.Ready == true)
+            {
+                // Keep measuring the panel while zero-sized so restoring positive dimensions resumes rendering
+                // without submitting redundant GPU work every frame.
+                frameReady = true;
             }
             if (!string.IsNullOrEmpty(s_gameError)) s_imgui.Text(s_gameError);
             s_imgui.End();
@@ -1132,6 +1156,7 @@ namespace Scripting.Managed.Editor
                 Append(block, "scene_play", Document.Play.Busy ? 1 : 0);
                 Append(block, "scene_play_mode", Document.Play.DockedMode ? "docked" : "popup");
                 Append(block, "scene_paused", Document.Play.Paused ? 1 : 0);
+                Append(block, "scene_play_step_index", Document.Play.Session?.Simulation.StepIndex ?? 0);
                 Append(block, "scene_has_document", Document.Instance != null ? 1 : 0);
                 Append(block, "scene_pending_confirm", Document.PendingConfirm ? 1 : 0);
                 Append(block, "scene_save_as_open", Document.SaveAsOpen ? 1 : 0);

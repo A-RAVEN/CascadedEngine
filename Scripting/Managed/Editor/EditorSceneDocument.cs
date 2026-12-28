@@ -140,7 +140,7 @@ internal sealed class EditorSceneDocument
 
     internal void StartPlay()
     {
-        if (Play.Busy || Instance == null || pending) return;
+        if (Play.Busy || Instance == null || pending || saveAsOpen) return;
         CancelActivePreviewEditIfAny();
         componentInspector.Reset();
         Play.Request(Instance, Key);
@@ -189,7 +189,7 @@ internal sealed class EditorSceneDocument
         Generation++;
     }
 
-    private void ConfirmSwitch(bool save, string fallbackContentRoot)
+    internal void ConfirmSwitch(bool save, string fallbackContentRoot)
     {
         try
         {
@@ -414,12 +414,10 @@ internal sealed class EditorSceneDocument
         {
             if (ui.Begin("另存场景##SceneSaveAs", FloatingDialogFlags))
             {
-                ui.Text("输入相对于 CAResources 的 .scene 路径，按 Enter 确认：");
-                if (ui.InputTextOnEnter("路径##SceneSaveAsPath", saveAsDraft))
+                ui.Text("输入相对于 CAResources 的 .scene 路径后点击保存：");
+                if (ui.InputText("路径##SceneSaveAsPath", saveAsDraft))
                 {
-                    string accepted = ui.AcceptedText();
-                    saveAsDraft = accepted;
-                    TrySaveAs(fallbackContentRoot, accepted);
+                    saveAsDraft = ui.AcceptedText();
                 }
                 if (ui.Button("保存##SceneSaveAsSubmit"))
                 {
@@ -481,6 +479,7 @@ internal sealed class EditorSceneDocument
             if (Instance == null)
             {
                 ui.TextWrapped("当前未打开场景。请通过顶部「文件」菜单或双击资产浏览器中的 .scene 打开。");
+                if (error != null) ui.Text(error);
                 return;
             }
             ui.Text(Key + (dirty ? " *" : ""));

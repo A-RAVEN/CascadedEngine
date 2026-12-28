@@ -33,9 +33,11 @@
 | 锁屏阻塞门禁 | `python -O Tools/check_editor_launcher.py --interactive --simulate-blocked` | **PASS**（退出码 `3`，输出 `ENVIRONMENT_BLOCKED`） |
 | 真实桌面交互门禁（双后端） | `python -O Tools/check_editor_launcher.py --interactive --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe --backends vulkan d3d12` | **PASS**（Vulkan + D3D12 全部 10 阶段 PASS：7a `digestChanged=True, gamePixelDiff=12.97(vk)/12.60(d3d12), popupWindows=0`；7b `PASS`；8 `0 graph errors`） |
 
-## 3. 人工目检关键态截图确认
+## 3. 人工目检关键态截图确认与复审整改补闭环
 
-已通过多模态读图核对双后端真桌面关键态截图（`tmp/interactive-shots-{vulkan,d3d12}/{06_game_docked_before,07_game_docked_after,09_game_preset_1280x720}.png`）：
-- 中央节点 `SceneView` / `Game` 双页签并存，顶部控制条（`Free / 16:9 / 16:10 / 4:3 / 1280x720`、RT 尺寸、`模式:内嵌`）无遮挡且试玩期正确禁灰模式切换；
+已通过多模态读图核对整改后的双后端真桌面关键态高分辨率截图（`tmp/interactive-shots-{vulkan,d3d12}/{06_game_docked_before,07_game_docked_after,09_game_preset_1280x720}.png`）：
+- 中央节点 `SceneView` / `Game` 双页签并存，顶部控制条（`Free / 16:9 / 16:10 / 4:3 / 1280x720`、RT 尺寸、`模式:内嵌` 字形完整无 `?`）无遮挡且试玩期正确禁灰模式切换；
 - 内嵌试玩无弹出 OS 窗，真实 `SendInput` `W`/`Space` 后角色胶囊清晰前移并跳上黄色箱体，第三人称相机平滑跟随；
 - 切换 `1280x720` 预设后，编辑态 `Game` 预览按 16:9 等比居中显示且左右保留对称深色信箱边框，无拉伸变形。
+- **双独立复审整改闭环**：修复 `DrawGameView()` 在页签可见但内容区零尺寸（`width < 1 || height < 1`）时跳过全部离屏 GPU 绘制（`zeroSized` 路径 0 提交）；`IMGUIContext.cpp` 每帧清 `m_SceneViewContentRects` 消除隐藏态残留矩形；`check_editor_launcher.py --interactive` Stage 7a 收紧至精确校验 `scene_play_step_index == before + 1`、失焦发送 `W` 摘要零变化及重新点击 `Game` 恢复响应，Stage 7b 补全恢复 `docked` 模式与 `Window -> Console / 重置默认布局` 校验。
+

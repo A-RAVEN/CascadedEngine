@@ -20,11 +20,11 @@
 | `resource_management::ResourceImporter` | 4 | `GeneralResources/header/CAResource/ResourceImporter.h` |
 | `resource_management::ResourceImporterProductions` | 3 | `GeneralResources/header/CAResource/ResourceImporter.h` |
 | `cs_script::IResourceRegistry` | 13 | `Interface/ScriptHost/header/ScriptHost/IResourceRegistry.h` |
-| `imgui_display::IImGui` | 36 | `IMGUIContext/header/IMGUIContext/IImGui.h` |
+| `imgui_display::IImGui` | 37 | `IMGUIContext/header/IMGUIContext/IImGui.h` |
 | `imgui_display::IImGuiUI` | 1 | `IMGUIContext/header/IMGUIContext/IImGuiUI.h` |
 | `cef_webview::ICefPanel` | 30 | `CefWebView/header/CefWebView/ICefPanel.h` |
 | `cef_webview::ICefPanelCallback` | 3 | `CefWebView/header/CefWebView/ICefPanel.h` |
-| **合计** | **206** | |
+| **合计** | **207** | |
 
 **谁实现（csharp-reverse-interface-binding 2.3）**：绑定面第一次出现"实现方在托管侧"的接口。主表 105 行**逐行加一列会让既有行的固定列号（`可绑性` / `理由或建议`）全部移位**，判据（`check_bindable_audit.py` 按固定下标读这两列）与人工核对都会更容易读错；所以"谁实现"按接口单列一张表，行级结论仍在主表。**这一列就是本批要求的"谁实现"列**，每个接口恰好一行。
 
@@ -202,6 +202,7 @@
 | `imgui_display::IImGui::SameLine` | 无参、`void` 返回 | 无参 → void | 无 | 无 | 可绑 | 同行排列操作 | 不失败 |
 | `imgui_display::IImGui::SeparatorText` | `castl::string const&` → `void` | UTF-8 标签 → void | 一次（标签） | 调用方 | 可绑 | 面板分组标题 | 不失败 |
 | `imgui_display::IImGui::InputTextOnEnter` | 两个 `castl::string const&` → bool | 两对 UTF-8 地址与长度 → int32 | 每个参数一次 | 调用方 | 可绑 | 单行输入，Enter 确认 | 不失败 |
+| `imgui_display::IImGui::InputText` | 两个 `castl::string const&` → bool | 两对 UTF-8 地址与长度 → int32 | 每个参数一次 | 调用方 | 可绑 | 单行实时输入，每次编辑返回 true 并通过 `AcceptedText` 读取 | 不失败 |
 | `imgui_display::IImGui::AcceptedText` | 无参 → `castl::string` | UTF-8 取长与复制 | 两次 | 显示侧 | 可绑 | 无副作用地读取上一输入控件确认的文本 | 不失败 |
 | `imgui_display::IImGui::LastItemRect` | 无参 → `imgui_display::ItemRect`（四 float 纯标量记录） | 无参 → `ItemRectC`（16 字节镜像 + 逐字段布局自检） | 无 | 调用方 | 可绑 | 返回上一个 ImGui 控件相对主视口的布局矩形（`GetItemRectMin/Size`），供编辑器工具栏/状态观测零硬编码读取 | 不失败 |
 | `imgui_display::IImGui::BeginMainMenuBar` | 无参 → `bool` | 无参 → `int32` | 无 | 调用方 | 可绑 | 转发 `ImGui::BeginMainMenuBar`，开启主视口顶部主菜单栏 | 不失败 |

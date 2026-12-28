@@ -559,6 +559,7 @@ imgui_display::IImGui	forward	320	live	SetCursorPosX	SetCursorPosX	imgui_display
 imgui_display::IImGui	forward	328	live	ContentRegionWidth	ContentRegionWidth	imgui_display::IImGui::ContentRegionWidth() -> float
 imgui_display::IImGui	forward	336	live	FocusWindow	FocusWindow	imgui_display::IImGui::FocusWindow(const std::basic_string<char> &) -> void
 imgui_display::IImGui	forward	344	live	RequestResetDockLayout	RequestResetDockLayout	imgui_display::IImGui::RequestResetDockLayout() -> void
+imgui_display::IImGui	forward	352	live	InputText	InputText	imgui_display::IImGui::InputText(const std::basic_string<char> &,const std::basic_string<char> &) -> bool
 imgui_display::IImGuiUI	reverse	0	live	OnFrame	OnFrame	imgui_display::IImGuiUI::OnFrame() -> void
 imgui_display::IImGuiUI	reverse	8	live	TakeLastError	TakeLastError	@TakeLastError
 ns1::Device	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode

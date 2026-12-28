@@ -146,6 +146,23 @@ namespace imgui_display
 			return accepted;
 		}
 
+		bool InputText(castl::string const& label, castl::string const& value) override
+		{
+			BeginInput(label);
+			m_AcceptedText = value;
+			auto resize = [](ImGuiInputTextCallbackData* data) {
+				auto& text = *static_cast<castl::string*>(data->UserData);
+				text.resize(data->BufTextLen);
+				data->Buf = text.data();
+				return 0;
+			};
+			bool changed = ImGui::InputText("##text", m_AcceptedText.data(),
+				m_AcceptedText.capacity() + 1, ImGuiInputTextFlags_CallbackResize,
+				resize, &m_AcceptedText);
+			ImGui::PopID();
+			return changed;
+		}
+
 		castl::string AcceptedText() const override { return m_AcceptedText; }
 
 		ColorValue ColorEdit(castl::string const& label, ColorValue value, bool alpha) override
