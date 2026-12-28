@@ -98,6 +98,7 @@ namespace cef_webview
 	private:
 		void SetError(std::string const& error);
 		bool ResolveRenderer(std::string& error);
+		int ResolveMouseClickCount(int button, int x, int y, bool down);
 		void DispatchEvents();
 		ICefPanelCallback* ResolveCallback() const;
 
@@ -139,5 +140,10 @@ namespace cef_webview
 		bool visible_ = true;
 		int32_t viewWidth_ = 1;
 		int32_t viewHeight_ = 1;
+		int lastClickButton_ = -1;
+		int lastClickX_ = 0;
+		int lastClickY_ = 0;
+		int lastClickCount_ = 0;
+		uint64_t lastClickTimeMs_ = 0;
 	};
 }  // namespace cef_webview

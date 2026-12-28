@@ -674,6 +674,7 @@ function clearSelection(): void {
   selectRequest = 0;
   selectedPath = '';
   latestDetailsRequestId = 0;
+  updateSelectionDom();
   detailsEl.removeAttribute('data-path');
   detailsEl.dataset.state = 'empty';
   detailsEl.textContent = '未选中条目。';

@@ -485,9 +485,11 @@ namespace cef_webview
 			if (e.key < 0 || e.key > 2) break;
 			static constexpr uint32_t flags[] = {EVENTFLAG_LEFT_MOUSE_BUTTON, EVENTFLAG_RIGHT_MOUSE_BUTTON, EVENTFLAG_MIDDLE_MOUSE_BUTTON};
 			static constexpr cef_mouse_button_type_t buttons[] = {MBT_LEFT, MBT_RIGHT, MBT_MIDDLE};
-			if (e.action) mouseFlags_ |= flags[e.key]; else mouseFlags_ &= ~flags[e.key];
+			bool const down = e.action != 0;
+			if (down) mouseFlags_ |= flags[e.key]; else mouseFlags_ &= ~flags[e.key];
 			pointer.modifiers = mods | mouseFlags_;
-			host->SendMouseClickEvent(pointer, buttons[e.key], !e.action, 1);
+			int const clickCount = ResolveMouseClickCount(e.key, pointer.x, pointer.y, down);
+			host->SendMouseClickEvent(pointer, buttons[e.key], !down, clickCount);
 			break;
 		}
 		case InputKind::Wheel:
@@ -545,6 +547,33 @@ namespace cef_webview
 		}
 	}
 
+	int CefPanel::ResolveMouseClickCount(int button, int x, int y, bool down)
+	{
+		if (!down)
+		{
+			return lastClickCount_ > 0 ? lastClickCount_ : 1;
+		}
+		uint64_t const now = GetTickCount64();
+		uint64_t const maxTime = static_cast<uint64_t>(GetDoubleClickTime());
+		int const maxDx = std::max(4, GetSystemMetrics(SM_CXDOUBLECLK) / 2);
+		int const maxDy = std::max(4, GetSystemMetrics(SM_CYDOUBLECLK) / 2);
+		bool const withinTime = lastClickTimeMs_ != 0 && (now - lastClickTimeMs_) <= maxTime;
+		bool const withinDist = std::abs(x - lastClickX_) <= maxDx && std::abs(y - lastClickY_) <= maxDy;
+		if (button == lastClickButton_ && withinTime && withinDist)
+		{
+			lastClickCount_ = (lastClickCount_ % 3) + 1;
+		}
+		else
+		{
+			lastClickCount_ = 1;
+		}
+		lastClickButton_ = button;
+		lastClickX_ = x;
+		lastClickY_ = y;
+		lastClickTimeMs_ = now;
+		return lastClickCount_;
+	}
+
 	void CefPanel::SendMouseMove(float x, float y)
 	{
 		if (host_ == nullptr || host_->browser() == nullptr)
@@ -577,7 +606,8 @@ namespace cef_webview
 		{
 			buttonType = MBT_MIDDLE;
 		}
-		host_->browser()->GetHost()->SendMouseClickEvent(event, buttonType, !down, 1);
+		int const clickCount = ResolveMouseClickCount(button, event.x, event.y, down);
+		host_->browser()->GetHost()->SendMouseClickEvent(event, buttonType, !down, clickCount);
 	}
 
 	void CefPanel::SendMouseWheel(float x, float y, int32_t deltaY)
