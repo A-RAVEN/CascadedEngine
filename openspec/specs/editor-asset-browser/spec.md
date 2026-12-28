@@ -97,27 +97,27 @@ MUST 有 `IDisplayProvider`（C# 编辑器侧）+ 注册表 + 默认提供者（
 
 ### Requirement: 资产浏览器必须有视觉与读回验收且回归零差异
 
-MUST 新增 tester 第 23 用例 `TestEditorAssetBrowser`（--list 22→23）：C++ 侧 WebSocket 发 list-assets 断言条目与真实文件一致 + 刷新可见新增 + 空根空态。MUST 有真实打开界面的截图 + 主循环 read_image 核对底部通栏资产浏览器 dock 渲染（编辑器任务硬要求，无截图无条件不通过）。既有 22 用例 + CoreTests MUST 全绿；绑定产物 MUST 逐字节不变（本批不碰生成器/原生接口）。**代码型源显示的视觉验收在 editor-code-source-display（TestCodeSourceDisplay 钉死临时夹具）**；本要求的视觉夹具用**探针 shLib（ShaderLibraries/Browser.shLib，落默认仍显）+ 数据型探针资产**，不依赖真实 shLib 显隐。
+MUST 保持 `TestEditorAssetBrowser`、`TestEditorImGuiShell`、`TestCefWebPanel`、`TestEditorAgentControl` 双后端全绿，并确保双栏 Unity 风格前端保留 `#asset-tree`、`details[data-path]`、`.tree-file[data-path][data-kind][data-selected="1"]`、`#asset-filter`、`#asset-count`、`#asset-details`、`#refresh-assets` 等稳定 DOM 契约。MUST 通过真实桌面高分辨率截图人工目检核对底部 Unity 风格双栏资产浏览器（左栏目录树、右栏矢量图标网格/列表视图、面包屑工具栏及右键 `Create` 菜单）排版清晰无裁切无重叠。既有绑定产物 MUST 逐字节不变（本批不碰生成器/原生接口）。
 
 #### Scenario: 用例清单与读回
 
-- **WHEN** 跑 `GPUBackendTester.exe --list` 与 TestEditorAssetBrowser
-- **THEN** MUST 列含 TestEditorAssetBrowser；用例 MUST 断言 list-assets 条目与预置文件逐条一致、刷新新增可见、空根空态
+- **WHEN** 跑 `GPUBackendTester.exe --list` 与双后端 `TestEditorAssetBrowser`、`TestCefWebPanel`、`TestEditorImGuiShell`、`TestEditorAgentControl`
+- **THEN** 全部用例 MUST 通过；`list-assets` 条目与预置文件逐条一致、刷新新增可见、空根空态正常
 
-#### Scenario: 截图视觉验收
+#### Scenario: Unity 风格双栏与右键菜单真桌面视觉验收
 
-- **WHEN** 交互模式真实打开编辑器界面，底部通栏资产浏览器 dock 渲染**探针夹具**（临时根：ShaderLibraries/Browser.shLib 落默认 + CSharpProbe/*.res 数据型）
-- **THEN** 截图 MUST 经 read_image 核对底部 dock 可见且列出预置资产行（**两列：路径/种类，极简，无大小/时间/已注册列**；路径 MUST 含探针文件 ShaderLibraries/Browser.shLib / CSharpProbe/Contrast.res / CSharpProbe/Imported_A.res / CSharpProbe/Imported_B.res）；抓窗 MUST 用 CoreWebView2.CapturePreviewAsync 经自检钩子落盘（不依赖前景），MUST NOT 置前/最小化/移动用户窗口（AGENTS §2）；抓不到内容或缺截图或画面不符 MUST 判不通过
+- **WHEN** 在真实桌面下通过 `Tools/check_editor_launcher.py --interactive` 打开 `Samples/PhysicsSandbox3D` 并截取默认 `1280x720`、最大化 `2560x1511` 及打开右键/新建菜单状态的高分辨率截图，经多模态读图人工目检
+- **THEN** 截图 MUST 清晰呈现 Unity 风格左栏目录树与右栏带矢量图标的内容网格、面包屑工具栏与 `+ 新建` / 过滤 / 视图切换控件，无文字重叠或菜单越界裁切
 
 #### Scenario: 空根空态与刷新可见（视觉）
 
-- **WHEN** 交互资源根覆盖开关 `CASCADED_EDITOR_ASSET_ROOT` 指向临时空目录打开编辑器；及向临时根新增一个数据型文件后点 #refresh-assets
-- **THEN** 空根截图 MUST 显示空态文案（非错误）；刷新后截图 MUST 比刷新前多一行；空根构造 MUST NOT 移动/删除用户 CAAssets 文件
+- **WHEN** 交互资源根覆盖开关 `CASCADED_EDITOR_ASSET_ROOT` 指向临时空目录打开编辑器；及向临时根新增一个数据型文件后点 `#refresh-assets`
+- **THEN** 空根显示清晰空态文案（非错误）；刷新后列表立即出现新增条目；空根构造 MUST NOT 移动/删除用户资产文件
 
 #### Scenario: 回归零差异
 
-- **WHEN** 本批完成后既有 22 用例同进程顺序跑、TestEditorAssetBrowser 独立进程跑、CoreTests、绑定基线比对
-- **THEN** 既有 22 用例 name+status MUST 与上批基线 report 零差异、新用例独立进程两后端 MUST 过、CoreTests MUST exit 0 且 PASSED 26 行；既有绑定产物 MUST 逐字节不变（基线 0/0/0）
+- **WHEN** 本批完成后执行双后端全量回归、`CoreTests`、`GameInputTests` 与绑定基线比对
+- **THEN** 全量测试 MUST 通过，既有绑定产物与封装门禁零回归
 
 ### Requirement: 资产条目必须可选中并按需显示详情
 

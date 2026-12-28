@@ -1042,6 +1042,10 @@ def run_interactive_backend(
     simulate_blocked: bool = False,
 ) -> int:
     sandbox_scene = repo_root / "Samples" / "PhysicsSandbox3D" / "CAResources" / "Scenes" / "Sandbox.scene"
+    sandbox_resources = repo_root / "Samples" / "PhysicsSandbox3D" / "CAResources"
+    temp_ed06_dir = sandbox_resources / f"_TempVerifyED06_{backend}"
+    if temp_ed06_dir.exists():
+        shutil.rmtree(temp_ed06_dir, ignore_errors=True)
     scene_before = sandbox_scene.read_bytes()
     port = 18610 + (0 if backend == "vulkan" else 1)
     readings_file = Path(tempfile.gettempdir()) / f"cascaded-interactive-{backend}-{os.getpid()}.txt"
@@ -1131,6 +1135,8 @@ def run_interactive_backend(
         require(str(cpp.get("shell_rect_game_image", "-")) == "-", f"Hidden Game tab must report '-' for shell_rect_game_image ({backend}): {cpp}")
         init_client = parse_size(str(cpp.get("shell_client", "")))
         require(init_client is not None and init_client[0] >= 1200, f"Bad initial client size: {init_client}")
+        # Let CEF Asset Browser finish its initial WebSocket list-assets paint before capturing 01_initial.png
+        time.sleep(0.45)
         init_img = capture_editor_screenshot(ws, shots_dir / "01_initial.png")
         sv_rect = parse_rect(str(shell["shell_rect_sceneview"]))
         require(sv_rect is not None, "Missing initial shell_rect_sceneview")
@@ -1473,6 +1479,53 @@ def run_interactive_backend(
         require(int(sh_reset_layout.get("shell_window_console", 0)) == 1, f"Window->Reset Default Layout did not restore Console ({backend}): {sh_reset_layout}")
         print(f"[interactive:{backend}] 7b_game_edit_preview_presets_and_popup_smoke=PASS")
 
+        # 7c. ED-05/ED-06 Unity Asset Browser live authoring (catalog/create/directories/rename/reveal/delete) + clean tree
+        cat_res = ws.command("asset-authoring", {"action": "catalog", "paths": []})
+        require(bool(cat_res.get("ok")), f"asset-authoring catalog failed ({backend}): {cat_res}")
+        cat_val = cat_res.get("value", {})
+        cat_gen = str(cat_val.get("generation", ""))
+        cat_ids = [i.get("typeId") for i in cat_val.get("items", []) if i.get("source") == "builtin"]
+        require(
+            cat_ids == ["builtin.folder", "builtin.csharp-script", "builtin.scene", "builtin.shader"],
+            f"Unexpected builtin asset creators ({backend}): {cat_ids}",
+        )
+        tmp_dir_name = temp_ed06_dir.name
+        c_dir = ws.command(
+            "asset-authoring",
+            {"action": "create", "generation": cat_gen, "directory": "", "typeId": "builtin.folder", "name": tmp_dir_name},
+        )
+        require(bool(c_dir.get("ok")) and c_dir["value"].get("path") == tmp_dir_name, f"Create folder failed: {c_dir}")
+        ls1 = ws.command("list-assets", {})
+        require(bool(ls1.get("ok")) and tmp_dir_name in ls1["value"].get("directories", []), f"Empty dir missing in list-assets: {ls1}")
+        c_scn = ws.command(
+            "asset-authoring",
+            {"action": "create", "generation": cat_gen, "directory": tmp_dir_name, "typeId": "builtin.scene", "name": "TempStage"},
+        )
+        require(bool(c_scn.get("ok")) and c_scn["value"].get("path") == f"{tmp_dir_name}/TempStage.scene", f"Create scene failed: {c_scn}")
+        r_scn = ws.command(
+            "asset-authoring",
+            {"action": "rename", "path": f"{tmp_dir_name}/TempStage.scene", "newName": "TempStage2"},
+        )
+        require(bool(r_scn.get("ok")) and r_scn["value"].get("path") == f"{tmp_dir_name}/TempStage2.scene", f"Rename scene failed: {r_scn}")
+        rev = ws.command("asset-authoring", {"action": "reveal", "path": f"{tmp_dir_name}/TempStage2.scene"})
+        require(bool(rev.get("ok")) and rev["value"].get("revealed") is False, f"Reveal must stay silent in agent mode: {rev}")
+        # Protect open Sandbox.scene from deletion
+        prot = ws.command("asset-authoring", {"action": "delete", "path": "Scenes/Sandbox.scene"})
+        require(not prot.get("ok"), f"Open Sandbox.scene deletion must be rejected ({backend}): {prot}")
+        # Clean up temporary directory through asset-authoring delete
+        d_dir = ws.command("asset-authoring", {"action": "delete", "path": tmp_dir_name})
+        require(bool(d_dir.get("ok")) and not temp_ed06_dir.exists(), f"Delete temp folder failed: {d_dir}")
+        ls2 = ws.command("list-assets", {})
+        require(bool(ls2.get("ok")) and tmp_dir_name not in ls2["value"].get("directories", []), f"Deleted dir still in list-assets: {ls2}")
+        # Capture dedicated Asset Browser verification on maximized window (ensure Asset Browser tab is active!)
+        sel_tab = ws.command("ui-action", {"target": "资产浏览器"})
+        require(bool(sel_tab.get("ok")), f"Failed selecting Asset Browser tab ({backend}): {sel_tab}")
+        user32.ShowWindow(ctypes.c_void_p(main_hwnd), SW_MAXIMIZE)
+        wait_scene_rt_sync(ws, timeout_s=1.0, min_client_w=init_client[0] + 100)
+        time.sleep(0.35)
+        capture_editor_screenshot(ws, shots_dir / "10_unity_asset_browser_maximized.png")
+        print(f"[interactive:{backend}] 7c_unity_asset_browser_authoring_and_panel=PASS")
+
         # 8. Clean close main window -> verify exit code 0, zero scene mutation, zero lingering
         ws.close()
         ws = None
@@ -1521,6 +1574,8 @@ def run_interactive_backend(
                 readings_file.unlink()
             except OSError:
                 pass
+        if temp_ed06_dir.exists():
+            shutil.rmtree(temp_ed06_dir, ignore_errors=True)
 
 
 def main() -> int:

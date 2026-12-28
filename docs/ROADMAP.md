@@ -633,12 +633,12 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | ED-03 | [`refactor-editor-menu-toolbar-and-scene-lifecycle`](../openspec/changes/archive/2026-12-28-refactor-editor-menu-toolbar-and-scene-lifecycle/evidence/verification.md) | 已归档 2026-12-28 | 参考 Unity 重构场景开关与主框架（维度无关，2D/3D 共用）：通用 `IImGui` 菜单/工具栏/焦点原语、顶部主菜单栏（`文件` 新建/打开/保存/另存/关闭、`窗口` 面板显隐与重置默认布局）、顶部居中 `Play / Pause / Step` 工具栏联动 `FixedStepClock.RequestSingleStep()`、移出 Inspector 全局按钮、全局未保存修改确认、Hierarchy/SceneView 空态引导入口与资产浏览器双击 `.scene` 打开，消除硬编码文本偏移测试，通过双配置静默门禁与双后端真桌面 `--interactive` 门禁。 |
 | ED-04 | [`add-docked-game-view-panel`](../openspec/changes/archive/2026-12-28-add-docked-game-view-panel/evidence/verification.md) | 已归档 2026-12-28 | 参考 Unity 新增内嵌停靠 `Game` 视口（`sceneId=2`，默认与 `SceneView` 同中央节点页签且显式默认选中 `SceneView`，支持自由拖出并排/浮动）：编辑态按需主相机预览（隐藏时 0 GPU 渲染）与宽高比/分辨率预设（`Free/16:9/16:10/4:3/1280x720` 等比居中信箱显示）、点击 Play 自动切至并聚焦 `Game` 视口（0 弹出窗）、焦点门控键盘输入路由（协同中文 IME 禁用与失焦释放）、Pause/Step 联动与 `SceneView` 试玩期实时只读观察，并保留可选独立 OS 试玩窗模式，通过双配置静默门禁与双后端真桌面 `--interactive` 门禁。 |
 
-#### 已立项待执行（资产类型能力扩展与 Unity 风格双栏资产浏览器）
+#### 已归档（资产类型能力扩展与 Unity 风格双栏资产浏览器）
 
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
 | ED-05 | [`extend-asset-type-creation-and-capabilities`](../openspec/changes/archive/2026-12-28-extend-asset-type-creation-and-capabilities/evidence/verification.md) | 已归档 2026-12-28 | 引擎侧扩展维度无关的资源类型创建能力契约（`IAssetCreator` / `AssetTypeCapabilities`）：统一桥接 `[GameAsset]`，内置文件夹、C# 脚本（合法类名校验 + 热重载联动）、空场景（`SceneCodec`）、着色器（`.slang`）创建器并支持可选包/工程扩展；`list-assets` 纯加法暴露 `directories` 显示空文件夹；`asset-authoring` 新增受控 `rename`、`delete` 与静默安全 `reveal` 命令并三处镜像同步，双配置构建、单元/协议/封装/GPU/12 项无头测试与静默门禁全绿。 |
-| ED-06 | [`redesign-unity-style-asset-browser`](../openspec/changes/redesign-unity-style-asset-browser/proposal.md) | ED-05 | 参照 Unity Project 窗口重做 `EditorWeb` 资产浏览器：左栏纯目录层级树（含空目录与默认折叠 `.shLib`）+ 右栏图标网格/列表内容区与缩放滑块、面包屑导航、高对比度类型内联 SVG 矢量图标、防裁切自绘右键菜单（`Create → 子菜单`/打开/重命名/删除/在资源管理器显示）与非阻塞内联命名/删除确认浮层，100% 兼容既有 DOM 契约、双击打开 `.scene` 与拖拽引用，通过双后端真桌面视觉目检。 |
+| ED-06 | [`redesign-unity-style-asset-browser`](../openspec/changes/archive/2026-12-28-redesign-unity-style-asset-browser/evidence/verification.md) | 已归档 2026-12-28 | 参照 Unity Project 窗口重做 `EditorWeb` 资产浏览器：左栏纯目录层级树（含空目录与默认折叠 `.shLib`）+ 右栏图标网格/列表内容区与缩放滑块、面包屑导航、高对比度类型内联 SVG 矢量图标、防裁切自绘右键菜单（`创建`/打开/重命名/删除/定位）与非阻塞内联命名/删除确认浮层（零 `window.prompt`/`window.confirm`），100% 兼容既有 DOM 契约、双击打开 `.scene` 与拖拽引用（12/12 无头编辑器套件零修改全绿），并通过双配置静默门禁与双后端真桌面 `--interactive` 门禁及 `1280x720`/`2560x1511` 高清截图人工目检。 |
 
 #### 后续候选 change
 

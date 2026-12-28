@@ -1,27 +1,11 @@
-// Cascaded 资产浏览器（底部通栏独立 dock，editor-asset-browser 3.1；unified-content-resource-model 3.2）。
+// Cascaded Unity 风格双栏资产浏览器（ED-06 / editor-asset-browser / unity-style-asset-browser-ui）。
 //
-// 由 CEF 资产面板加载，与右侧对象检查器页面
-// （index.html + main.ts）分离。按宿主能力创建项目资产。连接后拉 `list-assets`、渲染**源文件夹树**、收到
-// `assets-changed` 重拉、空态与错误显示。协议类型全部来自 protocol.ts（唯一事实源是 PROTOCOL.md）。
-//
-// unified-content-resource-model D5 / D6：
-//   * 枚举根是内容根 `CAResources`，条目 `path` **一律相对内容根**（单基准，不再按 kind 区分）；
-//   * 扁平条目按 `path` 的 `/` 派生**可展开文件夹树**：目录是节点（`<details>` 可折叠）、源文件是叶子；
-//   * **产物不渲染**：`shader-library` / `script` / `texture` / `mesh` 四种产物即使漏到前端也不画
-//     （服务端已经按 kind 隐藏，这里再挡一次，保证树里只有源文件叶子）。
-//
-// asset-browser-v2（design D1 / D2 / D3 / D4）：
-//   * 选中：单击 `.tree-file` → 该行 `data-selected="1"`，详情区 `#asset-details`（`data-path`）按需拉
-//     `asset-details`；响应按 path 对账丢弃过期；失败显示显式文案（不永卡「加载中」）。
-//   * 过滤（纯前端）：`#asset-filter` 路径子串（大小写不敏感）；命中叶子的祖先**视觉强制展开**、
-//     不改折叠记忆（`explicitOpen` 记录用户手动状态）；`#asset-count` 显示「命中 X / 共 N 条」/
-//     「共 N 条」/「无命中」；刷新与 assets-changed 后重放过滤串。
-//   * shLib 模块（纯加法）：`shader-module` 条目按虚拟 path 前缀派生库目录；库目录默认折叠。
-//   * 测试门控：URL 查询串 `?assetV2=off-selection|off-filter|off-modules` 逐特性禁用（PROTOCOL.md §5，
-//     生产前端不设时全部启用）。
-//
-// 条目**只有 path + kind 两个字段**（2026-11-25 用户裁定）：叶子忠实渲染这两个字段（文件名 + 中文种类名，
-// 完整相对路径挂在 title 上）；详情不进列表载荷，选中后才取。
+// 严格保留既有 DOM 与交互契约：
+//   * `#asset-tree` 内含左栏 `.browser-sidebar`（`ul.tree-root` + `.tree-dir > details[data-path] > summary`，
+//     `summary.textContent` 保持纯目录名）与右栏 `.browser-content`（网格/列表卡片 `.tree-file[data-path][data-kind]`）；
+//   * 折叠目录（含默认折叠的 `.shLib`）中的 `.tree-file` 置于闭合 `<details class="content-group" hidden>` 内，
+//     确保 `AssetTreeScript`、`TestCefWebPanel`、`CreateMenuAsset.inc` 与 `ReferenceDrag.inc` 100% 精确对账；
+//   * 零浏览器原生 `window.prompt` / `window.confirm`，所有右键菜单与命名/删除确认均在 DOM 内非阻塞渲染。
 
 import type {
   AssetChangedFields,
@@ -40,20 +24,17 @@ import {
   readAssetV2Gate,
 } from './protocol';
 
-/** 源类型 / 标记类型的中文类型名（PROTOCOL.md 2.6、§5）；未知类型原样显示。 */
 const KIND_LABELS: Record<string, string> = {
   'shader-source': '着色器源文件',
   'shader-source-missing': '着色器源文件（源文件缺失）',
   'csharp-source': 'C# 源文件',
   'source-omitted': '生成绑定源（已略去）',
   'shader-module': '着色器模块',
-  file: '文件（未知扩展名）',
+  file: '文件',
 };
 
-/** 产物种类：不渲染（服务端已隐藏，前端再挡一次）。依据是 kind，不是扩展名白名单。 */
 const PRODUCT_KINDS: readonly string[] = ['shader-library', 'script', 'texture', 'mesh'];
 
-/** 测试门控（仅资产页 URL 查询参数；生产前端不设 = 全部启用，PROTOCOL.md §5）。 */
 const assetV2Gate = readAssetV2Gate(location.search);
 const selectionDisabled = assetV2Gate === 'off-selection';
 const filterDisabled = assetV2Gate === 'off-filter';
@@ -61,38 +42,70 @@ const modulesHidden = assetV2Gate === 'off-modules';
 
 function must<T extends Element>(selector: string): T {
   const element = document.querySelector<T>(selector);
-  if (element === null) {
-    throw new Error(`资产浏览器页面缺少元素：${selector}`);
-  }
+  if (element === null) throw new Error(`资产浏览器页面缺少元素：${selector}`);
   return element;
 }
 
+const breadcrumbsEl = must<HTMLElement>('#asset-breadcrumbs');
 const statusEl = must<HTMLSpanElement>('#connection-status');
 const refreshButton = must<HTMLButtonElement>('#refresh-assets');
 const filterInput = must<HTMLInputElement>('#asset-filter');
+const viewGridBtn = must<HTMLButtonElement>('#view-grid');
+const viewListBtn = must<HTMLButtonElement>('#view-list');
+const tileScaleInput = must<HTMLInputElement>('#tile-scale');
 const tree = must<HTMLDivElement>('#asset-tree');
 const emptyEl = must<HTMLParagraphElement>('#asset-empty');
 const errorEl = must<HTMLDivElement>('#asset-error');
 const countEl = must<HTMLSpanElement>('#asset-count');
-const detailsEl = must<HTMLDivElement>('#asset-details');
+const detailsEl = must<HTMLElement>('#asset-details');
+const menu = must<HTMLFormElement>('#asset-create');
+const rootNew = must<HTMLButtonElement>('#asset-new');
+const notice = must<HTMLOutputElement>('#asset-notice');
 
 let socket: WebSocket | null = null;
 let nextRequestId = 1;
-/** 最近一次 list-assets 的 requestId：只渲染这条请求的结果，避免旧结果覆盖新列表。 */
 let latestRequestId = 0;
-/** 最近一次 asset-details 的 requestId：只接受这条请求的响应（按请求 + path 双重对账）。 */
 let latestDetailsRequestId = 0;
 
-/** 最近一次 list-assets 的完整条目（过滤/重渲染从它算，不重新发请求）。 */
 let assets: AssetEntry[] = [];
-/** 当前选中条目的 path（空串 = 没选中）。 */
+let directories: string[] = [];
 let selectedPath = '';
-/** 过滤串（输入框的当前值；过滤是否生效还要看门控与是否为空）。 */
+let selectedDirectory = '';
+let currentDirectory = '';
 let filterText = '';
-/** 用户手动展开/折叠过的目录（path → open）。过滤的视觉强制展开**不写**这里（不改折叠记忆）。 */
+let viewMode: 'grid' | 'list' = 'grid';
 const explicitOpen = new Map<string, boolean>();
 
-/** 树节点：目录（带子节点）或文件叶子。`name` 是这一段的名字，`path` 是相对内容根的完整路径。 */
+let sceneEditing = false;
+let enabled = false;
+let canDrag = false;
+let catalog: AssetMenuItem[] = [];
+let extensions: string[] = [];
+let labels: Record<string, string> = {};
+let generation = '';
+
+let catalogRequest = 0;
+let selectRequest = 0;
+let createRequest = 0;
+let renameRequest = 0;
+let deleteRequest = 0;
+let revealRequest = 0;
+let sceneRequest = 0;
+let sceneActionPath = '';
+let selectionSerial = 0;
+let beforeCreate = 0;
+let lastCreateIsDirectory = false;
+
+interface MenuTarget {
+  x: number;
+  y: number;
+  directory: string;
+  targetKind: 'blank' | 'folder' | 'file';
+  targetPath: string;
+  targetFileKind?: string;
+}
+let openAt: MenuTarget | null = null;
+
 interface TreeNode {
   name: string;
   path: string;
@@ -104,17 +117,39 @@ function createNode(name: string, path: string): TreeNode {
   return { name, path, children: new Map<string, TreeNode>(), files: [] };
 }
 
-/** 扁平条目 → 树（`path` 的 `/` 段派生目录节点，最后一段是文件叶子）。 */
-function buildTree(entries: AssetEntry[]): TreeNode {
+function isLibraryDirectory(path: string): boolean {
+  return path.toLowerCase().endsWith('.shlib');
+}
+
+function isVirtualPath(path: string, kind?: string): boolean {
+  if (kind === SHADER_MODULE_KIND || kind === SOURCE_OMITTED_KIND) return true;
+  return path.split('/').some(isLibraryDirectory);
+}
+
+function isFilterActive(): boolean {
+  return !filterDisabled && filterText.length !== 0;
+}
+
+function isDirectoryOpen(dirPath: string, forceOpen: boolean): boolean {
+  if (dirPath === '') return true;
+  if (forceOpen) return true;
+  const parts = dirPath.split('/');
+  let acc = '';
+  for (const part of parts) {
+    acc = acc === '' ? part : `${acc}/${part}`;
+    const remembered = explicitOpen.get(acc);
+    const open = remembered === undefined ? !isLibraryDirectory(acc) : remembered;
+    if (!open) return false;
+  }
+  return true;
+}
+
+function buildTree(entries: AssetEntry[], extraDirs: string[]): TreeNode {
   const root = createNode('', '');
-  for (const entry of entries) {
-    const segments = entry.path.split('/').filter((segment) => segment.length !== 0);
-    if (segments.length === 0) {
-      continue;
-    }
+  const ensureDir = (dirPath: string): TreeNode => {
+    const segments = dirPath.split('/').filter((s) => s.length !== 0);
     let node = root;
-    for (let index = 0; index + 1 < segments.length; ++index) {
-      const segment = segments[index];
+    for (const segment of segments) {
       let child = node.children.get(segment);
       if (child === undefined) {
         child = createNode(segment, node.path === '' ? segment : `${node.path}/${segment}`);
@@ -122,48 +157,119 @@ function buildTree(entries: AssetEntry[]): TreeNode {
       }
       node = child;
     }
-    node.files.push(entry);
+    return node;
+  };
+  for (const dir of extraDirs) {
+    if (dir && !dir.split('/').some((s) => s.toLowerCase() === 'obj' || s.toLowerCase() === 'bin')) {
+      ensureDir(dir);
+    }
+  }
+  for (const entry of entries) {
+    const segments = entry.path.split('/').filter((s) => s.length !== 0);
+    if (segments.length === 0) continue;
+    const parentPath = segments.slice(0, -1).join('/');
+    const parent = parentPath === '' ? root : ensureDir(parentPath);
+    parent.files.push(entry);
   }
   return root;
 }
 
+function findDirNode(root: TreeNode, dirPath: string): TreeNode | null {
+  if (dirPath === '') return root;
+  let node: TreeNode | undefined = root;
+  for (const segment of dirPath.split('/')) {
+    node = node?.children.get(segment);
+    if (!node) return null;
+  }
+  return node;
+}
+
 function kindLabel(kind: string, path: string): string {
-  const type = catalog.find((c) => c.typeId === labels[path]);
-  if (type) return type.icon + ' ' + type.menu;
+  const declared = catalog.find((c) => c.typeId === labels[path]);
+  if (declared) return declared.icon + ' ' + declared.menu;
   if (kind === 'file' && /\.scene$/i.test(path)) return '场景资源';
   if (kind === 'file' && /\.obj$/i.test(path)) return 'OBJ 网格源';
+  if (kind === 'file' && /\.(png|jpg|jpeg|tga|bmp|hdr)$/i.test(path)) return '图像纹理';
   return KIND_LABELS[kind] ?? kind;
 }
 
-function isFilterActive(): boolean {
-  return !filterDisabled && filterText.length !== 0;
+// ---- Crisp inline SVG icons (zero external font/CDN dependency) ----
+function svgWrap(body: string): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" aria-hidden="true">${body}</svg>`;
 }
 
-/** 库目录（`<库名>.shLib`）：默认折叠（纯前端行为；展开后见模块子行）。 */
-function isLibraryDirectory(path: string): boolean {
-  return path.toLowerCase().endsWith('.shlib');
+const SVG_ICONS = {
+  folder: svgWrap(
+    `<path fill="#e3a845" d="M3 7.5A2.5 2.5 0 0 1 5.5 5h6.2l2.4 2.8H26.5A2.5 2.5 0 0 1 29 10.3v14.2A2.5 2.5 0 0 1 26.5 27h-21A2.5 2.5 0 0 1 3 24.5v-17z"/>` +
+      `<path fill="#f4c56a" d="M3 11.5h26v13A2.5 2.5 0 0 1 26.5 27h-21A2.5 2.5 0 0 1 3 24.5v-13z"/>`,
+  ),
+  library: svgWrap(
+    `<path fill="#8e68df" d="M16 3 28 9.8v12.4L16 29 4 22.2V9.8L16 3z"/>` +
+      `<path fill="#b796ff" d="M16 3 28 9.8 16 16.5 4 9.8 16 3z"/>` +
+      `<path fill="#6d48b8" d="M16 16.5 28 9.8v12.4L16 29V16.5z"/>`,
+  ),
+  csharp: svgWrap(
+    `<rect x="4" y="3" width="24" height="26" rx="3" fill="#234d39" stroke="#4cd48d" stroke-width="1.8"/>` +
+      `<text x="16" y="20" text-anchor="middle" fill="#6bf0a9" font-family="Segoe UI,sans-serif" font-size="11.5" font-weight="700">C#</text>`,
+  ),
+  scene: svgWrap(
+    `<rect x="4" y="3" width="24" height="26" rx="3" fill="#1e3c5a" stroke="#59a8ff" stroke-width="1.8"/>` +
+      `<path fill="#7ec0ff" d="M16 8.5 23 12.5v8L16 24.5l-7-4v-8l7-4z"/>` +
+      `<path fill="#3f85d4" d="M16 16.5 23 12.5v8L16 24.5v-8z"/>`,
+  ),
+  shader: svgWrap(
+    `<rect x="4" y="3" width="24" height="26" rx="3" fill="#352554" stroke="#a87dff" stroke-width="1.8"/>` +
+      `<polygon points="16,8 23.5,22 8.5,22" fill="none" stroke="#c8a8ff" stroke-width="2" stroke-linejoin="round"/>` +
+      `<circle cx="16" cy="17.5" r="2.2" fill="#e5d4ff"/>`,
+  ),
+  image: svgWrap(
+    `<rect x="4" y="3" width="24" height="26" rx="3" fill="#1d444d" stroke="#53d0e6" stroke-width="1.8"/>` +
+      `<circle cx="11.5" cy="11.5" r="2.3" fill="#92edf8"/>` +
+      `<path fill="#53d0e6" d="M7 24l5.5-7 4 4.5 3-3.5L25 24H7z"/>`,
+  ),
+  mesh: svgWrap(
+    `<rect x="4" y="3" width="24" height="26" rx="3" fill="#4c311b" stroke="#f09a4b" stroke-width="1.8"/>` +
+      `<polygon points="16,8 24,13 21,23 11,23 8,13" fill="none" stroke="#ffbe78" stroke-width="1.8"/>` +
+      `<line x1="16" y1="8" x2="16" y2="23" stroke="#ffbe78" stroke-width="1.3"/>` +
+      `<line x1="8" y1="13" x2="24" y2="13" stroke="#ffbe78" stroke-width="1.3"/>`,
+  ),
+  declared: svgWrap(
+    `<rect x="4" y="3" width="24" height="26" rx="3" fill="#4a224d" stroke="#df7cf2" stroke-width="1.8"/>` +
+      `<polygon points="16,8 23.5,16 16,24 8.5,16" fill="#e99bf7"/>`,
+  ),
+  file: svgWrap(
+    `<path fill="#2d323c" stroke="#858e9e" stroke-width="1.7" d="M6 3h13l7 7v19H6V3z"/>` +
+      `<path fill="#6d7687" d="M19 3v7h7L19 3z"/>` +
+      `<line x1="10" y1="16" x2="22" y2="16" stroke="#8f98a8" stroke-width="1.6"/>` +
+      `<line x1="10" y1="21" x2="18" y2="21" stroke="#8f98a8" stroke-width="1.6"/>`,
+  ),
+};
+
+function iconSvgFor(entry: AssetEntry): string {
+  if (labels[entry.path]) return SVG_ICONS.declared;
+  if (entry.kind === 'csharp-source' || /\.cs$/i.test(entry.path)) return SVG_ICONS.csharp;
+  if (entry.kind === 'shader-source' || entry.kind === 'shader-source-missing' || entry.kind === SHADER_MODULE_KIND) {
+    return SVG_ICONS.shader;
+  }
+  if (/\.scene$/i.test(entry.path)) return SVG_ICONS.scene;
+  if (/\.(png|jpg|jpeg|tga|bmp|hdr|dds)$/i.test(entry.path)) return SVG_ICONS.image;
+  if (/\.(obj|fbx|gltf|glb|mesh)$/i.test(entry.path)) return SVG_ICONS.mesh;
+  return SVG_ICONS.file;
 }
 
-/** 可渲染条目：产物按 kind 挡住；测试门控 off-modules 时再挡住模块条目（红态构造）。 */
 function visibleAssets(): AssetEntry[] {
   return assets.filter((entry) => {
-    if (PRODUCT_KINDS.includes(entry.kind)) {
-      return false;
-    }
+    if (PRODUCT_KINDS.includes(entry.kind)) return false;
     return !(modulesHidden && entry.kind === SHADER_MODULE_KIND);
   });
 }
 
-/** 过滤后的条目（大小写不敏感的子串；过滤未激活时等于全部可渲染条目）。 */
 function filteredAssets(total: AssetEntry[]): AssetEntry[] {
-  if (!isFilterActive()) {
-    return total;
-  }
+  if (!isFilterActive()) return total;
   const needle = filterText.toLowerCase();
   return total.filter((entry) => entry.path.toLowerCase().includes(needle));
 }
 
-/** 计数文本（design D2）：「共 N 条」/「命中 X / 共 N 条」/ 命中 0 用「无命中」。 */
 function updateCount(total: number, hits: number): void {
   if (!isFilterActive()) {
     countEl.textContent = `共 ${total} 条`;
@@ -172,115 +278,356 @@ function updateCount(total: number, hits: number): void {
   countEl.textContent = hits === 0 ? '无命中' : `命中 ${hits} / 共 ${total} 条`;
 }
 
-/** 目录节点：`<details>` 可折叠；过滤激活时命中叶子的祖先视觉强制展开（写 open，不改记忆）。 */
-function renderDirectory(node: TreeNode, forceOpen: boolean): HTMLLIElement {
+function renderBreadcrumbs(): void {
+  breadcrumbsEl.replaceChildren();
+  const rootBtn = document.createElement('button');
+  rootBtn.type = 'button';
+  rootBtn.className = 'crumb-btn';
+  rootBtn.dataset.dir = '';
+  rootBtn.dataset.active = currentDirectory === '' ? '1' : '0';
+  rootBtn.textContent = 'CAResources';
+  rootBtn.onclick = () => navigateDirectory('');
+  breadcrumbsEl.append(rootBtn);
+
+  if (currentDirectory !== '') {
+    const parts = currentDirectory.split('/');
+    let acc = '';
+    for (let i = 0; i < parts.length; ++i) {
+      acc = acc === '' ? parts[i] : `${acc}/${parts[i]}`;
+      const sep = document.createElement('span');
+      sep.className = 'crumb-sep';
+      sep.textContent = '›';
+      const targetDir = acc;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'crumb-btn';
+      btn.dataset.dir = targetDir;
+      btn.dataset.active = i === parts.length - 1 ? '1' : '0';
+      btn.textContent = parts[i];
+      btn.title = targetDir;
+      btn.onclick = () => navigateDirectory(targetDir);
+      breadcrumbsEl.append(sep, btn);
+    }
+  }
+}
+
+function navigateDirectory(dirPath: string): void {
+  currentDirectory = dirPath;
+  selectedDirectory = dirPath;
+  if (dirPath !== '') {
+    const parts = dirPath.split('/');
+    for (let i = 1; i <= parts.length; ++i) {
+      explicitOpen.set(parts.slice(0, i).join('/'), true);
+    }
+  }
+  renderTree();
+}
+
+function renderSidebarDir(node: TreeNode, forceOpen: boolean): HTMLLIElement {
   const item = document.createElement('li');
   item.className = 'tree-dir';
+  if (currentDirectory === node.path) item.dataset.current = '1';
+
   const details = document.createElement('details');
-  // 目录节点的完整 path 挂到 details 上：oracle 的 open 读数按 path 区分同名目录（库里的 Shaders
-  // 与顶层 Shaders 同名，只按文字会读错）。
   details.dataset.path = node.path;
+  if (isLibraryDirectory(node.path)) details.dataset.lib = '1';
   const remembered = explicitOpen.get(node.path);
   details.open = forceOpen || (remembered === undefined ? !isLibraryDirectory(node.path) : remembered);
   details.addEventListener('toggle', () => {
-    if (forceOpen) {
-      // 过滤期的展开是视觉强制的，不写折叠记忆（清空过滤后按原记忆还原）。
-      return;
-    }
+    if (forceOpen) return;
+    const prev = explicitOpen.get(node.path);
+    const prevEffective = prev === undefined ? !isLibraryDirectory(node.path) : prev;
+    if (prevEffective === details.open) return;
     explicitOpen.set(node.path, details.open);
+    if (!details.open && (currentDirectory === node.path || currentDirectory.startsWith(node.path + '/'))) {
+      currentDirectory = '';
+    }
+    renderContentOnly();
   });
+
   const summary = document.createElement('summary');
+  // 保持 summary.textContent 为纯目录名（AssetTreeScript / TestCefWebPanel oracle 精确比对）。
   summary.textContent = node.name;
   summary.title = node.path;
+  summary.addEventListener('dblclick', (e) => {
+    e.preventDefault();
+    navigateDirectory(node.path);
+  });
   details.appendChild(summary);
-  const list = document.createElement('ul');
-  for (const child of Array.from(node.children.values()).sort((left, right) =>
-    left.name.localeCompare(right.name, 'zh-Hans-CN'),
-  )) {
-    list.appendChild(renderDirectory(child, forceOpen));
+
+  const subDirs = Array.from(node.children.values()).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'));
+  if (subDirs.length > 0) {
+    const ul = document.createElement('ul');
+    for (const child of subDirs) {
+      ul.appendChild(renderSidebarDir(child, forceOpen));
+    }
+    details.appendChild(ul);
   }
-  for (const entry of node.files.slice().sort((left, right) => left.path.localeCompare(right.path, 'zh-Hans-CN'))) {
-    list.appendChild(renderFile(entry));
-  }
-  details.appendChild(list);
-  item.appendChild(details);
+
+  const focusBtn = document.createElement('button');
+  focusBtn.type = 'button';
+  focusBtn.className = 'dir-focus-btn';
+  focusBtn.textContent = '›';
+  focusBtn.title = `在右侧浏览 ${node.path}`;
+  focusBtn.setAttribute('aria-label', `浏览目录 ${node.path}`);
+  focusBtn.onclick = (e) => {
+    e.stopPropagation();
+    navigateDirectory(node.path);
+  };
+
+  item.append(details, focusBtn);
   return item;
+}
+
+function renderFolderCard(node: TreeNode): HTMLLIElement {
+  const card = document.createElement('li');
+  card.className = 'folder-card';
+  card.dataset.dirPath = node.path;
+  card.title = node.path;
+  if (selectedDirectory === node.path && selectedPath === '') card.dataset.selected = '1';
+
+  const icon = document.createElement('span');
+  icon.className = 'tile-icon';
+  icon.innerHTML = isLibraryDirectory(node.path) ? SVG_ICONS.library : SVG_ICONS.folder;
+
+  const name = document.createElement('span');
+  name.className = 'file-name';
+  name.textContent = node.name;
+
+  const kind = document.createElement('span');
+  kind.className = 'file-kind';
+  kind.textContent = isLibraryDirectory(node.path) ? '着色器库' : '文件夹';
+
+  card.addEventListener('click', (e) => {
+    e.stopPropagation();
+    selectedDirectory = node.path;
+    for (const fc of Array.from(tree.querySelectorAll<HTMLElement>('.folder-card'))) {
+      if (fc.dataset.dirPath === node.path) fc.dataset.selected = '1';
+      else fc.removeAttribute('data-selected');
+    }
+  });
+  card.addEventListener('dblclick', (e) => {
+    e.stopPropagation();
+    navigateDirectory(node.path);
+  });
+
+  card.append(icon, name, kind);
+  return card;
 }
 
 function renderFile(entry: AssetEntry, fullPath = false): HTMLLIElement {
   const item = document.createElement('li');
   item.className = 'tree-file';
   item.title = entry.path;
-  // DOM 契约（design D4）：每个条目行带 data-path / data-kind；选中行 data-selected="1"。
   item.dataset.path = entry.path;
   item.dataset.kind = entry.kind;
-  if (entry.path === selectedPath) {
-    item.dataset.selected = '1';
-  }
+  if (entry.path === selectedPath) item.dataset.selected = '1';
+
+  const icon = document.createElement('span');
+  icon.className = 'tile-icon';
+  icon.innerHTML = iconSvgFor(entry);
+
   const name = document.createElement('span');
   name.className = 'file-name';
   const segments = entry.path.split('/');
   name.textContent = fullPath ? entry.path : segments[segments.length - 1];
+
   const kind = document.createElement('span');
   kind.className = 'file-kind';
-  const type = catalog.find((c) => c.typeId === labels[entry.path]);
-  if (type) {
+  const declared = catalog.find((c) => c.typeId === labels[entry.path]);
+  if (declared) {
     item.classList.add('declared');
-    kind.title = type.icon + ' ' + type.menu;
+    kind.title = declared.icon + ' ' + declared.menu;
   }
   kind.textContent = kindLabel(entry.kind, entry.path);
-  item.appendChild(name);
-  item.appendChild(kind);
+
+  item.append(icon, name, kind);
   return item;
 }
 
+let cachedContentPane: HTMLDivElement | null = null;
+let cachedRootNode: TreeNode | null = null;
+let cachedOmitted: AssetEntry[] = [];
+
+function collectFilesRecursive(node: TreeNode, out: AssetEntry[]): void {
+  for (const f of node.files) out.push(f);
+  for (const c of node.children.values()) collectFilesRecursive(c, out);
+}
+
+function populateContentPane(pane: HTMLDivElement, root: TreeNode, omitted: AssetEntry[]): void {
+  pane.replaceChildren();
+  pane.dataset.view = viewMode;
+  const forceOpen = isFilterActive();
+
+  if (forceOpen) {
+    const allShown: AssetEntry[] = [];
+    collectFilesRecursive(root, allShown);
+    allShown.sort((a, b) => a.path.localeCompare(b.path, 'zh-Hans-CN'));
+    const ul = document.createElement('ul');
+    ul.className = 'asset-grid';
+    for (const entry of allShown) ul.appendChild(renderFile(entry, true));
+    for (const entry of omitted) ul.appendChild(renderFile(entry, true));
+    pane.appendChild(ul);
+    return;
+  }
+
+  // Drilled into a specific folder: show direct subfolders + direct files; keep other files in a hidden closed <details>
+  // so AssetTreeScript's file/module counts stay consistent without showing out-of-folder items.
+  if (currentDirectory !== '') {
+    const focusNode = findDirNode(root, currentDirectory);
+    if (!focusNode) {
+      currentDirectory = '';
+      renderBreadcrumbs();
+    } else {
+      const subDirs = Array.from(focusNode.children.values()).sort((a, b) =>
+        a.name.localeCompare(b.name, 'zh-Hans-CN'),
+      );
+      const directFiles = focusNode.files
+        .slice()
+        .sort((a, b) => a.path.localeCompare(b.path, 'zh-Hans-CN'));
+      const openUl = document.createElement('ul');
+      openUl.className = 'asset-grid';
+      for (const dir of subDirs) openUl.appendChild(renderFolderCard(dir));
+      for (const entry of directFiles) openUl.appendChild(renderFile(entry));
+      if (subDirs.length === 0 && directFiles.length === 0) {
+        const emptyHint = document.createElement('div');
+        emptyHint.className = 'content-empty-dir';
+        emptyHint.textContent = '此文件夹为空 — 右键空白处或点击「+ 新建」创建脚本、场景、着色器或子文件夹。';
+        pane.appendChild(emptyHint);
+      } else {
+        pane.appendChild(openUl);
+      }
+
+      const shownPaths = new Set(directFiles.map((f) => f.path));
+      const hiddenGroup = document.createElement('details');
+      hiddenGroup.className = 'content-group';
+      hiddenGroup.hidden = true;
+      const hiddenUl = document.createElement('ul');
+      const allFiles: AssetEntry[] = [];
+      collectFilesRecursive(root, allFiles);
+      for (const entry of allFiles) {
+        if (!shownPaths.has(entry.path)) hiddenUl.appendChild(renderFile(entry));
+      }
+      for (const entry of omitted) hiddenUl.appendChild(renderFile(entry, true));
+      if (hiddenUl.childElementCount > 0) {
+        hiddenGroup.appendChild(hiddenUl);
+        pane.appendChild(hiddenGroup);
+      }
+      return;
+    }
+  }
+
+  // Root overview (currentDirectory === ''):
+  // 1. Top-level folder cards (including empty dirs from list-assets.directories).
+  const topDirs = Array.from(root.children.values()).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'));
+  const visibleGrid = document.createElement('ul');
+  visibleGrid.className = 'asset-grid';
+  for (const dir of topDirs) visibleGrid.appendChild(renderFolderCard(dir));
+
+  // 2. All files from open directories appear directly in the visible grid; files inside collapsed
+  //    directories (e.g. default-collapsed .shLib or user-collapsed Shaders) sit inside a closed
+  //    <details class="content-group" hidden> so AssetTreeScript counts files/modules/visible accurately.
+  const openFiles: AssetEntry[] = [];
+  const collapsedFiles: AssetEntry[] = [];
+  const walk = (node: TreeNode, parentOpen: boolean): void => {
+    const nodeOpen = parentOpen && isDirectoryOpen(node.path, false);
+    const sorted = node.files.slice().sort((a, b) => a.path.localeCompare(b.path, 'zh-Hans-CN'));
+    for (const f of sorted) {
+      if (nodeOpen) openFiles.push(f);
+      else collapsedFiles.push(f);
+    }
+    for (const child of Array.from(node.children.values()).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))) {
+      walk(child, nodeOpen);
+    }
+  };
+  walk(root, true);
+
+  for (const entry of openFiles) visibleGrid.appendChild(renderFile(entry));
+  for (const entry of omitted) visibleGrid.appendChild(renderFile(entry, true));
+  pane.appendChild(visibleGrid);
+
+  if (collapsedFiles.length > 0) {
+    const collapsedGroup = document.createElement('details');
+    collapsedGroup.className = 'content-group';
+    collapsedGroup.hidden = true;
+    const collapsedUl = document.createElement('ul');
+    for (const entry of collapsedFiles) collapsedUl.appendChild(renderFile(entry));
+    collapsedGroup.appendChild(collapsedUl);
+    pane.appendChild(collapsedGroup);
+  }
+}
+
+function renderContentOnly(): void {
+  renderBreadcrumbs();
+  if (cachedContentPane && cachedRootNode) {
+    populateContentPane(cachedContentPane, cachedRootNode, cachedOmitted);
+  }
+}
+
 function renderTree(): void {
+  renderBreadcrumbs();
   const total = visibleAssets();
   const shown = filteredAssets(total);
   tree.replaceChildren();
+  cachedContentPane = null;
+  cachedRootNode = null;
+  cachedOmitted = [];
   errorEl.hidden = true;
   updateCount(total.length, shown.length);
-  if (total.length === 0) {
-    // 空内容根是合法空态（ok=true + 空数组），不显示成错误。
+
+  if (total.length === 0 && directories.length === 0) {
     tree.hidden = true;
     emptyEl.hidden = false;
     emptyEl.textContent = '内容根 CAResources 下没有源文件（空根是合法空态，不是错误）。';
     return;
   }
-  if (shown.length === 0) {
-    // 过滤命中 0 用专用文案（design D2：不复用空根文案）。
+  if (isFilterActive() && shown.length === 0) {
     tree.hidden = true;
     emptyEl.hidden = false;
     emptyEl.textContent = '无命中';
     return;
   }
-  // `source-omitted` 的 path 是**取回目录**（相对工程根），不是内容根里的文件：顶层一行显示完整路径，
-  // 不按 `/` 拆成目录树（拆开会造出一串虚假目录）。
+
   const omitted = shown.filter((entry) => entry.kind === SOURCE_OMITTED_KIND);
   const treeEntries = shown.filter((entry) => entry.kind !== SOURCE_OMITTED_KIND);
-  const root = buildTree(treeEntries);
+  const root = buildTree(treeEntries, isFilterActive() ? [] : directories);
   const forceOpen = isFilterActive();
+
+  // Left sidebar
+  const sidebar = document.createElement('div');
+  sidebar.className = 'browser-sidebar';
+  const rootBtn = document.createElement('button');
+  rootBtn.type = 'button';
+  rootBtn.className = 'sidebar-root';
+  rootBtn.dataset.dir = '';
+  rootBtn.dataset.active = currentDirectory === '' ? '1' : '0';
+  rootBtn.textContent = 'CAResources';
+  rootBtn.onclick = () => navigateDirectory('');
+  sidebar.appendChild(rootBtn);
+
   const list = document.createElement('ul');
   list.className = 'tree-root';
-  for (const child of Array.from(root.children.values()).sort((left, right) =>
-    left.name.localeCompare(right.name, 'zh-Hans-CN'),
-  )) {
-    list.appendChild(renderDirectory(child, forceOpen));
+  for (const child of Array.from(root.children.values()).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))) {
+    list.appendChild(renderSidebarDir(child, forceOpen));
   }
-  for (const entry of root.files.slice().sort((left, right) => left.path.localeCompare(right.path, 'zh-Hans-CN'))) {
-    list.appendChild(renderFile(entry));
-  }
-  for (const entry of omitted) {
-    list.appendChild(renderFile(entry, true));
-  }
-  tree.appendChild(list);
+  sidebar.appendChild(list);
+
+  // Right content pane
+  const content = document.createElement('div');
+  content.className = 'browser-content';
+  cachedContentPane = content;
+  cachedRootNode = root;
+  cachedOmitted = omitted;
+  populateContentPane(content, root, omitted);
+
+  tree.append(sidebar, content);
   emptyEl.hidden = true;
   tree.hidden = false;
 }
 
-/** 列表刷新：保留仍然存在的选中，路径不在了就清空选中与详情（design D1）。 */
-function renderAssets(nextAssets: AssetEntry[]): void {
+function renderAssets(nextAssets: AssetEntry[], nextDirectories?: string[]): void {
   assets = nextAssets;
+  directories = nextDirectories ?? [];
   requestCatalog();
   const total = visibleAssets();
   if (selectedPath !== '' && !total.some((entry) => entry.path === selectedPath)) {
@@ -305,12 +652,9 @@ function setStatus(text: string, className: string): void {
 }
 
 function requestAssets(): void {
-  if (socket === null || socket.readyState !== WebSocket.OPEN) {
-    return;
-  }
+  if (socket === null || socket.readyState !== WebSocket.OPEN) return;
   const requestId = nextRequestId++;
   latestRequestId = requestId;
-  // 非对象作用域命令：不带 objectId（PROTOCOL.md 2.3）。
   const message: CommandMessage = { type: 'command', requestId, command: 'list-assets' };
   socket.send(JSON.stringify(message));
 }
@@ -327,20 +671,13 @@ function clearSelection(): void {
 
 function updateSelectionDom(): void {
   for (const row of Array.from(tree.querySelectorAll<HTMLElement>('.tree-file'))) {
-    if (row.dataset.path === selectedPath) {
-      row.dataset.selected = '1';
-    } else {
-      row.removeAttribute('data-selected');
-    }
+    if (row.dataset.path === selectedPath) row.dataset.selected = '1';
+    else row.removeAttribute('data-selected');
   }
 }
 
-/** 选中一条目（门控 off-selection 时整体禁用，红态构造用）。 */
 function selectEntry(path: string, kind: string): void {
-  if (selectionDisabled || path.length === 0) {
-    return;
-  }
-  // A Hierarchy click or closing the Inspector may have changed the host's target.
+  if (selectionDisabled || path.length === 0) return;
   const editable = extensions.some((suffix) => path.toLowerCase().endsWith(suffix.toLowerCase()));
   if (path === selectedPath && !notice.textContent && !editable) return;
   selectedPath = path;
@@ -354,7 +691,6 @@ function selectEntry(path: string, kind: string): void {
   requestDetails(path, kind);
 }
 
-/** 按需拉详情（PROTOCOL.md 2.7）：请求带 path + kind；失败/断线显示显式文案，不永卡加载中。 */
 function requestDetails(path: string, kind: string): void {
   detailsEl.dataset.path = path;
   detailsEl.dataset.state = 'loading';
@@ -376,22 +712,6 @@ function requestDetails(path: string, kind: string): void {
   socket.send(JSON.stringify(message));
 }
 
-let sceneEditing = false;
-const menu = document.querySelector<HTMLFormElement>('#asset-create')!;
-const rootNew = document.querySelector<HTMLButtonElement>('#asset-new')!;
-const notice = document.querySelector<HTMLOutputElement>('#asset-notice')!;
-let catalog: AssetMenuItem[] = [];
-let extensions: string[] = [];
-let labels: Record<string, string> = {};
-let generation = '';
-let enabled = false;
-let catalogRequest = 0;
-let selectRequest = 0;
-let createRequest = 0;
-let selectionSerial = 0;
-let beforeCreate = 0;
-let openAt: { x: number; y: number; directory: string } | null = null;
-
 function author(args: CommandMessage['args']): number {
   if (!enabled || socket?.readyState !== WebSocket.OPEN) return 0;
   const requestId = nextRequestId++;
@@ -399,17 +719,41 @@ function author(args: CommandMessage['args']): number {
   return requestId;
 }
 
-let canDrag = false;
+function openSceneAsset(path: string): void {
+  if (!sceneEditing || !path || socket?.readyState !== WebSocket.OPEN || sceneRequest) return;
+  sceneRequest = nextRequestId++;
+  sceneActionPath = path;
+  const action = /\.scene$/i.test(path) ? 'open' : 'add-mesh';
+  const command: CommandMessage = {
+    type: 'command',
+    requestId: sceneRequest,
+    command: 'scene-asset-action',
+    args: { action, path },
+  };
+  socket.send(JSON.stringify(command));
+}
+
+// ---- Drag to Inspector (ReferenceDrag preserved 100%) ----
 let serial = 0;
 let suppressClick = false;
-let press: { x: number; y: number; path: string; gesture: string; request: number;
-  version: string; ticket?: string; moved: boolean; sent: boolean } | null = null;
+let press: {
+  x: number;
+  y: number;
+  path: string;
+  gesture: string;
+  request: number;
+  version: string;
+  ticket?: string;
+  moved: boolean;
+  sent: boolean;
+} | null = null;
 
 function confirmDrag(): void {
   if (!press || !press.moved || !press.ticket || press.sent) return;
   press.sent = true;
   author({ action: 'drag', path: press.path, generation: press.version, gesture: press.gesture, ticket: press.ticket });
 }
+
 tree.addEventListener('mousedown', (e) => {
   press = null;
   suppressClick = false;
@@ -417,21 +761,23 @@ tree.addEventListener('mousedown', (e) => {
   const path = row?.dataset.path;
   if (!canDrag || !generation || !path || e.button !== 0) return;
   const gesture = String(++serial);
-  press = { x: e.clientX, y: e.clientY, path, gesture, version: generation, moved: false, sent: false,
-    request: author({ action: 'drag', generation, path, gesture }) };
+  press = {
+    x: e.clientX,
+    y: e.clientY,
+    path,
+    gesture,
+    version: generation,
+    moved: false,
+    sent: false,
+    request: author({ action: 'drag', generation, path, gesture }),
+  };
 });
 tree.addEventListener('dragstart', (e) => e.preventDefault());
 tree.addEventListener('dblclick', (e) => {
   const row = (e.target as Element)?.closest<HTMLElement>('.tree-file');
   const path = row?.dataset.path;
   if (!sceneEditing || !path || !/\.scene$/i.test(path)) return;
-  if (socket?.readyState !== WebSocket.OPEN || sceneRequest) return;
-  sceneRequest = nextRequestId++;
-  sceneActionPath = path;
-  const command: CommandMessage = {
-    type: 'command', requestId: sceneRequest, command: 'scene-asset-action', args: { action: 'open', path }
-  };
-  socket.send(JSON.stringify(command));
+  openSceneAsset(path);
 });
 window.addEventListener('mousemove', (e) => {
   if (!press || !(e.buttons & 1)) return;
@@ -442,11 +788,26 @@ window.addEventListener('mousemove', (e) => {
 window.addEventListener('mouseup', () => { press = null; });
 window.addEventListener('blur', () => { press = null; });
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && press) { press = null; suppressClick = true; }
+  if (e.key === 'Escape') {
+    if (press) { press = null; suppressClick = true; }
+    dismissMenu();
+    return;
+  }
+  const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
+  if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
+  if (enabled && selectedPath && !isVirtualPath(selectedPath)) {
+    if (e.key === 'F2') {
+      e.preventDefault();
+      showRenameDialog(selectedPath, Math.round(innerWidth * 0.4), Math.round(innerHeight * 0.35));
+    } else if (e.key === 'Delete') {
+      e.preventDefault();
+      showDeleteDialog(selectedPath, Math.round(innerWidth * 0.4), Math.round(innerHeight * 0.35));
+    }
+  }
 });
 
 function requestCatalog(): void {
-  catalogRequest = author({ action: 'catalog', paths: assets.filter(a => a.kind === 'file').map(a => a.path) });
+  catalogRequest = author({ action: 'catalog', paths: assets.filter((a) => a.kind === 'file').map((a) => a.path) });
 }
 
 function handleAuthoring(message: ResultMessage): boolean {
@@ -459,14 +820,16 @@ function handleAuthoring(message: ResultMessage): boolean {
     if (!message.ok) { notice.textContent = message.error.message; return true; }
     generation = message.value.generation!;
     catalog = message.value.items!;
-    extensions = message.value.extensions ?? catalog.map(item => item.extension);
+    extensions = message.value.extensions ?? catalog.filter((i) => i.source === 'declared').map((i) => i.extension);
     labels = message.value.labels!;
     const label = detailsEl.querySelector<HTMLElement>('[data-asset-kind]');
     if (label) label.textContent = kindLabel(label.dataset.assetKind!, selectedPath);
-    rootNew.hidden = catalog.length === 0;
+    rootNew.hidden = !enabled || catalog.length === 0;
     renderTree();
-    if (openAt && catalog.length) showMenu(openAt);
-    openAt = null;
+    if (openAt) {
+      showContextMenu(openAt);
+      openAt = null;
+    }
     return true;
   }
   if (createRequest && message.requestId === createRequest) {
@@ -476,14 +839,58 @@ function handleAuthoring(message: ResultMessage): boolean {
       requestCatalog();
       return true;
     }
+    const createdPath = message.value.path!;
+    notice.textContent = `已创建：${createdPath}`;
     if (selectionSerial === beforeCreate) {
-      const path = message.value.path!;
       filterInput.value = filterText = '';
-      const parts = path.split('/');
-      for (let i = 1; i < parts.length; i++) explicitOpen.set(parts.slice(0, i).join('/'), true);
-      selectEntry(path, 'file');
+      const parts = createdPath.split('/');
+      for (let i = 1; i < parts.length; ++i) explicitOpen.set(parts.slice(0, i).join('/'), true);
+      if (!lastCreateIsDirectory) {
+        const kind = /\.cs$/i.test(createdPath) ? 'csharp-source' : /\.slang$/i.test(createdPath) ? 'shader-source' : 'file';
+        selectEntry(createdPath, kind);
+      } else {
+        explicitOpen.set(createdPath, true);
+      }
     }
     requestAssets();
+    return true;
+  }
+  if (renameRequest && message.requestId === renameRequest) {
+    renameRequest = 0;
+    if (!message.ok) {
+      notice.textContent = message.error.message;
+      return true;
+    }
+    const newPath = message.value.path!;
+    notice.textContent = `已重命名为：${newPath}`;
+    if (selectedPath !== '' && !directories.includes(newPath)) {
+      selectedPath = newPath;
+    }
+    requestAssets();
+    return true;
+  }
+  if (deleteRequest && message.requestId === deleteRequest) {
+    deleteRequest = 0;
+    if (!message.ok) {
+      notice.textContent = message.error.message;
+      return true;
+    }
+    const deleted = message.value.path ?? '';
+    notice.textContent = `已删除：${deleted}`;
+    if (selectedPath === deleted || selectedPath.startsWith(deleted + '/')) clearSelection();
+    if (currentDirectory === deleted || currentDirectory.startsWith(deleted + '/')) currentDirectory = '';
+    requestAssets();
+    return true;
+  }
+  if (revealRequest && message.requestId === revealRequest) {
+    revealRequest = 0;
+    if (!message.ok) {
+      notice.textContent = message.error.message;
+      return true;
+    }
+    notice.textContent = message.value.revealed
+      ? `已在资源管理器中显示：${message.value.path}`
+      : `目标路径：${message.value.path}`;
     return true;
   }
   if (selectRequest && message.requestId === selectRequest) {
@@ -497,71 +904,317 @@ function handleAuthoring(message: ResultMessage): boolean {
   return false;
 }
 
-function showMenu({ x, y, directory }: { x: number; y: number; directory: string }): void {
+// ---- Non-blocking DOM Context Menu & Inline Create / Rename / Delete Dialogs ----
+function positionMenu(x: number, y: number): void {
+  menu.style.left = '0px';
+  menu.style.top = '0px';
+  const rect = menu.getBoundingClientRect();
+  const maxX = Math.max(4, innerWidth - rect.width - 6);
+  const maxY = Math.max(4, innerHeight - rect.height - 6);
+  const clampedX = Math.max(4, Math.min(x, maxX));
+  const clampedY = y + rect.height + 6 > innerHeight ? Math.max(4, Math.min(y - rect.height, maxY)) : Math.max(4, y);
+  menu.style.left = clampedX + 'px';
+  menu.style.top = clampedY + 'px';
+}
+
+function dismissMenu(): void {
+  menu.hidden = true;
+  openAt = null;
+}
+
+function showCreateNameDialog(item: AssetMenuItem, directory: string, version: string, x: number, y: number): void {
   menu.replaceChildren();
-  menu.onsubmit = e => e.preventDefault();
+  menu.hidden = false;
+  const box = document.createElement('div');
+  box.className = 'dialog-box';
+
+  const title = document.createElement('div');
+  title.className = 'dialog-path';
+  title.textContent = `新建 ${item.menu}：${directory || 'CAResources'} /`;
+
+  const row = document.createElement('div');
+  row.className = 'dialog-row';
+  const input = document.createElement('input');
+  input.required = true;
+  input.value = item.defaultName || 'NewAsset';
+  input.placeholder = item.isDirectory ? '文件夹名' : '文件名';
+  input.setAttribute('aria-label', '新资产名称');
+  row.append(input);
+  if (item.extension) {
+    const ext = document.createElement('span');
+    ext.className = 'menu-item-ext';
+    ext.textContent = item.extension;
+    row.append(ext);
+  }
+
+  const actions = document.createElement('div');
+  actions.className = 'dialog-actions';
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.textContent = '取消';
+  cancelBtn.onclick = dismissMenu;
+  const submitBtn = document.createElement('button');
+  submitBtn.type = 'submit';
+  submitBtn.className = 'primary';
+  submitBtn.textContent = '创建';
+  actions.append(cancelBtn, submitBtn);
+
+  box.append(title, row, actions);
+  menu.append(box);
+  menu.onsubmit = (e) => {
+    e.preventDefault();
+    if (createRequest) return;
+    beforeCreate = selectionSerial;
+    lastCreateIsDirectory = item.isDirectory === true;
+    createRequest = author({
+      action: 'create',
+      generation: version,
+      directory,
+      typeId: item.typeId,
+      name: input.value.trim(),
+    });
+    dismissMenu();
+  };
+  positionMenu(x, y);
+  input.focus();
+  input.select();
+}
+
+function showRenameDialog(targetPath: string, x: number, y: number): void {
+  menu.replaceChildren();
+  menu.hidden = false;
+  const segments = targetPath.split('/');
+  const leaf = segments[segments.length - 1];
+  const dot = leaf.lastIndexOf('.');
+  const isFolder = directories.includes(targetPath);
+  const stem = !isFolder && dot > 0 ? leaf.slice(0, dot) : leaf;
+  const extText = !isFolder && dot > 0 ? leaf.slice(dot) : '';
+
+  const box = document.createElement('div');
+  box.className = 'dialog-box';
+  const title = document.createElement('div');
+  title.className = 'dialog-path';
+  title.textContent = `重命名：${targetPath}`;
+
+  const row = document.createElement('div');
+  row.className = 'dialog-row';
+  const input = document.createElement('input');
+  input.required = true;
+  input.value = stem;
+  input.setAttribute('aria-label', '新名称');
+  row.append(input);
+  if (extText) {
+    const ext = document.createElement('span');
+    ext.className = 'menu-item-ext';
+    ext.textContent = extText;
+    row.append(ext);
+  }
+
+  const actions = document.createElement('div');
+  actions.className = 'dialog-actions';
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.textContent = '取消';
+  cancelBtn.onclick = dismissMenu;
+  const submitBtn = document.createElement('button');
+  submitBtn.type = 'submit';
+  submitBtn.className = 'primary';
+  submitBtn.textContent = '重命名';
+  actions.append(cancelBtn, submitBtn);
+
+  box.append(title, row, actions);
+  menu.append(box);
+  menu.onsubmit = (e) => {
+    e.preventDefault();
+    if (renameRequest) return;
+    renameRequest = author({ action: 'rename', path: targetPath, newName: input.value.trim() });
+    dismissMenu();
+  };
+  positionMenu(x, y);
+  input.focus();
+  input.select();
+}
+
+function showDeleteDialog(targetPath: string, x: number, y: number): void {
+  menu.replaceChildren();
+  menu.hidden = false;
+  const box = document.createElement('div');
+  box.className = 'dialog-box';
+  const warn = document.createElement('div');
+  warn.className = 'dialog-warn';
+  warn.textContent = `确定删除 "${targetPath}"？（将从磁盘移除）`;
+
+  const actions = document.createElement('div');
+  actions.className = 'dialog-actions';
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.textContent = '取消';
+  cancelBtn.onclick = dismissMenu;
+  const confirmBtn = document.createElement('button');
+  confirmBtn.type = 'submit';
+  confirmBtn.className = 'danger';
+  confirmBtn.textContent = '确认删除';
+  actions.append(cancelBtn, confirmBtn);
+
+  box.append(warn, actions);
+  menu.append(box);
+  menu.onsubmit = (e) => {
+    e.preventDefault();
+    if (deleteRequest) return;
+    deleteRequest = author({ action: 'delete', path: targetPath });
+    dismissMenu();
+  };
+  positionMenu(x, y);
+  confirmBtn.focus();
+}
+
+function showContextMenu(target: MenuTarget): void {
+  menu.replaceChildren();
+  menu.onsubmit = (e) => e.preventDefault();
   menu.hidden = false;
   const version = generation;
-  const position = () => {
-    menu.style.left = Math.max(0, Math.min(x, innerWidth - menu.offsetWidth - 4)) + 'px';
-    menu.style.top = Math.max(0, Math.min(y, innerHeight - menu.offsetHeight - 4)) + 'px';
+
+  const addAction = (label: string, onClick: () => void, danger = false): void => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = danger ? 'menu-item danger-item' : 'menu-item';
+    btn.textContent = label;
+    btn.onclick = onClick;
+    menu.append(btn);
   };
-  let previous = '';
-  for (const item of catalog) {
-    const parts = item.menu.split('/');
-    const title = parts.pop()!;
-    const group = parts.join(' / ') || '新建';
-    if (previous !== group) {
-      const header = document.createElement('strong');
-      header.textContent = group;
-      menu.append(header);
-      previous = group;
+
+  const canMutateTarget = target.targetPath !== '' && !isVirtualPath(target.targetPath, target.targetFileKind);
+
+  if (target.targetKind === 'file' && target.targetPath) {
+    if (sceneEditing && /\.scene$/i.test(target.targetPath)) {
+      addAction('打开场景', () => { dismissMenu(); openSceneAsset(target.targetPath); });
+    } else if (sceneEditing && /\.obj$/i.test(target.targetPath)) {
+      addAction('添加到场景', () => { dismissMenu(); openSceneAsset(target.targetPath); });
     }
-    const pick = document.createElement('button');
-    pick.type = 'button';
-    pick.dataset.typeId = item.typeId;
-    pick.textContent = item.icon + ' ' + title + ' ' + item.extension;
-    pick.onclick = () => {
-      const input = document.createElement('input');
-      input.required = true;
-      input.placeholder = '文件名';
-      input.setAttribute('aria-label', '新资产名称');
-      const submit = document.createElement('button');
-      submit.textContent = '创建 ' + item.menu;
-      menu.replaceChildren((directory || 'CAResources') + ' / ', input, item.extension, submit);
-      menu.onsubmit = e => {
-        e.preventDefault();
-        if (createRequest) return;
-        beforeCreate = selectionSerial;
-        createRequest = author({ action: 'create', generation: version, directory, typeId: item.typeId, name: input.value });
-        menu.hidden = true;
-      };
-      position();
-      input.focus();
-    };
-    menu.append(pick);
+    if (enabled && canMutateTarget) {
+      addAction('重命名 (F2)', () => showRenameDialog(target.targetPath, target.x, target.y));
+      addAction('在资源管理器中显示', () => {
+        dismissMenu();
+        revealRequest = author({ action: 'reveal', path: target.targetPath });
+      });
+      addAction('删除 (Delete)', () => showDeleteDialog(target.targetPath, target.x, target.y), true);
+    }
+  } else if (target.targetKind === 'folder' && target.targetPath) {
+    addAction('在右侧浏览此目录', () => { dismissMenu(); navigateDirectory(target.targetPath); });
+    if (enabled && canMutateTarget) {
+      addAction('重命名', () => showRenameDialog(target.targetPath, target.x, target.y));
+      addAction('在资源管理器中显示', () => {
+        dismissMenu();
+        revealRequest = author({ action: 'reveal', path: target.targetPath });
+      });
+      addAction('删除文件夹', () => showDeleteDialog(target.targetPath, target.x, target.y), true);
+    }
   }
-  position();
+
+  // Create catalog section (always accessible when assetAuthoring is enabled & directory isn't virtual)
+  if (enabled && catalog.length > 0 && !target.directory.split('/').some(isLibraryDirectory)) {
+    if (menu.childElementCount > 0) menu.append(document.createElement('hr'));
+    let previous = '';
+    for (const item of catalog) {
+      const parts = item.menu.split('/');
+      const title = parts.pop()!;
+      const group = item.category || parts.join(' / ') || '创建';
+      if (previous !== group) {
+        const header = document.createElement('strong');
+        header.textContent = `创建 · ${group}`;
+        menu.append(header);
+        previous = group;
+      }
+      const pick = document.createElement('button');
+      pick.type = 'button';
+      pick.dataset.typeId = item.typeId;
+      const labelSpan = document.createElement('span');
+      labelSpan.textContent = title;
+      const extSpan = document.createElement('span');
+      extSpan.className = 'menu-item-ext';
+      extSpan.textContent = item.extension || '目录';
+      pick.append(labelSpan, extSpan);
+      pick.onclick = () => showCreateNameDialog(item, target.directory, version, target.x, target.y);
+      menu.append(pick);
+    }
+  }
+
+  if (menu.childElementCount > 0) menu.append(document.createElement('hr'));
+  addAction('刷新', () => { dismissMenu(); requestAssets(); });
+
+  positionMenu(target.x, target.y);
 }
 
-function askMenu(e: MouseEvent, directory: string): void {
-  if (!enabled || createRequest || directory.split('/').some(isLibraryDirectory)) return;
+function askContextMenu(e: MouseEvent, target: Omit<MenuTarget, 'x' | 'y'>): void {
+  if (createRequest || renameRequest || deleteRequest) return;
+  if (!enabled && target.targetKind === 'blank') return;
+  if (target.directory.split('/').some(isLibraryDirectory) && target.targetKind === 'blank') return;
   e.preventDefault();
-  openAt = { directory, x: e.clientX, y: e.clientY };
-  requestCatalog();
+  const fullTarget: MenuTarget = { ...target, x: e.clientX, y: e.clientY };
+  if (enabled) {
+    openAt = fullTarget;
+    requestCatalog();
+  } else {
+    showContextMenu(fullTarget);
+  }
 }
-rootNew.onclick = e => askMenu(e, '');
-tree.addEventListener('contextmenu', e => {
-  const target = e.target as Element;
-  if (!target.closest('.tree-file')) askMenu(e, target.closest('details')?.dataset.path ?? '');
-});
-emptyEl.oncontextmenu = e => askMenu(e, '');
-function dismissMenu(): void { menu.hidden = true; openAt = null; }
-document.addEventListener('pointerdown', e => { if (!menu.contains(e.target as Node)) dismissMenu(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') dismissMenu(); });
-let sceneRequest = 0;
-let sceneActionPath = '';
 
+rootNew.onclick = (e) => {
+  e.stopPropagation();
+  const rect = rootNew.getBoundingClientRect();
+  askContextMenu(
+    new MouseEvent('contextmenu', { clientX: rect.left, clientY: rect.bottom + 4 }),
+    { directory: currentDirectory, targetKind: 'blank', targetPath: '' },
+  );
+};
+
+tree.addEventListener('contextmenu', (e) => {
+  const el = e.target as Element;
+  const fileEl = el.closest<HTMLElement>('.tree-file');
+  if (fileEl && fileEl.dataset.path) {
+    const filePath = fileEl.dataset.path;
+    const slash = filePath.lastIndexOf('/');
+    const parentDir = slash >= 0 ? filePath.slice(0, slash) : '';
+    askContextMenu(e, {
+      directory: parentDir,
+      targetKind: 'file',
+      targetPath: filePath,
+      targetFileKind: fileEl.dataset.kind,
+    });
+    return;
+  }
+  const folderCard = el.closest<HTMLElement>('.folder-card');
+  if (folderCard && folderCard.dataset.dirPath) {
+    askContextMenu(e, {
+      directory: folderCard.dataset.dirPath,
+      targetKind: 'folder',
+      targetPath: folderCard.dataset.dirPath,
+    });
+    return;
+  }
+  const detailsNode = el.closest<HTMLElement>('.tree-dir > details');
+  if (detailsNode && detailsNode.dataset.path) {
+    askContextMenu(e, {
+      directory: detailsNode.dataset.path,
+      targetKind: 'folder',
+      targetPath: detailsNode.dataset.path,
+    });
+    return;
+  }
+  askContextMenu(e, {
+    directory: currentDirectory,
+    targetKind: 'blank',
+    targetPath: '',
+  });
+});
+
+emptyEl.oncontextmenu = (e) => askContextMenu(e, { directory: '', targetKind: 'blank', targetPath: '' });
+document.addEventListener('pointerdown', (e) => {
+  const target = e.target as Node;
+  if (!menu.contains(target) && target !== rootNew) dismissMenu();
+});
+
+// ---- Details Pane ----
 function renderDetails(details: AssetDetails): HTMLDListElement {
   const list = document.createElement('dl');
   function field(label: string, value: string, title?: string): void {
@@ -573,6 +1226,7 @@ function renderDetails(details: AssetDetails): HTMLDListElement {
     if (title) description.title = title;
     list.append(term, description);
   }
+  // 第一项 <dd> 必须为 details.path（TestCefWebPanel 过期丢弃测试直接读取 dl dd）。
   field('路径', details.path);
   field('类型', kindLabel(details.kind, details.path));
   if (details.kind === SHADER_MODULE_KIND) {
@@ -589,38 +1243,53 @@ function renderDetails(details: AssetDetails): HTMLDListElement {
 }
 
 function handleDetailsResult(message: ResultMessage): void {
-  // 双重对账：requestId 只认最新一次详情请求（迟到的旧请求丢弃），path 必须仍是当前选中（按 path 对账）。
-  if (message.requestId !== latestDetailsRequestId) {
-    return;
-  }
+  if (message.requestId !== latestDetailsRequestId) return;
   if (!message.ok) {
     detailsEl.dataset.state = 'error';
     detailsEl.textContent = `获取详情失败：${message.error.code} ${message.error.message}`;
     return;
   }
   const details = message.value as AssetDetails;
-  if (details.path === undefined || details.path !== selectedPath) {
-    return;
-  }
+  if (details.path === undefined || details.path !== selectedPath) return;
   detailsEl.dataset.path = details.path;
   detailsEl.dataset.state = 'ready';
   detailsEl.replaceChildren(renderDetails(details));
+
   const path = details.path;
-  if (!sceneEditing || !/\.(scene|obj)$/i.test(path)) return;
-  const action = /\.scene$/i.test(path) ? 'open' : 'add-mesh';
-  const button = document.createElement('button');
-  button.textContent = action === 'open' ? '打开场景' : '添加网格';
-  button.onclick = () => {
-    if (socket?.readyState !== WebSocket.OPEN || sceneRequest) return;
-    sceneRequest = nextRequestId++;
-    sceneActionPath = path;
-    button.disabled = true;
-    const command: CommandMessage = {
-      type: 'command', requestId: sceneRequest, command: 'scene-asset-action', args: { action, path }
+  const actionsBar = document.createElement('div');
+  actionsBar.className = 'details-actions';
+  if (sceneEditing && /\.(scene|obj)$/i.test(path)) {
+    const action = /\.scene$/i.test(path) ? 'open' : 'add-mesh';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'primary';
+    button.textContent = action === 'open' ? '打开场景' : '添加网格';
+    button.onclick = () => {
+      if (socket?.readyState !== WebSocket.OPEN || sceneRequest) return;
+      button.disabled = true;
+      openSceneAsset(path);
     };
-    socket.send(JSON.stringify(command));
-  };
-  detailsEl.prepend(button);
+    actionsBar.append(button);
+  }
+  if (enabled && !isVirtualPath(path, details.kind)) {
+    const renameBtn = document.createElement('button');
+    renameBtn.type = 'button';
+    renameBtn.textContent = '重命名';
+    renameBtn.onclick = (e) => {
+      const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      showRenameDialog(path, r.left, r.bottom + 4);
+    };
+    const revealBtn = document.createElement('button');
+    revealBtn.type = 'button';
+    revealBtn.textContent = '定位';
+    revealBtn.onclick = () => {
+      revealRequest = author({ action: 'reveal', path });
+    };
+    actionsBar.append(renameBtn, revealBtn);
+  }
+  if (actionsBar.childElementCount > 0) {
+    detailsEl.prepend(actionsBar);
+  }
 }
 
 function handleResult(message: ResultMessage): void {
@@ -628,10 +1297,13 @@ function handleResult(message: ResultMessage): void {
   if (sceneRequest && message.requestId === sceneRequest) {
     sceneRequest = 0;
     if (selectedPath === sceneActionPath) {
-      const button = detailsEl.querySelector('button');
+      const button = detailsEl.querySelector<HTMLButtonElement>('button');
       if (button) button.disabled = false;
       let output = detailsEl.querySelector('output');
-      if (!output) { output = document.createElement('output'); detailsEl.append(output); }
+      if (!output) {
+        output = document.createElement('output');
+        detailsEl.append(output);
+      }
       output.textContent = message.ok ? message.value.message ?? '' : message.error.message;
     }
     return;
@@ -640,26 +1312,20 @@ function handleResult(message: ResultMessage): void {
     handleDetailsResult(message);
     return;
   }
-  if (message.requestId !== latestRequestId) {
-    return;
-  }
+  if (message.requestId !== latestRequestId) return;
   if (!message.ok) {
     renderAssetError(message.error.code, message.error.message);
     return;
   }
   if (message.value.assets !== undefined) {
-    renderAssets(message.value.assets);
+    renderAssets(message.value.assets, message.value.directories);
   }
 }
 
 function handleEvent(message: EventMessage): void {
-  // 只关心资产变化：事件只提示增删条数，条目本体靠重拉 list-assets 取（PROTOCOL.md 2.5）。
-  if (message.event !== 'assets-changed') {
-    return;
-  }
+  if (message.event !== 'assets-changed') return;
   const fields = message.fields as AssetChangedFields;
   countEl.textContent = `资产变化：新增 ${fields.added}、移除 ${fields.removed} 条，重拉中…`;
-  // 过滤串保留在输入框里；重拉后的 renderAssets → renderTree 会重放它并重算计数（design D2）。
   if (fields.added === 0 && fields.removed === 0) {
     dismissMenu();
     press = null;
@@ -679,7 +1345,6 @@ function handleMessage(raw: string): void {
       sceneEditing = parsed.sceneEditing === true;
       enabled = parsed.assetAuthoring === true;
       canDrag = enabled && parsed.assetDrag === true;
-      // 连接后立即拉一次资产列表（PROTOCOL.md §5）。
       requestAssets();
       break;
     case 'result':
@@ -699,7 +1364,7 @@ function connect(): void {
   press = null;
   catalog = [];
   extensions = [];
-  catalogRequest = selectRequest = createRequest = 0;
+  catalogRequest = selectRequest = createRequest = renameRequest = deleteRequest = revealRequest = 0;
   rootNew.hidden = menu.hidden = true;
   notice.textContent = '';
   sceneEditing = false;
@@ -710,6 +1375,9 @@ function connect(): void {
   }
   latestRequestId = 0;
   assets = [];
+  directories = [];
+  currentDirectory = '';
+  selectedDirectory = '';
   clearSelection();
   tree.replaceChildren();
   tree.hidden = true;
@@ -717,6 +1385,7 @@ function connect(): void {
   emptyEl.hidden = false;
   emptyEl.textContent = '尚未加载资产列表。';
   countEl.textContent = '';
+  renderBreadcrumbs();
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
   const url = `${scheme}://${location.host}/ws`;
   setStatus('连接中…', 'pending');
@@ -729,12 +1398,9 @@ function connect(): void {
   ws.onmessage = (event: MessageEvent<string>) => {
     if (ws === socket) handleMessage(event.data);
   };
-  ws.onerror = () => {
-    setStatus('连接错误', 'error');
-  };
+  ws.onerror = () => setStatus('连接错误', 'error');
   ws.onclose = (event: CloseEvent) => {
     setStatus(`已断开（code=${event.code}）`, 'warn');
-    // 详情请求进行中时断线：显式错误文案，不永卡「加载中」（design D1 失败态）。
     if (latestDetailsRequestId !== 0 && detailsEl.textContent === '加载中…') {
       detailsEl.dataset.state = 'error';
       detailsEl.textContent = '连接已断开';
@@ -742,24 +1408,35 @@ function connect(): void {
   };
 }
 
-refreshButton.addEventListener('click', () => {
-  requestAssets();
+function setViewMode(next: 'grid' | 'list'): void {
+  viewMode = next;
+  viewGridBtn.dataset.active = next === 'grid' ? '1' : '0';
+  viewListBtn.dataset.active = next === 'list' ? '1' : '0';
+  if (cachedContentPane) cachedContentPane.dataset.view = next;
+}
+
+viewGridBtn.addEventListener('click', () => setViewMode('grid'));
+viewListBtn.addEventListener('click', () => setViewMode('list'));
+tileScaleInput.addEventListener('input', () => {
+  const px = Number(tileScaleInput.value);
+  document.documentElement.style.setProperty('--tile-size', `${px}px`);
+  setViewMode(px <= 52 ? 'list' : 'grid');
 });
 
-// 过滤输入：记录串并重渲染（计数、命中/无命中、祖先强制展开都由 renderTree 统一算）。
+refreshButton.addEventListener('click', () => requestAssets());
 filterInput.addEventListener('input', () => {
   filterText = filterInput.value;
   renderTree();
 });
 
-// 选中：事件委托（目录 summary 的点击不命中 .tree-file，不会误选）。
 tree.addEventListener('click', (event) => {
-  if (suppressClick && event.detail !== 0) { suppressClick = false; return; }
-  const target = event.target as Element | null;
-  const row = target === null ? null : target.closest('.tree-file');
-  if (row === null) {
+  if (suppressClick && event.detail !== 0) {
+    suppressClick = false;
     return;
   }
+  const target = event.target as Element | null;
+  const row = target === null ? null : target.closest('.tree-file');
+  if (row === null) return;
   selectEntry(row.getAttribute('data-path') ?? '', row.getAttribute('data-kind') ?? '');
 });
 
