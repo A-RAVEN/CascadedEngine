@@ -31,6 +31,7 @@ namespace Scripting.Managed
         }
         private ScriptRenderTarget windowTarget;
         private IWindow window;
+        private bool dockedInputRouted;
 
         internal void Render(ScriptRenderBackend backend, IWindow surface, ScriptRenderTarget offscreen)
         {
@@ -86,6 +87,25 @@ namespace Scripting.Managed
             windowTarget = null;
         }
 
+        internal void RouteDockedInput(IWindow hostWindow, bool allowInput)
+        {
+            bool canRoute = allowInput && hostWindow is { Disposed: false };
+            if (canRoute)
+            {
+                if (!dockedInputRouted)
+                {
+                    input.RouteTo(hostWindow.GetKeyTransitionCount);
+                    dockedInputRouted = true;
+                }
+            }
+            else if (dockedInputRouted)
+            {
+                bool alive = hostWindow is { Disposed: false };
+                input.RouteTo(null, previousTargetAlive: alive);
+                dockedInputRouted = false;
+            }
+        }
+
         private IWindowSystem owner;
         // NewWindow returns a weak handle. The native event pump can collect a
         // closed window before the next managed update observes its close flag.
@@ -119,6 +139,11 @@ namespace Scripting.Managed
 
         internal void CloseWindow()
         {
+            if (dockedInputRouted)
+            {
+                input.RouteTo(null, previousTargetAlive: false);
+                dockedInputRouted = false;
+            }
             if (window == null) return;
             ReleaseSurfaces();
             bool alive = WindowAlive;

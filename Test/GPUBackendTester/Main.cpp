@@ -22440,6 +22440,7 @@ void TestEditorAgentControl(TestContext& ctx)
 		play(); stop();
 		phase("window-close");
 		SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", nullptr);
+		SetEnvironmentVariableA("CASCADED_EDITOR_PLAY_POPUP", "1");
 		play();
 		auto gameWindow = FindInputTestGameWindow();
 		if (!gameWindow) fail("E_MODULE_WINDOW", "play did not open the game window");
@@ -22447,6 +22448,7 @@ void TestEditorAgentControl(TestContext& ctx)
 		waitStatus("停止试玩后生效");
 		SendMessageW(gameWindow, WM_CLOSE, 0, 0);
 		runFrames(5);
+		SetEnvironmentVariableA("CASCADED_EDITOR_PLAY_POPUP", nullptr);
 		if (readInt("scene_play") || FindInputTestGameWindow()) fail("E_MODULE_CLOSE", "native close left play active");
 		phase("rollback-idle");
 		waitStatus("Missing game module dependency 'Fixture.Counter.ICounter' required by 'Fixture.Sampler.ISampler'");
@@ -23749,6 +23751,7 @@ public sealed class Empty : IGameScript {
 	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", nullptr);
 	SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", "1"); runFrames(2);
 	SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", nullptr);
+	SetEnvironmentVariableA("CASCADED_EDITOR_PLAY_POPUP", "1");
 	SetFocus(frameHost.hwnd);
 	clickPlay();
 	gameWindow = FindInputTestGameWindow();
@@ -23779,7 +23782,43 @@ public sealed class Empty : IGameScript {
 	gameKey(WM_KEYDOWN); gameKey(WM_KEYUP); expectGame("1,1,0");
 	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", nullptr);
 	clickStop();
+	SetEnvironmentVariableA("CASCADED_EDITOR_PLAY_POPUP", nullptr);
 	SetFocus(frameHost.hwnd); runFrames(2);
+	// ED-04: verify default docked Game view Play (0 popup windows, auto-focus, focus-gated input).
+	{
+		if (readInt("shell_window_game") != 1 || readText("scene_play_mode") != "docked")
+			fail("E_DOCKED_GAME_STATE", readText("scene_play_mode"));
+		clickPlay();
+		runFrames(4);
+		if (readInt("scene_play") != 1 || FindInputTestGameWindow() != nullptr ||
+			readInt("shell_game_visible") != 1 || readInt("shell_game_focused") != 1 ||
+			readText("shell_game_rt") == "0x0")
+			fail("E_DOCKED_GAME_PLAY", "vis=" + std::to_string(readInt("shell_game_visible")) +
+				" foc=" + std::to_string(readInt("shell_game_focused")) + " rt=" + readText("shell_game_rt"));
+		SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "play.input"); runFrames(1);
+		SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "input.observe");
+		SetFocus(frameHost.hwnd); runFrames(2);
+		SendInputTestW(frameHost.hwnd, WM_KEYDOWN); SendInputTestW(frameHost.hwnd, WM_KEYUP);
+		expectGame("1,1,0");
+		// Defocus Game by clicking Inspector -> W must not reach GameInput.
+		auto inspPos = panelOrigin("Inspector");
+		auto vpOrigin = ImGui::GetMainViewport()->Pos;
+		clickPoint(inspPos.x + 24.f - vpOrigin.x, inspPos.y + 24.f - vpOrigin.y);
+		runFrames(2);
+		if (readInt("shell_game_focused") != 0)
+			fail("E_DOCKED_GAME_DEFOCUS", "Game remained focused after clicking Inspector");
+		SendInputTestW(frameHost.hwnd, WM_KEYDOWN); SendInputTestW(frameHost.hwnd, WM_KEYUP);
+		expectGame("1,1,0");
+		SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", nullptr);
+		clickStop();
+		runFrames(2);
+		if (readInt("scene_play") != 0)
+			fail("E_DOCKED_GAME_STOP", "Docked Game stop failed");
+		// Switch center tab back to SceneView and verify Game returns to hidden state.
+		auto sw = sendCommand(299, agentCommandJson(299, "ui-action", R"({"target":"SceneView"})"));
+		if (sw.find("\"ok\":true") == std::string::npos) fail("E_DOCKED_GAME_SWITCH_BACK", sw);
+		pumpUntil([&] { return readInt("shell_game_visible") == 0; }, 10000, "Game tab hidden after switching back to SceneView");
+	}
 	assetAction("Level.scene");
 	CA_LOG("Editor scene saved and reopened source={} product={} ids={} / {}", (content / "Level.scene").string(),
 		(products / "Level.scene").string(), firstEntity, secondEntity);

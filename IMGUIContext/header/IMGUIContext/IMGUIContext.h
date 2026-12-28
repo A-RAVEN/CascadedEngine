@@ -219,7 +219,7 @@ namespace imgui_display
 		// 显示一张外部纹理到当前窗口内容区（`SceneView` / spike 钩子共用）：记录纹理视图上下文、
 		// 画 `ImGui::Image`、按 design D5 处理零尺寸。返回内容区矩形（相对主视口左上）。
 		SceneViewRect DrawExternalTextureInCurrentWindow(castl::shared_ptr<GPUTexture> const& texture,
-			int32_t sceneId);
+			int32_t sceneId, bool fitInside = false);
 		// 绑定面实例（imgui-editor-framework 1.2）：Init 里登记给 CSharpHost，C# 经 get_interface_api 取。
 		ImGuiBinding m_ImGuiBinding;
 		// 反向帧回调（可为空）；门控新帧路径才调它。

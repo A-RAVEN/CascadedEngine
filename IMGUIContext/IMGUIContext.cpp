@@ -60,6 +60,7 @@ namespace imgui_display
 	static char const* const kDockSpaceHostWindow = "Cascaded DockSpace";
 	static char const* const kDockSpaceName = "CascadedDockSpace";
 	static char const* const kSceneViewWindow = "SceneView";
+	static char const* const kGameViewWindow = "Game";
 	// 5.2：第二个 SceneView 的窗口名（C# 探针 mode=two-scenes 里逐字相同）。
 	static char const* const kSceneView2Window = "SceneView2";
 	// 多原生窗口测试（TestImGuiMultiViewport）：浮窗 SceneView 的标题（C# 的 SceneViewFloatWindow 逐字相同）。
@@ -523,9 +524,17 @@ namespace imgui_display
 			ImGui::DockBuilderDockWindow(kHierarchyWindow, left);
 			ImGui::DockBuilderDockWindow(kInspectorWindow, rightColumn);
 			ImGui::DockBuilderDockWindow(kSceneViewWindow, center);
+			ImGui::DockBuilderDockWindow(kGameViewWindow, center);
 			ImGui::DockBuilderDockWindow(kSceneView2Window, sceneView2Right);
 			ImGui::DockBuilderDockWindow(kConsoleWindow, bottom);
 			ImGui::DockBuilderDockWindow(kAssetBrowserWindow, bottom);
+			// 默认选中中央节点的 SceneView 页签（ED-04 design D1）：显式写入中央节点 SelectedTabId，
+			// 不依赖 BeginOrder 兜底，确保启动默认聚焦 SceneView 而 Game 同节点页签初始隐藏（零冗余渲染）。
+			ImGuiID const sceneTabId = ImHashStr("#TAB", 0, ImHashStr(kSceneViewWindow));
+			if (ImGuiDockNode* centerNode = ImGui::DockBuilderGetNode(center); centerNode != nullptr)
+			{
+				centerNode->SelectedTabId = sceneTabId;
+			}
 			// 默认选中资产页签（design D1 / 对抗验证验收-003）：imgui 1.91.6 没有
 			// `DockBuilderSetNodeSelectedTab`；不显式设置时，页签选中由按 BeginOrder 排序后的自动选择决定
 			// （实测 1.91.6 的 AutoSelectNewTabs 选中按 BeginOrder 排第一的页签，见本 change 红态②证据：
@@ -803,7 +812,7 @@ namespace imgui_display
 	}
 
 	SceneViewRect IMGUIContext::DrawExternalTextureInCurrentWindow(
-		castl::shared_ptr<GPUTexture> const& texture, int32_t sceneId)
+		castl::shared_ptr<GPUTexture> const& texture, int32_t sceneId, bool fitInside)
 	{
 		ImVec2 const viewportPos = ImGui::GetMainViewport()->Pos;
 		ImVec2 const contentMin = ImGui::GetCursorScreenPos();
@@ -827,18 +836,44 @@ namespace imgui_display
 				avail.x, avail.y, sceneId, forcedZero ? 1 : 0);
 			return rect;
 		}
-		IMGUITextureViewContext viewContext{ {}, {}, { contentMin.x, contentMin.y, avail.x, avail.y }, {}, sceneId };
+		ImVec2 drawPos = contentMin;
+		ImVec2 drawSize = avail;
+		auto const desc = texture->GetDescriptor();
+		if (fitInside && desc.width > 0 && desc.height > 0)
+		{
+			float const texAspect = static_cast<float>(desc.width) / static_cast<float>(desc.height);
+			float const availAspect = avail.x / avail.y;
+			if (std::abs(texAspect - availAspect) > 0.01f)
+			{
+				if (availAspect > texAspect)
+				{
+					drawSize.y = avail.y;
+					drawSize.x = (std::min)(avail.x, avail.y * texAspect);
+				}
+				else
+				{
+					drawSize.x = avail.x;
+					drawSize.y = (std::min)(avail.y, avail.x / texAspect);
+				}
+				drawPos.x = contentMin.x + (avail.x - drawSize.x) * 0.5f;
+				drawPos.y = contentMin.y + (avail.y - drawSize.y) * 0.5f;
+				ImGui::SetCursorScreenPos(drawPos);
+			}
+			m_SceneViewContentRects[sceneId] = cacore::Rect<float>{
+				drawPos.x - viewportPos.x, drawPos.y - viewportPos.y, drawSize.x, drawSize.y };
+		}
+		IMGUITextureViewContext viewContext{ {}, {}, { drawPos.x, drawPos.y, drawSize.x, drawSize.y }, {}, sceneId };
 		IMGUIViewportContext* pUserData = (IMGUIViewportContext*)ImGui::GetWindowViewport()->PlatformUserData;
 		if (pUserData != nullptr)
 		{
 			viewContext.m_WindowHandle = pUserData->pWindowHandle;
 		}
 		viewContext.m_ExternalTexture = texture;
-		viewContext.m_TextureDescriptor = texture->GetDescriptor();
+		viewContext.m_TextureDescriptor = desc;
 		m_TextureViewContexts.push_back(viewContext);
 		IMGUITextureViewContext* pViewContext = &m_TextureViewContexts.back();
 		ImTextureID texID = (uint64_t)(pViewContext);
-		ImGui::Image(texID, avail, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f));
+		ImGui::Image(texID, drawSize, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f));
 		return rect;
 	}
 
@@ -876,7 +911,8 @@ namespace imgui_display
 		if (m_EditorShell) ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
 		bool const windowVisible = ImGui::Begin(title.c_str(), nullptr, ImGuiWindowFlags_NoScrollbar);
 		if (m_EditorShell) ImGui::PopStyleVar();
-		SceneViewRect rect = DrawExternalTextureInCurrentWindow(texture, id);
+		bool const fitInside = (title == kGameViewWindow);
+		SceneViewRect rect = DrawExternalTextureInCurrentWindow(texture, id, fitInside);
 		rect.visible = windowVisible;
 		auto* input = m_EditorShell && m_Modules ? m_Modules->GetInstance<cawindow::IEmbeddedViewInput>() : nullptr;
 		if (input && id == input->ViewId())
@@ -906,9 +942,9 @@ namespace imgui_display
 			rect.pointerEvents = m_WebEventCount;
 			rect.wheelEvents = m_WebWheelCount;
 		}
-		bool const hovered = windowVisible && rect.width > 0 && rect.height > 0 && ImGui::IsItemHovered();
-		bool const focused = windowVisible && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 		ImGuiIO const& io = ImGui::GetIO();
+		bool const hovered = windowVisible && rect.width > 0 && rect.height > 0 && ImGui::IsItemHovered();
+		bool const focused = windowVisible && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !io.WantTextInput;
 		ImVec2 const itemMin = ImGui::GetItemRectMin();
 		rect.pointerX = io.MousePos.x - itemMin.x;
 		rect.pointerY = io.MousePos.y - itemMin.y;
@@ -2198,6 +2234,7 @@ namespace imgui_display
 		};
 		AgentNamedWindow const kAgentNamedWindows[] = {
 			{ "sceneview", "SceneView" },
+			{ "game", "Game" },
 			{ "asset", "资产浏览器" },
 			{ "hierarchy", "Hierarchy" },
 			{ "console", "Console" },
@@ -2687,6 +2724,9 @@ namespace imgui_display
 		cacore::Rect<float> svContentRect{};
 		cpp.emplace_back("shell_rect_sceneview",
 			GetSceneViewContentRect(0, &svContentRect) ? FormatRect(svContentRect) : std::string("-"));
+		cacore::Rect<float> gameContentRect{};
+		cpp.emplace_back("shell_rect_game_image",
+			GetSceneViewContentRect(2, &gameContentRect) ? FormatRect(gameContentRect) : std::string("-"));
 		for (AgentNamedWindow const& named : kAgentNamedWindows)
 		{
 			cacore::Rect<float> rect{};
@@ -2696,6 +2736,11 @@ namespace imgui_display
 				IsWindowDocked(named.title) ? std::string("1") : std::string("0"));
 		}
 		uint32_t nodeId = 0;
+		cpp.emplace_back("shell_dock_node_sceneview",
+			GetWindowDockNodeId(kSceneViewWindow, &nodeId) ? std::to_string(nodeId) : std::string("-"));
+		cpp.emplace_back("shell_dock_node_game",
+			GetWindowDockNodeId(kGameViewWindow, &nodeId) ? std::to_string(nodeId) : std::string("-"));
+		cpp.emplace_back("shell_dock_tab_sceneview", SelectedTabName(kSceneViewWindow));
 		cpp.emplace_back("shell_dock_node_asset",
 			GetWindowDockNodeId(kAssetBrowserWindow, &nodeId) ? std::to_string(nodeId) : std::string("-"));
 		cpp.emplace_back("shell_dock_node_console",

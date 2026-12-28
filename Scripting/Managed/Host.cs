@@ -560,6 +560,8 @@ namespace Scripting.Managed
                 var session = play ?? s_gameSession;
                 if (!waitingForScripts && play == null && !Editor.EditorService.Enabled)
                     session.StartModules(GameAssembly.Modules);
+                if (play != null && Editor.ImGuiEditorShell.PlayDockedActive)
+                    play.RouteDockedInput(s_window, Editor.ImGuiEditorShell.GameInputAllowed);
                 GameUpdateContext update;
                 using (profileEditor ? Profiler.Scope("Host.BeginUpdate") : default)
                     update = session.BeginUpdate(deltaSeconds) with { Play = play?.Lifetime };
@@ -662,7 +664,8 @@ namespace Scripting.Managed
                      !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CASCADED_TEST_VIEWPORT_PURPOSE"))) ||
                     play != null || SceneNS.SceneRuntime.Active != null ||
                     !Editor.EditorService.Enabled && (session.HasWindow || GameAssembly.Rendering?.Has(ViewportPurpose.Game) == true));
-                if (gameView && (offscreen || s_system != null))
+                bool dockedEditorPlay = !offscreen && play != null && Editor.ImGuiEditorShell.PlayDockedActive;
+                if (gameView && !dockedEditorPlay && (offscreen || s_system != null))
                 {
                     long renderStartTs = System.Diagnostics.Stopwatch.GetTimestamp();
                     if (!s_renderTablesBound) BindRenderInterfaces();

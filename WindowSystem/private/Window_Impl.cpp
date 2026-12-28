@@ -109,7 +109,7 @@ namespace cawindow
 			inputSink->OnWindowInput(this, event);
 			SyncImeState();
 		}
-		else if (inputFocused_ && event.source == InputSource::Keyboard && event.kind == InputKind::Key && event.physicalKey >= 0 &&
+		if (inputFocused_ && event.source == InputSource::Keyboard && event.kind == InputKind::Key && event.physicalKey >= 0 &&
 			event.physicalKey <= GLFW_KEY_LAST && event.action != GLFW_REPEAT)
 			keys_[event.physicalKey].Set(event.action == GLFW_PRESS);
 	}

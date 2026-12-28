@@ -18,9 +18,18 @@ internal static class EditorPlayTests
         play.Request(document, "Level.scene");
         Check(!play.Busy && play.Error != null, "invalid snapshot accepted");
         entity.Transform.Position.x = 5;
+        play.DockedMode = false;
         play.Request(document, "Level.scene");
         play.Advance(null, null, offscreen: false);
         Check(!play.Busy && play.Error != null && SceneRuntime.Active == null, "window failure leaked activation");
+
+        play.DockedMode = true;
+        play.Request(document, "Level.scene");
+        var dockedSession = play.Advance(null, null, offscreen: false);
+        Check(dockedSession != null && play.Busy && play.ActiveDocked && !dockedSession.HasWindow,
+            "docked play mode must start without creating a popup OS window");
+        play.Finish();
+        Check(!play.Busy && !play.ActiveDocked && SceneRuntime.Active == null, "docked play finish leaked state");
 
         play.Request(document, "Level.scene");
         var session = play.Advance(null, null, offscreen: true);

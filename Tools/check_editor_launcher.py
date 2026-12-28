@@ -1123,6 +1123,10 @@ def run_interactive_backend(
         cpp_dpi = float(cpp.get("shell_dpi_scale", "0"))
         require(dpi > 0.0 and cpp_dpi > 0.0, f"Invalid DPI scale: shell={dpi}, cpp={cpp_dpi}")
         require(int(shell.get("scene_play", -1)) == 0, f"Unexpected initial scene_play={shell.get('scene_play')}")
+        sv_node = str(cpp.get("shell_dock_node_sceneview", "-"))
+        gm_node = str(cpp.get("shell_dock_node_game", "-"))
+        require(sv_node != "-" and sv_node == gm_node, f"SceneView and Game must share center dock node ({backend}): sv={sv_node} game={gm_node}")
+        require(str(cpp.get("shell_dock_tab_sceneview", "")) == "SceneView", f"Center dock node must default to SceneView tab ({backend}): {cpp.get('shell_dock_tab_sceneview')}")
         init_client = parse_size(str(cpp.get("shell_client", "")))
         require(init_client is not None and init_client[0] >= 1200, f"Bad initial client size: {init_client}")
         init_img = capture_editor_screenshot(ws, shots_dir / "01_initial.png")
@@ -1271,22 +1275,43 @@ def run_interactive_backend(
         require(int(sh_reopened.get("scene_has_document", 0)) == 1, f"Empty-state button did not reopen Sandbox.scene: {sh_reopened}")
         print(f"[interactive:{backend}] 6b_file_close_and_empty_reopen=PASS")
 
-        # 7a. Play window -> capture before -> W/Space input -> verify transform digest & pixel diff -> Resize -> capture -> Close via OS X (WM_CLOSE)
+        # 7a. ED-04 Default Docked Game View Play: auto-focus, 0 popup windows, SendInput W/Space, Pause/Step, focus-loss isolation, Stop
+        _, sh_pre_play = query_editor(ws)
+        require(str(sh_pre_play.get("scene_play_mode", "")) == "docked", f"Default play mode must be docked ({backend}): {sh_pre_play}")
+        require(int(sh_pre_play.get("shell_game_visible", -1)) == 0, f"Game tab should be hidden by default ({backend}): {sh_pre_play}")
+        require(int(sh_pre_play.get("shell_game_renders", -1)) == 0, f"Hidden Game tab must do 0 GPU renders ({backend}): {sh_pre_play}")
         click_ui_rect("toolbar_play_rect")
-        play_hwnd = wait_play_state(1, timeout_s=10.0)
-        require(try_bring_foreground(play_hwnd, timeout_s=3.0), f"Failed to foreground Play window ({backend})")
-        time.sleep(0.30)
-        _, sh_play_before = query_editor(ws)
+        dl_dock = time.monotonic() + 8.0
+        while time.monotonic() < dl_dock:
+            require(proc.poll() is None, f"Editor crashed entering docked Play ({backend})")
+            _, sh_d = query_editor(ws)
+            if (
+                int(sh_d.get("scene_play", 0)) == 1
+                and int(sh_d.get("shell_game_visible", 0)) == 1
+                and int(sh_d.get("shell_game_focused", 0)) == 1
+                and str(sh_d.get("shell_game_rt", "0x0")) != "0x0"
+            ):
+                break
+            time.sleep(0.08)
+        f_dock, sh_play_before = query_editor(ws)
+        require(int(sh_play_before.get("scene_play", 0)) == 1, f"Docked Play did not start ({backend}): {sh_play_before}")
+        require(int(sh_play_before.get("shell_game_visible", 0)) == 1, f"Docked Play did not switch to Game tab ({backend}): {sh_play_before}")
+        require(int(sh_play_before.get("shell_game_focused", 0)) == 1, f"Docked Play did not focus Game tab ({backend}): {sh_play_before}")
+        popup_windows = [t for h, t in list_visible_windows_for_pid(proc.pid) if h != main_hwnd and "场景窗口" in t]
+        require(not popup_windows, f"Docked Play unexpectedly spawned popup OS window ({backend}): {popup_windows}")
+        game_crop = parse_rect(str(f_dock.get("shell_rect_game_image", "-"))) or parse_rect(str(sh_play_before.get("shell_rect_game", "-")))
+        require(game_crop is not None and game_crop[2] > 60 and game_crop[3] > 60, f"Invalid docked Game crop rect ({backend}): {f_dock} {sh_play_before}")
         digest_before = str(sh_play_before.get("scene_play_transforms_digest", "-"))
-        require(digest_before != "-", f"Missing scene_play_transforms_digest while playing ({backend})")
-        play_img_before = capture_foreground_client_dwm(play_hwnd, shots_dir / "06_play_before_input.png")
-        play_rect_before = (0.0, 0.0, float(play_img_before[0]), float(play_img_before[1]))
-        play_stats_before = analyze_crop(*play_img_before, play_rect_before)
+        require(digest_before != "-", f"Missing scene_play_transforms_digest in docked Play ({backend})")
+        game_img_before = capture_editor_screenshot(ws, shots_dir / "06_game_docked_before.png")
+        game_stats_before = analyze_crop(*game_img_before, game_crop)
         require(
-            play_stats_before["white_ratio"] < 0.85 and play_stats_before["black_ratio"] < 0.95,
-            f"Play window looks blank/white before input ({backend}): {play_stats_before}",
+            game_stats_before["white_ratio"] < 0.85 and game_stats_before["black_ratio"] < 0.95,
+            f"Docked Game view looks blank/white before input ({backend}): {game_stats_before}",
         )
 
+        # Send real W + Space directly to focused docked Game view
+        require(try_bring_foreground(main_hwnd, timeout_s=3.0), f"Lost foreground before docked Game input ({backend})")
         send_key(ord("W"), hold_s=0.45)
         time.sleep(0.05)
         send_key(0x20, hold_s=0.15)  # VK_SPACE
@@ -1295,49 +1320,98 @@ def run_interactive_backend(
         digest_after = str(sh_play_after.get("scene_play_transforms_digest", "-"))
         require(
             digest_after != "-" and digest_after != digest_before,
-            f"Play W/Space SendInput did not change live Play transforms ({backend}): before={digest_before} after={digest_after}",
+            f"Docked Game W/Space SendInput did not change live Play transforms ({backend}): before={digest_before} after={digest_after}",
         )
-        play_img_after = capture_foreground_client_dwm(play_hwnd, shots_dir / "07_play_after_input.png")
-        play_diff = crop_mean_abs_diff(play_img_before, play_img_after, play_rect_before)
+        game_img_after = capture_editor_screenshot(ws, shots_dir / "07_game_docked_after.png")
+        game_diff = crop_mean_abs_diff(game_img_before, game_img_after, game_crop)
         require(
-            play_diff > 1.5,
-            f"Play window rendered pixels did not visibly change after W/Space ({backend}): meanAbsDiff={play_diff:.2f}",
+            game_diff > 1.5,
+            f"Docked Game view pixels did not visibly change after W/Space ({backend}): meanAbsDiff={game_diff:.2f}",
         )
 
-        user32.SetWindowPos(ctypes.c_void_p(play_hwnd), None, 140, 100, 960, 540, SWP_NOZORDER)
-        time.sleep(0.35)
-        require(proc.poll() is None, f"Editor crashed during Play window resize ({backend})")
-        play_img_resized = capture_foreground_client_dwm(play_hwnd, shots_dir / "08_play_after_resize.png")
-        play_stats_resized = analyze_crop(*play_img_resized, (0.0, 0.0, float(play_img_resized[0]), float(play_img_resized[1])))
-        require(
-            play_img_resized[0] <= 980 and play_stats_resized["white_ratio"] < 0.85 and play_stats_resized["black_ratio"] < 0.95,
-            f"Resized Play window invalid ({backend}): size={play_img_resized[0]}x{play_img_resized[1]} stats={play_stats_resized}",
-        )
-        user32.PostMessageW(ctypes.c_void_p(play_hwnd), WM_CLOSE, 0, 0)
-        wait_play_state(0, timeout_s=10.0)
-        print(
-            f"[interactive:{backend}] 7a_play_input_resize_os_close=PASS "
-            f"(digestChanged=True, playPixelDiff={play_diff:.2f}, resized={play_img_resized[0]}x{play_img_resized[1]})"
-        )
-
-        # 7b. Play window again -> Toolbar Pause + Step -> Close via Toolbar Stop button (zero hardcoded coords)
-        click_ui_rect("toolbar_play_rect")
-        play_hwnd2 = wait_play_state(1, timeout_s=10.0)
-        require(play_hwnd2 != 0, f"Second Play window did not open ({backend})")
-        time.sleep(0.20)
+        # Toolbar Pause -> verify freeze -> Step -> verify stays paused
         click_ui_rect("toolbar_pause_rect")
         time.sleep(0.15)
         _, sh_paused = query_editor(ws)
-        require(int(sh_paused.get("scene_paused", 0)) == 1, f"Toolbar Pause did not pause Play ({backend}): {sh_paused}")
+        require(int(sh_paused.get("scene_paused", 0)) == 1, f"Toolbar Pause did not pause docked Play ({backend}): {sh_paused}")
+        digest_paused_1 = str(sh_paused.get("scene_play_transforms_digest", "-"))
+        time.sleep(0.20)
+        _, sh_paused_2 = query_editor(ws)
+        require(
+            str(sh_paused_2.get("scene_play_transforms_digest", "-")) == digest_paused_1,
+            f"Transforms moved while docked Play was paused ({backend})",
+        )
         click_ui_rect("toolbar_step_rect")
         time.sleep(0.15)
         _, sh_stepped = query_editor(ws)
-        require(int(sh_stepped.get("scene_paused", 0)) == 1, f"Toolbar Step unexpectedly unpaused Play ({backend}): {sh_stepped}")
+        require(int(sh_stepped.get("scene_paused", 0)) == 1, f"Toolbar Step unexpectedly unpaused docked Play ({backend}): {sh_stepped}")
+
+        # Unpause and test focus-loss input isolation by clicking Inspector
+        click_ui_rect("toolbar_pause_rect")
+        time.sleep(0.10)
+        f_insp, _ = query_editor(ws)
+        insp_rect = parse_rect(str(f_insp.get("shell_winrect_inspector", "-")))
+        require(insp_rect is not None, f"Missing Inspector winrect ({backend})")
+        ix, iy = client_to_screen(main_hwnd, insp_rect[0] + 24, insp_rect[1] + 28)
+        send_mouse_click(ix, iy, "left", hold_s=0.05)
+        time.sleep(0.15)
+        _, sh_defoc = query_editor(ws)
+        require(int(sh_defoc.get("shell_game_focused", 1)) == 0, f"Game stayed focused after clicking Inspector ({backend}): {sh_defoc}")
+        send_key(ord("W"), hold_s=0.15)
+        time.sleep(0.10)
+        # Stop docked Play
         click_ui_rect("toolbar_play_rect")
-        wait_play_state(0, timeout_s=10.0)
+        dl_stop = time.monotonic() + 8.0
+        while time.monotonic() < dl_stop:
+            _, sh_st = query_editor(ws)
+            if int(sh_st.get("scene_play", 1)) == 0:
+                break
+            time.sleep(0.08)
         _, sh_stopped = query_editor(ws)
-        require(int(sh_stopped.get("scene_paused", 1)) == 0, f"Stop did not reset scene_paused ({backend}): {sh_stopped}")
-        print(f"[interactive:{backend}] 7b_play_toolbar_pause_step_stop=PASS")
+        require(int(sh_stopped.get("scene_play", 1)) == 0 and int(sh_stopped.get("scene_paused", 1)) == 0,
+                f"Docked Play stop failed ({backend}): {sh_stopped}")
+        print(
+            f"[interactive:{backend}] 7a_docked_game_play_input_pause_step_focus=PASS "
+            f"(digestChanged=True, gamePixelDiff={game_diff:.2f}, popupWindows=0)"
+        )
+
+        # 7b. Edit-mode Game preview + aspect presets (16:9, 1280x720, Free) + Popup mode smoke test
+        time.sleep(0.15)
+        f_edit_game, sh_edit_game = query_editor(ws)
+        require(int(sh_edit_game.get("shell_game_visible", 0)) == 1, f"Game tab should remain visible after Stop ({backend})")
+        edit_game_crop = parse_rect(str(f_edit_game.get("shell_rect_game_image", "-"))) or game_crop
+        edit_game_img = capture_editor_screenshot(ws, shots_dir / "08_game_edit_preview.png")
+        edit_game_stats = analyze_crop(*edit_game_img, edit_game_crop)
+        require(
+            edit_game_stats["white_ratio"] < 0.85 and edit_game_stats["black_ratio"] < 0.95,
+            f"Edit-mode Game preview looks blank ({backend}): {edit_game_stats}",
+        )
+        click_ui_rect("game_preset_16_9_rect")
+        time.sleep(0.15)
+        _, sh_169 = query_editor(ws)
+        require(str(sh_169.get("game_aspect_preset", "")) == "16:9", f"Failed switching Game preset to 16:9 ({backend}): {sh_169}")
+        click_ui_rect("game_preset_1280x720_rect")
+        time.sleep(0.20)
+        _, sh_720 = query_editor(ws)
+        require(
+            str(sh_720.get("game_aspect_preset", "")) == "1280x720" and str(sh_720.get("shell_game_rt", "")) == "1280x720",
+            f"Failed switching Game preset to 1280x720 ({backend}): {sh_720}",
+        )
+        capture_editor_screenshot(ws, shots_dir / "09_game_preset_1280x720.png")
+        click_ui_rect("game_preset_free_rect")
+        time.sleep(0.10)
+        # Toggle to Popup mode -> start Play -> confirm popup OS window -> close via WM_CLOSE -> restore Docked
+        click_ui_rect("game_mode_toggle_rect")
+        time.sleep(0.15)
+        _, sh_pop_mode = query_editor(ws)
+        require(str(sh_pop_mode.get("scene_play_mode", "")) == "popup", f"Failed switching to popup play mode ({backend}): {sh_pop_mode}")
+        click_ui_rect("toolbar_play_rect")
+        play_hwnd = wait_play_state(1, timeout_s=10.0)
+        require(play_hwnd != 0, f"Popup mode Play did not open OS window ({backend})")
+        time.sleep(0.20)
+        user32.PostMessageW(ctypes.c_void_p(play_hwnd), WM_CLOSE, 0, 0)
+        wait_play_state(0, timeout_s=10.0)
+        print(f"[interactive:{backend}] 7b_game_edit_preview_presets_and_popup_smoke=PASS")
 
         # 8. Clean close main window -> verify exit code 0, zero scene mutation, zero lingering
         ws.close()

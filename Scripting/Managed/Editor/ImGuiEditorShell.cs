@@ -16,8 +16,13 @@ namespace Scripting.Managed.Editor
         /// <summary>SceneView 的窗口名（与 IMGUIContext.cpp 的 DockBuilder 名单逐字一致）。</summary>
         internal const string SceneViewWindow = "SceneView";
 
-        /// <summary>SceneView 的 scene id：0 留给主场景（资产浏览器固定 1，不撞号）。</summary>
+        /// <summary>Game 视口的窗口名（与 IMGUIContext.cpp 的 DockBuilder 名单逐字一致）。</summary>
+        internal const string GameViewWindow = "Game";
+
+        /// <summary>SceneView 的 scene id：0 留给主场景（资产浏览器固定 1，Game 固定 2）。</summary>
         internal const int SceneViewSceneId = 0;
+        internal const int GameViewSceneId = 2;
+        private const uint SceneViewNavFocused = 1u << 1;
 
         internal const string HierarchyWindow = "Hierarchy";
         internal const string ConsoleWindow = "Console";
@@ -36,6 +41,7 @@ namespace Scripting.Managed.Editor
         private static ShellUI s_uiImplementation;
         private static ulong s_uiHandle;
         private static DockingSceneTarget s_scene;
+        private static DockingSceneTarget s_gameTarget;
         private static readonly EditorSceneDocument Document = new();
         internal static GameSession AdvancePlay(Scripting.Generated.Bindings.Cawindow.IWindowSystem windows,
             Scripting.Generated.Bindings.Cawindow.IWindow host, bool offscreen)
@@ -47,7 +53,12 @@ namespace Scripting.Managed.Editor
         {
             lock (Document) Document.Play.Finish(error);
         }
+        internal static bool PlayDockedActive { get { lock (Document) return Document.Play.ActiveDocked; } }
+        internal static bool GameInputAllowed =>
+            s_active && s_showGameView && s_hasGameRect && s_lastGameRect.visible &&
+            (s_lastGameRect.navFlags & SceneViewNavFocused) != 0;
         private static RenderViewport preview;
+        private static RenderViewport s_gamePreview;
         internal static RenderViewport PlayViewport => Document.Play.Session?.Viewport;
         internal static void ReloadProject(string assembly, Action<Action> publish)
         {
@@ -119,6 +130,8 @@ namespace Scripting.Managed.Editor
         {
             preview?.Dispose();
             preview = null;
+            s_gamePreview?.Dispose();
+            s_gamePreview = null;
         }
 
         private static string projectShaderConsole;
@@ -126,7 +139,10 @@ namespace Scripting.Managed.Editor
         private static bool RenderDocument(out string error)
         {
             using var scope = Profiler.Scope("Editor.RenderDocument");
-            Scene.Scene Snapshot() => Document.Instance?.Snapshot();
+            bool observeLivePlay = Document.Play.ActiveDocked && Scene.SceneRuntime.Active != null;
+            Scene.Scene Snapshot() => observeLivePlay
+                ? Scene.SceneRuntime.Active?.Snapshot()
+                : Document.Instance?.Snapshot();
             preview ??= new RenderViewport(ViewportPurpose.Preview);
             string selected = Document.Selection == "-" ? null : Document.Selection;
             Action<string> onSelect = Document.Play.Busy
@@ -135,8 +151,9 @@ namespace Scripting.Managed.Editor
             Action<string, TransformEditPhase, float3, float3, float3> onTransformEdit = Document.Play.Busy
                 ? null
                 : (id, phase, pos, rot, scale) => Document.ApplyPreviewTransformEdit(id, phase, pos, rot, scale);
+            int generation = observeLivePlay ? Scene.SceneRuntime.Generation : Document.Generation;
             return preview.Draw(s_scene.Target, (uint)s_scene.Width, (uint)s_scene.Height, out error,
-                Snapshot, Document.Generation, Document.Play.Busy ? default : s_lastSceneRect, selected, onSelect, onTransformEdit);
+                Snapshot, generation, Document.Play.Busy ? default : s_lastSceneRect, selected, onSelect, onTransformEdit);
         }
         private static bool s_initialized;
         private static bool s_active;
@@ -144,24 +161,33 @@ namespace Scripting.Managed.Editor
         private static bool s_initialSceneAttempted;
         private static string s_error = string.Empty;
         private static string s_sceneError = string.Empty;
+        private static string s_gameError = string.Empty;
         private static string s_initialSceneError = string.Empty;
         private static string s_shutdownCleanup = "-";
         private static int s_frame;
         private static int s_draw;
         private static int s_sceneRenders;
+        private static int s_gameRenders;
         private static int s_windowSceneView;
+        private static int s_windowGame;
         private static int s_windowAsset;
         private static int s_windowHierarchy;
         private static int s_windowConsole;
         private static int s_windowInspector;
         private static SceneViewRect s_lastSceneRect;
         private static bool s_hasSceneRect;
+        private static SceneViewRect s_lastGameRect;
+        private static bool s_hasGameRect;
         private static string s_lastReadingsStateKey = string.Empty;
         private static bool s_showSceneView = true;
+        private static bool s_showGameView = true;
         private static bool s_showHierarchy = true;
         private static bool s_showInspector = true;
         private static bool s_showAssetBrowser = true;
         private static bool s_showConsole = true;
+        private static int s_focusGameFrames;
+        private static int s_gamePreset;
+        private static readonly string[] s_gamePresetNames = { "Free", "16:9", "16:10", "4:3", "1280x720" };
         private static bool s_fileMenuWasOpen;
         private static string s_cachedScenesRoot = string.Empty;
         private static System.Collections.Generic.List<string> s_cachedProjectScenes = new();
@@ -172,6 +198,10 @@ namespace Scripting.Managed.Editor
         private static ItemRect? s_toolbarPlayRect;
         private static ItemRect? s_toolbarPauseRect;
         private static ItemRect? s_toolbarStepRect;
+        private static ItemRect? s_gamePresetFreeRect;
+        private static ItemRect? s_gamePreset16x9Rect;
+        private static ItemRect? s_gamePreset1280x720Rect;
+        private static ItemRect? s_gameModeToggleRect;
 
         private static string ResolveContentRoot()
         {
@@ -191,9 +221,15 @@ namespace Scripting.Managed.Editor
         {
             string rt = s_scene == null ? "0x0" : s_scene.Width + "x" + s_scene.Height;
             string rect = s_hasSceneRect ? RectText(s_lastSceneRect) : "-";
+            string gameRt = s_gameTarget == null || !s_gameTarget.Ready ? "0x0" : s_gameTarget.Width + "x" + s_gameTarget.Height;
+            string gameRect = s_hasGameRect && s_lastGameRect.visible ? RectText(s_lastGameRect) : "-";
             lock (Document)
             {
-                return rt + "|" + rect + "|" + Document.Key + "|" + (Document.Instance?.Entities.Count ?? 0) + "|" +
+                return rt + "|" + rect + "|" + gameRt + "|" + gameRect + "|" +
+                       (s_hasGameRect && s_lastGameRect.visible ? "1" : "0") + "|" +
+                       (GameInputAllowed ? "1" : "0") + "|" +
+                       (Document.Play.DockedMode ? "docked" : "popup") + "|" + s_gamePreset + "|" +
+                       Document.Key + "|" + (Document.Instance?.Entities.Count ?? 0) + "|" +
                        Document.Selection + "|" + (Document.Dirty ? "1" : "0") + "|" +
                        (Document.Play.Busy ? "1" : "0") + "|" + (Document.Play.Paused ? "1" : "0") + "|" +
                        (Document.PendingConfirm ? "1" : "0") + "|" + (Document.SaveAsOpen ? "1" : "0") + "|" +
@@ -208,9 +244,17 @@ namespace Scripting.Managed.Editor
                 : s_scene.Width.ToString(CultureInfo.InvariantCulture) + "x" +
                   s_scene.Height.ToString(CultureInfo.InvariantCulture);
             string svRect = s_hasSceneRect ? RectText(s_lastSceneRect) : "-";
+            string gameRt = s_gameTarget == null || !s_gameTarget.Ready
+                ? "0x0"
+                : s_gameTarget.Width.ToString(CultureInfo.InvariantCulture) + "x" +
+                  s_gameTarget.Height.ToString(CultureInfo.InvariantCulture);
+            string gameRect = s_hasGameRect && s_lastGameRect.visible ? RectText(s_lastGameRect) : "-";
+            int gameVisible = s_hasGameRect && s_lastGameRect.visible ? 1 : 0;
+            int gameFocused = GameInputAllowed ? 1 : 0;
             string selection;
             int play;
             int paused;
+            string playMode;
             int hasDocument;
             int pendingConfirm;
             int saveAsOpen;
@@ -225,6 +269,7 @@ namespace Scripting.Managed.Editor
                 selection = Document.Selection ?? "-";
                 play = Document.Play.Busy ? 1 : 0;
                 paused = Document.Play.Paused ? 1 : 0;
+                playMode = Document.Play.DockedMode ? "docked" : "popup";
                 hasDocument = Document.Instance != null ? 1 : 0;
                 pendingConfirm = Document.PendingConfirm ? 1 : 0;
                 saveAsOpen = Document.SaveAsOpen ? 1 : 0;
@@ -254,6 +299,18 @@ namespace Scripting.Managed.Editor
             {
                 ["shell_scene_rt"] = rt,
                 ["shell_rect_sceneview"] = svRect,
+                ["shell_window_game"] = s_windowGame,
+                ["shell_rect_game"] = gameRect,
+                ["shell_game_rt"] = gameRt,
+                ["shell_game_renders"] = s_gameRenders,
+                ["shell_game_visible"] = gameVisible,
+                ["shell_game_focused"] = gameFocused,
+                ["scene_play_mode"] = playMode,
+                ["game_aspect_preset"] = s_gamePresetNames[s_gamePreset],
+                ["game_preset_free_rect"] = s_gamePresetFreeRect is { } gpf ? ItemRectText(gpf) : "-",
+                ["game_preset_16_9_rect"] = s_gamePreset16x9Rect is { } gp169 ? ItemRectText(gp169) : "-",
+                ["game_preset_1280x720_rect"] = s_gamePreset1280x720Rect is { } gp720 ? ItemRectText(gp720) : "-",
+                ["game_mode_toggle_rect"] = s_gameModeToggleRect is { } gmt ? ItemRectText(gmt) : "-",
                 ["scene_selection"] = selection,
                 ["scene_play"] = play,
                 ["scene_paused"] = paused,
@@ -373,6 +430,8 @@ namespace Scripting.Managed.Editor
                     s_scene.Dispose();
                     s_scene = null;
                 }
+                // Game 视口离屏目标（ED-04）：延迟到 Game 页签首次可见时再分配纹理，默认隐藏零 GPU 开销。
+                s_gameTarget = new DockingSceneTarget(backend);
                 // 资产浏览器面板：CEF 实时帧（cef-realtime-web-panel 3.2）。失败时面板画显式错误态。
                 CefPanelHost.Start(s_imgui, ReadingsPath());
                 s_active = true;
@@ -421,7 +480,14 @@ namespace Scripting.Managed.Editor
             s_shutdown = true;
             s_initialSceneAttempted = false;
             s_initialSceneError = string.Empty;
-            s_showSceneView = s_showHierarchy = s_showInspector = s_showAssetBrowser = s_showConsole = true;
+            s_showSceneView = s_showGameView = s_showHierarchy = s_showInspector = s_showAssetBrowser = s_showConsole = true;
+            s_focusGameFrames = 0;
+            s_gamePreset = 0;
+            s_hasGameRect = false;
+            s_lastGameRect = default;
+            s_windowGame = 0;
+            s_gameRenders = 0;
+            s_gameError = string.Empty;
             s_fileMenuWasOpen = false;
             s_cachedScenesRoot = string.Empty;
             s_cachedProjectScenes.Clear();
@@ -431,6 +497,13 @@ namespace Scripting.Managed.Editor
             // 资产面板：CEF 关浏览器 + CDP 断开（读数 cef_closed/cef_browser_closed 由面板自己写）。
             CefPanelHost.Shutdown();
             s_shutdownCleanup = CefPanelHost.Active ? "cef-shutdown-partial" : "cef-closed";
+            if (s_gameTarget != null)
+            {
+                s_gamePreview?.Dispose();
+                s_gamePreview = null;
+                s_gameTarget.Dispose();
+                s_gameTarget = null;
+            }
             if (s_scene != null)
             {
                 ResetPreview();
@@ -539,6 +612,11 @@ namespace Scripting.Managed.Editor
                     s_showSceneView = !s_showSceneView;
                     if (s_showSceneView) s_imgui.FocusWindow(SceneViewWindow);
                 }
+                if (s_imgui.MenuItem("Game", s_showGameView, true))
+                {
+                    s_showGameView = !s_showGameView;
+                    if (s_showGameView) s_imgui.FocusWindow(GameViewWindow);
+                }
                 if (s_imgui.MenuItem("Hierarchy", s_showHierarchy, true))
                 {
                     s_showHierarchy = !s_showHierarchy;
@@ -562,7 +640,7 @@ namespace Scripting.Managed.Editor
                 s_imgui.Separator();
                 if (s_imgui.MenuItem("重置默认布局", false, true))
                 {
-                    s_showSceneView = s_showHierarchy = s_showInspector = s_showAssetBrowser = s_showConsole = true;
+                    s_showSceneView = s_showGameView = s_showHierarchy = s_showInspector = s_showAssetBrowser = s_showConsole = true;
                     s_imgui.RequestResetDockLayout();
                 }
                 s_imgui.EndMenu();
@@ -593,7 +671,16 @@ namespace Scripting.Managed.Editor
                     if (clickPlay)
                     {
                         if (playing) Document.Play.RequestStop();
-                        else Document.StartPlay();
+                        else
+                        {
+                            Document.StartPlay();
+                            bool isOffscreenTest = Environment.GetEnvironmentVariable("CASCADED_TEST_OFFSCREEN") == "1";
+                            if (Document.Play.Busy && Document.Play.DockedMode && !isOffscreenTest)
+                            {
+                                s_showGameView = true;
+                                s_focusGameFrames = 2;
+                            }
+                        }
                     }
 
                     s_imgui.SameLine();
@@ -626,11 +713,26 @@ namespace Scripting.Managed.Editor
             string defaultScene = Environment.GetEnvironmentVariable("CASCADED_EDITOR_INITIAL_SCENE");
             DrawMainMenuBar(contentRoot);
             DrawToolbar();
+            if (s_focusGameFrames > 0)
+            {
+                s_imgui.FocusWindow(GameViewWindow);
+                --s_focusGameFrames;
+            }
 
             using (Profiler.Scope("Editor.SceneView"))
             {
                 if (s_showSceneView) lock (Document) DrawSceneView(contentRoot, defaultScene);
                 else s_windowSceneView = 0;
+            }
+            using (Profiler.Scope("Editor.GameView"))
+            {
+                if (s_showGameView) lock (Document) DrawGameView();
+                else
+                {
+                    s_windowGame = 0;
+                    s_hasGameRect = false;
+                    s_lastGameRect = default;
+                }
             }
             using (Profiler.Scope("Editor.AssetBrowser"))
             {
@@ -769,6 +871,169 @@ namespace Scripting.Managed.Editor
             DrawMessage(SceneViewWindow, string.IsNullOrEmpty(s_sceneError) ? "等待场景视口就绪" : s_sceneError, ref s_windowSceneView);
         }
 
+        private static (int width, int height) ComputeGameTargetSize(float availWidth, float availHeight)
+        {
+            int aw = Math.Max(1, (int)Math.Round(availWidth));
+            int ah = Math.Max(1, (int)Math.Round(availHeight));
+            double aspect = s_gamePreset switch
+            {
+                1 => 16.0 / 9.0,
+                2 => 16.0 / 10.0,
+                3 => 4.0 / 3.0,
+                4 => -1.0,
+                _ => 0.0,
+            };
+            if (aspect < 0.0) return (1280, 720);
+            if (aspect <= 0.0) return (aw, ah);
+            if (aw / (double)ah > aspect)
+            {
+                int h = ah;
+                int w = Math.Max(1, (int)Math.Round(h * aspect));
+                return (Math.Min(aw, w), h);
+            }
+            else
+            {
+                int w = aw;
+                int h = Math.Max(1, (int)Math.Round(w / aspect));
+                return (w, Math.Min(ah, h));
+            }
+        }
+
+        /// <summary>
+        /// 内嵌停靠 Game 视口（ED-04，id=2）：
+        /// 仅在页签可见时按需渲染（编辑态使用 ViewportPurpose.Game 预览，停靠试玩态直渲 GameSession）；
+        /// 页签隐藏时零 GPU 提交。
+        /// </summary>
+        private static void DrawGameView()
+        {
+            s_windowGame = 0;
+            s_gamePresetFreeRect = null;
+            s_gamePreset16x9Rect = null;
+            s_gamePreset1280x720Rect = null;
+            s_gameModeToggleRect = null;
+
+            bool open = s_imgui.Begin(GameViewWindow, NoScrollbarFlags);
+            if (!open || (s_frame <= 1 && !Document.Play.ActiveDocked))
+            {
+                s_imgui.End();
+                s_windowGame = 1;
+                s_lastGameRect = default;
+                s_hasGameRect = true;
+                return;
+            }
+
+            // 紧凑顶部控制条：宽高比预设 + 当前分辨率 + 内嵌/独立窗切换（试玩期禁改模式）。
+            for (int i = 0; i < s_gamePresetNames.Length; ++i)
+            {
+                if (i > 0) s_imgui.SameLine();
+                string label = (s_gamePreset == i ? "[" + s_gamePresetNames[i] + "]" : s_gamePresetNames[i]) + "##GamePreset" + i;
+                bool clicked = s_imgui.Button(label);
+                ItemRect itemRect = s_imgui.LastItemRect();
+                if (i == 0) s_gamePresetFreeRect = itemRect;
+                else if (i == 1) s_gamePreset16x9Rect = itemRect;
+                else if (i == 4) s_gamePreset1280x720Rect = itemRect;
+                if (clicked) s_gamePreset = i;
+            }
+            s_imgui.SameLine();
+            string rtLabel = s_gameTarget != null && s_gameTarget.Ready
+                ? $"{s_gameTarget.Width}x{s_gameTarget.Height}"
+                : "0x0";
+            s_imgui.Text(rtLabel);
+            s_imgui.SameLine();
+            bool playing = Document.Play.Busy;
+            s_imgui.BeginDisabled(playing);
+            bool modeClicked = s_imgui.Button((Document.Play.DockedMode ? "模式:内嵌" : "模式:独立窗") + "##GamePlayMode");
+            s_gameModeToggleRect = s_imgui.LastItemRect();
+            s_imgui.EndDisabled();
+            if (modeClicked && !playing)
+                Document.Play.DockedMode = !Document.Play.DockedMode;
+
+            float availW = s_hasGameRect && s_lastGameRect.width >= 1.0f ? s_lastGameRect.width : DockingSceneTarget.InitialSize;
+            float availH = s_hasGameRect && s_lastGameRect.height >= 1.0f ? s_lastGameRect.height : DockingSceneTarget.InitialSize;
+            var (targetW, targetH) = ComputeGameTargetSize(availW, availH);
+
+            bool hasDoc = Document.Instance != null;
+            bool dockedPlay = Document.Play.ActiveDocked && Document.Play.Session != null;
+            bool hasGamePipeline = GameAssembly.Rendering?.Has(ViewportPurpose.Game) == true;
+            bool frameReady = false;
+
+            if (s_gameTarget != null)
+            {
+                if (dockedPlay)
+                {
+                    if (!s_gameTarget.EnsureSize(targetW, targetH, out string sizeErr))
+                    {
+                        s_gameError = "E_EDITOR_GAME_RT：" + sizeErr;
+                    }
+                    else
+                    {
+                        if (hasGamePipeline)
+                        {
+                            Document.Play.Session.Render(s_gameTarget.Backend, null, s_gameTarget.Target);
+                            s_gameError = string.Empty;
+                            ++s_gameRenders;
+                        }
+                        else
+                        {
+                            WindowOutput.Clear(s_gameTarget.Backend, s_gameTarget.Target);
+                            s_imgui.Text("当前工程未注册 Game 视图渲染管线");
+                        }
+                        frameReady = true;
+                    }
+                }
+                else if (!hasDoc)
+                {
+                    s_imgui.Text("当前未打开场景");
+                    if (s_gameTarget.EnsureSize(Math.Min(targetW, DockingSceneTarget.InitialSize),
+                            Math.Min(targetH, DockingSceneTarget.InitialSize), out _))
+                    {
+                        WindowOutput.Clear(s_gameTarget.Backend, s_gameTarget.Target);
+                        frameReady = true;
+                    }
+                }
+                else if (!hasGamePipeline)
+                {
+                    s_imgui.Text("当前工程未注册 Game 视图渲染管线");
+                    if (s_gameTarget.EnsureSize(Math.Min(targetW, DockingSceneTarget.InitialSize),
+                            Math.Min(targetH, DockingSceneTarget.InitialSize), out _))
+                    {
+                        WindowOutput.Clear(s_gameTarget.Backend, s_gameTarget.Target);
+                        frameReady = true;
+                    }
+                }
+                else
+                {
+                    if (!s_gameTarget.EnsureSize(targetW, targetH, out string sizeErr))
+                    {
+                        s_gameError = "E_EDITOR_GAME_RT：" + sizeErr;
+                    }
+                    else
+                    {
+                        s_gamePreview ??= new RenderViewport(ViewportPurpose.Game);
+                        bool drawn = s_gamePreview.Draw(s_gameTarget.Target, (uint)s_gameTarget.Width, (uint)s_gameTarget.Height,
+                            out string renderErr, () => Document.Instance?.Snapshot(), Document.Generation);
+                        s_gamePreview.Finish(s_gameTarget.Backend, s_gameTarget.Target, drawn);
+                        s_gameError = renderErr ?? string.Empty;
+                        ++s_gameRenders;
+                        frameReady = true;
+                    }
+                }
+            }
+            if (!string.IsNullOrEmpty(s_gameError)) s_imgui.Text(s_gameError);
+            s_imgui.End();
+
+            if (frameReady && s_gameTarget?.Ready == true)
+            {
+                using var scope = Profiler.Scope("Editor.GameImage");
+                SceneViewRect rect = s_imgui.SceneView(GameViewWindow, GameViewSceneId, s_gameTarget.Texture);
+                s_lastGameRect = rect;
+                s_hasGameRect = true;
+                s_windowGame = 1;
+                return;
+            }
+            s_windowGame = 1;
+        }
+
         /// <summary>资产浏览器（id=1）：CEF 实时纹理；面板未就绪时画显式错误态（CefPanelHost 负责）。</summary>
         private static void DrawAssetBrowser()
         {
@@ -810,17 +1075,25 @@ namespace Scripting.Managed.Editor
             Append(block, "shell_draw", s_draw);
             // 六窗：五个具名窗 + dock 主机（dock 主机由 C++ 载体写 `shell_dock_root`，这里只写五窗标记）。
             Append(block, "shell_window_sceneview", s_windowSceneView);
+            Append(block, "shell_window_game", s_windowGame);
             Append(block, "shell_window_asset", s_windowAsset);
             Append(block, "shell_window_hierarchy", s_windowHierarchy);
             Append(block, "shell_window_console", s_windowConsole);
             Append(block, "shell_window_inspector", s_windowInspector);
             Append(block, "shell_rect_sceneview", s_hasSceneRect ? RectText(s_lastSceneRect) : "-");
+            Append(block, "shell_rect_game", s_hasGameRect && s_lastGameRect.visible ? RectText(s_lastGameRect) : "-");
             Append(block, "shell_rect_asset",
                 CefPanelHost.HasPanelRect ? RectText(CefPanelHost.PanelRect) : "-");
             Append(block, "shell_scene_rt",
                 s_scene == null ? "0x0" : s_scene.Width.ToString(CultureInfo.InvariantCulture) + "x" +
                                            s_scene.Height.ToString(CultureInfo.InvariantCulture));
+            Append(block, "shell_game_rt",
+                s_gameTarget == null || !s_gameTarget.Ready ? "0x0" : s_gameTarget.Width.ToString(CultureInfo.InvariantCulture) + "x" +
+                                           s_gameTarget.Height.ToString(CultureInfo.InvariantCulture));
             Append(block, "shell_scene_renders", s_sceneRenders);
+            Append(block, "shell_game_renders", s_gameRenders);
+            Append(block, "shell_game_visible", s_hasGameRect && s_lastGameRect.visible ? 1 : 0);
+            Append(block, "shell_game_focused", GameInputAllowed ? 1 : 0);
             Append(block, "script_compile_status", EditorService.ScriptStatus.Replace('\r', ' ').Replace('\n', ' '));
             if (EditorService.Compiler is { } compiler)
             {
@@ -857,6 +1130,7 @@ namespace Scripting.Managed.Editor
                 Append(block, "scene_selection", Document.Selection);
                 Append(block, "scene_dirty", Document.Dirty ? 1 : 0);
                 Append(block, "scene_play", Document.Play.Busy ? 1 : 0);
+                Append(block, "scene_play_mode", Document.Play.DockedMode ? "docked" : "popup");
                 Append(block, "scene_paused", Document.Play.Paused ? 1 : 0);
                 Append(block, "scene_has_document", Document.Instance != null ? 1 : 0);
                 Append(block, "scene_pending_confirm", Document.PendingConfirm ? 1 : 0);

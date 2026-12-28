@@ -12,9 +12,18 @@ internal sealed class EditorScenePlay
     private bool stopRequested;
     private bool paused;
     private int pendingStepsBeforeSession;
+    private bool? dockedModeOverride;
+    private bool sessionDocked;
     internal GameSession Session { get; private set; }
     internal bool Busy => copy != null;
     internal bool Paused => Session != null ? Session.Simulation.Paused : paused;
+    internal bool DockedMode
+    {
+        get => dockedModeOverride ?? !string.Equals(
+            Environment.GetEnvironmentVariable("CASCADED_EDITOR_PLAY_POPUP"), "1", StringComparison.Ordinal);
+        set => dockedModeOverride = value;
+    }
+    internal bool ActiveDocked => Busy && sessionDocked;
     internal string Error { get; private set; }
 
     internal void Request(SceneModel document, string key)
@@ -70,7 +79,9 @@ internal sealed class EditorScenePlay
                     --pendingStepsBeforeSession;
                     Session.Simulation.RequestSingleStep();
                 }
-                if (!offscreen && Session.GetPresentationWindow(windows, host) == null)
+                bool useDocked = !offscreen && DockedMode;
+                sessionDocked = useDocked;
+                if (!offscreen && !useDocked && Session.GetPresentationWindow(windows, host) == null)
                     throw new InvalidOperationException("游戏窗口尺寸不可用");
                 Session.StartModules(GameAssembly.Modules);
             }
@@ -94,6 +105,7 @@ internal sealed class EditorScenePlay
         copy = null;
         stopRequested = false;
         paused = false;
+        sessionDocked = false;
         pendingStepsBeforeSession = 0;
         Error = error;
     }
