@@ -640,6 +640,17 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | ED-05 | [`extend-asset-type-creation-and-capabilities`](../openspec/changes/archive/2026-12-28-extend-asset-type-creation-and-capabilities/evidence/verification.md) | 已归档 2026-12-28 | 引擎侧扩展维度无关的资源类型创建能力契约（`IAssetCreator` / `AssetTypeCapabilities`）：统一桥接 `[GameAsset]`，内置文件夹、C# 脚本（合法类名校验 + 热重载联动）、空场景（`SceneCodec`）、着色器（`.slang`）创建器并支持可选包/工程扩展；`list-assets` 纯加法暴露 `directories` 显示空文件夹；`asset-authoring` 新增受控 `rename`、`delete` 与静默安全 `reveal` 命令并三处镜像同步，双配置构建、单元/协议/封装/GPU/12 项无头测试与静默门禁全绿。 |
 | ED-06 | [`redesign-unity-style-asset-browser`](../openspec/changes/archive/2026-12-28-redesign-unity-style-asset-browser/evidence/verification.md) | 已归档 2026-12-28 | 参照 Unity Project 窗口重做 `EditorWeb` 资产浏览器：左栏纯目录层级树（含空目录与默认折叠 `.shLib`）+ 右栏图标网格/列表内容区与缩放滑块、面包屑导航、高对比度类型内联 SVG 矢量图标、防裁切自绘右键菜单（`创建`/打开/重命名/删除/定位）与非阻塞内联命名/删除确认浮层（零 `window.prompt`/`window.confirm`），100% 兼容既有 DOM 契约、双击打开 `.scene` 与拖拽引用（12/12 无头编辑器套件零修改全绿），并通过双配置静默门禁与双后端真桌面 `--interactive` 门禁及 `1280x720`/`2560x1511` 高清截图人工目检。 |
 
+#### 已立项待执行（Godot 4 混合稳定资源身份与统一 `.scene` 子场景复用）
+
+> **架构裁定（2026-12-28）**：
+> 1. **混合资源身份（`3D-08`）**：采用 Godot 4 混合方案——引擎自有结构化文本资产（`.scene`、`[GameAsset]`）将 `"assetGuid"` 直接存于顶层 JSON 文件头（无 `.meta`）；仅外部原生源文件（`.png`/`.obj`/`.slang`/`.wav` 等，排除 `.cs` 与文件夹）按需使用旁路 `.meta`；目录零 `.meta`；引用双写 `{ "guid": "...", "path": "..." }`（兼顾 Git Diff 可读性与路径回退恢复），内存索引不入库并配只读静态校验脚本 `Tools/check_assets.py`。
+> 2. **统一 `.scene` 实体集合（`3D-09`）**：采用 Godot 统一场景模型——不区隔 Scene 与 Prefab，不另设 `.prefab` 格式与第二套编解码器；任意 `.scene` 既可独立打开编辑，也可作为子场景模板被其他 `.scene` 多次实例化与递归嵌套（带循环引用检测、通用内部引用重映射与实例级 `overrides` 同步）。
+
+| 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
+| --- | --- | --- | --- |
+| 3D-08 | [`track-stable-asset-references`](../openspec/changes/track-stable-asset-references/proposal.md) | ED-05、ED-06 | Godot 4 混合资源身份（自有文件头 `assetGuid` + 外部旁路 `.meta` + 目录零 `.meta`）、`AssetIdentityIndex` 冲突/孤儿诊断、`AssetRef<T>` 与 `SceneCodec` 双写 `{ guid, path }` 引用及旧版纯路径兼容、受控跨目录 `move` / 副本重签 `DuplicateEntry` 与 `.meta` 自动联动（资产浏览器隐藏 `.meta`），以及只读静态校验脚本 `Tools/check_assets.py`。 |
+| 3D-09 | [`instantiate-nested-scenes`](../openspec/changes/instantiate-nested-scenes/proposal.md) | 3D-08 | 统一 `.scene` 实体集合复用（零 `.prefab` 双轨格式）：单/多实体子 `.scene` 多次实例化、通用内部实体引用重映射（如 `transform.parent` 不串台）、多层递归嵌套与循环引用强拦截、`SceneCodec` v5 `SceneInstanceLink` 覆盖清单与同步/提取/回写/还原/解包（含源 `.scene` 改名移动不断链与缺源保护），以及资产浏览器「实例化到当前场景」/Inspector 集成与试玩隔离。 |
+
 #### 后续候选 change
 
 下表为排期建议，尚未创建 OpenSpec 工件。前置列标明可以并行的部分。
@@ -648,8 +659,6 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | --- | --- | --- | --- |
 | 音效引擎包 | AUD-01 `add-optional-audio-engine-package` | 可独立推进 | 作为可选包 `Packages/Audio` 落地（引擎默认构建零音频依赖）：仅借 `miniaudio` 处理跨平台音频设备回调与 WAV/OGG/MP3/FLAC 流式解码，自研 C++ 无锁实时混音核（固定容量 Voice 池、优先级抢占/虚声道、Master→BGM/SFX/UI/Voice 总线树、基础 DSP 滤波/限幅/混响/闪避、3D 衰减与声像，预留 Steam Audio 声学节点挂点），C# 侧直接复用 `[GameAsset]` / `[SceneComponent]` 提供 `SoundCue`（随机变体/音高/冷却）、`AudioMixer` 快照、`audio.source` / `audio.listener` 组件，并联动编辑器试听与 Play/Pause/Stop 生命周期。 |
 | 运行时 UI 包 | UI-01 `add-optional-runtime-ui-package` | 可独立推进 | 作为可选包 `Packages/RuntimeUI` 落地（2D/3D 共用，与编辑器 ImGui/CEF 解耦，引擎默认构建零耦合）：立项时在两条免费商用路线间拍板——首选 `RmlUi`（MIT，薄 `RenderInterface` 直连 `GPUGraph` 双后端，开箱即用 Flexbox/CSS 动画/九宫格/滚动/输入/MVVM/FreeType 中文排版与热重载），或轻量自研路线 `Yoga`/`Clay` 布局 + C# 2D 精灵与字体合批；支持在 `Game` 视口与独立窗口渲染游戏内 HUD/菜单并正确处理焦点输入隔离。 |
-| 资源身份 | 3D-08 `track-stable-asset-references` | 可独立推进 | 移动或改名后场景仍能解析资源，缺失引用可定位，旧路径有迁移方案。 |
-| 内容复用 | 3D-09 `instantiate-scene-prefabs` | 03、05、08 | 同一箱子模板可多次实例化，内部引用重映射，实例可独立修改。 |
 
 **优先跑通试玩。** 资源身份和 Prefab 依次推进，这条线可与物理和角色控制并行，首个手工摆放的关卡无需等待两者。沙盒可玩后，按内容需要分别立项骨骼与动画采样、蒙皮接入、空间音频和运行时 UI。蒙皮与图形开发线共同核对接口。阶段 7 用同一工程验证独立发布。
 
