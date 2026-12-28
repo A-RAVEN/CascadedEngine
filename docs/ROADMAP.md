@@ -639,6 +639,10 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 
 | 方向 | 编号与候选名 | 前置 | 预期结果 |
 | --- | --- | --- | --- |
+| 资产类型能力 | ED-05 `extend-asset-type-creation-and-capabilities` | ED-03 | 引擎侧扩展维度无关的资源类型能力契约（如 `IAssetCreator` / 类型元数据：菜单路径、图标类别、默认文件名、模板内容生成与安全路径/重命名/删除守卫）：统一桥接既有 `[GameAsset]`，内置通用创建器（文件夹、C# 脚本 `.cs` 模板并联动热重载、场景 `.scene`、着色器 `.slang`），支持可选包与工程按同一公开契约注册自定义资源创建器，并补齐 `EditorProtocol` 通用创建/重命名/删除/在系统资源管理器打开命令。 |
+| 编辑器资产浏览器 | ED-06 `redesign-unity-style-asset-browser` | ED-05 | 参照 Unity Project 窗口重做 `EditorWeb` 资产浏览器：左栏纯目录层级树 + 右栏当前目录内容区、顶部面包屑路径/搜索/`+` 新建/列表与图标网格视图切换及缩放滑块、按类型区分清晰图标与卡片/行样式、右键上下文菜单（`Create → 子菜单`、打开、重命名、删除、在资源管理器中显示），完整兼容双击打开 `.scene`、拖拽引用到 Inspector 与既有 `ui-query` 测试契约。 |
+| 音效引擎包 | AUD-01 `add-optional-audio-engine-package` | 可独立推进 | 作为可选包 `Packages/Audio` 落地（引擎默认构建零音频依赖）：仅借 `miniaudio` 处理跨平台音频设备回调与 WAV/OGG/MP3/FLAC 流式解码，自研 C++ 无锁实时混音核（固定容量 Voice 池、优先级抢占/虚声道、Master→BGM/SFX/UI/Voice 总线树、基础 DSP 滤波/限幅/混响/闪避、3D 衰减与声像，预留 Steam Audio 声学节点挂点），C# 侧直接复用 `[GameAsset]` / `[SceneComponent]` 提供 `SoundCue`（随机变体/音高/冷却）、`AudioMixer` 快照、`audio.source` / `audio.listener` 组件，并联动编辑器试听与 Play/Pause/Stop 生命周期。 |
+| 运行时 UI 包 | UI-01 `add-optional-runtime-ui-package` | 可独立推进 | 作为可选包 `Packages/RuntimeUI` 落地（2D/3D 共用，与编辑器 ImGui/CEF 解耦，引擎默认构建零耦合）：立项时在两条免费商用路线间拍板——首选 `RmlUi`（MIT，薄 `RenderInterface` 直连 `GPUGraph` 双后端，开箱即用 Flexbox/CSS 动画/九宫格/滚动/输入/MVVM/FreeType 中文排版与热重载），或轻量自研路线 `Yoga`/`Clay` 布局 + C# 2D 精灵与字体合批；支持在 `Game` 视口与独立窗口渲染游戏内 HUD/菜单并正确处理焦点输入隔离。 |
 | 资源身份 | 3D-08 `track-stable-asset-references` | 可独立推进 | 移动或改名后场景仍能解析资源，缺失引用可定位，旧路径有迁移方案。 |
 | 内容复用 | 3D-09 `instantiate-scene-prefabs` | 03、05、08 | 同一箱子模板可多次实例化，内部引用重映射，实例可独立修改。 |
 
