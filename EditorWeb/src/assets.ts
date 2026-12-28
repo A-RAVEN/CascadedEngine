@@ -732,11 +732,11 @@ function author(args: CommandMessage['args']): number {
   return requestId;
 }
 
-function openSceneAsset(path: string): void {
+function openSceneAsset(path: string, explicitAction?: 'open' | 'add-mesh' | 'instantiate-scene'): void {
   if (!sceneEditing || !path || socket?.readyState !== WebSocket.OPEN || sceneRequest) return;
   sceneRequest = nextRequestId++;
   sceneActionPath = path;
-  const action = /\.scene$/i.test(path) ? 'open' : 'add-mesh';
+  const action = explicitAction ?? (/\.scene$/i.test(path) ? 'open' : 'add-mesh');
   const command: CommandMessage = {
     type: 'command',
     requestId: sceneRequest,
@@ -1210,9 +1210,10 @@ function showContextMenu(target: MenuTarget): void {
 
   if (target.targetKind === 'file' && target.targetPath) {
     if (sceneEditing && /\.scene$/i.test(target.targetPath)) {
-      addAction('打开场景', () => { dismissMenu(); openSceneAsset(target.targetPath); });
+      addAction('打开场景', () => { dismissMenu(); openSceneAsset(target.targetPath, 'open'); });
+      addAction('实例化到当前场景', () => { dismissMenu(); openSceneAsset(target.targetPath, 'instantiate-scene'); });
     } else if (sceneEditing && /\.obj$/i.test(target.targetPath)) {
-      addAction('添加到场景', () => { dismissMenu(); openSceneAsset(target.targetPath); });
+      addAction('添加到场景', () => { dismissMenu(); openSceneAsset(target.targetPath, 'add-mesh'); });
     }
     if (enabled && canMutateTarget) {
       addAction('重命名 (F2)', () => showRenameDialog(target.targetPath, target.x, target.y));
@@ -1384,17 +1385,29 @@ function handleDetailsResult(message: ResultMessage): void {
   const actionsBar = document.createElement('div');
   actionsBar.className = 'details-actions';
   if (sceneEditing && /\.(scene|obj)$/i.test(path)) {
-    const action = /\.scene$/i.test(path) ? 'open' : 'add-mesh';
+    const isScene = /\.scene$/i.test(path);
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'primary';
-    button.textContent = action === 'open' ? '打开场景' : '添加网格';
+    button.textContent = isScene ? '打开场景' : '添加网格';
     button.onclick = () => {
       if (socket?.readyState !== WebSocket.OPEN || sceneRequest) return;
       button.disabled = true;
-      openSceneAsset(path);
+      openSceneAsset(path, isScene ? 'open' : 'add-mesh');
     };
     actionsBar.append(button);
+    if (isScene) {
+      const instantiateBtn = document.createElement('button');
+      instantiateBtn.type = 'button';
+      instantiateBtn.dataset.sceneAction = 'instantiate-scene';
+      instantiateBtn.textContent = '实例化到当前场景';
+      instantiateBtn.onclick = () => {
+        if (socket?.readyState !== WebSocket.OPEN || sceneRequest) return;
+        instantiateBtn.disabled = true;
+        openSceneAsset(path, 'instantiate-scene');
+      };
+      actionsBar.append(instantiateBtn);
+    }
   }
   if (enabled && !isVirtualPath(path, details.kind)) {
     const renameBtn = document.createElement('button');
@@ -1421,15 +1434,18 @@ function handleResult(message: ResultMessage): void {
   if (handleAuthoring(message)) return;
   if (sceneRequest && message.requestId === sceneRequest) {
     sceneRequest = 0;
+    const text = message.ok ? message.value.message ?? '' : message.error.message;
+    notice.textContent = text;
     if (selectedPath === sceneActionPath) {
-      const button = detailsEl.querySelector<HTMLButtonElement>('button');
-      if (button) button.disabled = false;
+      for (const btn of Array.from(detailsEl.querySelectorAll<HTMLButtonElement>('button'))) {
+        btn.disabled = false;
+      }
       let output = detailsEl.querySelector('output');
       if (!output) {
         output = document.createElement('output');
         detailsEl.append(output);
       }
-      output.textContent = message.ok ? message.value.message ?? '' : message.error.message;
+      output.textContent = text;
     }
     return;
   }

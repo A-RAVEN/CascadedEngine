@@ -24,6 +24,7 @@ internal static class Program
         AssetAuthoringTests.Run();
         AssetCapabilitiesTests.Run();
         AssetIdentityTests.Run();
+        SceneInstancingTests.Run();
         ReferenceTests.Run();
         EditorPlayTests.Run();
         FixedStepTests.Run();

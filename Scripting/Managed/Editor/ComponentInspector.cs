@@ -69,6 +69,7 @@ internal sealed class ComponentInspector
                     any = true;
                     if (!ui.Selectable(Caption(option.Id) + scope + "add:" + Key(option.Id), false)) continue;
                     entity.AddDefaultComponent(option.Id, registry);
+                    SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.Component(option.Id));
                     dirty = true;
                     adding = false;
                     expanded = option.Id;
@@ -98,10 +99,20 @@ internal sealed class ComponentInspector
             }
             if (expanded != record.Id) continue;
             foreach (var field in registry.Find(record.Id).Fields)
-                dirty |= DrawField(ui, entity, registry, record, field, id + ":" + Key(field.Key));
+            {
+                if (DrawField(ui, entity, registry, record, field, id + ":" + Key(field.Key)))
+                {
+                    SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.Component(record.Id));
+                    dirty = true;
+                }
+            }
             if (ui.Button("移除" + id + ":remove"))
             {
-                dirty |= entity.RemoveComponent(record.Id, registry);
+                if (entity.RemoveComponent(record.Id, registry))
+                {
+                    SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.ComponentRemoved(record.Id));
+                    dirty = true;
+                }
                 expanded = null;
                 fields.Reset();
                 ++epoch;
@@ -125,6 +136,7 @@ internal sealed class ComponentInspector
                     records.Length > 1 || record != null && value.ValueKind == JsonValueKind.Null);
                 if (changed)
                 {
+                    SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.Component(option.Codec.Id));
                     dirty = true;
                     ImGuiEditorShell.References.Invalidate();
                     return;

@@ -648,6 +648,7 @@ namespace Scripting.Managed.Editor
                 }
                 else if (command == "scene-asset-action")
                 {
+                    // PROTOCOL.md 场景资产操作：args.action 为 open / add-mesh / instantiate-scene，args.path 相对 CAResources。
                     if (!argsElement.TryGetProperty("action", out var action) || action.ValueKind != JsonValueKind.String ||
                         !argsElement.TryGetProperty("path", out var path) || path.ValueKind != JsonValueKind.String)
                     {

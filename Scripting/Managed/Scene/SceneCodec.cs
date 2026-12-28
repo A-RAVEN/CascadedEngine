@@ -131,6 +131,7 @@ namespace Scripting.Managed.Scene
             bool extended = scene.Entities?.Exists(entity => entity?.Components.Count > 0) == true;
             bool hasV5 = !string.IsNullOrEmpty(scene.AssetGuid) ||
                          scene.Entities?.Exists(entity =>
+                             entity?.SceneInstance != null ||
                              !string.IsNullOrEmpty(entity?.MeshRenderer?.MeshGuid) ||
                              !string.IsNullOrEmpty(entity?.MeshRenderer?.ShaderGuid)) == true;
             int version = hasV5 ? 5 : extended ? 4 : hasCamera ? 3 : referenced ? 2 : 1;
@@ -203,6 +204,10 @@ namespace Scripting.Managed.Scene
                 }
                 writer.WriteEndArray();
             }
+            if (entity.SceneInstance is SceneInstanceLink instanceLink)
+            {
+                WriteSceneInstance(writer, entity, instanceLink);
+            }
             writer.WritePropertyName("meshRenderer");
             if (entity.MeshRenderer == null)
             {
@@ -212,6 +217,27 @@ namespace Scripting.Managed.Scene
             {
                 WriteMeshRenderer(writer, entity);
             }
+            writer.WriteEndObject();
+        }
+
+        private static void WriteSceneInstance(Utf8JsonWriter writer, Entity entity, SceneInstanceLink link)
+        {
+            if (string.IsNullOrWhiteSpace(link.SourceScenePath) || !MeshRenderer.ValidMeshPath(link.SourceScenePath))
+                throw new ArgumentException($"Entity {entity.Id}: sceneInstance.sourceScenePath must be a valid relative path.");
+            if (string.IsNullOrWhiteSpace(link.InstanceId))
+                throw new ArgumentException($"Entity {entity.Id}: sceneInstance.instanceId cannot be empty.");
+            if (string.IsNullOrWhiteSpace(link.SourceEntityId))
+                throw new ArgumentException($"Entity {entity.Id}: sceneInstance.sourceEntityId cannot be empty.");
+            writer.WriteStartObject("sceneInstance");
+            if (!string.IsNullOrEmpty(link.SourceSceneGuid))
+                writer.WriteString("sourceSceneGuid", Assets.AssetMeta.NormalizeGuid(link.SourceSceneGuid));
+            writer.WriteString("sourceScenePath", link.SourceScenePath.Replace('\\', '/'));
+            writer.WriteString("instanceId", link.InstanceId);
+            writer.WriteString("sourceEntityId", link.SourceEntityId);
+            writer.WriteStartArray("overrides");
+            foreach (string key in link.NormalizedOverrides())
+                writer.WriteStringValue(key);
+            writer.WriteEndArray();
             writer.WriteEndObject();
         }
 
@@ -400,6 +426,12 @@ namespace Scripting.Managed.Scene
                     NearClip = ReadLens("nearClip"), FarClip = ReadLens("farClip") };
                 if (entity.Camera.InvalidField is string field) throw Format($"{label}.camera.{field}: invalid lens ({path})");
             }
+            if (element.TryGetProperty("sceneInstance", out JsonElement instEl) && instEl.ValueKind != JsonValueKind.Null)
+            {
+                if (version < 5)
+                    throw Format($"{label}.sceneInstance requires v5 ({path})");
+                entity.SceneInstance = ReadSceneInstance(instEl, label + ".sceneInstance", path);
+            }
             if (!element.TryGetProperty("meshRenderer", out JsonElement renderer) ||
                 renderer.ValueKind == JsonValueKind.Null)
             {
@@ -453,6 +485,56 @@ namespace Scripting.Managed.Scene
                 rendererLabel + ".vertices", path);
             entity.MeshRenderer = mesh;
             return entity;
+        }
+
+        private static SceneInstanceLink ReadSceneInstance(JsonElement element, string label, string path)
+        {
+            if (element.ValueKind != JsonValueKind.Object)
+                throw Format($"{label}: expected object ({path})");
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var prop in element.EnumerateObject())
+            {
+                if (prop.Name is not ("sourceSceneGuid" or "sourceScenePath" or "instanceId" or "sourceEntityId" or "overrides")
+                    || !seen.Add(prop.Name))
+                    throw Format($"{label}.{prop.Name}: unknown or duplicate ({path})");
+            }
+            var link = new SceneInstanceLink();
+            if (element.TryGetProperty("sourceSceneGuid", out JsonElement guidEl) && guidEl.ValueKind != JsonValueKind.Null)
+            {
+                if (guidEl.ValueKind != JsonValueKind.String ||
+                    !Assets.AssetMeta.TryNormalizeGuid(guidEl.GetString(), out string normGuid))
+                    throw Format($"{label}.sourceSceneGuid: invalid uuid ({path})");
+                link.SourceSceneGuid = normGuid;
+            }
+            string srcPath = ReadString(element, "sourceScenePath", label, path);
+            if (string.IsNullOrWhiteSpace(srcPath) || !MeshRenderer.ValidMeshPath(srcPath))
+                throw Format($"{label}.sourceScenePath: invalid relative path ({path})");
+            link.SourceScenePath = srcPath.Replace('\\', '/');
+            link.InstanceId = ReadString(element, "instanceId", label, path);
+            if (string.IsNullOrWhiteSpace(link.InstanceId))
+                throw Format($"{label}.instanceId: cannot be empty ({path})");
+            link.SourceEntityId = ReadString(element, "sourceEntityId", label, path);
+            if (string.IsNullOrWhiteSpace(link.SourceEntityId))
+                throw Format($"{label}.sourceEntityId: cannot be empty ({path})");
+            if (element.TryGetProperty("overrides", out JsonElement overridesEl) && overridesEl.ValueKind != JsonValueKind.Null)
+            {
+                if (overridesEl.ValueKind != JsonValueKind.Array)
+                    throw Format($"{label}.overrides: expected array ({path})");
+                var dedup = new SortedSet<string>(StringComparer.Ordinal);
+                int oi = 0;
+                foreach (JsonElement item in overridesEl.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.String)
+                        throw Format($"{label}.overrides[{oi}]: expected string ({path})");
+                    string key = item.GetString() ?? string.Empty;
+                    if (string.IsNullOrWhiteSpace(key))
+                        throw Format($"{label}.overrides[{oi}]: cannot be empty ({path})");
+                    dedup.Add(key);
+                    ++oi;
+                }
+                link.Overrides = new List<string>(dedup);
+            }
+            return link;
         }
 
         private static JsonElement RequireProperty(JsonElement parent, string name, string label, string path)

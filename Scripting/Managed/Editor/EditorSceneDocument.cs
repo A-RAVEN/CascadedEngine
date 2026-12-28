@@ -28,6 +28,10 @@ internal sealed class EditorSceneDocument
     private bool saveAsOpen;
     private bool pendingAfterSaveAs;
     private string saveAsDraft = "Scenes/NewScene.scene";
+    private bool saveSubSceneOpen;
+    private string saveSubSceneDraft = "Prefabs/SubScene.scene";
+    private string saveSubSceneEntityId;
+    private List<SceneSyncDiagnostic> syncDiagnostics = new();
     private string previewEditEntityId;
     private Scripting.Generated.Bindings.GraphicsBackend.float3 preEditPosition, preEditRotation, preEditScale;
     private bool preEditDirty;
@@ -67,6 +71,24 @@ internal sealed class EditorSceneDocument
             CancelActivePreviewEditIfAny();
             Request(PendingActionKind.Open, contentRoot, path);
             return pending ? "请确认未保存的修改" : "已打开场景";
+        }
+        if (action == "instantiate-scene" && path.EndsWith(".scene", StringComparison.OrdinalIgnoreCase))
+        {
+            if (Instance == null) throw new InvalidOperationException("请先打开场景");
+            CancelActivePreviewEditIfAny();
+            var sourceScene = SceneCodec.Load(source);
+            var created = SceneInstancing.Instantiate(
+                Instance,
+                sourceScene,
+                path,
+                rootOffset: null,
+                contentRoot: contentRoot,
+                index: null,
+                targetScenePath: key);
+            if (created.Count > 0) selection = created[0].Id;
+            dirty = true;
+            error = null;
+            return $"已实例化子场景：{path}（{created.Count} 个实体）";
         }
         if (action != "add-mesh" || !path.EndsWith(".obj", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("动作与源文件类型不匹配");
@@ -171,7 +193,9 @@ internal sealed class EditorSceneDocument
             key = null;
             selection = error = previewEditEntityId = null;
             dirty = true;
-            pending = preEditDirty = saveAsOpen = pendingAfterSaveAs = false;
+            pending = preEditDirty = saveAsOpen = pendingAfterSaveAs = saveSubSceneOpen = false;
+            saveSubSceneEntityId = null;
+            syncDiagnostics.Clear();
             pendingKind = PendingActionKind.None;
             Generation++;
             return;
@@ -179,12 +203,22 @@ internal sealed class EditorSceneDocument
         var instance = kind == PendingActionKind.Open && newKey != null
             ? AssetDatabase.Current.OpenScene(newRoot, newKey).Instantiate()
             : null;
-        if (instance != null) instance.ContentRoot = newRoot;
+        syncDiagnostics.Clear();
+        if (instance != null)
+        {
+            instance.ContentRoot = newRoot;
+            if (!string.IsNullOrWhiteSpace(newRoot) && instance.Entities.Exists(e => e?.SceneInstance != null))
+            {
+                var sync = SceneInstancing.SyncScene(instance, newRoot, index: null, currentScenePath: newKey);
+                syncDiagnostics.AddRange(sync.Diagnostics);
+            }
+        }
         Instance = instance;
         root = kind == PendingActionKind.Open ? newRoot : null;
         key = kind == PendingActionKind.Open ? newKey : null;
         selection = error = previewEditEntityId = null;
-        dirty = pending = preEditDirty = saveAsOpen = pendingAfterSaveAs = false;
+        dirty = pending = preEditDirty = saveAsOpen = pendingAfterSaveAs = saveSubSceneOpen = false;
+        saveSubSceneEntityId = null;
         pendingKind = PendingActionKind.None;
         Generation++;
     }
@@ -370,9 +404,24 @@ internal sealed class EditorSceneDocument
         }
 
         // Commit
+        bool posChanged = previewEditEntityId == entityId
+            ? (preEditPosition.x != position.x || preEditPosition.y != position.y || preEditPosition.z != position.z)
+            : (t.Position.x != position.x || t.Position.y != position.y || t.Position.z != position.z);
+        bool rotChanged = previewEditEntityId == entityId
+            ? (preEditRotation.x != rotation.x || preEditRotation.y != rotation.y || preEditRotation.z != rotation.z)
+            : (t.Rotation.x != rotation.x || t.Rotation.y != rotation.y || t.Rotation.z != rotation.z);
+        bool sclChanged = previewEditEntityId == entityId
+            ? (preEditScale.x != scale.x || preEditScale.y != scale.y || preEditScale.z != scale.z)
+            : (t.Scale.x != scale.x || t.Scale.y != scale.y || t.Scale.z != scale.z);
         t.Position = position;
         t.Rotation = rotation;
         t.Scale = scale;
+        if (entity.SceneInstance != null)
+        {
+            if (posChanged) SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.TransformPosition);
+            if (rotChanged) SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.TransformRotation);
+            if (sclChanged) SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.TransformScale);
+        }
         dirty = true;
         previewEditEntityId = null;
         error = null;
@@ -432,6 +481,68 @@ internal sealed class EditorSceneDocument
                 if (error != null) ui.Text(error);
             }
             ui.End();
+        }
+
+        if (saveSubSceneOpen && !Play.Busy && Instance != null)
+        {
+            if (ui.Begin("保存为子场景 (.scene)##SubSceneSave", FloatingDialogFlags))
+            {
+                ui.Text("将选中实体及子树保存为可复用 .scene：");
+                if (ui.InputText("路径##SubSceneSavePath", saveSubSceneDraft))
+                {
+                    saveSubSceneDraft = ui.AcceptedText();
+                }
+                if (ui.Button("保存并关联##SubSceneSaveSubmit"))
+                {
+                    TrySaveSubScene(fallbackContentRoot, saveSubSceneEntityId, saveSubSceneDraft);
+                }
+                ui.SameLine();
+                if (ui.Button("取消##SubSceneSaveCancel"))
+                {
+                    saveSubSceneOpen = false;
+                    saveSubSceneEntityId = null;
+                }
+                if (error != null) ui.Text(error);
+            }
+            ui.End();
+        }
+    }
+
+    private bool TrySaveSubScene(string fallbackContentRoot, string entityId, string rawRelativePath)
+    {
+        if (Play.Busy || Instance == null || string.IsNullOrWhiteSpace(entityId)) return false;
+        try
+        {
+            string targetRoot = !string.IsNullOrWhiteSpace(root) ? root : fallbackContentRoot;
+            if (string.IsNullOrWhiteSpace(targetRoot))
+                throw new InvalidOperationException("当前工程缺少 CAResources 内容根");
+            string normalized = (rawRelativePath ?? string.Empty).Trim().Replace('\\', '/');
+            if (string.IsNullOrWhiteSpace(normalized) || !normalized.EndsWith(".scene", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("子场景路径必须以 .scene 结尾");
+            if (HasSavedKey && string.Equals(normalized, key.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("不能将子场景覆盖保存到当前已打开的场景自身（会形成自嵌套）。");
+            string fullPath = AssetDatabase.ContentPath(targetRoot, normalized);
+            CancelActivePreviewEditIfAny();
+            var extracted = SceneInstancing.ExtractSubScene(
+                Instance,
+                new[] { entityId },
+                sceneName: Path.GetFileNameWithoutExtension(normalized),
+                linkSourceEntities: true,
+                savedRelativePath: normalized);
+            string dir = Path.GetDirectoryName(fullPath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            AssetMeta.WriteBytesAtomic(fullPath, SceneCodec.Encode(extracted));
+            ImGuiEditorShell.References.Invalidate();
+            dirty = true;
+            saveSubSceneOpen = false;
+            saveSubSceneEntityId = null;
+            error = null;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
         }
     }
 
@@ -502,6 +613,7 @@ internal sealed class EditorSceneDocument
                 else if (x != pos.x || y != pos.y || z != pos.z)
                 {
                     selected.Transform.Position = SceneValues.Vec(x, y, z);
+                    SceneInstancing.MarkOverride(selected, SceneInstanceOverrides.TransformPosition);
                     dirty = true;
                     error = null;
                 }
@@ -516,6 +628,7 @@ internal sealed class EditorSceneDocument
                 else if (rx != rot.x || ry != rot.y || rz != rot.z)
                 {
                     selected.Transform.Rotation = SceneValues.Vec(rx, ry, rz);
+                    SceneInstancing.MarkOverride(selected, SceneInstanceOverrides.TransformRotation);
                     dirty = true;
                     error = null;
                 }
@@ -528,13 +641,71 @@ internal sealed class EditorSceneDocument
                 else if (sx != scl.x || sy != scl.y || sz != scl.z)
                 {
                     selected.Transform.Scale = SceneValues.Vec(sx, sy, sz);
+                    SceneInstancing.MarkOverride(selected, SceneInstanceOverrides.TransformScale);
                     dirty = true;
                     error = null;
                 }
+                DrawSceneInstanceSection(ui, selected);
             }
         }
         catch (Exception ex) { error = ex.Message; }
         if (error != null) ui.Text(error);
         if (Play.Error != null) ui.Text(Play.Error);
+    }
+
+    private void DrawSceneInstanceSection(IImGui ui, Entity selected)
+    {
+        ui.SeparatorText("子场景实例 (.scene)");
+        var link = selected.SceneInstance;
+        if (link == null)
+        {
+            if (ui.Button("保存为子场景 (.scene)##SaveSub_" + selected.Id))
+            {
+                string safeName = string.IsNullOrWhiteSpace(selected.Name) ? "SubScene" : selected.Name.Trim();
+                foreach (char bad in Path.GetInvalidFileNameChars()) safeName = safeName.Replace(bad, '_');
+                saveSubSceneDraft = $"Prefabs/{safeName}.scene";
+                saveSubSceneEntityId = selected.Id;
+                saveSubSceneOpen = true;
+                error = null;
+            }
+            return;
+        }
+        ui.Text("来源：" + (link.SourceScenePath ?? "-"));
+        ui.Text($"覆盖字段：{link.Overrides?.Count ?? 0}");
+        foreach (var diag in syncDiagnostics)
+        {
+            if (string.Equals(diag.InstanceId, link.InstanceId, StringComparison.Ordinal))
+                ui.TextWrapped("⚠ " + diag.Message);
+        }
+        string targetRoot = !string.IsNullOrWhiteSpace(root) ? root : EditorService.ContentRootCache;
+        if (ui.Button("同步源场景##SyncSub_" + selected.Id) && !string.IsNullOrWhiteSpace(targetRoot))
+        {
+            var res = SceneInstancing.SyncScene(Instance, targetRoot, index: null, currentScenePath: key);
+            syncDiagnostics = new List<SceneSyncDiagnostic>(res.Diagnostics);
+            if (res.UpdatedEntities > 0) dirty = true;
+            error = null;
+        }
+        ui.SameLine();
+        if (ui.Button("应用到源场景##ApplySub_" + selected.Id) && !string.IsNullOrWhiteSpace(targetRoot))
+        {
+            var res = SceneInstancing.ApplyToSourceScene(Instance, link.InstanceId, targetRoot, index: null, applyRootPosition: false, currentScenePath: key);
+            syncDiagnostics = new List<SceneSyncDiagnostic>(res.Diagnostics);
+            dirty = true;
+            error = null;
+        }
+        if (ui.Button("还原覆盖##RevertSub_" + selected.Id) && !string.IsNullOrWhiteSpace(targetRoot))
+        {
+            var res = SceneInstancing.RevertAllOverrides(Instance, link.InstanceId, targetRoot, index: null, keepRootPosition: true, currentScenePath: key);
+            syncDiagnostics = new List<SceneSyncDiagnostic>(res.Diagnostics);
+            dirty = true;
+            error = null;
+        }
+        ui.SameLine();
+        if (ui.Button("解包##UnpackSub_" + selected.Id))
+        {
+            SceneInstancing.UnpackInstance(Instance, link.InstanceId);
+            dirty = true;
+            error = null;
+        }
     }
 }

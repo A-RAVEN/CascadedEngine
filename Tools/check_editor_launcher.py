@@ -1408,16 +1408,19 @@ def run_interactive_backend(
             str(sh_after_refoc_w.get("scene_play_transforms_digest", "-")) != settled_digest,
             f"Refocused Game viewport did not respond to W ({backend}): digest stayed {settled_digest}",
         )
-        # Verify Play.Busy read-only guard on asset-authoring create/rename/delete during active docked Play
+        # Verify Play.Busy read-only guard on asset-authoring create/rename/move/delete and scene-asset-action during active docked Play
         p_cat = ws.command("asset-authoring", {"action": "catalog", "paths": []})
         p_gen = str(p_cat.get("value", {}).get("generation", "")) if p_cat.get("ok") else ""
         for p_act, p_args in (
             ("create", {"action": "create", "generation": p_gen, "directory": "", "typeId": "builtin.folder", "name": "_PlayBlockedDir"}),
             ("rename", {"action": "rename", "path": "Shaders/SandboxLit.slang", "newName": "SandboxLitBlocked.slang"}),
+            ("move", {"action": "move", "path": "Shaders/SandboxLit.slang", "directory": "Scenes"}),
             ("delete", {"action": "delete", "path": "Shaders/SandboxLit.slang"}),
         ):
             p_res = ws.command("asset-authoring", p_args)
             require(not p_res.get("ok"), f"Play.Busy must reject asset-authoring {p_act} ({backend}): {p_res}")
+        p_inst = ws.command("scene-asset-action", {"action": "instantiate-scene", "path": "Scenes/Sandbox.scene"})
+        require(not p_inst.get("ok"), f"Play.Busy must reject scene-asset-action instantiate-scene ({backend}): {p_inst}")
         # Stop docked Play
         click_ui_rect("toolbar_play_rect")
         dl_stop = time.monotonic() + 8.0
@@ -1489,7 +1492,7 @@ def run_interactive_backend(
         require(int(sh_reset_layout.get("shell_window_console", 0)) == 1, f"Window->Reset Default Layout did not restore Console ({backend}): {sh_reset_layout}")
         print(f"[interactive:{backend}] 7b_game_edit_preview_presets_and_popup_smoke=PASS")
 
-        # 7c. ED-05/ED-06 Unity Asset Browser live authoring (catalog/create/directories/rename/reveal/delete) + clean tree
+        # 7c. ED-05/ED-06/3D-08/3D-09 Unity Asset Browser live authoring (catalog/create/directories/rename/move/reveal/delete) + sub-scene instantiation
         cat_res = ws.command("asset-authoring", {"action": "catalog", "paths": []})
         require(bool(cat_res.get("ok")), f"asset-authoring catalog failed ({backend}): {cat_res}")
         cat_val = cat_res.get("value", {})
@@ -1505,6 +1508,11 @@ def run_interactive_backend(
             {"action": "create", "generation": cat_gen, "directory": "", "typeId": "builtin.folder", "name": tmp_dir_name},
         )
         require(bool(c_dir.get("ok")) and c_dir["value"].get("path") == tmp_dir_name, f"Create folder failed: {c_dir}")
+        c_sub = ws.command(
+            "asset-authoring",
+            {"action": "create", "generation": cat_gen, "directory": tmp_dir_name, "typeId": "builtin.folder", "name": "Sub"},
+        )
+        require(bool(c_sub.get("ok")) and c_sub["value"].get("path") == f"{tmp_dir_name}/Sub", f"Create subfolder failed: {c_sub}")
         ls1 = ws.command("list-assets", {})
         require(bool(ls1.get("ok")) and tmp_dir_name in ls1["value"].get("directories", []), f"Empty dir missing in list-assets: {ls1}")
         c_scn = ws.command(
@@ -1512,19 +1520,70 @@ def run_interactive_backend(
             {"action": "create", "generation": cat_gen, "directory": tmp_dir_name, "typeId": "builtin.scene", "name": "TempStage"},
         )
         require(bool(c_scn.get("ok")) and c_scn["value"].get("path") == f"{tmp_dir_name}/TempStage.scene", f"Create scene failed: {c_scn}")
+        # Verify 3D-08 hybrid identity: .scene embeds assetGuid in header and creates ZERO .meta files
+        created_scene_file = temp_ed06_dir / "TempStage.scene"
+        created_scene_json = json.loads(created_scene_file.read_text(encoding="utf-8"))
+        orig_guid = str(created_scene_json.get("assetGuid", ""))
+        require(len(orig_guid) == 36, f"New .scene missing assetGuid header ({backend}): {created_scene_json}")
+        require(not (temp_ed06_dir / "TempStage.scene.meta").exists(), f"Engine .scene must NOT generate .meta ({backend})")
         r_scn = ws.command(
             "asset-authoring",
             {"action": "rename", "path": f"{tmp_dir_name}/TempStage.scene", "newName": "TempStage2"},
         )
         require(bool(r_scn.get("ok")) and r_scn["value"].get("path") == f"{tmp_dir_name}/TempStage2.scene", f"Rename scene failed: {r_scn}")
-        rev = ws.command("asset-authoring", {"action": "reveal", "path": f"{tmp_dir_name}/TempStage2.scene"})
+        # 3D-08: Move scene into Sub/ via asset-authoring: move and confirm GUID is preserved
+        m_scn = ws.command(
+            "asset-authoring",
+            {"action": "move", "path": f"{tmp_dir_name}/TempStage2.scene", "directory": f"{tmp_dir_name}/Sub"},
+        )
+        moved_scene_rel = f"{tmp_dir_name}/Sub/TempStage2.scene"
+        require(bool(m_scn.get("ok")) and m_scn["value"].get("path") == moved_scene_rel, f"Move scene failed: {m_scn}")
+        moved_scene_file = temp_ed06_dir / "Sub" / "TempStage2.scene"
+        moved_scene_json = json.loads(moved_scene_file.read_text(encoding="utf-8"))
+        require(str(moved_scene_json.get("assetGuid", "")) == orig_guid, f"Move scene changed assetGuid ({backend})")
+        # Populate 2 entities in TempStage2.scene and instantiate it into Sandbox.scene via 3D-09 scene-asset-action: instantiate-scene
+        moved_scene_json["scene"]["entities"] = [
+            {
+                "id": "11111111-1111-4111-8111-111111111111",
+                "name": "TempPropRoot",
+                "transform": {"position": [0.0, 2.0, 0.0], "rotation": [0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0]},
+                "components": [],
+                "meshRenderer": None,
+            },
+            {
+                "id": "22222222-2222-4222-8222-222222222222",
+                "name": "TempPropChild",
+                "transform": {"position": [0.0, 1.0, 0.0], "rotation": [0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0]},
+                "components": [],
+                "meshRenderer": None,
+            },
+        ]
+        moved_scene_file.write_text(json.dumps(moved_scene_json, indent=2), encoding="utf-8")
+        _, sh_before_inst = query_editor(ws)
+        count_before_inst = int(sh_before_inst.get("scene_entity_count", 0))
+        require(count_before_inst > 0, f"Expected Sandbox.scene entities > 0 before instantiate-scene ({backend}): {sh_before_inst}")
+        inst_res = ws.command("scene-asset-action", {"action": "instantiate-scene", "path": moved_scene_rel})
+        require(bool(inst_res.get("ok")), f"scene-asset-action instantiate-scene failed ({backend}): {inst_res}")
+        time.sleep(0.15)
+        _, sh_after_inst = query_editor(ws)
+        count_after_inst = int(sh_after_inst.get("scene_entity_count", 0))
+        require(
+            count_after_inst == count_before_inst + 2,
+            f"instantiate-scene entity count mismatch ({backend}): before={count_before_inst}, after={count_after_inst}",
+        )
+        # Self-nesting Sandbox.scene into itself must be rejected with E_SCENE_EDIT
+        self_inst = ws.command("scene-asset-action", {"action": "instantiate-scene", "path": "Scenes/Sandbox.scene"})
+        require(not self_inst.get("ok"), f"Self-nesting Sandbox.scene must be rejected ({backend}): {self_inst}")
+        rev = ws.command("asset-authoring", {"action": "reveal", "path": moved_scene_rel})
         require(bool(rev.get("ok")) and rev["value"].get("revealed") is False, f"Reveal must stay silent in agent mode: {rev}")
-        # Protect open Sandbox.scene AND its parent directory Scenes from rename and delete
+        # Protect open Sandbox.scene AND its parent directory Scenes from rename, move and delete
         for bad_act, bad_args in (
             ("delete-scene", {"action": "delete", "path": "Scenes/Sandbox.scene"}),
             ("rename-scene", {"action": "rename", "path": "Scenes/Sandbox.scene", "newName": "SandboxRenamed.scene"}),
+            ("move-scene", {"action": "move", "path": "Scenes/Sandbox.scene", "directory": tmp_dir_name}),
             ("delete-parent", {"action": "delete", "path": "Scenes"}),
             ("rename-parent", {"action": "rename", "path": "Scenes", "newName": "ScenesRenamed"}),
+            ("move-parent", {"action": "move", "path": "Scenes", "directory": tmp_dir_name}),
         ):
             prot = ws.command("asset-authoring", bad_args)
             require(not prot.get("ok"), f"Open scene guard ({bad_act}) must reject ({backend}): {prot}")

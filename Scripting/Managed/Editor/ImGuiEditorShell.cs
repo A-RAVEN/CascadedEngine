@@ -346,6 +346,7 @@ namespace Scripting.Managed.Editor
             ulong playStepIndex;
             string playMode;
             int hasDocument;
+            int entityCount;
             int pendingConfirm;
             int saveAsOpen;
             string confirmSaveRect;
@@ -362,6 +363,7 @@ namespace Scripting.Managed.Editor
                 playStepIndex = Document.Play.Session?.Simulation.StepIndex ?? 0UL;
                 playMode = Document.Play.DockedMode ? "docked" : "popup";
                 hasDocument = Document.Instance != null ? 1 : 0;
+                entityCount = Document.Instance?.Entities.Count ?? 0;
                 pendingConfirm = Document.PendingConfirm ? 1 : 0;
                 saveAsOpen = Document.SaveAsOpen ? 1 : 0;
                 confirmSaveRect = Document.ConfirmSaveRect is { } cs ? ItemRectText(cs) : "-";
@@ -408,6 +410,7 @@ namespace Scripting.Managed.Editor
                 ["scene_paused"] = paused,
                 ["scene_play_step_index"] = playStepIndex,
                 ["scene_has_document"] = hasDocument,
+                ["scene_entity_count"] = entityCount,
                 ["scene_pending_confirm"] = pendingConfirm,
                 ["scene_save_as_open"] = saveAsOpen,
                 ["scene_play_transforms_digest"] = playTransformsDigest,

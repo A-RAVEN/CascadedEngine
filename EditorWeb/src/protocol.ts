@@ -160,7 +160,7 @@ export interface CommandMessage {
     /** asset-details：条目在 list-assets 结果里的 path + kind（两者必带）。 */
     path?: string;
     kind?: string;
-    action?: 'open' | 'add-mesh' | 'catalog' | 'create' | 'select' | 'drag' | 'rename' | 'move' | 'delete' | 'reveal';
+    action?: 'open' | 'add-mesh' | 'instantiate-scene' | 'catalog' | 'create' | 'select' | 'drag' | 'rename' | 'move' | 'delete' | 'reveal';
     generation?: string;
     paths?: string[];
     sequence?: number;

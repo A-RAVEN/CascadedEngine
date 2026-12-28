@@ -21,7 +21,7 @@ C# 场景框架（`Scripting/Managed/Scene/`，命名空间 `Scripting.Managed.S
 
 ### Requirement: 场景必须能保存为带版本 JSON 并加载还原
 
-场景 MUST 能经 `SceneCodec.Save(Scene, path)` 保存为带 `formatVersion` 的 JSON 文件、经 `SceneCodec.Load(path)` 加载还原。无扩展组件时含 Camera 写 3，无 Camera 时纯内联写 1、含网格引用写 2。至少一项扩展组件存在时写 4，四个版本均可读。外层及既有字段 MUST 沿用 System.Text.Json 手写读写，扩展组件的类型化读写 MUST 使用生成的 C# 组件描述，MUST NOT 依赖跨 ABI 记录编解码或反射序列化。往返 MUST 保留实体 id、名称、Transform 各分量、MeshRenderer 各字段、Camera 各参数和扩展组件身份、版本及数据。
+场景 MUST 能经 `SceneCodec.Save(Scene, path)` 保存为带 `formatVersion` 的 JSON 文件、经 `SceneCodec.Load(path)` 加载还原。无扩展组件且无稳定身份/子场景实例扩展字段时：含 Camera 写 3，无 Camera 时纯内联写 1、含网格引用写 2；至少一项扩展组件存在且无稳定身份/子场景实例扩展字段时写 4；包含场景顶层 `assetGuid`、渲染稳定引用（`meshGuid`/`shaderGuid`）或实体 `sceneInstance` 时写 5；五个版本（v1–v5）均可读。外层及既有字段 MUST 沿用 System.Text.Json 手写读写，扩展组件的类型化读写 MUST 使用生成的 C# 组件描述，MUST NOT 依赖跨 ABI 记录编解码或反射序列化。往返 MUST 保留实体 id、名称、Transform 各分量、MeshRenderer 各字段、Camera 各参数、扩展组件身份/版本/数据以及可选 `assetGuid` 与 `sceneInstance` 覆盖清单。
 
 #### Scenario: 保存加载往返逐字段相等
 - **WHEN** 建一个含两实体（各带 Transform 与 MeshRenderer）的场景，Save 到文件，再 Load 回来
@@ -58,6 +58,10 @@ C# 场景框架（`Scripting/Managed/Scene/`，命名空间 `Scripting.Managed.S
 #### Scenario: 拒绝不合法的扩展结构
 - **WHEN** v4 的实体缺少 components 数组、同实体重复 type、type 为空白、version 非正整数或 data 非对象，或旧版文件携带扩展数组
 - **THEN** 读取 MUST 报 SceneFormatException，定位实体与字段，不能返回半个场景；写入同类非法状态须保留原文件及已登记快照
+
+#### Scenario: v5 子场景实例与稳定身份往返且 v1–v4 完全兼容
+- **WHEN** 保存包含 `sceneInstance`（含 `sourceSceneGuid`、`sourceScenePath`、`instanceId`、`sourceEntityId`、`overrides`）的场景再加载，以及保存不含任何 v5 扩展字段的旧场景
+- **THEN** 含 `sceneInstance` 的场景 MUST 写出 `formatVersion=5` 并逐字段无损还原；不含 v5 扩展字段的场景 MUST 仍按原规则写出 v1–v4，所有历史 v1–v4 文件读取行为零破坏；v5 非法 `sceneInstance` 结构（缺必填字段或空 ID）MUST 抛 `SceneFormatException`
 
 ### Requirement: 场景加载失败必须显式报错不静默
 `SceneCodec.Load` 遇 JSON 解析失败/文件截断、`formatVersion` 缺失或不支持、必填字段缺失、字段类型错，MUST 抛带具体问题名的 `SceneFormatException` 且 MUST NOT 返回部分场景；`Save` 遇 IO 失败 MUST 抛带路径名的错误。MUST NOT 静默补默认值、MUST NOT 静默返回半个场景。**Load 只做格式/结构校验，不查资源存在性**（Load 无后端入口；资源存在性在注册/渲染期校验，见下条）。

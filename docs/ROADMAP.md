@@ -640,7 +640,7 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | ED-05 | [`extend-asset-type-creation-and-capabilities`](../openspec/changes/archive/2026-12-28-extend-asset-type-creation-and-capabilities/evidence/verification.md) | 已归档 2026-12-28 | 引擎侧扩展维度无关的资源类型创建能力契约（`IAssetCreator` / `AssetTypeCapabilities`）：统一桥接 `[GameAsset]`，内置文件夹、C# 脚本（合法类名校验 + 热重载联动）、空场景（`SceneCodec`）、着色器（`.slang`）创建器并支持可选包/工程扩展；`list-assets` 纯加法暴露 `directories` 显示空文件夹；`asset-authoring` 新增受控 `rename`、`delete` 与静默安全 `reveal` 命令并三处镜像同步，双配置构建、单元/协议/封装/GPU/12 项无头测试与静默门禁全绿。 |
 | ED-06 | [`redesign-unity-style-asset-browser`](../openspec/changes/archive/2026-12-28-redesign-unity-style-asset-browser/evidence/verification.md) | 已归档 2026-12-28 | 参照 Unity Project 窗口重做 `EditorWeb` 资产浏览器：左栏纯目录层级树（含空目录与默认折叠 `.shLib`）+ 右栏图标网格/列表内容区与缩放滑块、面包屑导航、高对比度类型内联 SVG 矢量图标、防裁切自绘右键菜单（`创建`/打开/重命名/删除/定位）与非阻塞内联命名/删除确认浮层（零 `window.prompt`/`window.confirm`），100% 兼容既有 DOM 契约、双击打开 `.scene` 与拖拽引用（12/12 无头编辑器套件零修改全绿），并通过双配置静默门禁与双后端真桌面 `--interactive` 门禁及 `1280x720`/`2560x1511` 高清截图人工目检。 |
 
-#### 已立项待执行（Godot 4 混合稳定资源身份与统一 `.scene` 子场景复用）
+#### 已归档（Godot 4 混合稳定资源身份与统一 `.scene` 子场景复用）
 
 > **架构裁定（2026-12-28）**：
 > 1. **混合资源身份（`3D-08`）**：采用 Godot 4 混合方案——引擎自有结构化文本资产（`.scene`、`[GameAsset]`）将 `"assetGuid"` 直接存于顶层 JSON 文件头（无 `.meta`）；仅外部原生源文件（`.png`/`.obj`/`.slang`/`.wav` 等，排除 `.cs` 与文件夹）按需使用旁路 `.meta`；目录零 `.meta`；引用双写 `{ "guid": "...", "path": "..." }`（兼顾 Git Diff 可读性与路径回退恢复），内存索引不入库并配只读静态校验脚本 `Tools/check_assets.py`。
@@ -649,7 +649,7 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
 | 3D-08 | [`track-stable-asset-references`](../openspec/changes/archive/2026-12-28-track-stable-asset-references/evidence/verification.md) | 已归档 2026-12-28 | Godot 4 混合资源身份（自有文件头 `assetGuid` + 外部旁路 `.meta` + 目录零 `.meta`）、`AssetIdentityIndex` 冲突/孤儿诊断、`AssetRef<T>` 与 `SceneCodec` v5 双写 `{ guid, path }` 引用及旧版纯路径兼容、受控跨目录 `move` / 副本重签 `DuplicateEntry` 与 `.meta` 自动联动（资产浏览器隐藏 `.meta` 并在右键支持移动到目录），以及只读静态校验脚本 `Tools/check_assets.py`（双配置构建、全量测试与静默门禁全绿）。 |
-| 3D-09 | [`instantiate-nested-scenes`](../openspec/changes/instantiate-nested-scenes/proposal.md) | 3D-08 | 统一 `.scene` 实体集合复用（零 `.prefab` 双轨格式）：单/多实体子 `.scene` 多次实例化、通用内部实体引用重映射（如 `transform.parent` 不串台）、多层递归嵌套与循环引用强拦截、`SceneCodec` v5 `SceneInstanceLink` 覆盖清单与同步/提取/回写/还原/解包（含源 `.scene` 改名移动不断链与缺源保护），以及资产浏览器「实例化到当前场景」/Inspector 集成与试玩隔离。 |
+| 3D-09 | [`instantiate-nested-scenes`](../openspec/changes/archive/2026-12-28-instantiate-nested-scenes/evidence/verification.md) | 已归档 2026-12-28 | 统一 `.scene` 实体集合复用（零 `.prefab` 双轨格式）：单/多实体子 `.scene` 多次实例化、通用内部实体引用重映射（如 `transform.parent` 不串台）、多层递归嵌套与循环引用强拦截、`SceneCodec` v5 `SceneInstanceLink` 覆盖清单与同步/提取/回写/还原/解包（含源 `.scene` 改名移动不断链与缺源保护），以及资产浏览器「实例化到当前场景」/Inspector 集成与试玩隔离（双配置静默门禁与双后端真桌面 `--interactive` 门禁及高清截图目检全绿）。 |
 
 #### 后续候选 change
 

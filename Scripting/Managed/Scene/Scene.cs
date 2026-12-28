@@ -49,6 +49,8 @@ namespace Scripting.Managed.Scene
         public Transform Transform = Transform.Identity();
         public MeshRenderer MeshRenderer;
         public Camera Camera;
+        /// <summary>可选子场景实例关联（3D-09 统一 .scene 模型；普通实体为 null）。</summary>
+        public SceneInstanceLink SceneInstance;
 
         internal Entity Snapshot() => new()
         {
@@ -57,6 +59,7 @@ namespace Scripting.Managed.Scene
             Transform = Transform?.Snapshot(),
             Camera = Camera?.Snapshot(),
             MeshRenderer = MeshRenderer?.Snapshot(),
+            SceneInstance = SceneInstance?.Snapshot(),
             Components = Components
         };
 

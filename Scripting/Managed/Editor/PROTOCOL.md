@@ -425,7 +425,7 @@ S→C  {"type":"result","requestId":3,"ok":false,"error":{"code":"E_UNDO_EMPTY",
 
 ### 场景资产操作
 
-握手的 `welcome.sceneEditing` 为 true 时，资产详情页对 .scene 提供打开，对 .obj 提供添加网格。
-非对象命令 `scene-asset-action` 接受 `args.action`（`open` 或 `add-mesh`）和内容根相对的 `args.path`。
-成功按 requestId 返回 `value.message`。打开动作遇到脏文档时，用户在 Inspector 决定是否保存后继续。
-服务未启用、路径无效、缺少网格产物或排队期间文档已切换时返回 `E_SCENE_EDIT`；参数形状错误返回 `E_BAD_MESSAGE`。
+握手的 `welcome.sceneEditing` 为 true 时，资产详情页与右键菜单对 `.scene` 提供打开（`open`）与实例化到当前场景（`instantiate-scene`，统一 `.scene` 子场景嵌套模型），对 `.obj` 提供添加网格（`add-mesh`）。
+非对象命令 `scene-asset-action` 接受 `args.action`（`open`、`add-mesh` 或 `instantiate-scene`）和内容根相对的 `args.path`。
+成功按 requestId 返回 `value.message`。打开动作遇到脏文档时，用户在确认对话框决定是否保存后继续；`instantiate-scene` 将目标 `.scene` 作为子场景实例化进当前已打开场景（自动分配新实体 ID、重映射内部引用并检测自嵌套/间接循环引用），标脏当前文档并选中新实例化根实体。
+服务未启用、未打开当前场景、试玩期间、路径无效、缺少网格产物、检测到循环子场景引用或排队期间文档已切换时返回 `E_SCENE_EDIT`；参数形状错误返回 `E_BAD_MESSAGE`。
