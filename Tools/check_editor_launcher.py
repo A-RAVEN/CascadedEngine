@@ -1127,6 +1127,8 @@ def run_interactive_backend(
         gm_node = str(cpp.get("shell_dock_node_game", "-"))
         require(sv_node != "-" and sv_node == gm_node, f"SceneView and Game must share center dock node ({backend}): sv={sv_node} game={gm_node}")
         require(str(cpp.get("shell_dock_tab_sceneview", "")) == "SceneView", f"Center dock node must default to SceneView tab ({backend}): {cpp.get('shell_dock_tab_sceneview')}")
+        require(parse_rect(str(cpp.get("shell_rect_sceneview", "-"))) is not None, f"Missing C++ shell_rect_sceneview in ui-query ({backend}): {cpp}")
+        require(str(cpp.get("shell_rect_game_image", "-")) == "-", f"Hidden Game tab must report '-' for shell_rect_game_image ({backend}): {cpp}")
         init_client = parse_size(str(cpp.get("shell_client", "")))
         require(init_client is not None and init_client[0] >= 1200, f"Bad initial client size: {init_client}")
         init_img = capture_editor_screenshot(ws, shots_dir / "01_initial.png")
@@ -1299,7 +1301,7 @@ def run_interactive_backend(
         require(int(sh_play_before.get("shell_game_focused", 0)) == 1, f"Docked Play did not focus Game tab ({backend}): {sh_play_before}")
         popup_windows = [t for h, t in list_visible_windows_for_pid(proc.pid) if h != main_hwnd and "场景窗口" in t]
         require(not popup_windows, f"Docked Play unexpectedly spawned popup OS window ({backend}): {popup_windows}")
-        game_crop = parse_rect(str(f_dock.get("shell_rect_game_image", "-"))) or parse_rect(str(sh_play_before.get("shell_rect_game", "-")))
+        game_crop = parse_rect(str(f_dock.get("shell_rect_game_image", "-")))
         require(game_crop is not None and game_crop[2] > 60 and game_crop[3] > 60, f"Invalid docked Game crop rect ({backend}): {f_dock} {sh_play_before}")
         digest_before = str(sh_play_before.get("scene_play_transforms_digest", "-"))
         require(digest_before != "-", f"Missing scene_play_transforms_digest in docked Play ({backend})")

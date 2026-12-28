@@ -594,7 +594,6 @@ namespace imgui_display
 	void IMGUIContext::UpdateDockingFrame()
 	{
 		m_TextureViewContexts.clear();
-		m_SceneViewContentRects.clear();
 		// editor-agent-control 1.2 / 2.1（design D2 / D3）：agent 三命令的轮询点。放在 `NewFrame` **之前** ——
 		// 页签注入必须在新帧开始前进 io 事件队列（design D3 的注入点），上一帧的捕获 RT 也要在开帧前读回。
 		// 门控关（或没有请求）时这里只多读一个环境变量：不建 RT、不跑捕获 pass。
@@ -616,6 +615,8 @@ namespace imgui_display
 		io.DisplaySize = ImVec2(static_cast<float>(sizeX), static_cast<float>(sizeY));
 		io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
 		ImGui::NewFrame();
+		// Clear after PollAgentChannel so AnswerAgentQuery reads the completed previous frame's live rects.
+		m_SceneViewContentRects.clear();
 		++m_DockingFrameCalls;
 		int const callIndex = m_DockingFrameCalls;
 		TraceFramePhase("newframe", callIndex);
