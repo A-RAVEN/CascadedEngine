@@ -91,7 +91,7 @@
 | `set-title` | `{ "object": { id, title, width, height } }`（执行后的状态） |
 | `set-size` | `{ "object": { id, title, width, height } }`（执行后的状态） |
 | `undo` | `{ "object": { id, title, width, height } }`（撤销后的状态） |
-| `list-assets` | `{ "assets": [ AssetEntry, ... ] }`（条目形状见 2.6；目录存在但无文件时为空数组。条目既含资产根的文件条目（数据型），也含显示提供者产出的源条目与略去标记条目） |
+| `list-assets` | `{ "assets": [ AssetEntry, ... ], "directories"?: [ <string>, ... ] }`（条目形状见 2.6；目录存在但无文件时 `assets` 为空数组，可选加法字段 `directories` 列出内容根全部合法相对子目录含空目录。条目既含资产根的文件条目，也含显示提供者产出的源条目与略去标记条目） |
 | `asset-details` | `{ "path": <string>, "kind": <string>, "exists": <bool>, ... }`（按需详情，形状见 2.7；不存在/非法路径回错误 `E_ASSET_DETAILS`） |
 | `ui-screenshot` | `{ "path": <string>, "width": <int>, "height": <int> }`（PNG 的**绝对路径**，落盘在 `<统一临时根>\agent-shots\`；形状见 2.8） |
 | `ui-action` | `{ "action": <string>, "window": <string>, "selected": <string>, "result": <any> }`（`action` = `select-tab` 时 `window` / `selected` 有值；`action` = `page-eval` 时只有 `result`；见 2.8） |

@@ -29,3 +29,8 @@
   - Verified `list-assets` returns additive `directories` containing empty folder while preserving `AssetEntry` (`path` + `kind` only);
   - Verified `reveal` returns `ok: true, revealed: false` with **0 visible windows** (`EnumWindows`);
   - Verified `rename`, `delete`, and restricted/traversal path rejections (`../escape`, `obj/Bad.cs`, `Shaders.shLib/Foo`).
+
+## Post-Review Remediation
+- Staged per-owner custom `IAssetCreator` registration (`AssetTypeCapabilities.Stage` / `ActivateStage`) integrated into `GameAssembly.ReloadCore` so multi-generation hot-reloads with the same `TypeId` succeed atomically and failed reloads roll back cleanly without disturbing the active version (`GameInputTests` `AssetCapabilitiesTests` extended and passing).
+- Pre-checked `EnsureNoReparsePointInSubtree` on mirrored product directories before mutating content directories, aligned `GameResourceReload.Entries` release on rename/delete, refined `obj`/`bin` name check to directory operations, and synced `PROTOCOL.md` §2.4 summary table.
+

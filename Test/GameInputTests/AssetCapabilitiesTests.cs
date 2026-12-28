@@ -74,6 +74,48 @@ internal static class AssetCapabilitiesTests
             Require(AssetTypeCapabilities.Find("custom.test.note", out _) == null, "custom creator still registered");
         }
 
+        // 2b. Multi-generation hot-reload staging (Stage / ActivateStage / rollback / ClearForOwner).
+        var v1 = new CustomCreator(new AssetCreatorDescriptor("custom.reload.item", "重载/V1", "测试", "file", ".rld", "ItemV1"));
+        var v2 = new CustomCreator(new AssetCreatorDescriptor("custom.reload.item", "重载/V2", "测试", "file", ".rld", "ItemV2"));
+        var v3 = new CustomCreator(new AssetCreatorDescriptor("custom.reload.item", "重载/V3", "测试", "file", ".rld", "ItemV3"));
+        try
+        {
+            using (AssetTypeCapabilities.Stage(101))
+            {
+                AssetTypeCapabilities.RegisterForOwner(v1, 101);
+                // Uncommitted staged entry MUST NOT leak into live Find/Snapshot before activation.
+                Require(AssetTypeCapabilities.Find("custom.reload.item", out _) == null, "uncommitted v1 leaked into Find");
+                AssetTypeCapabilities.ActivateStage(101, 0);
+            }
+            Require(ReferenceEquals(AssetTypeCapabilities.Find("custom.reload.item", out string s1), v1) && s1 == "custom", "v1 active");
+
+            // Reload #2 with identical TypeId MUST succeed atomically while v1 remains live during staging.
+            using (AssetTypeCapabilities.Stage(102))
+            {
+                AssetTypeCapabilities.RegisterForOwner(v2, 102);
+                Require(ReferenceEquals(AssetTypeCapabilities.Find("custom.reload.item", out _), v1), "v1 must stay live during v2 staging");
+                AssetTypeCapabilities.ActivateStage(102, 101);
+            }
+            Require(ReferenceEquals(AssetTypeCapabilities.Find("custom.reload.item", out _), v2), "v2 replaced v1");
+
+            // Reload #3 aborted without ActivateStage MUST leave v2 intact.
+            using (AssetTypeCapabilities.Stage(103))
+            {
+                AssetTypeCapabilities.RegisterForOwner(v3, 103);
+            }
+            Require(ReferenceEquals(AssetTypeCapabilities.Find("custom.reload.item", out _), v2), "aborted v3 corrupted v2");
+
+            // ClearForOwner(102) removes v2 cleanly.
+            AssetTypeCapabilities.ClearForOwner(102);
+            Require(AssetTypeCapabilities.Find("custom.reload.item", out _) == null, "ClearForOwner did not remove v2");
+        }
+        finally
+        {
+            AssetTypeCapabilities.ClearForOwner(101);
+            AssetTypeCapabilities.ClearForOwner(102);
+            AssetTypeCapabilities.ClearForOwner(103);
+        }
+
         // 3. C# identifier validation.
         Require(AssetTypeCapabilities.IsValidCSharpIdentifier("PlayerController"), "valid identifier");
         Require(AssetTypeCapabilities.IsValidCSharpIdentifier("_Helper2"), "underscore identifier");

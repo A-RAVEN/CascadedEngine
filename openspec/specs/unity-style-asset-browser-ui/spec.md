@@ -12,7 +12,7 @@
 
 #### Scenario: 双栏目录钻取、面包屑返回与网格/列表视图切换
 
-- **WHEN** 编辑器打开含多个子目录（如 `Game`、`Scenes`、`Shaders`）的工程后，用户在左栏点击 `Scenes`（或右栏双击 `Scenes` 文件夹卡片），观察面包屑与内容区，再切换至列表视图、调节网格缩放滑块并点击面包屑根节点 `CAResources` 返回
+- **WHEN** 编辑器打开含多个子目录（如 `Game`、`Scenes`、`Shaders`）的工程后，用户在左栏点击 `Scenes` 旁的浏览按钮/双击目录（或右栏双击 `Scenes` 文件夹卡片），观察面包屑与内容区，再切换至列表视图、调节网格缩放滑块并点击面包屑根节点 `CAResources` 返回
 - **THEN** 选中 `Scenes` 时面包屑显示 `CAResources › Scenes` 且右栏聚焦展示 `Scenes` 下资产（如 `Sandbox.scene`）；切至列表视图后以紧凑单行展示图标、文件名与类型；点击面包屑根节点返回根视图
 
 #### Scenario: 空目录在双栏中可见且可钻入

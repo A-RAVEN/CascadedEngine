@@ -249,6 +249,7 @@ namespace Scripting.Managed
                 candidate = new GameScriptVersion(path, true);
                 initializing = candidate;
                 using var registration = Assets.GeneratedAssetCodec.Stage(candidate.Codecs);
+                using var creatorStage = Assets.AssetTypeCapabilities.Stage(candidate.Instance);
                 var implementations = candidate.Discover(path);
                 phase = "迁移游戏资源";
                 transaction.Prepare(previous.Codecs, candidate.Codecs);
@@ -287,6 +288,7 @@ namespace Scripting.Managed
                     {
                         transaction.Commit();
                         Assets.GeneratedAssetCodec.Activate(candidate.Codecs);
+                        Assets.AssetTypeCapabilities.ActivateStage(candidate.Instance, previous?.Instance ?? 0);
                         current = candidate;
                     });
                 });

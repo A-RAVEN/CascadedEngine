@@ -41,6 +41,20 @@ public static class AssetTypeCapabilities
         new ShaderCreator(),
     };
     private static readonly Dictionary<string, CustomRegistration> Custom = new(StringComparer.Ordinal);
+    private static readonly Dictionary<long, Dictionary<string, IAssetCreator>> Staged = new();
+
+    private sealed class StageScope : IDisposable
+    {
+        private readonly long m_owner;
+        private bool m_disposed;
+        internal StageScope(long owner) => m_owner = owner;
+        public void Dispose()
+        {
+            if (m_disposed) return;
+            m_disposed = true;
+            lock (Gate) Staged.Remove(m_owner);
+        }
+    }
 
     private static readonly HashSet<string> CSharpKeywords = new(StringComparer.Ordinal)
     {
@@ -66,7 +80,9 @@ public static class AssetTypeCapabilities
         return !CSharpKeywords.Contains(name);
     }
 
-    public static void Register(IAssetCreator creator)
+    public static void Register(IAssetCreator creator) => RegisterForOwner(creator, GameAssembly.AssetAccessInstance);
+
+    internal static void RegisterForOwner(IAssetCreator creator, long owner)
     {
         ArgumentNullException.ThrowIfNull(creator);
         var d = creator.Descriptor ?? throw new ArgumentException("创建器 Descriptor 不能为空", nameof(creator));
@@ -89,10 +105,54 @@ public static class AssetTypeCapabilities
         }
         lock (Gate)
         {
-            if (Builtins.Any(b => string.Equals(b.Descriptor.TypeId, d.TypeId, StringComparison.Ordinal)) ||
-                Custom.ContainsKey(d.TypeId))
+            if (Builtins.Any(b => string.Equals(b.Descriptor.TypeId, d.TypeId, StringComparison.Ordinal)))
                 throw new ArgumentException($"重复注册的资产创建器 TypeId：{d.TypeId}", nameof(creator));
-            Custom[d.TypeId] = new CustomRegistration(creator, GameAssembly.AssetAccessInstance);
+            if (owner > 0 && Staged.TryGetValue(owner, out var staged))
+            {
+                if (staged.ContainsKey(d.TypeId))
+                    throw new ArgumentException($"重复注册的资产创建器 TypeId：{d.TypeId}", nameof(creator));
+                staged[d.TypeId] = creator;
+                return;
+            }
+            if (Custom.ContainsKey(d.TypeId))
+                throw new ArgumentException($"重复注册的资产创建器 TypeId：{d.TypeId}", nameof(creator));
+            Custom[d.TypeId] = new CustomRegistration(creator, owner);
+        }
+    }
+
+    internal static IDisposable Stage(long ownerInstance)
+    {
+        if (ownerInstance <= 0)
+            throw new ArgumentOutOfRangeException(nameof(ownerInstance), "ownerInstance 必须大于 0");
+        lock (Gate)
+        {
+            Staged[ownerInstance] = new Dictionary<string, IAssetCreator>(StringComparer.Ordinal);
+        }
+        return new StageScope(ownerInstance);
+    }
+
+    internal static void ActivateStage(long newOwnerInstance, long previousOwnerInstance)
+    {
+        lock (Gate)
+        {
+            if (previousOwnerInstance > 0)
+            {
+                var oldKeys = Custom.Where(kv => kv.Value.OwnerInstance == previousOwnerInstance).Select(kv => kv.Key).ToList();
+                foreach (string key in oldKeys) Custom.Remove(key);
+            }
+            if (newOwnerInstance > 0 && Staged.TryGetValue(newOwnerInstance, out var staged))
+            {
+                Staged.Remove(newOwnerInstance);
+                foreach (var kv in staged)
+                {
+                    if (Custom.ContainsKey(kv.Key))
+                        throw new InvalidOperationException($"激活脚本资产创建器冲突：{kv.Key}");
+                }
+                foreach (var kv in staged)
+                {
+                    Custom[kv.Key] = new CustomRegistration(kv.Value, newOwnerInstance);
+                }
+            }
         }
     }
 
@@ -107,6 +167,7 @@ public static class AssetTypeCapabilities
         if (ownerInstance <= 0) return;
         lock (Gate)
         {
+            Staged.Remove(ownerInstance);
             var toRemove = Custom.Where(kv => kv.Value.OwnerInstance == ownerInstance).Select(kv => kv.Key).ToList();
             foreach (string key in toRemove) Custom.Remove(key);
         }
@@ -114,7 +175,11 @@ public static class AssetTypeCapabilities
 
     internal static void ClearCustom()
     {
-        lock (Gate) Custom.Clear();
+        lock (Gate)
+        {
+            Custom.Clear();
+            Staged.Clear();
+        }
     }
 
     internal static IAssetCreator Find(string typeId, out string source)

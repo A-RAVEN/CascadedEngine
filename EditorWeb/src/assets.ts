@@ -95,6 +95,7 @@ let sceneActionPath = '';
 let selectionSerial = 0;
 let beforeCreate = 0;
 let lastCreateIsDirectory = false;
+let renameTargetPath = '';
 
 interface MenuTarget {
   x: number;
@@ -346,8 +347,12 @@ function renderSidebarDir(node: TreeNode, forceOpen: boolean): HTMLLIElement {
   });
 
   const summary = document.createElement('summary');
-  // 保持 summary.textContent 为纯目录名（AssetTreeScript / TestCefWebPanel oracle 精确比对）。
-  summary.textContent = node.name;
+  // 保持 summary.textContent 为纯目录名（AssetTreeScript / TestCefWebPanel oracle 精确比对），
+  // 用子 span 实现窄栏下优雅省略号裁切。
+  const label = document.createElement('span');
+  label.className = 'dir-label';
+  label.textContent = node.name;
+  summary.appendChild(label);
   summary.title = node.path;
   summary.addEventListener('dblclick', (e) => {
     e.preventDefault();
@@ -400,6 +405,7 @@ function renderFolderCard(node: TreeNode): HTMLLIElement {
 
   card.addEventListener('click', (e) => {
     e.stopPropagation();
+    clearSelection();
     selectedDirectory = node.path;
     for (const fc of Array.from(tree.querySelectorAll<HTMLElement>('.folder-card'))) {
       if (fc.dataset.dirPath === node.path) fc.dataset.selected = '1';
@@ -591,6 +597,10 @@ function renderTree(): void {
   const omitted = shown.filter((entry) => entry.kind === SOURCE_OMITTED_KIND);
   const treeEntries = shown.filter((entry) => entry.kind !== SOURCE_OMITTED_KIND);
   const root = buildTree(treeEntries, isFilterActive() ? [] : directories);
+  if (currentDirectory !== '' && !findDirNode(root, currentDirectory)) {
+    currentDirectory = '';
+    renderBreadcrumbs();
+  }
   const forceOpen = isFilterActive();
 
   // Left sidebar
@@ -795,13 +805,14 @@ window.addEventListener('keydown', (e) => {
   }
   const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
   if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
-  if (enabled && selectedPath && !isVirtualPath(selectedPath)) {
+  const actionTarget = selectedPath || selectedDirectory;
+  if (enabled && actionTarget && !isVirtualPath(actionTarget)) {
     if (e.key === 'F2') {
       e.preventDefault();
-      showRenameDialog(selectedPath, Math.round(innerWidth * 0.4), Math.round(innerHeight * 0.35));
+      showRenameDialog(actionTarget, Math.round(innerWidth * 0.4), Math.round(innerHeight * 0.35));
     } else if (e.key === 'Delete') {
       e.preventDefault();
-      showDeleteDialog(selectedPath, Math.round(innerWidth * 0.4), Math.round(innerHeight * 0.35));
+      showDeleteDialog(actionTarget, Math.round(innerWidth * 0.4), Math.round(innerHeight * 0.35));
     }
   }
 });
@@ -857,14 +868,30 @@ function handleAuthoring(message: ResultMessage): boolean {
   }
   if (renameRequest && message.requestId === renameRequest) {
     renameRequest = 0;
+    const oldTarget = renameTargetPath;
+    renameTargetPath = '';
     if (!message.ok) {
       notice.textContent = message.error.message;
       return true;
     }
     const newPath = message.value.path!;
     notice.textContent = `已重命名为：${newPath}`;
-    if (selectedPath !== '' && !directories.includes(newPath)) {
-      selectedPath = newPath;
+    const rewritePath = (p: string): string => {
+      if (!oldTarget || !p) return p;
+      if (p === oldTarget) return newPath;
+      if (p.startsWith(oldTarget + '/')) return newPath + p.slice(oldTarget.length);
+      return p;
+    };
+    selectedPath = rewritePath(selectedPath);
+    currentDirectory = rewritePath(currentDirectory);
+    selectedDirectory = rewritePath(selectedDirectory);
+    if (oldTarget) {
+      const updatedOpen = new Map<string, boolean>();
+      for (const [k, v] of explicitOpen.entries()) {
+        updatedOpen.set(rewritePath(k), v);
+      }
+      explicitOpen.clear();
+      for (const [k, v] of updatedOpen.entries()) explicitOpen.set(k, v);
     }
     requestAssets();
     return true;
@@ -1027,7 +1054,14 @@ function showRenameDialog(targetPath: string, x: number, y: number): void {
   menu.onsubmit = (e) => {
     e.preventDefault();
     if (renameRequest) return;
-    renameRequest = author({ action: 'rename', path: targetPath, newName: input.value.trim() });
+    const trimmed = input.value.trim();
+    if (!trimmed) return;
+    const submittedName =
+      !isFolder && extText && !trimmed.toLowerCase().endsWith(extText.toLowerCase())
+        ? trimmed + extText
+        : trimmed;
+    renameTargetPath = targetPath;
+    renameRequest = author({ action: 'rename', path: targetPath, newName: submittedName });
     dismissMenu();
   };
   positionMenu(x, y);

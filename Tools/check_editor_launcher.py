@@ -1408,6 +1408,16 @@ def run_interactive_backend(
             str(sh_after_refoc_w.get("scene_play_transforms_digest", "-")) != settled_digest,
             f"Refocused Game viewport did not respond to W ({backend}): digest stayed {settled_digest}",
         )
+        # Verify Play.Busy read-only guard on asset-authoring create/rename/delete during active docked Play
+        p_cat = ws.command("asset-authoring", {"action": "catalog", "paths": []})
+        p_gen = str(p_cat.get("value", {}).get("generation", "")) if p_cat.get("ok") else ""
+        for p_act, p_args in (
+            ("create", {"action": "create", "generation": p_gen, "directory": "", "typeId": "builtin.folder", "name": "_PlayBlockedDir"}),
+            ("rename", {"action": "rename", "path": "Shaders/SandboxLit.slang", "newName": "SandboxLitBlocked.slang"}),
+            ("delete", {"action": "delete", "path": "Shaders/SandboxLit.slang"}),
+        ):
+            p_res = ws.command("asset-authoring", p_args)
+            require(not p_res.get("ok"), f"Play.Busy must reject asset-authoring {p_act} ({backend}): {p_res}")
         # Stop docked Play
         click_ui_rect("toolbar_play_rect")
         dl_stop = time.monotonic() + 8.0
@@ -1509,9 +1519,15 @@ def run_interactive_backend(
         require(bool(r_scn.get("ok")) and r_scn["value"].get("path") == f"{tmp_dir_name}/TempStage2.scene", f"Rename scene failed: {r_scn}")
         rev = ws.command("asset-authoring", {"action": "reveal", "path": f"{tmp_dir_name}/TempStage2.scene"})
         require(bool(rev.get("ok")) and rev["value"].get("revealed") is False, f"Reveal must stay silent in agent mode: {rev}")
-        # Protect open Sandbox.scene from deletion
-        prot = ws.command("asset-authoring", {"action": "delete", "path": "Scenes/Sandbox.scene"})
-        require(not prot.get("ok"), f"Open Sandbox.scene deletion must be rejected ({backend}): {prot}")
+        # Protect open Sandbox.scene AND its parent directory Scenes from rename and delete
+        for bad_act, bad_args in (
+            ("delete-scene", {"action": "delete", "path": "Scenes/Sandbox.scene"}),
+            ("rename-scene", {"action": "rename", "path": "Scenes/Sandbox.scene", "newName": "SandboxRenamed.scene"}),
+            ("delete-parent", {"action": "delete", "path": "Scenes"}),
+            ("rename-parent", {"action": "rename", "path": "Scenes", "newName": "ScenesRenamed"}),
+        ):
+            prot = ws.command("asset-authoring", bad_args)
+            require(not prot.get("ok"), f"Open scene guard ({bad_act}) must reject ({backend}): {prot}")
         # Clean up temporary directory through asset-authoring delete
         d_dir = ws.command("asset-authoring", {"action": "delete", "path": tmp_dir_name})
         require(bool(d_dir.get("ok")) and not temp_ed06_dir.exists(), f"Delete temp folder failed: {d_dir}")
@@ -1521,10 +1537,27 @@ def run_interactive_backend(
         sel_tab = ws.command("ui-action", {"target": "资产浏览器"})
         require(bool(sel_tab.get("ok")), f"Failed selecting Asset Browser tab ({backend}): {sel_tab}")
         user32.ShowWindow(ctypes.c_void_p(main_hwnd), SW_MAXIMIZE)
-        wait_scene_rt_sync(ws, timeout_s=1.0, min_client_w=init_client[0] + 100)
+        cpp_ab, _, _ = wait_scene_rt_sync(ws, timeout_s=1.0, min_client_w=init_client[0] + 100)
         time.sleep(0.35)
-        capture_editor_screenshot(ws, shots_dir / "10_unity_asset_browser_maximized.png")
-        print(f"[interactive:{backend}] 7c_unity_asset_browser_authoring_and_panel=PASS")
+        ab_base_img = capture_editor_screenshot(ws, shots_dir / "10_unity_asset_browser_maximized.png")
+        asset_winrect = parse_rect(str(cpp_ab.get("shell_winrect_asset", "-")))
+        require(asset_winrect is not None and asset_winrect[2] > 200 and asset_winrect[3] > 120,
+                f"Invalid shell_winrect_asset ({backend}): {cpp_ab.get('shell_winrect_asset')}")
+        # Real SendInput right-click in Asset Browser right-pane blank area -> open Unity context menu + screenshot
+        require(try_bring_foreground(main_hwnd, timeout_s=2.0), f"Lost foreground before Asset Browser context menu ({backend})")
+        rm_x, rm_y = client_to_screen(
+            main_hwnd,
+            asset_winrect[0] + asset_winrect[2] * 0.65,
+            asset_winrect[1] + asset_winrect[3] * 0.72,
+        )
+        send_mouse_click(rm_x, rm_y, "right", hold_s=0.05)
+        time.sleep(0.40)
+        ab_menu_img = capture_editor_screenshot(ws, shots_dir / "11_unity_asset_browser_context_menu.png")
+        menu_diff = crop_mean_abs_diff(ab_base_img, ab_menu_img, asset_winrect)
+        require(menu_diff > 0.3, f"Right-click inside Asset Browser did not visibly open context menu ({backend}): diff={menu_diff:.2f}")
+        send_key(0x1B, hold_s=0.04)  # VK_ESCAPE dismiss context menu
+        time.sleep(0.15)
+        print(f"[interactive:{backend}] 7c_unity_asset_browser_authoring_and_panel=PASS (contextMenuDiff={menu_diff:.2f})")
 
         # 8. Clean close main window -> verify exit code 0, zero scene mutation, zero lingering
         ws.close()

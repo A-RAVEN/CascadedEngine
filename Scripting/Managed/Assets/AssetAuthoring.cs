@@ -272,13 +272,13 @@ public sealed partial class AssetDatabase
             if (isFile)
             {
                 File.Move(source, dest);
+                releaseRegistered?.Invoke(oldKey);
                 if (!string.IsNullOrEmpty(resourceRoot))
                 {
                     string oldProd = AuthoringPath(resourceRoot, oldKey);
                     string newProd = AuthoringPath(resourceRoot, newKey);
                     if (File.Exists(oldProd) && !string.Equals(oldProd, source, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                     {
-                        releaseRegistered?.Invoke(oldKey);
                         Directory.CreateDirectory(Path.GetDirectoryName(newProd));
                         File.Move(oldProd, newProd);
                     }
@@ -287,6 +287,20 @@ public sealed partial class AssetDatabase
             else
             {
                 EnsureNoReparsePointInSubtree(source);
+                string oldProdDir = null;
+                string newProdDir = null;
+                bool moveProdDir = false;
+                if (!string.IsNullOrEmpty(resourceRoot))
+                {
+                    oldProdDir = AuthoringPath(resourceRoot, oldKey);
+                    newProdDir = AuthoringPath(resourceRoot, newKey);
+                    if (Directory.Exists(oldProdDir) &&
+                        !string.Equals(oldProdDir, source, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                    {
+                        EnsureNoReparsePointInSubtree(oldProdDir);
+                        moveProdDir = true;
+                    }
+                }
                 if (releaseRegistered != null)
                 {
                     foreach (string child in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
@@ -296,17 +310,10 @@ public sealed partial class AssetDatabase
                     }
                 }
                 Directory.Move(source, dest);
-                if (!string.IsNullOrEmpty(resourceRoot))
+                if (moveProdDir)
                 {
-                    string oldProdDir = AuthoringPath(resourceRoot, oldKey);
-                    string newProdDir = AuthoringPath(resourceRoot, newKey);
-                    if (Directory.Exists(oldProdDir) &&
-                        !string.Equals(oldProdDir, source, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                    {
-                        EnsureNoReparsePointInSubtree(oldProdDir);
-                        Directory.CreateDirectory(Path.GetDirectoryName(newProdDir));
-                        Directory.Move(oldProdDir, newProdDir);
-                    }
+                    Directory.CreateDirectory(Path.GetDirectoryName(newProdDir));
+                    Directory.Move(oldProdDir, newProdDir);
                 }
             }
             return newKey;
@@ -328,10 +335,10 @@ public sealed partial class AssetDatabase
             if (isFile)
             {
                 File.Delete(target);
+                releaseRegistered?.Invoke(key);
                 if (!string.IsNullOrEmpty(resourceRoot))
                 {
                     string prod = AuthoringPath(resourceRoot, key);
-                    releaseRegistered?.Invoke(key);
                     if (File.Exists(prod) && !string.Equals(prod, target, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                         File.Delete(prod);
                 }
@@ -339,6 +346,18 @@ public sealed partial class AssetDatabase
             else
             {
                 EnsureNoReparsePointInSubtree(target);
+                string prodDir = null;
+                bool deleteProdDir = false;
+                if (!string.IsNullOrEmpty(resourceRoot))
+                {
+                    prodDir = AuthoringPath(resourceRoot, key);
+                    if (Directory.Exists(prodDir) &&
+                        !string.Equals(prodDir, target, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                    {
+                        EnsureNoReparsePointInSubtree(prodDir);
+                        deleteProdDir = true;
+                    }
+                }
                 if (releaseRegistered != null)
                 {
                     foreach (string child in Directory.EnumerateFiles(target, "*", SearchOption.AllDirectories))
@@ -348,15 +367,9 @@ public sealed partial class AssetDatabase
                     }
                 }
                 Directory.Delete(target, recursive: true);
-                if (!string.IsNullOrEmpty(resourceRoot))
+                if (deleteProdDir)
                 {
-                    string prodDir = AuthoringPath(resourceRoot, key);
-                    if (Directory.Exists(prodDir) &&
-                        !string.Equals(prodDir, target, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                    {
-                        EnsureNoReparsePointInSubtree(prodDir);
-                        Directory.Delete(prodDir, recursive: true);
-                    }
+                    Directory.Delete(prodDir, recursive: true);
                 }
             }
         }
@@ -382,13 +395,21 @@ public sealed partial class AssetDatabase
         string resRoot = m_registry.GetResourceRootPath();
         return RenameEntry(contentRoot, relativePath, newName, resRoot,
             key => m_registry.HasResource(key),
-            key => { if (m_registry.HasResource(key)) m_registry.ReleaseResource(key); });
+            key =>
+            {
+                if (m_registry.HasResource(key)) m_registry.ReleaseResource(key);
+                GameResourceReload.Entries.GetOrCreateValue(m_registry).Remove(key);
+            });
     }
 
     internal void DeleteEntry(string contentRoot, string relativePath)
     {
         string resRoot = m_registry.GetResourceRootPath();
         DeleteEntry(contentRoot, relativePath, resRoot,
-            key => { if (m_registry.HasResource(key)) m_registry.ReleaseResource(key); });
+            key =>
+            {
+                if (m_registry.HasResource(key)) m_registry.ReleaseResource(key);
+                GameResourceReload.Entries.GetOrCreateValue(m_registry).Remove(key);
+            });
     }
 }

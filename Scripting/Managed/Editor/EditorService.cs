@@ -1145,13 +1145,27 @@ namespace Scripting.Managed.Editor
                             throw new InvalidOperationException(problem);
                         if (command.Directory != null && IsRestrictedAssetPath(command.Directory))
                             throw new InvalidOperationException("不能在构建或虚拟目录新建资产");
-                        if (command.AssetAction == "create" && IsRestrictedAssetPath(command.LeafName))
-                            throw new InvalidOperationException("目标名称不能为构建或虚拟目录名");
+                        if (command.AssetAction == "create")
+                        {
+                            var creator = Assets.AssetTypeCapabilities.Find(command.TypeId, out _);
+                            bool creatingDir = creator?.Descriptor.IsDirectory == true;
+                            if ((creatingDir && IsRestrictedAssetPath(command.LeafName)) ||
+                                (!creatingDir && command.LeafName != null &&
+                                 command.LeafName.EndsWith(".shlib", StringComparison.OrdinalIgnoreCase)))
+                                throw new InvalidOperationException("目标名称不能为构建或虚拟目录名");
+                        }
                         if ((command.AssetAction == "rename" || command.AssetAction == "delete" ||
                              command.AssetAction == "reveal") && IsRestrictedAssetPath(command.DetailPath))
                             throw new InvalidOperationException("不能操作构建或虚拟目录中的条目");
-                        if (command.AssetAction == "rename" && IsRestrictedAssetPath(command.NewName))
-                            throw new InvalidOperationException("目标名称不能为构建或虚拟目录名");
+                        if (command.AssetAction == "rename")
+                        {
+                            string candidatePath = Path.Combine(root, (command.DetailPath ?? string.Empty).Replace('/', Path.DirectorySeparatorChar));
+                            bool renamingDir = Directory.Exists(candidatePath);
+                            if ((renamingDir && IsRestrictedAssetPath(command.NewName)) ||
+                                (!renamingDir && command.NewName != null &&
+                                 command.NewName.EndsWith(".shlib", StringComparison.OrdinalIgnoreCase)))
+                                throw new InvalidOperationException("目标名称不能为构建或虚拟目录名");
+                        }
                         var result = AssetAuthoring.Execute(client, command, root);
                         Enqueue(client, EditorProtocol.BuildAuthoringResult(command.RequestId, result));
                     }
