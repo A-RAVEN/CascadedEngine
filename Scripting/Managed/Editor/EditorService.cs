@@ -158,6 +158,7 @@ namespace Scripting.Managed.Editor
         // 资产浏览（editor-asset-browser）：上次成功枚举的条目路径快照（null = 还没成功枚举过）。
         // 每次成功枚举与它比对，有增删就广播 assets-changed（design D5：v1 不轮询，差异靠枚举发现）。
         private static HashSet<string> s_lastAssetPaths;
+        private static HashSet<string> s_lastAssetDirectories;
         private static int s_listedAssetCount, s_listedVisibleCount, s_listedOutsideShaders;
         // asset-browser-v2 1.2：每库模块数读数（提取链读数，测试用它对照 DOM 子行数；键见下）。
         private static readonly Dictionary<string, string> s_assetModuleReadoutKeys =
@@ -614,6 +615,7 @@ namespace Scripting.Managed.Editor
             s_objects.Clear();
             s_invalidated.Clear();
             s_lastAssetPaths = null;
+            s_lastAssetDirectories = null;
             s_listedAssetCount = s_listedVisibleCount = s_listedOutsideShaders = 0;
             // 原型通道：服务关了就不再接受 spike 消息；读数状态清零（同一进程不会重复跑，但不留脏状态）。
             EditorProtocol.SpikeMessagesEnabled = false;
@@ -1141,9 +1143,15 @@ namespace Scripting.Managed.Editor
                         if (!ImGuiEditorShell.Active) throw new InvalidOperationException("资产创作未启用");
                         if (!TryResolveContentRoot(out _, out string root, out string problem))
                             throw new InvalidOperationException(problem);
-                        if (command.Directory != null && (IsBuildArtifactPath(command.Directory + "/x") ||
-                            Array.Exists(command.Directory.Split('/'), part => part.EndsWith(".shlib", StringComparison.OrdinalIgnoreCase))))
+                        if (command.Directory != null && IsRestrictedAssetPath(command.Directory))
                             throw new InvalidOperationException("不能在构建或虚拟目录新建资产");
+                        if (command.AssetAction == "create" && IsRestrictedAssetPath(command.LeafName))
+                            throw new InvalidOperationException("目标名称不能为构建或虚拟目录名");
+                        if ((command.AssetAction == "rename" || command.AssetAction == "delete" ||
+                             command.AssetAction == "reveal") && IsRestrictedAssetPath(command.DetailPath))
+                            throw new InvalidOperationException("不能操作构建或虚拟目录中的条目");
+                        if (command.AssetAction == "rename" && IsRestrictedAssetPath(command.NewName))
+                            throw new InvalidOperationException("目标名称不能为构建或虚拟目录名");
                         var result = AssetAuthoring.Execute(client, command, root);
                         Enqueue(client, EditorProtocol.BuildAuthoringResult(command.RequestId, result));
                     }
@@ -1520,7 +1528,7 @@ namespace Scripting.Managed.Editor
         {
             try
             {
-                List<AssetEntry> assets = EnumerateAssets(out string errorMessage);
+                List<AssetEntry> assets = EnumerateAssets(out List<string> directories, out string errorMessage);
                 if (assets == null)
                 {
                     FailListAssets(client, command, errorMessage);
@@ -1535,8 +1543,8 @@ namespace Scripting.Managed.Editor
                     ++s_listedVisibleCount;
                     if (!entry.Path.StartsWith("Shaders/", StringComparison.Ordinal)) ++s_listedOutsideShaders;
                 }
-                BroadcastAssetsChangedIfNeeded(assets);
-                Enqueue(client, EditorProtocol.BuildAssetsResult(command.RequestId, assets));
+                BroadcastAssetsChangedIfNeeded(assets, directories);
+                Enqueue(client, EditorProtocol.BuildAssetsResult(command.RequestId, assets, directories));
             }
             catch (DirectoryNotFoundException ex)
             {
@@ -1697,12 +1705,14 @@ namespace Scripting.Managed.Editor
         /// 根空串 / 目录不存在 / 非法字符 / IO 错误都由它分流），也是工程根的默认来源（资源根的上级）。
         /// 门控 `CASCADED_EDITOR_SOURCE_DISPLAY` 每次枚举重读：off 时一律走默认提供者、注册显示资源不引入。
         /// </summary>
-        private static List<AssetEntry> EnumerateAssets(out string errorMessage)
+        private static List<AssetEntry> EnumerateAssets(out List<string> directories, out string errorMessage)
         {
+            directories = new List<string>();
             if (!TryResolveContentRoot(out string resourceRoot, out string contentRoot, out errorMessage))
             {
                 return null;
             }
+            directories = CollectContentDirectories(contentRoot);
 
             // 源显示门控（每次枚举重读；启动时已注册过，这里再调一次覆盖「启动时 off、之后翻回 on」）。
             // 模块数读数每次枚举重算（off 时清零 —— 读数反映本次提取链的实际产出，不留上一次的旧值）。
@@ -1994,6 +2004,69 @@ namespace Scripting.Managed.Editor
             return true;
         }
 
+        /// <summary>收集内容根下全部相对子目录（含空目录），排除构建产物（obj/bin）与重解析点。</summary>
+        private static List<string> CollectContentDirectories(string contentRoot)
+        {
+            var found = new List<string>();
+            var pending = new Stack<string>();
+            pending.Push(contentRoot);
+            while (pending.Count > 0)
+            {
+                string current = pending.Pop();
+                IEnumerable<string> children;
+                try
+                {
+                    children = Directory.EnumerateDirectories(current);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    continue;
+                }
+                foreach (string dir in children)
+                {
+                    try
+                    {
+                        if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+                        {
+                            continue;
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                    {
+                        continue;
+                    }
+                    string relative = Path.GetRelativePath(contentRoot, dir).Replace('\\', '/');
+                    if (relative.Length == 0 || relative == "." || IsRestrictedAssetPath(relative))
+                    {
+                        continue;
+                    }
+                    found.Add(relative);
+                    pending.Push(dir);
+                }
+            }
+            found.Sort(StringComparer.Ordinal);
+            return found;
+        }
+
+        private static bool IsRestrictedAssetPath(string relativePath)
+        {
+            if (string.IsNullOrEmpty(relativePath))
+            {
+                return false;
+            }
+            string[] segments = relativePath.Replace('\\', '/').Split('/');
+            foreach (string segment in segments)
+            {
+                if (segment.Equals("obj", StringComparison.OrdinalIgnoreCase) ||
+                    segment.Equals("bin", StringComparison.OrdinalIgnoreCase) ||
+                    segment.EndsWith(".shlib", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         /// <summary>构建产物路径：任意目录段是 `obj` / `bin`（不区分大小写）即排除；最后一段是文件名。</summary>
         private static bool IsBuildArtifactPath(string relativePath)
         {
@@ -2053,13 +2126,14 @@ namespace Scripting.Managed.Editor
         /// 与上次成功枚举的路径快照比对，有增删就广播 `assets-changed`（fields 只有 added / removed）。
         /// 首次成功枚举只记快照、不发事件（没有"上一次"可比）；其它客户端收到事件后重发 list-assets。
         /// </summary>
-        private static void BroadcastAssetsChangedIfNeeded(List<AssetEntry> assets)
+        private static void BroadcastAssetsChangedIfNeeded(List<AssetEntry> assets, List<string> directories)
         {
             var current = new HashSet<string>(StringComparer.Ordinal);
             foreach (AssetEntry entry in assets)
             {
                 current.Add(entry.Path);
             }
+            var currentDirs = new HashSet<string>(directories, StringComparer.Ordinal);
             if (s_lastAssetPaths != null)
             {
                 int added = 0;
@@ -2078,6 +2152,23 @@ namespace Scripting.Managed.Editor
                         ++removed;
                     }
                 }
+                if (s_lastAssetDirectories != null)
+                {
+                    foreach (string dir in currentDirs)
+                    {
+                        if (!s_lastAssetDirectories.Contains(dir))
+                        {
+                            ++added;
+                        }
+                    }
+                    foreach (string dir in s_lastAssetDirectories)
+                    {
+                        if (!currentDirs.Contains(dir))
+                        {
+                            ++removed;
+                        }
+                    }
+                }
                 if (added != 0 || removed != 0)
                 {
                     Broadcast(EditorProtocol.BuildAssetsChangedEvent(added, removed));
@@ -2086,6 +2177,7 @@ namespace Scripting.Managed.Editor
                 }
             }
             s_lastAssetPaths = current;
+            s_lastAssetDirectories = currentDirs;
         }
 
         private static bool TryResolve(int objectId, out EditorObject target, out string errorCode,

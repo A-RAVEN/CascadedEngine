@@ -637,7 +637,7 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
-| ED-05 | [`extend-asset-type-creation-and-capabilities`](../openspec/changes/extend-asset-type-creation-and-capabilities/proposal.md) | ED-03 | 引擎侧扩展维度无关的资源类型创建能力契约（`IAssetCreator` / `AssetTypeCapabilities`）：统一桥接 `[GameAsset]`，内置文件夹、C# 脚本（合法类名校验 + 热重载联动）、空场景（`SceneCodec`）、着色器（`.slang`）创建器并支持可选包/工程扩展；`list-assets` 纯加法暴露 `directories` 显示空文件夹；`asset-authoring` 新增受控 `rename`、`delete` 与静默安全 `reveal` 命令并三处镜像同步。 |
+| ED-05 | [`extend-asset-type-creation-and-capabilities`](../openspec/changes/archive/2026-12-28-extend-asset-type-creation-and-capabilities/evidence/verification.md) | 已归档 2026-12-28 | 引擎侧扩展维度无关的资源类型创建能力契约（`IAssetCreator` / `AssetTypeCapabilities`）：统一桥接 `[GameAsset]`，内置文件夹、C# 脚本（合法类名校验 + 热重载联动）、空场景（`SceneCodec`）、着色器（`.slang`）创建器并支持可选包/工程扩展；`list-assets` 纯加法暴露 `directories` 显示空文件夹；`asset-authoring` 新增受控 `rename`、`delete` 与静默安全 `reveal` 命令并三处镜像同步，双配置构建、单元/协议/封装/GPU/12 项无头测试与静默门禁全绿。 |
 | ED-06 | [`redesign-unity-style-asset-browser`](../openspec/changes/redesign-unity-style-asset-browser/proposal.md) | ED-05 | 参照 Unity Project 窗口重做 `EditorWeb` 资产浏览器：左栏纯目录层级树（含空目录与默认折叠 `.shLib`）+ 右栏图标网格/列表内容区与缩放滑块、面包屑导航、高对比度类型内联 SVG 矢量图标、防裁切自绘右键菜单（`Create → 子菜单`/打开/重命名/删除/在资源管理器显示）与非阻塞内联命名/删除确认浮层，100% 兼容既有 DOM 契约、双击打开 `.scene` 与拖拽引用，通过双后端真桌面视觉目检。 |
 
 #### 后续候选 change

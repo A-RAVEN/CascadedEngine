@@ -297,6 +297,7 @@ namespace Scripting.Managed
                 if (scene != null && candidate != null && scene.Activation?.WorkGroup == candidate.Work)
                     Scene.SceneRuntime.Unregister(scene);
                 Retire(candidate);
+                if (candidate != null) Assets.AssetTypeCapabilities.ClearForOwner(candidate.Instance);
                 string detail = ex.Message;
                 var cause = ex.GetBaseException();
                 if (!detail.Contains(cause.Message, StringComparison.Ordinal)) detail += " " + cause.Message;
@@ -304,6 +305,7 @@ namespace Scripting.Managed
             }
             finally { initializing = null; }
             Retire(previous);
+            if (previous != null) Assets.AssetTypeCapabilities.ClearForOwner(previous.Instance);
             s_assemblyPath = path;
             s_typeCount = current.TypeCount;
             s_engineTypes = current.EngineTypes;
@@ -319,6 +321,7 @@ namespace Scripting.Managed
         {
             if (current == null) return;
             if (current.Context.IsCollectible) Assets.GeneratedAssetCodec.Activate(null);
+            Assets.AssetTypeCapabilities.ClearCustom();
             Retire(current);
             current = null;
             s_loaded = false;

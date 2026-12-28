@@ -541,6 +541,7 @@ int main(int argc, char** argv)
 	// Configure editor environment before CSharpHost boots.
 	SetEnvironmentVariableA("CASCADED_EDITOR", "1");
 	SetEnvironmentVariableA("CASCADED_EDITOR_UI", "imgui");
+	SetEnvironmentVariableA("CASCADED_EDITOR_HEADLESS", opt.headlessFrames > 0 ? "1" : nullptr);
 	SetEnvironmentVariableA("CASCADED_IMGUI_DOCKING_FRAME", "1");
 	SetEnvironmentVariableA("CASCADED_IMGUI_CJK_FONT", "1");
 	SetEnvironmentVariableA("CASCADED_EDITOR_SOURCE_DISPLAY", "on");

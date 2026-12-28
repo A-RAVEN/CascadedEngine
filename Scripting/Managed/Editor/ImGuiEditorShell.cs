@@ -84,14 +84,85 @@ namespace Scripting.Managed.Editor
             }
         }
 
+        private static bool IsProtectedOpenScenePath(string relativePath)
+        {
+            if (Document.Instance == null || !Document.HasSavedKey) return false;
+            string current = Document.Key.Replace('\\', '/');
+            string target = (relativePath ?? string.Empty).Replace('\\', '/').TrimEnd('/');
+            var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            return string.Equals(current, target, cmp) || current.StartsWith(target + "/", cmp);
+        }
+
         internal static string CreateAsset(string root, EditorCommand command)
         {
             lock (Document)
             {
                 if (!Active) throw new InvalidOperationException("资产编辑器未启用");
                 if (Document.Play.Busy) throw new InvalidOperationException("试玩期间资产只读，不能新建");
+                var creator = Assets.AssetTypeCapabilities.Find(command.TypeId, out _);
+                if (creator != null)
+                {
+                    return Assets.AssetDatabase.Current.CreateWithCreator(root, command.Directory, command.LeafName, creator);
+                }
                 return Assets.AssetDatabase.Current.CreateDeclared(root, command.Directory, command.LeafName,
                     command.Generation, command.TypeId);
+            }
+        }
+
+        internal static string RenameAsset(string root, string path, string newName)
+        {
+            lock (Document)
+            {
+                if (!Active) throw new InvalidOperationException("资产编辑器未启用");
+                if (Document.Play.Busy) throw new InvalidOperationException("试玩期间资产只读，不能重命名");
+                if (IsProtectedOpenScenePath(path))
+                    throw new InvalidOperationException("不能重命名当前已打开的场景或其所在目录，请先关闭场景");
+                string renamed = Assets.AssetDatabase.Current.RenameEntry(root, path, newName);
+                AssetsPanel.Deselect();
+                return renamed;
+            }
+        }
+
+        internal static void DeleteAsset(string root, string path)
+        {
+            lock (Document)
+            {
+                if (!Active) throw new InvalidOperationException("资产编辑器未启用");
+                if (Document.Play.Busy) throw new InvalidOperationException("试玩期间资产只读，不能删除");
+                if (IsProtectedOpenScenePath(path))
+                    throw new InvalidOperationException("不能删除当前已打开的场景或其所在目录，请先关闭场景");
+                Assets.AssetDatabase.Current.DeleteEntry(root, path);
+                AssetsPanel.Deselect();
+            }
+        }
+
+        internal static (string FullPath, bool Revealed) RevealAsset(string root, string path)
+        {
+            lock (Document)
+            {
+                if (!Active) throw new InvalidOperationException("资产编辑器未启用");
+                string full = Assets.AssetDatabase.ResolveRevealPath(root, path);
+                bool quietOrTest =
+                    Environment.GetEnvironmentVariable("CASCADED_EDITOR_HEADLESS") == "1" ||
+                    Environment.GetEnvironmentVariable("CASCADED_TEST_OFFSCREEN") == "1" ||
+                    Environment.GetEnvironmentVariable("CASCADED_EDITOR_NO_REVEAL") == "1" ||
+                    Environment.GetEnvironmentVariable("CASCADED_EDITOR_AGENT") == "1";
+                if (quietOrTest || !OperatingSystem.IsWindows())
+                    return (full, false);
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = "explorer.exe",
+                        Arguments = "/select,\"" + full + "\"",
+                        UseShellExecute = true,
+                    });
+                    return (full, true);
+                }
+                catch
+                {
+                    return (full, false);
+                }
             }
         }
 

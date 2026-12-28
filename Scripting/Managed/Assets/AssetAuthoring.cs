@@ -138,4 +138,257 @@ public sealed partial class AssetDatabase
             throw;
         }
     }
+
+    private static string NormalizeDirectory(string directory)
+    {
+        if (string.IsNullOrEmpty(directory)) return string.Empty;
+        if (directory.Contains('\\') || directory.StartsWith('/') || directory.EndsWith('/') ||
+            directory.Contains("//", StringComparison.Ordinal))
+            throw new ArgumentException($"非法目录路径 {directory}");
+        foreach (string seg in directory.Split('/')) CheckSegment(seg);
+        return directory;
+    }
+
+    private static string NormalizeRelativePath(string relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath))
+            throw new ArgumentException("目标路径不能为空");
+        if (relativePath.Contains('\\') || relativePath.StartsWith('/') || relativePath.EndsWith('/') ||
+            relativePath.Contains("//", StringComparison.Ordinal))
+            throw new ArgumentException($"非法相对路径 {relativePath}");
+        foreach (string seg in relativePath.Split('/')) CheckSegment(seg);
+        return relativePath;
+    }
+
+    private static void EnsureNoReparsePointInSubtree(string directoryPath)
+    {
+        if ((File.GetAttributes(directoryPath) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException($"不支持链接目录 {directoryPath}");
+        foreach (string entry in Directory.EnumerateFileSystemEntries(directoryPath, "*", SearchOption.TopDirectoryOnly))
+        {
+            var attrs = File.GetAttributes(entry);
+            if ((attrs & FileAttributes.ReparsePoint) != 0)
+                throw new IOException($"目录内包含链接路径，拒绝递归操作：{entry}");
+            if ((attrs & FileAttributes.Directory) != 0)
+                EnsureNoReparsePointInSubtree(entry);
+        }
+    }
+
+    internal static string CreateWithCreator(string contentRoot, string directory, string name,
+        IAssetCreator creator, string resourceRoot = null, Func<string, bool> hasRegistered = null)
+    {
+        ArgumentNullException.ThrowIfNull(creator);
+        lock (SceneIO)
+        {
+            var d = creator.Descriptor;
+            string normDir = NormalizeDirectory(directory);
+            CheckSegment(name);
+            string leaf = name;
+            if (!d.IsDirectory && !string.IsNullOrEmpty(d.Extension))
+            {
+                if (leaf.EndsWith(d.Extension, StringComparison.OrdinalIgnoreCase))
+                    leaf = leaf[..^d.Extension.Length];
+                if (leaf.Length == 0 || leaf.Contains('.'))
+                    throw new ArgumentException("只需输入不带后缀的文件名");
+                CheckSegment(leaf);
+            }
+            string key = (normDir.Length == 0 ? string.Empty : normDir + "/") +
+                         (d.IsDirectory ? leaf : leaf + d.Extension);
+            string target = AuthoringPath(contentRoot, key);
+            string parentDir = Path.GetDirectoryName(target);
+            if (string.IsNullOrEmpty(parentDir) || !Directory.Exists(parentDir))
+                throw new DirectoryNotFoundException(normDir.Length == 0 ? contentRoot : normDir);
+            if (File.Exists(target) || Directory.Exists(target))
+                throw new IOException($"目标已存在 {key}");
+            if (!d.IsDirectory && !string.IsNullOrEmpty(resourceRoot))
+            {
+                string product = AuthoringPath(resourceRoot, key);
+                if (File.Exists(product) || Directory.Exists(product) || hasRegistered?.Invoke(key) == true)
+                    throw new IOException($"产物或登记已存在 {key}");
+            }
+
+            if (d.IsDirectory)
+            {
+                Directory.CreateDirectory(target);
+                return key;
+            }
+
+            var ctx = new AssetCreationContext(Path.GetFullPath(contentRoot), normDir, leaf, key);
+            byte[] bytes = creator.CreateContent(ctx) ?? Array.Empty<byte>();
+            string temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var fs = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    fs.Write(bytes);
+                File.Move(temp, target);
+            }
+            catch
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+                throw;
+            }
+            return key;
+        }
+    }
+
+    internal static string RenameEntry(string contentRoot, string relativePath, string newName,
+        string resourceRoot = null, Func<string, bool> hasRegistered = null, Action<string> releaseRegistered = null)
+    {
+        lock (SceneIO)
+        {
+            string oldKey = NormalizeRelativePath(relativePath);
+            string source = AuthoringPath(contentRoot, oldKey);
+            bool isFile = File.Exists(source);
+            bool isDir = !isFile && Directory.Exists(source);
+            if (!isFile && !isDir)
+                throw new FileNotFoundException($"找不到要重命名的目标：{oldKey}");
+
+            CheckSegment(newName);
+            string finalName = newName;
+            if (isFile)
+            {
+                string oldExt = Path.GetExtension(oldKey);
+                if (!string.IsNullOrEmpty(oldExt) && !finalName.Contains('.'))
+                    finalName += oldExt;
+                CheckSegment(finalName);
+            }
+
+            int slash = oldKey.LastIndexOf('/');
+            string parentRel = slash >= 0 ? oldKey[..slash] : string.Empty;
+            string newKey = parentRel.Length == 0 ? finalName : parentRel + "/" + finalName;
+            if (string.Equals(oldKey, newKey, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                throw new ArgumentException("新名称与原名称相同");
+
+            string dest = AuthoringPath(contentRoot, newKey);
+            if (File.Exists(dest) || Directory.Exists(dest))
+                throw new IOException($"目标已存在 {newKey}");
+            if (!string.IsNullOrEmpty(resourceRoot))
+            {
+                string newProd = AuthoringPath(resourceRoot, newKey);
+                if (File.Exists(newProd) || Directory.Exists(newProd) || hasRegistered?.Invoke(newKey) == true)
+                    throw new IOException($"目标产物或登记已存在 {newKey}");
+            }
+
+            if (isFile)
+            {
+                File.Move(source, dest);
+                if (!string.IsNullOrEmpty(resourceRoot))
+                {
+                    string oldProd = AuthoringPath(resourceRoot, oldKey);
+                    string newProd = AuthoringPath(resourceRoot, newKey);
+                    if (File.Exists(oldProd) && !string.Equals(oldProd, source, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                    {
+                        releaseRegistered?.Invoke(oldKey);
+                        Directory.CreateDirectory(Path.GetDirectoryName(newProd));
+                        File.Move(oldProd, newProd);
+                    }
+                }
+            }
+            else
+            {
+                EnsureNoReparsePointInSubtree(source);
+                if (releaseRegistered != null)
+                {
+                    foreach (string child in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+                    {
+                        string childKey = Path.GetRelativePath(contentRoot, child).Replace('\\', '/');
+                        releaseRegistered(childKey);
+                    }
+                }
+                Directory.Move(source, dest);
+                if (!string.IsNullOrEmpty(resourceRoot))
+                {
+                    string oldProdDir = AuthoringPath(resourceRoot, oldKey);
+                    string newProdDir = AuthoringPath(resourceRoot, newKey);
+                    if (Directory.Exists(oldProdDir) &&
+                        !string.Equals(oldProdDir, source, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                    {
+                        EnsureNoReparsePointInSubtree(oldProdDir);
+                        Directory.CreateDirectory(Path.GetDirectoryName(newProdDir));
+                        Directory.Move(oldProdDir, newProdDir);
+                    }
+                }
+            }
+            return newKey;
+        }
+    }
+
+    internal static void DeleteEntry(string contentRoot, string relativePath,
+        string resourceRoot = null, Action<string> releaseRegistered = null)
+    {
+        lock (SceneIO)
+        {
+            string key = NormalizeRelativePath(relativePath);
+            string target = AuthoringPath(contentRoot, key);
+            bool isFile = File.Exists(target);
+            bool isDir = !isFile && Directory.Exists(target);
+            if (!isFile && !isDir)
+                throw new FileNotFoundException($"找不到要删除的目标：{key}");
+
+            if (isFile)
+            {
+                File.Delete(target);
+                if (!string.IsNullOrEmpty(resourceRoot))
+                {
+                    string prod = AuthoringPath(resourceRoot, key);
+                    releaseRegistered?.Invoke(key);
+                    if (File.Exists(prod) && !string.Equals(prod, target, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                        File.Delete(prod);
+                }
+            }
+            else
+            {
+                EnsureNoReparsePointInSubtree(target);
+                if (releaseRegistered != null)
+                {
+                    foreach (string child in Directory.EnumerateFiles(target, "*", SearchOption.AllDirectories))
+                    {
+                        string childKey = Path.GetRelativePath(contentRoot, child).Replace('\\', '/');
+                        releaseRegistered(childKey);
+                    }
+                }
+                Directory.Delete(target, recursive: true);
+                if (!string.IsNullOrEmpty(resourceRoot))
+                {
+                    string prodDir = AuthoringPath(resourceRoot, key);
+                    if (Directory.Exists(prodDir) &&
+                        !string.Equals(prodDir, target, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                    {
+                        EnsureNoReparsePointInSubtree(prodDir);
+                        Directory.Delete(prodDir, recursive: true);
+                    }
+                }
+            }
+        }
+    }
+
+    internal static string ResolveRevealPath(string contentRoot, string relativePath)
+    {
+        string key = NormalizeRelativePath(relativePath);
+        string full = AuthoringPath(contentRoot, key);
+        if (!File.Exists(full) && !Directory.Exists(full))
+            throw new FileNotFoundException($"找不到要定位的目标：{key}");
+        return full;
+    }
+
+    internal string CreateWithCreator(string contentRoot, string directory, string name, IAssetCreator creator)
+    {
+        string resRoot = m_registry.GetResourceRootPath();
+        return CreateWithCreator(contentRoot, directory, name, creator, resRoot, key => m_registry.HasResource(key));
+    }
+
+    internal string RenameEntry(string contentRoot, string relativePath, string newName)
+    {
+        string resRoot = m_registry.GetResourceRootPath();
+        return RenameEntry(contentRoot, relativePath, newName, resRoot,
+            key => m_registry.HasResource(key),
+            key => { if (m_registry.HasResource(key)) m_registry.ReleaseResource(key); });
+    }
+
+    internal void DeleteEntry(string contentRoot, string relativePath)
+    {
+        string resRoot = m_registry.GetResourceRootPath();
+        DeleteEntry(contentRoot, relativePath, resRoot,
+            key => { if (m_registry.HasResource(key)) m_registry.ReleaseResource(key); });
+    }
 }

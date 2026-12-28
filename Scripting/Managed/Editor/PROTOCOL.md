@@ -148,7 +148,9 @@
   `.txt` …）落 `file` 保留显示，不得静默丢。asset-browser-v2 的 `shader-module` 条目**不是**产物条目：
   它显示在按 path 前缀派生的库目录（`VulkanShaderLibrary.shLib` / `D3D12ShaderLibrary.shLib`）下，
   库目录默认折叠、由用户展开（纯前端行为，服务端只产条目）。
-- 资产枚举只做**只读**：不导入、不改文件、不注册/释放资源条目。
+- 资产枚举只做**只读**：不导入、不改文件、不注册/释放资源条目。`list-assets` 结果保留 `assets: AssetEntry[]`
+  （极简 `path`+`kind` 两字段），同时以纯加法提供 `directories?: string[]`（内容根 `CAResources` 下全部合法相对子目录，
+  含空文件夹，跳过构建产物目录与符号链接目录）供双栏资源浏览器展示空目录。
 - 目录存在但无文件 = 合法空态：`ok=true` 且 `assets` 为空数组；门面未绑、资源根为空串、资源根目录不存在、
   内容根不存在、枚举 IO 错误 = `ok=false` 且错误码 `E_ASSET_ROOT`（**不得**用空数组冒充成功）。
 - **源条目不得静默降级**：shLib 字节里的历史源路径没有对应源文件时仍产条目（`kind` = `shader-source-missing`），
@@ -244,16 +246,19 @@ S→C  {"type":"result","requestId":22,"ok":true,"value":{"action":"select-tab",
 ```
 
 
-### 2.9 项目资产创建和选择
+### 2.9 项目资产创建、管理与选择
 
-可选布尔字段 `welcome.assetAuthoring` 为 true 时才启用非对象命令 `asset-authoring`。无能力时不显示创建入口且直发命令失败。协议版本仍为 1，`list-assets` 仍只给 path 和 kind。按 requestId 配对，args 的 action 和下列文本字段均为字符串，形状错误为 E_BAD_MESSAGE。
+可选布尔字段 `welcome.assetAuthoring` 为 true 时才启用非对象命令 `asset-authoring`。无能力时不显示创建/重命名/删除入口且直发命令失败。协议版本仍为 1，`list-assets` 的 `assets` 仍只给 `path` 和 `kind`（并加法附 `directories`）。按 requestId 配对，args 的 action 和下列文本字段均为字符串，形状错误为 E_BAD_MESSAGE。
 
 | action | 其余 args | result.value |
 |---|---|---|
-| catalog | 可选 paths 字符串数组，用于分类已列出的源 | generation 为当前声明代次的字符串。items 数组只列可创建类型，逐项提供 typeId、整数 version、extension、menu、icon。可选 extensions 数组列出所有可检查后缀，包含未声明菜单的类型，缺省回退至 items 的后缀。labels 按源 path 映射到文件头匹配的 typeId |
-| create | generation、typeId、directory（空串为内容根）、name（无后缀叶名） | path 为新建源的相对路径。试玩期间只读，新建返回 E_ASSET_AUTHORING，不写源、产物或登记 |
-| select | generation、path、sequence（连接内递增的正整数） | path、typeId、sequence |
-| drag | path、gesture、generation、可选 ticket | 仅 welcome.assetDrag 为 true 时启用。按下时提交本连接递增的十进制 gesture，宿主返回一次性 ticket，越过拖动阈值后相同手势带回 ticket 确认。未开启、非活跃按压、失效或重放返回 E_ASSET_AUTHORING |
+| catalog | 可选 paths 字符串数组，用于分类已列出的源 | generation 为当前声明代次的字符串。items 数组列全部可创建类型（统一聚合内置 `builtin`、项目声明 `[GameAsset]` `declared` 与扩展注册 `custom`），逐项提供 `typeId`、整数 `version`、`extension`、`menu`、`icon` 及可选 `category`、`defaultName`、`isDirectory`、`source`（`"builtin" \| "declared" \| "custom"`）。可选 `extensions` 数组列出所有可检查后缀，包含未声明菜单的类型，缺省回退至 items 的后缀。`labels` 按源 path 映射到文件头匹配的 `typeId` |
+| create | generation、typeId、directory（空串为内容根）、name（无后缀叶名） | `path` 为新建源或目录的相对路径。试玩期间只读，新建返回 `E_ASSET_AUTHORING`，不写源、产物或登记 |
+| select | generation、path、sequence（连接内递增的正整数） | `path`、`typeId`、`sequence` |
+| drag | path、gesture、generation、可选 ticket | 仅 `welcome.assetDrag` 为 true 时启用。按下时提交本连接递增的十进制 gesture，宿主返回一次性 ticket，越过拖动阈值后相同手势带回 ticket 确认。未开启、非活跃按压、失效或重放返回 `E_ASSET_AUTHORING` |
+| rename | path（内容根相对路径）、newName（同目录新名称，不含路径分隔符） | `path` 为重命名后的新相对路径。试玩期间、越界、含符号链接、虚拟/构建条目、重名冲突或当前已打开场景（及其父目录）一律返回 `E_ASSET_AUTHORING` |
+| delete | path（内容根相对路径） | `path` 为已删除的相对路径。试玩期间、越界、含符号链接（含目录子树内 junction）、虚拟/构建条目或当前已打开场景（及其父目录）一律返回 `E_ASSET_AUTHORING` |
+| reveal | path（内容根相对路径） | `path`（规范绝对路径）、`revealed`（布尔值；仅在非静默交互桌面下调系统资源管理器定位，静默/测试模式下返回 `revealed: false` 且不弹窗） |
 
 drag 的应答不提交文档。宿主将手势绑定到原连接、源键、声明和项目、目标以及嵌入视图当前按压。跨面板移动不触发文件单击，必须在同次按压的释放位置命中有效字段才提交。取消、失焦、切换目标或提前释放作废。
 

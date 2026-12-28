@@ -76,7 +76,7 @@ namespace Scripting.Managed.Editor
         /// <summary>`asset-details` 请求的条目路径与种类（PROTOCOL.md 2.7）。</summary>
         internal string DetailPath = string.Empty;
         internal string SceneAction;
-        internal string AssetAction, Generation, TypeId, Directory, LeafName, Gesture, Ticket;
+        internal string AssetAction, Generation, TypeId, Directory, LeafName, NewName, Gesture, Ticket;
         internal int Sequence;
         internal readonly List<string> Paths = new();
         internal int SceneGeneration;
@@ -621,6 +621,7 @@ namespace Scripting.Managed.Editor
                     parsed.TypeId = Text("typeId");
                     parsed.Directory = Text("directory");
                     parsed.LeafName = Text("name");
+                    parsed.NewName = Text("newName");
                     parsed.DetailPath = Text("path");
                     parsed.Gesture = Text("gesture");
                     parsed.Ticket = Text("ticket");
@@ -633,6 +634,9 @@ namespace Scripting.Managed.Editor
                             argsElement.TryGetProperty("sequence", out var seq) && seq.ValueKind == JsonValueKind.Number &&
                             seq.TryGetInt32(out parsed.Sequence) && parsed.Sequence > 0,
                         "drag" => parsed.DetailPath != null && parsed.Gesture != null,
+                        "rename" => !string.IsNullOrEmpty(parsed.DetailPath) && !string.IsNullOrEmpty(parsed.NewName),
+                        "delete" => !string.IsNullOrEmpty(parsed.DetailPath),
+                        "reveal" => !string.IsNullOrEmpty(parsed.DetailPath),
                         _ => false
                     };
                     if (!valid)
@@ -882,20 +886,26 @@ namespace Scripting.Managed.Editor
 
         // ---- 资产浏览（editor-asset-browser 1.3；形状见 PROTOCOL.md 2.4 / 2.5 / 2.6）----
 
-        /// <summary>`list-assets` 的成功结果：`value.assets` 为条目数组（空数组 = 合法空态）。</summary>
-        internal static string BuildAssetsResult(int requestId, IEnumerable<AssetEntry> assets)
+        /// <summary>`list-assets` 的成功结果：`value.assets` 为条目数组（空数组 = 合法空态），`value.directories` 为相对子目录列表。</summary>
+        internal static string BuildAssetsResult(int requestId, IEnumerable<AssetEntry> assets,
+            IEnumerable<string> directories = null)
         {
             var list = new List<object>();
             foreach (AssetEntry entry in assets)
             {
                 list.Add(entry.ToJson());
             }
+            var value = new Dictionary<string, object> { ["assets"] = list };
+            if (directories != null)
+            {
+                value["directories"] = new List<string>(directories);
+            }
             return JsonSerializer.Serialize(new Dictionary<string, object>
             {
                 ["type"] = "result",
                 ["requestId"] = requestId,
                 ["ok"] = true,
-                ["value"] = new Dictionary<string, object> { ["assets"] = list },
+                ["value"] = value,
             });
         }
 

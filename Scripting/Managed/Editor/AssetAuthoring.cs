@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using Scripting.Managed.Assets;
 
@@ -14,6 +13,7 @@ internal static class AssetAuthoring
         switch (command.AssetAction)
         {
             case "catalog":
+            {
                 var labels = new Dictionary<string, string>();
                 foreach (var key in command.Paths)
                 {
@@ -25,16 +25,66 @@ internal static class AssetAuthoring
                     }
                     catch (Exception) { /* Keep malformed files visible. Select reports the specific error. */ }
                 }
+                var merged = new List<object>();
+                foreach (var (creator, source) in AssetTypeCapabilities.Snapshot())
+                {
+                    var d = creator.Descriptor;
+                    merged.Add(new
+                    {
+                        typeId = d.TypeId,
+                        version = 1,
+                        extension = d.Extension,
+                        menu = d.Menu,
+                        icon = d.Icon,
+                        category = d.Category,
+                        defaultName = d.DefaultName,
+                        isDirectory = d.IsDirectory,
+                        source,
+                    });
+                }
+                foreach (var c in items)
+                {
+                    merged.Add(new
+                    {
+                        typeId = c.Id,
+                        version = c.Version,
+                        extension = c.Extension,
+                        menu = c.Menu,
+                        icon = c.Icon ?? "◇",
+                        category = "项目资产",
+                        defaultName = "NewAsset",
+                        isDirectory = false,
+                        source = "declared",
+                    });
+                }
                 return new
                 {
-                    generation, extensions,
-                    items = items.Select(c => new { typeId = c.Id, version = c.Version, extension = c.Extension,
-                        menu = c.Menu, icon = c.Icon ?? "◇" }),
-                    labels
+                    generation,
+                    extensions,
+                    items = merged,
+                    labels,
                 };
+            }
             case "create":
+            {
                 string created = ImGuiEditorShell.CreateAsset(root, command);
                 return new { path = created };
+            }
+            case "rename":
+            {
+                string renamed = ImGuiEditorShell.RenameAsset(root, command.DetailPath, command.NewName);
+                return new { path = renamed };
+            }
+            case "delete":
+            {
+                ImGuiEditorShell.DeleteAsset(root, command.DetailPath);
+                return new { path = command.DetailPath };
+            }
+            case "reveal":
+            {
+                var (absPath, revealed) = ImGuiEditorShell.RevealAsset(root, command.DetailPath);
+                return new { path = absPath, revealed };
+            }
             case "drag":
                 if (generation != command.Generation || !ImGuiEditorShell.EmbeddedAssetPanel)
                     throw new InvalidOperationException("未启用或失效的拖动");

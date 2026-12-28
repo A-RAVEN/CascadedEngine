@@ -77,12 +77,18 @@ export interface AssetEntry {
  * 文件类给 `sizeBytes` / `modifiedUtc`；`shader-module` 给 `library` / `sourcePath` / `sourceExists`
  *（虚拟路径不对应磁盘文件）。`exists` 对虚拟模块 = 其源文件是否存在。
  */
+export type AssetCreatorSource = 'builtin' | 'declared' | 'custom';
+
 export interface AssetMenuItem {
   typeId: string;
   version: number;
   extension: string;
   menu: string;
   icon: string;
+  category?: string;
+  defaultName?: string;
+  isDirectory?: boolean;
+  source?: AssetCreatorSource;
 }
 
 export interface AssetDetails {
@@ -154,13 +160,14 @@ export interface CommandMessage {
     /** asset-details：条目在 list-assets 结果里的 path + kind（两者必带）。 */
     path?: string;
     kind?: string;
-    action?: 'open' | 'add-mesh' | 'catalog' | 'create' | 'select' | 'drag';
+    action?: 'open' | 'add-mesh' | 'catalog' | 'create' | 'select' | 'drag' | 'rename' | 'delete' | 'reveal';
     generation?: string;
     paths?: string[];
     sequence?: number;
     typeId?: string;
     directory?: string;
     name?: string;
+    newName?: string;
     gesture?: string;
     ticket?: string;
     /**
@@ -214,6 +221,8 @@ export interface ResultOk {
     object?: EditorObject;
     objects?: EditorObject[];
     assets?: AssetEntry[];
+    directories?: string[];
+    revealed?: boolean;
     generation?: string;
     items?: AssetMenuItem[];
     ticket?: string;
