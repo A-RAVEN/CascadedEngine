@@ -633,14 +633,19 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | ED-03 | [`refactor-editor-menu-toolbar-and-scene-lifecycle`](../openspec/changes/archive/2026-12-28-refactor-editor-menu-toolbar-and-scene-lifecycle/evidence/verification.md) | 已归档 2026-12-28 | 参考 Unity 重构场景开关与主框架（维度无关，2D/3D 共用）：通用 `IImGui` 菜单/工具栏/焦点原语、顶部主菜单栏（`文件` 新建/打开/保存/另存/关闭、`窗口` 面板显隐与重置默认布局）、顶部居中 `Play / Pause / Step` 工具栏联动 `FixedStepClock.RequestSingleStep()`、移出 Inspector 全局按钮、全局未保存修改确认、Hierarchy/SceneView 空态引导入口与资产浏览器双击 `.scene` 打开，消除硬编码文本偏移测试，通过双配置静默门禁与双后端真桌面 `--interactive` 门禁。 |
 | ED-04 | [`add-docked-game-view-panel`](../openspec/changes/archive/2026-12-28-add-docked-game-view-panel/evidence/verification.md) | 已归档 2026-12-28 | 参考 Unity 新增内嵌停靠 `Game` 视口（`sceneId=2`，默认与 `SceneView` 同中央节点页签且显式默认选中 `SceneView`，支持自由拖出并排/浮动）：编辑态按需主相机预览（隐藏时 0 GPU 渲染）与宽高比/分辨率预设（`Free/16:9/16:10/4:3/1280x720` 等比居中信箱显示）、点击 Play 自动切至并聚焦 `Game` 视口（0 弹出窗）、焦点门控键盘输入路由（协同中文 IME 禁用与失焦释放）、Pause/Step 联动与 `SceneView` 试玩期实时只读观察，并保留可选独立 OS 试玩窗模式，通过双配置静默门禁与双后端真桌面 `--interactive` 门禁。 |
 
+#### 已立项待执行（资产类型能力扩展与 Unity 风格双栏资产浏览器）
+
+| 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
+| --- | --- | --- | --- |
+| ED-05 | [`extend-asset-type-creation-and-capabilities`](../openspec/changes/extend-asset-type-creation-and-capabilities/proposal.md) | ED-03 | 引擎侧扩展维度无关的资源类型创建能力契约（`IAssetCreator` / `AssetTypeCapabilities`）：统一桥接 `[GameAsset]`，内置文件夹、C# 脚本（合法类名校验 + 热重载联动）、空场景（`SceneCodec`）、着色器（`.slang`）创建器并支持可选包/工程扩展；`list-assets` 纯加法暴露 `directories` 显示空文件夹；`asset-authoring` 新增受控 `rename`、`delete` 与静默安全 `reveal` 命令并三处镜像同步。 |
+| ED-06 | [`redesign-unity-style-asset-browser`](../openspec/changes/redesign-unity-style-asset-browser/proposal.md) | ED-05 | 参照 Unity Project 窗口重做 `EditorWeb` 资产浏览器：左栏纯目录层级树（含空目录与默认折叠 `.shLib`）+ 右栏图标网格/列表内容区与缩放滑块、面包屑导航、高对比度类型内联 SVG 矢量图标、防裁切自绘右键菜单（`Create → 子菜单`/打开/重命名/删除/在资源管理器显示）与非阻塞内联命名/删除确认浮层，100% 兼容既有 DOM 契约、双击打开 `.scene` 与拖拽引用，通过双后端真桌面视觉目检。 |
+
 #### 后续候选 change
 
 下表为排期建议，尚未创建 OpenSpec 工件。前置列标明可以并行的部分。
 
 | 方向 | 编号与候选名 | 前置 | 预期结果 |
 | --- | --- | --- | --- |
-| 资产类型能力 | ED-05 `extend-asset-type-creation-and-capabilities` | ED-03 | 引擎侧扩展维度无关的资源类型能力契约（如 `IAssetCreator` / 类型元数据：菜单路径、图标类别、默认文件名、模板内容生成与安全路径/重命名/删除守卫）：统一桥接既有 `[GameAsset]`，内置通用创建器（文件夹、C# 脚本 `.cs` 模板并联动热重载、场景 `.scene`、着色器 `.slang`），支持可选包与工程按同一公开契约注册自定义资源创建器，并补齐 `EditorProtocol` 通用创建/重命名/删除/在系统资源管理器打开命令。 |
-| 编辑器资产浏览器 | ED-06 `redesign-unity-style-asset-browser` | ED-05 | 参照 Unity Project 窗口重做 `EditorWeb` 资产浏览器：左栏纯目录层级树 + 右栏当前目录内容区、顶部面包屑路径/搜索/`+` 新建/列表与图标网格视图切换及缩放滑块、按类型区分清晰图标与卡片/行样式、右键上下文菜单（`Create → 子菜单`、打开、重命名、删除、在资源管理器中显示），完整兼容双击打开 `.scene`、拖拽引用到 Inspector 与既有 `ui-query` 测试契约。 |
 | 音效引擎包 | AUD-01 `add-optional-audio-engine-package` | 可独立推进 | 作为可选包 `Packages/Audio` 落地（引擎默认构建零音频依赖）：仅借 `miniaudio` 处理跨平台音频设备回调与 WAV/OGG/MP3/FLAC 流式解码，自研 C++ 无锁实时混音核（固定容量 Voice 池、优先级抢占/虚声道、Master→BGM/SFX/UI/Voice 总线树、基础 DSP 滤波/限幅/混响/闪避、3D 衰减与声像，预留 Steam Audio 声学节点挂点），C# 侧直接复用 `[GameAsset]` / `[SceneComponent]` 提供 `SoundCue`（随机变体/音高/冷却）、`AudioMixer` 快照、`audio.source` / `audio.listener` 组件，并联动编辑器试听与 Play/Pause/Stop 生命周期。 |
 | 运行时 UI 包 | UI-01 `add-optional-runtime-ui-package` | 可独立推进 | 作为可选包 `Packages/RuntimeUI` 落地（2D/3D 共用，与编辑器 ImGui/CEF 解耦，引擎默认构建零耦合）：立项时在两条免费商用路线间拍板——首选 `RmlUi`（MIT，薄 `RenderInterface` 直连 `GPUGraph` 双后端，开箱即用 Flexbox/CSS 动画/九宫格/滚动/输入/MVVM/FreeType 中文排版与热重载），或轻量自研路线 `Yoga`/`Clay` 布局 + C# 2D 精灵与字体合批；支持在 `Game` 视口与独立窗口渲染游戏内 HUD/菜单并正确处理焦点输入隔离。 |
 | 资源身份 | 3D-08 `track-stable-asset-references` | 可独立推进 | 移动或改名后场景仍能解析资源，缺失引用可定位，旧路径有迁移方案。 |
