@@ -669,6 +669,17 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | --- | --- | --- | --- |
 | UI-01 | [`add-optional-runtime-ui-package`](../openspec/changes/archive/2026-12-29-add-optional-runtime-ui-package/evidence/verification.md) | 已归档 2026-12-29 | 独立可选包 `Packages/RuntimeUI`（`CascadedRuntimeUiNative.dll` + `Cascaded.RuntimeUI.dll`，默认引擎构建零 UI 耦合）、保留模式几何缓存/预乘 Alpha/`Scissor`/CSS 变换导出与路径穿越沙箱、`GPUGraph` 双后端叠层绘制与 Vulkan/D3D12 像素一致性（`TestRuntimeUiGpu` 实证无 Y 翻转、预乘混合、Scissor 裁剪及非裁剪恢复与零帧延迟点击状态切换）、FreeType 中文字体回退、无重入轮询式 MVVM 双向绑定与事件队列、`Game` 视口信箱指针/`Esc` 透传与玩法输入隔离、`.rml`/`.rcss` 资产模板与热重载、`[SceneComponent("ui.document")]`，以及 `Samples/PhysicsSandbox3D` 游戏内 HUD 与 `Esc` 暂停/音量设置菜单（联动 `AUD-01` 总线）与离线/GPU/双门禁全量验收。 |
 
+#### 已立项（阶段 7：源/产目录严格分离与独立游戏运行时导出）
+
+> **架构裁定（2026-12-29）**：
+> 1. **源/产目录一刀切分离（`ASSET-05a`）**：**`CAResources/` 只存引擎运行时绝不直接读取的纯源文件**（`.cs`、`.slang`、`.wav`、`.png`、`.obj` 及源 `.meta`）；**`CAAssets/` 只存引擎运行时会直接使用的全部文件**（含 `.shLib`/`.aud`/`.tex`/`.mesh` 等编译导入产物与 `.scene`/`.cue`/`.mix`/`.mat`/`.rml`/`.rcss` 等引擎原生资产）。精准调整 `.gitignore` 仅忽略机器产物而追踪 `CAAssets/` 原生资产，编辑器与资产浏览器按双根分流读写，`.cue` 直接引用 `.aud`，运行时彻底零依赖 `CAResources/`。
+> 2. **精简独立宿主 + 零参清单启动 + 原样打包 `CAAssets/`（`PKG-01`）**：基于 `ASSET-05a` 干净的 `CAAssets/` 边界，新增项目无关、维度无关的原生独立播放器 `Player/CascadedPlayer.exe`（零链接/零加载 `IMGUI`/`IMGUIContext`/`CefWebView`/`WebView2`/`EditorShaders`/`ShaderCompilerSlang` 或任何可选玩法包），通过同目录 `PlayerManifest.json` 支持双击零参启动；补齐 `WindowImpl::GetKeyTransitionCount(InputSource::Mouse)` 与原生独立窗口指针/`Esc` 路由（同时打通独立播放器与编辑器「模式:独立窗」的 RuntimeUI 交互）；`Tools/export_standalone.py` 与编辑器 `文件 → 导出独立游戏` 只需原样复制 `CAAssets/`（零接触 `CAResources/`、零跨目录倒腾）并按需携带可选包，完成首个产品里程碑的完整闭环。
+
+| 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
+| --- | --- | --- | --- |
+| ASSET-05a | [`separate-source-resources-and-runtime-assets`](../openspec/changes/separate-source-resources-and-runtime-assets/proposal.md) | 3D-08、AUD-01、UI-01 | `CAResources/`（纯源文件）与 `CAAssets/`（全部引擎直用文件）彻底分离：`.gitignore` 精准仅忽略机器产物、`.scene`/`.cue`/`.rml`/`.rcss` 归位 `CAAssets/`、`.cue` 直引 `.aud` 且移除 `CAResources/` 后完整可跑、编辑器双根按类型分流创建/保存、`Editor/main.cpp` 无头隔离兼容、`Tools/check_assets.py` 双目录跨界混放拦截与全量双门禁绿过。 |
+| PKG-01 | [`add-standalone-player-and-export`](../openspec/changes/add-standalone-player-and-export/proposal.md) | ASSET-05a、3D-15、ED-04、AUD-01、UI-01 | 脱离编辑器与源码目录的便携式独立游戏发布闭环：`CascadedPlayer.exe` 零编辑器/CEF/ImGui/WebView2 污染、支持 `PlayerManifest.json` 双击零参启动、原生独立窗口支持完整玩法输入与 RuntimeUI 鼠标/`Esc` 交互（含编辑器「模式:独立窗」）、`Tools/export_standalone.py` 与编辑器菜单一键导出（原样复制 `CAAssets/` 零 `CAResources/` 零倒腾，`PhysicsSandbox3D` 按需携带 `Jolt`/`Audio`/`RuntimeUI`，`TwoPass2D` 零可选包泄漏），并通过 `Tools/check_standalone_player.py` 双后端静默与真桌面 `--interactive` 双门禁验收。 |
+
 #### 后续候选 change
 
 下表为排期建议，尚未创建 OpenSpec 工件。前置列标明可以并行的部分。
