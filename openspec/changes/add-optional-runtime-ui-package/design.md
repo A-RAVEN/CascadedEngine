@@ -39,8 +39,9 @@ CascadedEngine 的架构原则是将领域设施下沉为独立可选包（`Pack
   - 每条 `ca_ui_draw_cmd_t` 导出 `geometry_id`、`texture_id`（`0` 表示绑定内置 1×1 白纹理）、`translation_xy`、`has_transform` + `transform_4x4[16]` 及经 `[0, width] × [0, height]` 严密裁切后的 `scissor_xywh`（零面积绘制在原生侧直接跳过，防止图形验证层报非法 Scissor）。
 
 ### Decision 4：通过 `GPUGraph` 公开契约实现后端无关叠层渲染
-- **决策**：`RuntimeUiGpuRenderer` 在 C# 侧缓存 `Gfx.GPUBuffer`（按 `geometry_id`）和 `Gfx.GPUTexture`（按 `texture_id` + 1×1 共享白纹理），每帧先以一次合并的上传图同步新增/脏几何与纹理，再在 `frame.Graph` 上追加 `RenderPass.New(frame.Color, AttachmentConfig.Load())`（无深度写入、关闭背面剔除、预乘 Alpha 混合），逐条调用 `DrawCall.Scissor(...)` 绑定 `Shaders/RuntimeUi` 录制绘制。
-- **坐标对齐校验**：在实现阶段对照 `ViewportCopy.slang` / `SandboxLit.slang` 的 NDC Y 轴约定，在 Vulkan 与 D3D12 两端运行同一套离屏像素读回测试，保证两后端屏幕坐标 `(0, 0)` 均对应左上角且无上下翻转差异。
+- **决策**：`RuntimeUiGpuRenderer` 在 C# 侧缓存 `Gfx.GPUBuffer`（按 `geometry_id`）和 `Gfx.GPUTexture`（按 `texture_id` + 1×1 共享白纹理），每帧先通过 `using var upload = Gfx.GPUGraph.Create()` 合并上传新增/脏几何与纹理（纹理上传后调用 `upload.Finalize(imageHandle, ETextureAccessType.eSampled)`，经 `frame.Device.ExecuteGraphWithResult(upload)` 提交；不调用被禁用的 `frame.Device.CreateRecordingGraph()`），再在 `frame.Graph` 上追加 `RenderPass.New(frame.Color, AttachmentConfig.Create(EAttachmentLoadOp.eLoad, EAttachmentStoreOp.eStore))`（基于 `ScriptRenderGraph.CreatePipelineStates()` 显式关闭深度读写与背面剔除、启用预乘 Alpha 混合），绑定 `Shaders/RuntimeUi` 录制绘制。
+- **Vulkan Scissor 粘滞规避**：实测 `VulkanGraphExecutor` 仅在 `DrawCall` 显式带 `Scissor` 时下发 `vkCmdSetScissor` 且后续未设 `Scissor` 的绘制不会自动恢复全屏；因此 `RuntimeUiGpuRenderer` **对每一条 UI `DrawCall` 始终显式调用 `.Scissor(x, y, width, height)`**（未启用裁剪时显式传入 `(0, 0, (int)frame.Width, (int)frame.Height)`），确保 Vulkan 与 D3D12 行为完全一致。
+- **坐标对齐校验**：`VulkanGraphExecutor` 已采用负高度视口，Vulkan 与 D3D12 共用统一 NDC（`(-1, +1)` 左上角、`(+1, -1)` 右下角）、纹理 UV（`(0, 0)` 左上角）与左上原点 `Scissor`；仍在双后端离屏像素读回测试中做显式断言防回归。
 
 ### Decision 5：无重入轮询式 MVVM 与事件队列（替代反向回调）
 - **决策**：C# 通过 `RuntimeUiDataModelBuilder` 声明强类型变量（`float` / `int` / `bool` / `string`）与事件名，在加载 `.rml` 前绑定到 RmlUi `DataModelConstructor`；原生侧用 `BindFunc` 读写内部槽位，每当用户交互修改双向绑定变量或触发 `data-event-*` 时，向该 Context 的有界队列推入 `ca_ui_event_t`。C# 在 `RuntimeUiContext.Update()` 尾部统一调用 `ca_ui_poll_events` 分发回调。
@@ -48,11 +49,13 @@ CascadedEngine 的架构原则是将领域设施下沉为独立可选包（`Pack
 
 ### Decision 6：`Game` 视口输入透传与玩法隔离
 - **决策**：
-  - 复用既有 `ViewportFrame.Navigation`（`ViewportNavigation` 结构已包含 `PointerX/Y`、`Wheel`、`Hovered`、`Focused`、`LeftPressed/Down/Released/Clicked`、`RightHeld`、`CancelPressed(Esc)`），仅在 `ImGuiEditorShell.DrawGameView()` 将 `s_lastGameRect`（按 `targetW / rect.width` 与 `targetH / rect.height` 等比换算至渲染目标像素坐标）传入 `GameSession.Render(..., navigation)` → `RenderViewport.Draw(...)`。
+  - 复用既有 `ViewportFrame.Navigation`（`ViewportNavigation` 结构已包含 `PointerX/Y`、`Wheel`、`Hovered`、`Focused`、`LeftPressed/Down/Released/Clicked`、`RightHeld`、`CancelPressed(Esc)`），仅在 `ImGuiEditorShell.DrawGameView()` 将 `s_lastGameRect` 传入 `GameSession.Render(..., navigation)` → `RenderViewport.Draw(...)`（独立窗与编辑态预览传 `default` 零变更）。
+  - **信箱（Letterbox）精确坐标换算**：`IMGUIContext::DrawExternalTextureInCurrentWindow(..., fitInside=true)` 返回给 C# 的 `rect.width/height` 是未信箱化的窗口可用区 `avail`，而 `rect.pointerX/Y` 相对于居中缩放后的实际图像左上角 `drawPos`；因此 `ImGuiEditorShell.DrawGameView()` 复用与 `IMGUIContext.cpp` 一致的 `fitInside` 公式算出实际绘制尺寸 `(drawW, drawH)`，再将 `pointerX/Y` 映射到 `[0, texW] × [0, texH]`（含除零保护与超界清除 `Hovered`），确保 `Free / 16:9 / 16:10 / 4:3 / 1280x720` 所有预设下点击命中精准无偏差。
   - `RuntimeUiContext` 同时提供显式输入注入方法（`SendMouseMove`/`SendMouseButton`/`SendMouseWheel`/`SendKey`/`SendTextInput`）与 `FeedViewportNavigation(ViewportNavigation)` 适配器，并暴露 `IsPointerOverInteractive`（通过 RmlUi `GetHoverElement()` 判断指针是否在非透明/可交互 UI 元素上，而非穿透到根 `<body>` 背景）与 `BlocksGameplayInput`，使工程侧能精确区分“点击 HUD/菜单”与“正常操控角色”。
+  - **沙盒确定性与尺寸约束**：`TestPhysicsSandbox3D` 在 `480×320` 分辨率校验两次试玩首帧像素逐字节一致（`playStart1 == playStart2`）且保留足够天空/场景像素；因此 `SandboxHud` 保持首帧完全确定性（无系统时钟/无未重置动画）且布局紧凑。
 
 ### Decision 7：包内文档、资产模板、热重载与 C ABI 安全红线
-- **资产与场景集成**：提供 `[SceneComponent("ui.document")]`（`UiDocumentComponent`）和 `IAssetCreator` 模板注册（在 Unity 风格资产浏览器右键 `创建` 菜单提供 `UI / RML Document` 与 `UI / RCSS Stylesheet`）；提供非阻塞文件修改监控（轮询 `.rml`/`.rcss` `LastWriteTimeUtc` + 字节哈希）实现编辑态/试玩期样式热重载。
+- **资产与场景集成**：`GameScriptVersion.Discover` 仅扫描 `GameScripts.dll` 而不自动扫描外部可选包，因此 `Packages/RuntimeUI` 参照 `Packages/Audio` 提供显式注册入口 `UiSceneComponents.Register(registry)`（注册 `[SceneComponent("ui.document")]`）与 `UiAssetCreators.Register()`/`Unregister()`（向 `AssetTypeCapabilities` 注册 `UI / RML Document` 与 `UI / RCSS Stylesheet`，由工程在 `RegisterSceneComponents` 中调用，天然兼容热重载 `Stage/ActivateStage` 与独立单元测试）；提供非阻塞文件修改监控（轮询 `.rml`/`.rcss` `LastWriteTimeUtc` + 字节哈希）实现编辑态/试玩期样式热重载。
 - **安全边界（复用 `AUD-01` 复审经验）**：
   - 所有分配/IO/RmlUi 调用的 `extern "C"` 入口统一 `try/catch`，绝不让 C++ 异常跨界；
   - `CascadedRmlFileInterface` 对所有相对路径做规范化前缀校验，拦截 `..` 穿越与绝对路径越狱；
