@@ -660,6 +660,15 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | --- | --- | --- | --- |
 | AUD-01 | [`add-optional-audio-engine-package`](../openspec/changes/archive/2026-12-29-add-optional-audio-engine-package/evidence/verification.md) | 已归档 2026-12-29 | 独立可选包 `Packages/Audio`（`CascadedAudioNative.dll` + `Cascaded.Audio.dll`，默认引擎构建零音频耦合）、双载荷 `CAAU`（`.aud`）音频导入器（短音效预解码 PCM + 长音频压缩流 + `.meta` 导入配置）、自研 C++20 无锁实时混音核（SPSC 命令队列、64 槽 Voice 池/优先级抢占/虚声道、线程局部 `operator new` 实证零堆分配、防爆音 Ramp、`Master`←`BGM`/`SFX`/`UI`/`Voice`+`Reverb` 总线树、Biquad/Freeverb/Ducking/Limiter、3D 空间化与离线确定性渲染）、C# `SoundCueAsset`/`AudioMixerSnapshotAsset`/`audio.listener`/`audio.source`/`AudioSceneWorld` 试玩隔离与 `Samples/PhysicsSandbox3D` 程序化无版权音效实装（离线音频单测、托管测试、双配置静默门禁与双后端真桌面 `--interactive` 门禁全绿）。 |
 
+#### 已立项（可选运行时 GUI 包）
+
+> **架构裁定（2026-12-29）**：
+> - **可选包隔离 + `RmlUi`（MIT）+ `FreeType` + `GPUGraph` 后端无关叠层（`UI-01`）**：参照 `Packages/Jolt` 与 `Packages/Audio` 落地为独立可选包 `Packages/RuntimeUI`（默认引擎构建与无 UI/2D 工程零耦合，不替换编辑器 ImGui/CEF 壳层）；底层采用无浏览器内核/无 JS 引擎的轻量纯 C++ 保留模式引擎 `RmlUi`（通过 `FetchContent` 拉取并静态合并为单 DLL，天然契合人工与 Agent 声明式 Flexbox/CSS 迭代与 MVVM 数据绑定），原生导出后端无关绘制命令与增量几何/纹理缓存，托管层仅借公开 `ViewportFrame.Graph` 契约录制预乘 Alpha + `DrawCall.Scissor` 叠层 `RenderPass`（Vulkan/D3D12 双后端通用）；引擎侧仅补 1 处维度无关 `Game` 视口 `ViewportNavigation` 透传。
+
+| 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
+| --- | --- | --- | --- |
+| UI-01 | [`add-optional-runtime-ui-package`](../openspec/changes/add-optional-runtime-ui-package/proposal.md) | 已立项，待实施 | 独立可选包 `Packages/RuntimeUI`（`CascadedRuntimeUiNative.dll` + `Cascaded.RuntimeUI.dll`，默认引擎构建零 UI 耦合）、保留模式几何缓存/预乘 Alpha/`Scissor`/CSS 变换导出与路径穿越沙箱、`GPUGraph` 双后端叠层绘制与 Vulkan/D3D12 像素一致性、FreeType 中文字体回退、无重入轮询式 MVVM 双向绑定与事件队列、`Game` 视口指针/`Esc` 透传与玩法输入隔离、`.rml`/`.rcss` 资产模板与热重载、`[SceneComponent("ui.document")]`，以及 `Samples/PhysicsSandbox3D` 游戏内 HUD 与 `Esc` 暂停/音量设置菜单（联动 `AUD-01` 总线）与离线/GPU/双门禁全量验收。 |
+
 #### 后续候选 change
 
 下表为排期建议，尚未创建 OpenSpec 工件。前置列标明可以并行的部分。
@@ -667,7 +676,7 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | 方向 | 编号与候选名 | 前置 | 预期结果 |
 | --- | --- | --- | --- |
 | 资产身份策略下放 | ASSET-05 `declare-asset-identity-storage-per-type` | 3D-08（可独立推进） | 将当前集中在 `AssetMeta.cs` 中的硬编码身份存储判定（是否生成旁路 `.meta` / 文件头内嵌 `assetGuid` / 不分配身份）下放到资源类型能力契约（如 `AssetIdentityStorageMode`: `None` / `EmbeddedHeader` / `SidecarMeta` 挂载至 `AssetTypeCapabilities` 或资源类型描述符），支持引擎内置类型、可选包与工程自定义扩展名各自声明身份存储策略与跨大类改后缀守卫，同时为未显式登记的未知文件和无程序集离线扫描保留默认兜底规则。 |
-| 运行时 UI 包 | UI-01 `add-optional-runtime-ui-package` | 可独立推进 | 作为可选包 `Packages/RuntimeUI` 落地（2D/3D 共用，与编辑器 ImGui/CEF 解耦，引擎默认构建零耦合）：立项时在两条免费商用路线间拍板——首选 `RmlUi`（MIT，薄 `RenderInterface` 直连 `GPUGraph` 双后端，开箱即用 Flexbox/CSS 动画/九宫格/滚动/输入/MVVM/FreeType 中文排版与热重载），或轻量自研路线 `Yoga`/`Clay` 布局 + C# 2D 精灵与字体合批；支持在 `Game` 视口与独立窗口渲染游戏内 HUD/菜单并正确处理焦点输入隔离。 |
+| 源-产强绑定与无源直通缓存服 | ASSET-06 `decouple-source-files-and-artifact-cache` | 3D-08、ASSET-05（可先于多端发布推进） | 面向中大型团队与资产服务器协作，**不采用源文件与导入产物断连的孤立模式**，而是建立统一的「源-产强绑定 + 源文件可缺省（仅产物只读直通）+ 远程 DDC/产物缓存服」管线（统一覆盖音频 `.aud`、贴图 `.tex`、模型 `.mesh` 等外部导入型资产）：① 本地含源文件时按 `assetGuid` + 逻辑路径 + `sourceHash/importHash` 自动增量重导并可推送产物至资产缓存服；② 程序/策划/QA 稀疏检出跳过大体积源素材目录时，导入器与运行时不因缺源文件报错，而是按逻辑资产身份直接命中本地 `CAAssets/` 或从资产服务器按 `(assetGuid, importHash, platform)` 拉取导入产物运行与预览；③ 资产浏览器统一展示逻辑资产并标记「本地含源 / 仅产物只读」状态，仅在修改导入设置或重导时提示拉取源文件。 |
 
 **优先跑通试玩。** 资源身份和 Prefab 依次推进，这条线可与物理和角色控制并行，首个手工摆放的关卡无需等待两者。沙盒可玩后，按内容需要分别立项骨骼与动画采样、蒙皮接入、空间音频和运行时 UI。蒙皮与图形开发线共同核对接口。阶段 7 用同一工程验证独立发布。
 
