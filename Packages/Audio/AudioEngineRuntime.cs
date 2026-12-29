@@ -28,16 +28,30 @@ public readonly record struct AudioPlayOptions(
 /// </summary>
 public sealed class AudioEngineRuntime : IDisposable
 {
+    private readonly record struct TrackedVoice(uint Handle, ulong QueuedAtRenderedFrames);
+
     private sealed class CueTracking
     {
         public double LastPlayTime = double.NegativeInfinity;
         public int LastClipIndex = -1;
-        public readonly List<uint> RecentVoices = new();
+        public int InFlightReservations;
+        public readonly List<TrackedVoice> RecentVoices = new();
+    }
+
+    private struct BusParamsState
+    {
+        public float Gain;
+        public bool Mute;
+        public bool Solo;
+        public AudioFilterType FilterType;
+        public float FilterCutoffHz;
+        public float ReverbSend;
     }
 
     private readonly object gate = new();
     private readonly Dictionary<string, uint> loadedClips = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, CueTracking> cueTrackers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly BusParamsState[] busStates = new BusParamsState[6];
     private readonly Random rng;
     private nint handle;
     private double clockSeconds;
@@ -84,6 +98,8 @@ public sealed class AudioEngineRuntime : IDisposable
             throw new InvalidOperationException("Failed to initialize CascadedAudioNative engine.");
 
         SampleRate = sampleRate;
+        for (int b = 0; b < busStates.Length; ++b)
+            busStates[b] = new BusParamsState { Gain = 1.0f, FilterType = AudioFilterType.None, FilterCutoffHz = 20000.0f };
         AudioNative.ca_audio_get_stats(handle, out var st);
         ActualDeviceMode = (AudioDeviceMode)st.ActualDeviceMode;
         rng = randomSeed.HasValue ? new Random(randomSeed.Value) : new Random();
@@ -151,6 +167,26 @@ public sealed class AudioEngineRuntime : IDisposable
         }
     }
 
+    public void UnloadClip(uint clipId)
+    {
+        if (clipId == 0) return;
+        lock (gate)
+        {
+            if (disposed || handle == 0) return;
+            AudioNative.ca_audio_unload_clip(handle, clipId);
+            string keyToRemove = null;
+            foreach (var kv in loadedClips)
+            {
+                if (kv.Value == clipId)
+                {
+                    keyToRemove = kv.Key;
+                    break;
+                }
+            }
+            if (keyToRemove != null) loadedClips.Remove(keyToRemove);
+        }
+    }
+
     public uint PlayClip(uint clipId, in AudioPlayOptions options)
     {
         lock (gate)
@@ -199,6 +235,8 @@ public sealed class AudioEngineRuntime : IDisposable
         if (cue.Clips == null || cue.Clips.Length == 0) return 0;
 
         string trackKey = string.IsNullOrWhiteSpace(cueKey) ? cue.Clips[0] : cueKey;
+        CueTracking tracker;
+        int pick;
         string chosenClipRel;
         float finalGain;
         float finalPitch;
@@ -206,70 +244,104 @@ public sealed class AudioEngineRuntime : IDisposable
         lock (gate)
         {
             CheckOpen();
-            if (!cueTrackers.TryGetValue(trackKey, out var tracker))
+            if (!cueTrackers.TryGetValue(trackKey, out tracker))
                 cueTrackers[trackKey] = tracker = new CueTracking();
 
             // Cooldown check
             if (cue.CooldownSeconds > 0f && (clockSeconds - tracker.LastPlayTime) < cue.CooldownSeconds)
                 return 0;
 
-            // Prune finished voices from tracker before checking MaxInstances
-            int activeForCue = 0;
+            // Prune finished voices ONLY after at least one RT render block has elapsed since they were queued,
+            // so voices still sitting in the SPSC queue on the same frame still count toward MaxInstances!
+            AudioNative.ca_audio_get_stats(handle, out var stats);
+            ulong renderedFrames = stats.RenderedFrames;
             for (int i = tracker.RecentVoices.Count - 1; i >= 0; --i)
             {
-                if (AudioNative.ca_audio_get_voice_cursor(handle, tracker.RecentVoices[i], out _, out _) != 0)
-                    ++activeForCue;
-                else
+                var tv = tracker.RecentVoices[i];
+                if (AudioNative.ca_audio_get_voice_cursor(handle, tv.Handle, out _, out _) != 0)
+                    continue;
+                if (renderedFrames > tv.QueuedAtRenderedFrames)
                     tracker.RecentVoices.RemoveAt(i);
             }
-            // Also count voices queued in the current frame before the next render block flushes snapshots
-            if (cue.MaxInstances > 0 && Math.Max(activeForCue, tracker.RecentVoices.Count) >= cue.MaxInstances)
+            if (cue.MaxInstances > 0 && (tracker.RecentVoices.Count + tracker.InFlightReservations) >= cue.MaxInstances)
                 return 0;
 
             // Pick variant avoiding immediate repeat when >= 2 clips exist
-            int pick;
             if (cue.Clips.Length == 1) pick = 0;
             else
             {
                 pick = rng.Next(cue.Clips.Length);
                 if (pick == tracker.LastClipIndex) pick = (pick + 1) % cue.Clips.Length;
             }
-            tracker.LastClipIndex = pick;
             chosenClipRel = cue.Clips[pick];
 
             float volRand = cue.VolumeJitter > 0f ? (float)(rng.NextDouble() * 2.0 - 1.0) * cue.VolumeJitter : 0f;
             float pitchRand = cue.PitchJitter > 0f ? (float)(rng.NextDouble() * 2.0 - 1.0) * cue.PitchJitter : 0f;
             finalGain = Math.Max(0f, (cue.Volume + volRand) * volumeScale);
             finalPitch = Math.Clamp((cue.Pitch + pitchRand) * pitchScale, 0.1f, 4.0f);
-            tracker.LastPlayTime = clockSeconds;
+            tracker.InFlightReservations++;
         }
 
-        uint clipId = LoadOrImportClip(contentRoot, productRoot, chosenClipRel, index);
-        var opts = new AudioPlayOptions(
-            Bus: cue.Bus,
-            Gain: finalGain,
-            Pitch: finalPitch,
-            Priority: cue.Priority,
-            Loop: loopOverride ?? cue.Loop,
-            Spatial: spatialOverride ?? cue.Spatial,
-            AllowVirtualize: cue.AllowVirtualize,
-            Position: position,
-            MinDistance: cue.MinDistance,
-            MaxDistance: cue.MaxDistance,
-            Attenuation: cue.Attenuation,
-            Occlusion: 0f,
-            ReverbSend: cue.ReverbSend);
+        uint vh = 0;
+        try
+        {
+            uint clipId = LoadOrImportClip(contentRoot, productRoot, chosenClipRel, index);
+            var opts = new AudioPlayOptions(
+                Bus: cue.Bus,
+                Gain: finalGain,
+                Pitch: finalPitch,
+                Priority: cue.Priority,
+                Loop: loopOverride ?? cue.Loop,
+                Spatial: spatialOverride ?? cue.Spatial,
+                AllowVirtualize: cue.AllowVirtualize,
+                Position: position,
+                MinDistance: cue.MinDistance,
+                MaxDistance: cue.MaxDistance,
+                Attenuation: cue.Attenuation,
+                Occlusion: 0f,
+                ReverbSend: cue.ReverbSend);
 
-        uint vh = PlayClip(clipId, in opts);
-        if (vh != 0)
+            lock (gate)
+            {
+                CheckOpen();
+                var p = new NativePlayParams
+                {
+                    ClipId = clipId,
+                    Bus = (int)opts.Bus,
+                    Gain = opts.Gain,
+                    Pitch = opts.Pitch,
+                    Priority = opts.Priority,
+                    Loop = opts.Loop ? 1 : 0,
+                    Spatial = opts.Spatial ? 1 : 0,
+                    AllowVirtualize = opts.AllowVirtualize ? 1 : 0,
+                    PosX = opts.Position.X,
+                    PosY = opts.Position.Y,
+                    PosZ = opts.Position.Z,
+                    MinDistance = opts.MinDistance,
+                    MaxDistance = opts.MaxDistance,
+                    Attenuation = (int)opts.Attenuation,
+                    Occlusion = opts.Occlusion,
+                    ReverbSend = opts.ReverbSend
+                };
+                vh = AudioNative.ca_audio_play(handle, in p);
+                if (vh != 0)
+                {
+                    AudioNative.ca_audio_get_stats(handle, out var afterStats);
+                    tracker.RecentVoices.Add(new TrackedVoice(vh, afterStats.RenderedFrames));
+                    tracker.LastPlayTime = clockSeconds;
+                    tracker.LastClipIndex = pick;
+                }
+            }
+            return vh;
+        }
+        finally
         {
             lock (gate)
             {
-                if (cueTrackers.TryGetValue(trackKey, out var tracker))
-                    tracker.RecentVoices.Add(vh);
+                if (tracker.InFlightReservations > 0)
+                    tracker.InFlightReservations--;
             }
         }
-        return vh;
     }
 
     public static SoundCueAsset LoadCueFile(string contentRoot, string cuePath, string cueGuid = null, AssetIdentityIndex index = null)
@@ -307,7 +379,19 @@ public sealed class AudioEngineRuntime : IDisposable
 
     public void StopVoice(uint voiceHandle)
     {
-        lock (gate) { if (!disposed && handle != 0) AudioNative.ca_audio_stop_voice(handle, voiceHandle); }
+        lock (gate)
+        {
+            if (disposed || handle == 0) return;
+            AudioNative.ca_audio_stop_voice(handle, voiceHandle);
+            foreach (var t in cueTrackers.Values)
+            {
+                for (int i = t.RecentVoices.Count - 1; i >= 0; --i)
+                {
+                    if (t.RecentVoices[i].Handle == voiceHandle)
+                        t.RecentVoices.RemoveAt(i);
+                }
+            }
+        }
     }
 
     public void StopAll()
@@ -370,7 +454,39 @@ public sealed class AudioEngineRuntime : IDisposable
         lock (gate)
         {
             if (disposed || handle == 0) return;
-            AudioNative.ca_audio_set_bus_params(handle, (int)bus, gain, mute ? 1 : 0, solo ? 1 : 0, (int)filterType, filterCutoffHz, reverbSend);
+            int idx = (int)bus;
+            if ((uint)idx < (uint)busStates.Length)
+            {
+                busStates[idx] = new BusParamsState
+                {
+                    Gain = gain,
+                    Mute = mute,
+                    Solo = solo,
+                    FilterType = filterType,
+                    FilterCutoffHz = filterCutoffHz,
+                    ReverbSend = reverbSend
+                };
+            }
+            AudioNative.ca_audio_set_bus_params(handle, idx, gain, mute ? 1 : 0, solo ? 1 : 0, (int)filterType, filterCutoffHz, reverbSend);
+        }
+    }
+
+    public void SetBusGain(AudioBus bus, float gain)
+    {
+        lock (gate)
+        {
+            if (disposed || handle == 0) return;
+            int idx = (int)bus;
+            if ((uint)idx < (uint)busStates.Length)
+            {
+                ref var s = ref busStates[idx];
+                s.Gain = gain;
+                AudioNative.ca_audio_set_bus_params(handle, idx, s.Gain, s.Mute ? 1 : 0, s.Solo ? 1 : 0, (int)s.FilterType, s.FilterCutoffHz, s.ReverbSend);
+            }
+            else
+            {
+                AudioNative.ca_audio_set_bus_params(handle, idx, gain, 0, 0, (int)AudioFilterType.None, 20000.0f, 0.0f);
+            }
         }
     }
 

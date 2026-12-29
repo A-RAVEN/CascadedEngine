@@ -9,6 +9,7 @@ namespace cascaded::audio {
 
 constexpr uint32_t kCaauHeaderSize = 64;
 constexpr uint32_t kCaauVersion = 1;
+constexpr uint64_t kMaxCaauPayloadBytes = 512ULL * 1024ULL * 1024ULL;
 constexpr char kCaauMagic[4] = { 'C', 'A', 'A', 'U' };
 
 inline void WriteU16LE(uint8_t* p, uint16_t v) {
@@ -128,26 +129,27 @@ inline bool ParseAndValidateCaauHeader(
     out.source_hash64 = ReadU64LE(bytes + 52);
     if (out.payload_offset < kCaauHeaderSize ||
         out.payload_bytes == 0 ||
+        out.payload_bytes > kMaxCaauPayloadBytes ||
         static_cast<uint64_t>(out.payload_offset) > file_size ||
         out.payload_bytes > file_size - out.payload_offset) {
-        err = "CAAU payload range exceeds file size (truncated)";
+        err = "CAAU payload range invalid or exceeds file size";
         return false;
     }
     if (out.load_mode == CA_AUDIO_LOAD_PRELOAD) {
+        uint64_t sampleBytes = 0;
         if (out.encoding == CA_AUDIO_ENC_PCM_F32) {
-            uint64_t expected = out.total_frames * static_cast<uint64_t>(out.channels) * sizeof(float);
-            if (out.payload_bytes != expected) {
-                err = "CAAU Preload PCM_F32 payload size mismatch";
-                return false;
-            }
+            sampleBytes = sizeof(float);
         } else if (out.encoding == CA_AUDIO_ENC_PCM_I16) {
-            uint64_t expected = out.total_frames * static_cast<uint64_t>(out.channels) * sizeof(int16_t);
-            if (out.payload_bytes != expected) {
-                err = "CAAU Preload PCM_I16 payload size mismatch";
-                return false;
-            }
+            sampleBytes = sizeof(int16_t);
         } else {
             err = "CAAU Preload requires PCM_F32 or PCM_I16 encoding";
+            return false;
+        }
+        // Overflow-proof validation via exact division (channels is 1..2, sampleBytes is 2..4).
+        const uint64_t bytesPerFrame = static_cast<uint64_t>(out.channels) * sampleBytes;
+        if (out.payload_bytes % bytesPerFrame != 0 ||
+            out.total_frames != (out.payload_bytes / bytesPerFrame)) {
+            err = "CAAU Preload payload size mismatch";
             return false;
         }
     }

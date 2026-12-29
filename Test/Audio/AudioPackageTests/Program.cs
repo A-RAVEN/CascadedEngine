@@ -66,8 +66,10 @@ internal static class Program
         TestImporterAndMetaSettings();
         TestSoundCueCooldownMaxInstancesAndSnapshot();
         TestMoveTrackingNestedSubSceneAndPlayIsolation();
+        TestSameFrameMaxInstancesAndCooldownRollback();
+        TestAudioSceneWorldPartialStartupAndSnapshotPreservation();
         TestDeviceLifecycleAndRepeatedDispose();
-        Console.WriteLine("PASS: AudioPackageTests (CAAU importer & .meta, SoundCue rules, Snapshot DSP, 3D-08 move tracking, 3D-09 sub-scene audio, Play/Pause/Stop isolation)");
+        Console.WriteLine("PASS: AudioPackageTests (CAAU importer & .meta, SoundCue rules, same-frame MaxInstances, partial startup survival, Snapshot preservation, 3D-08 move tracking, 3D-09 sub-scene audio, Play/Pause/Stop isolation)");
     }
 
     private static void TestImporterAndMetaSettings()
@@ -270,6 +272,148 @@ internal static class Program
             SceneCodec.Save(editorDoc, docPathAfter);
             byte[] docBytesAfter = File.ReadAllBytes(docPathAfter);
             Require(docBytesBefore.AsSpan().SequenceEqual(docBytesAfter), "Play audio session mutated editor scene document!");
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    private static void TestSameFrameMaxInstancesAndCooldownRollback()
+    {
+        string root = TempDir();
+        try
+        {
+            string content = Path.Combine(root, "CAResources");
+            string products = Path.Combine(root, "CAAssets");
+            Directory.CreateDirectory(content);
+            Directory.CreateDirectory(products);
+
+            WriteWav(Path.Combine(content, "Audio", "Ping.wav"), 48000, 1, 24000, 880f, 0.5f);
+
+            var sameFrameCue = new SoundCueAsset
+            {
+                Clips = new[] { "Audio/Ping.wav" },
+                Bus = AudioBus.Sfx,
+                CooldownSeconds = 0.0f,
+                MaxInstances = 1,
+                Spatial = false
+            };
+
+            using var rt = new AudioEngineRuntime(AudioDeviceMode.Offline, randomSeed: 7);
+            uint v1 = rt.PlayCue("Audio/Ping.cue", sameFrameCue, content, products);
+            uint v2SameFrame = rt.PlayCue("Audio/Ping.cue", sameFrameCue, content, products);
+            Require(v1 != 0 && v2SameFrame == 0,
+                $"Same-frame rapid PlayCue violated MaxInstances=1 (v1={v1}, v2={v2SameFrame})");
+
+            // Explicitly stopping v1 must immediately release the MaxInstances slot
+            rt.StopVoice(v1);
+            uint v3AfterStop = rt.PlayCue("Audio/Ping.cue", sameFrameCue, content, products);
+            Require(v3AfterStop != 0, "PlayCue after StopVoice should succeed when MaxInstances=1");
+
+            // Failure must NOT poison cooldown timer: trigger missing clip with 10s cooldown, then provide file and retry immediately.
+            var missingCue = new SoundCueAsset
+            {
+                Clips = new[] { "Audio/LateCreated.wav" },
+                Bus = AudioBus.Sfx,
+                CooldownSeconds = 10.0f,
+                MaxInstances = 2,
+                Spatial = false
+            };
+            bool threw = false;
+            try { rt.PlayCue("Audio/Late.cue", missingCue, content, products); }
+            catch (FileNotFoundException) { threw = true; }
+            Require(threw, "Missing WAV clip in PlayCue must throw FileNotFoundException");
+
+            WriteWav(Path.Combine(content, "Audio", "LateCreated.wav"), 48000, 1, 12000, 660f, 0.5f);
+            uint vRecovered = rt.PlayCue("Audio/Late.cue", missingCue, content, products);
+            Require(vRecovered != 0, "Failed PlayCue poisoned CooldownSeconds and blocked subsequent valid trigger");
+
+            // UnloadClip wrapper must evict cached clip and allow reload cleanly
+            uint cId = rt.LoadOrImportClip(content, products, "Audio/Ping.wav");
+            rt.UnloadClip(cId);
+            float[] buf = new float[512 * 2];
+            rt.RenderOffline(buf);
+            uint cIdReloaded = rt.LoadOrImportClip(content, products, "Audio/Ping.wav");
+            Require(cIdReloaded != 0 && cIdReloaded != cId, "UnloadClip did not evict clip cache for clean reload");
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    private static void TestAudioSceneWorldPartialStartupAndSnapshotPreservation()
+    {
+        string root = TempDir();
+        try
+        {
+            string content = Path.Combine(root, "CAResources");
+            string products = Path.Combine(root, "CAAssets");
+            Directory.CreateDirectory(Path.Combine(content, "Audio"));
+            Directory.CreateDirectory(products);
+
+            WriteWav(Path.Combine(content, "Audio", "HiTone.wav"), 48000, 1, 24000, 4000f, 0.6f);
+            var validCue = new SoundCueAsset
+            {
+                Clips = new[] { "Audio/HiTone.wav" },
+                Bus = AudioBus.Sfx,
+                Loop = true,
+                Spatial = false,
+                Volume = 0.8f
+            };
+            string validCueGuid = AssetMeta.NewGuid();
+            File.WriteAllBytes(Path.Combine(content, "Audio", "HiTone.cue"),
+                SoundCueAsset.GeneratedCodec.Encode(validCue, validCueGuid));
+
+            var registry = new SceneComponentRegistry();
+            AudioSceneComponents.Register(registry);
+
+            var scene = SceneModel.Create("ResilienceScene");
+            scene.AssetGuid = AssetMeta.NewGuid();
+            var listener = scene.AddEntity("Listener");
+            listener.AddComponent(new AudioListenerComponent { Active = true, MasterGain = 1.0f }, registry);
+
+            // Entity 1 references a MISSING cue (must be isolated into StartupErrors without breaking Entity 2)
+            var broken = scene.AddEntity("BrokenSource");
+            broken.AddComponent(new AudioSourceComponent
+            {
+                Cue = AssetRef<SoundCueAsset>.FromKey("Audio/DoesNotExist.cue"),
+                PlayOnStart = true,
+                Loop = true
+            }, registry);
+
+            // Entity 2 references a valid 4kHz cue
+            var valid = scene.AddEntity("ValidSource");
+            valid.AddComponent(new AudioSourceComponent
+            {
+                Cue = AssetRef<SoundCueAsset>.FromKeyAndGuid("Audio/HiTone.cue", validCueGuid),
+                PlayOnStart = true,
+                Loop = true,
+                Spatial = false
+            }, registry);
+
+            using var rt = new AudioEngineRuntime(AudioDeviceMode.Offline);
+            using var world = new AudioSceneWorld(rt, scene, registry, content, products);
+            Require(world.StartupErrors.Count == 1 && world.StartupErrors[0].Contains("BrokenSource"),
+                $"Expected 1 isolated startup error for BrokenSource, got {world.StartupErrors.Count}");
+
+            world.Update(0.016, paused: false);
+            float[] buf = new float[2048 * 2];
+            rt.RenderOffline(buf);
+            var openRms = StereoRms(buf, 512);
+            Require(openRms.L > 0.15f, $"Valid sibling entity failed to start after broken entity (L={openRms.L})");
+
+            // Apply low-pass snapshot, then run world.Update() multiple times -> Master low-pass filter must NOT be wiped!
+            rt.ApplySnapshot(new AudioMixerSnapshotAsset { MasterGain = 1.0f, SfxGain = 1.0f, MasterLowPassHz = 400.0f });
+            for (int i = 0; i < 3; ++i)
+            {
+                world.Update(0.016, paused: false);
+                rt.RenderOffline(buf);
+            }
+            var filteredRms = StereoRms(buf, 512);
+            Require(filteredRms.L < openRms.L * 0.25f,
+                $"AudioSceneWorld.Update() clobbered AudioMixerSnapshotAsset MasterLowPassHz (open={openRms.L}, filtered={filteredRms.L})");
         }
         finally
         {

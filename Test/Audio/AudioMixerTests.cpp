@@ -420,9 +420,153 @@ void TestVoiceStealingAndVirtualizationCursorAccuracy() {
     std::cout << "PASS: TestVoiceStealingAndVirtualizationCursorAccuracy (cur=" << curLow << "->" << curAfterVirt << "->" << curPromoted << ")\n";
 }
 
+void WriteMalformedCaau(
+    const std::filesystem::path& path,
+    uint16_t channels,
+    uint8_t loadMode,
+    uint8_t encoding,
+    uint64_t totalFrames,
+    uint64_t payloadBytes) {
+    uint8_t hdr[64] = {};
+    std::memcpy(hdr, "CAAU", 4);
+    auto putU16 = [&](size_t off, uint16_t v) { hdr[off] = static_cast<uint8_t>(v & 0xFFu); hdr[off + 1] = static_cast<uint8_t>((v >> 8) & 0xFFu); };
+    auto putU32 = [&](size_t off, uint32_t v) { for (int i = 0; i < 4; ++i) hdr[off + i] = static_cast<uint8_t>((v >> (i * 8)) & 0xFFu); };
+    auto putU64 = [&](size_t off, uint64_t v) { for (int i = 0; i < 8; ++i) hdr[off + i] = static_cast<uint8_t>((v >> (i * 8)) & 0xFFu); };
+    putU32(4, 1);         // format_version
+    putU32(8, 48000);     // sample_rate
+    putU16(12, channels); // channels
+    hdr[14] = loadMode;
+    hdr[15] = encoding;
+    putU64(16, totalFrames);
+    putU64(24, 0);
+    putU64(32, 0);
+    putU32(40, 64); // payload_offset
+    putU64(44, payloadBytes);
+    putU64(52, 0x12345678ULL);
+
+    std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
+    Require(ofs.good(), "Failed creating malformed CAAU test file");
+    ofs.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+    std::vector<uint8_t> zeros(static_cast<size_t>(payloadBytes), 0);
+    ofs.write(reinterpret_cast<const char*>(zeros.data()), static_cast<std::streamsize>(zeros.size()));
+}
+
+void TestAdversarialCaauOverflowStreamReclaimAndBusIsolation(const std::filesystem::path& tempDir) {
+    ca_audio_config_t cfg{48000, 16, 16, CA_AUDIO_DEVICE_OFFLINE, 5.0f};
+    auto* eng = ca_audio_engine_create(&cfg);
+    Require(eng != nullptr, "Failed creating engine for adversarial test");
+    char err[256] = {};
+
+    // 1. Blocker #1: 64-bit integer overflow in Preload CAAU header must fail cleanly without bad_alloc or heap over-read.
+    auto ovf1 = tempDir / "ovf_f32_ch1.aud";
+    auto ovf2 = tempDir / "ovf_f32_ch2.aud";
+    auto ovf3 = tempDir / "ovf_i16_ch2.aud";
+    WriteMalformedCaau(ovf1, 1, CA_AUDIO_LOAD_PRELOAD, CA_AUDIO_ENC_PCM_F32, 0x4000000000000001ULL, 4);
+    WriteMalformedCaau(ovf2, 2, CA_AUDIO_LOAD_PRELOAD, CA_AUDIO_ENC_PCM_F32, 0x8000000000000001ULL, 8);
+    WriteMalformedCaau(ovf3, 2, CA_AUDIO_LOAD_PRELOAD, CA_AUDIO_ENC_PCM_I16, 0x4000000000000001ULL, 4);
+
+    for (const auto& bad : {ovf1, ovf2, ovf3}) {
+        ca_audio_caau_header_t h{};
+        uint32_t cid = 0;
+        Require(ca_audio_read_caau_header(bad.string().c_str(), &h, err, sizeof(err)) != 0,
+                "Overflow CAAU must be rejected by ca_audio_read_caau_header");
+        Require(ca_audio_load_clip_caau(eng, bad.string().c_str(), &cid, err, sizeof(err)) != 0 && cid == 0,
+                "Overflow CAAU must be rejected by ca_audio_load_clip_caau without crash");
+    }
+
+    // 2. Blocker #2a: 265 Stream load -> play -> unload cycles must reclaim ClipSlots past kMaxClips=256.
+    auto streamWav = tempDir / "cycle_stream.wav";
+    auto streamAud = tempDir / "cycle_stream.aud";
+    WriteWavFile(streamWav, 24000, 1, 24000 * 6, 330.0f, 0.4f);
+    Require(ca_audio_import_to_caau(streamWav.string().c_str(), streamAud.string().c_str(),
+                                    CA_AUDIO_LOAD_STREAM, 0, 48000, 0, 0, err, sizeof(err)) == 0,
+            "Stream cycle import failed");
+
+    std::vector<float> buf(512 * 2, 0.0f);
+    for (int iter = 0; iter < 265; ++iter) {
+        uint32_t cid = 0;
+        int rc = ca_audio_load_clip_caau(eng, streamAud.string().c_str(), &cid, err, sizeof(err));
+        Require(rc == 0 && cid != 0, "Stream ClipSlot leaked during 265 load/unload cycles");
+        auto p = DefaultPlay(cid);
+        p.bus = CA_AUDIO_BUS_BGM;
+        uint32_t vh = ca_audio_play(eng, &p);
+        Require(vh != 0, "Stream play failed during 265 cycles");
+        ca_audio_pump_streams(eng);
+        Require(ca_audio_render_offline(eng, buf.data(), 512) == 0, "Render failed in stream cycle");
+        ca_audio_unload_clip(eng, cid);
+        Require(ca_audio_render_offline(eng, buf.data(), 512) == 0, "Post-unload render failed in stream cycle");
+    }
+
+    // 3. Blocker #2b: SPSC command queue saturation must NOT leak StreamSlots or return phantom handles.
+    uint32_t satClip = 0;
+    Require(ca_audio_load_clip_caau(eng, streamAud.string().c_str(), &satClip, err, sizeof(err)) == 0, "Load satClip failed");
+    for (int k = 0; k < 1200; ++k) {
+        ca_audio_set_voice_gain_pitch(eng, 999999u, 1.0f, 1.0f);
+    }
+    int droppedPlayCount = 0;
+    for (int k = 0; k < 24; ++k) {
+        auto p = DefaultPlay(satClip);
+        uint32_t vh = ca_audio_play(eng, &p);
+        if (vh == 0) ++droppedPlayCount;
+    }
+    Require(droppedPlayCount == 24, "Stream ca_audio_play must return 0 when SPSC cmdQueue is saturated");
+    ca_audio_stats_t satSt{};
+    ca_audio_get_stats(eng, &satSt);
+    Require(satSt.dropped_commands >= 24, "dropped_commands counter must record SPSC drops");
+
+    // Drain saturated queue & reclaim stream slots -> playing stream clip must succeed again!
+    ca_audio_render_offline(eng, buf.data(), 512);
+    ca_audio_pump_streams(eng);
+    auto pAfterSat = DefaultPlay(satClip);
+    uint32_t vhAfterSat = ca_audio_play(eng, &pAfterSat);
+    Require(vhAfterSat != 0, "StreamSlots leaked after SPSC saturation");
+    ca_audio_stop_all(eng);
+    ca_audio_unload_clip(eng, satClip);
+    ca_audio_render_offline(eng, buf.data(), 512);
+    ca_audio_pump_streams(eng);
+
+    // 4. Non-blocker #2: Soloing UI bus must silence SFX wet reverb send too (no pre-fader reverb bleed).
+    std::vector<float> sine(48000);
+    for (size_t i = 0; i < sine.size(); ++i)
+        sine[i] = 0.6f * std::sin(2.0f * kPi * 1000.0f * static_cast<float>(i) / 48000.0f);
+    uint32_t toneClip = 0;
+    Require(ca_audio_load_clip_pcm(eng, sine.data(), sine.size(), 48000, 1, 0, 0, &toneClip) == 0, "Load toneClip failed");
+    ca_audio_set_bus_params(eng, CA_AUDIO_BUS_UI, 1.0f, 0, 1, CA_AUDIO_FILTER_NONE, 20000.0f, 0.0f);
+    for (int k = 0; k < 4; ++k) ca_audio_render_offline(eng, buf.data(), 512); // settle SFX smoothGain to 0
+    auto sfxRev = DefaultPlay(toneClip);
+    sfxRev.bus = CA_AUDIO_BUS_SFX;
+    sfxRev.reverb_send = 1.0f;
+    ca_audio_play(eng, &sfxRev);
+    std::vector<float> soloBuf(2048 * 2, 0.0f);
+    ca_audio_render_offline(eng, soloBuf.data(), 2048);
+    ca_audio_render_offline(eng, soloBuf.data(), 2048);
+    auto [soloL, soloR] = ComputeStereoRms(soloBuf, 0);
+    Require(soloL < 1e-4f && soloR < 1e-4f, "Soloing UI bus leaked SFX wet reverb return signal");
+
+    // 5. Non-blocker #4: explicit max_virtual_voices == 0 must be honored (not silently replaced with 64).
+    ca_audio_engine_destroy(eng);
+    ca_audio_config_t noVirtCfg{48000, 1, 0, CA_AUDIO_DEVICE_OFFLINE, 4.0f};
+    auto* noVirtEng = ca_audio_engine_create(&noVirtCfg);
+    Require(noVirtEng != nullptr, "Failed creating max_virtual_voices=0 engine");
+    uint32_t nvClip = 0;
+    Require(ca_audio_load_clip_pcm(noVirtEng, sine.data(), sine.size(), 48000, 1, 0, 0, &nvClip) == 0, "Load nvClip failed");
+    auto p1 = DefaultPlay(nvClip); p1.priority = 1;
+    auto p2 = DefaultPlay(nvClip); p2.priority = 10;
+    ca_audio_play(noVirtEng, &p1);
+    ca_audio_play(noVirtEng, &p2);
+    ca_audio_render_offline(noVirtEng, buf.data(), 512);
+    ca_audio_stats_t nvSt{};
+    ca_audio_get_stats(noVirtEng, &nvSt);
+    Require(nvSt.active_voices == 1 && nvSt.virtual_voices == 0, "Explicit max_virtual_voices=0 was not honored");
+    ca_audio_engine_destroy(noVirtEng);
+
+    std::cout << "PASS: TestAdversarialCaauOverflowStreamReclaimAndBusIsolation (265 stream cycles, SPSC saturation, solo wet isolation, virt=0)\n";
+}
+
 } // namespace
 
 int main() {
+    std::cout << std::unitbuf;
     auto tempDir = std::filesystem::temp_directory_path() / "cascaded-audio-mixer-tests";
     std::error_code ec;
     std::filesystem::remove_all(tempDir, ec);
@@ -432,6 +576,7 @@ int main() {
     TestZeroAllocDeClickLimiterAndNanSanitization();
     TestSpatialPanningAttenuationFilterDuckingAndReverb();
     TestVoiceStealingAndVirtualizationCursorAccuracy();
+    TestAdversarialCaauOverflowStreamReclaimAndBusIsolation(tempDir);
 
     std::filesystem::remove_all(tempDir, ec);
     std::cout << "ALL AudioMixerTests PASSED!\n";

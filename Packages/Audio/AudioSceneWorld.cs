@@ -24,10 +24,13 @@ public sealed class AudioSceneWorld : IDisposable
     private readonly AssetIdentityIndex identityIndex;
     private readonly Dictionary<string, uint> entityVoices = new(StringComparer.Ordinal);
     private readonly Dictionary<string, float> externalOcclusion = new(StringComparer.Ordinal);
+    private readonly List<string> startupErrors = new();
+    private float? lastAppliedMasterGain;
     private bool lastPaused;
     private bool disposed;
 
     public AudioEngineRuntime Runtime => runtime;
+    public IReadOnlyList<string> StartupErrors => startupErrors;
 
     public AudioSceneWorld(
         AudioEngineRuntime runtime,
@@ -72,39 +75,46 @@ public sealed class AudioSceneWorld : IDisposable
         {
             if (entity == null || !entity.TryGetComponent<AudioSourceComponent>(out var src, registry)) continue;
             if (!src.PlayOnStart) continue;
-            var pos = ToVec3(entity.Transform.Position);
-            uint vh = 0;
-            if (!src.Cue.IsEmpty)
+            try
             {
-                var cue = AudioEngineRuntime.LoadCueFile(contentRoot, src.Cue.Key, src.Cue.Guid, identityIndex);
-                vh = runtime.PlayCue(
-                    src.Cue.Key ?? src.Cue.Guid,
-                    cue,
-                    contentRoot,
-                    productRoot,
-                    pos,
-                    volumeScale: src.Volume,
-                    pitchScale: src.Pitch,
-                    loopOverride: src.Loop || cue.Loop,
-                    spatialOverride: src.Spatial,
-                    index: identityIndex);
+                var pos = ToVec3(entity.Transform.Position);
+                uint vh = 0;
+                if (!src.Cue.IsEmpty)
+                {
+                    var cue = AudioEngineRuntime.LoadCueFile(contentRoot, src.Cue.Key, src.Cue.Guid, identityIndex);
+                    vh = runtime.PlayCue(
+                        src.Cue.Key ?? src.Cue.Guid,
+                        cue,
+                        contentRoot,
+                        productRoot,
+                        pos,
+                        volumeScale: src.Volume,
+                        pitchScale: src.Pitch,
+                        loopOverride: src.Loop || cue.Loop,
+                        spatialOverride: src.Spatial,
+                        index: identityIndex);
+                }
+                else if (!string.IsNullOrWhiteSpace(src.FallbackClipPath))
+                {
+                    uint clipId = runtime.LoadOrImportClip(contentRoot, productRoot, src.FallbackClipPath, identityIndex);
+                    var opts = new AudioPlayOptions(
+                        Bus: src.Bus,
+                        Gain: src.Volume,
+                        Pitch: src.Pitch,
+                        Loop: src.Loop,
+                        Spatial: src.Spatial,
+                        Position: pos,
+                        MinDistance: src.MinDistance,
+                        MaxDistance: src.MaxDistance,
+                        Occlusion: src.Occlusion);
+                    vh = runtime.PlayClip(clipId, in opts);
+                }
+                if (vh != 0) entityVoices[entity.Id] = vh;
             }
-            else if (!string.IsNullOrWhiteSpace(src.FallbackClipPath))
+            catch (Exception ex)
             {
-                uint clipId = runtime.LoadOrImportClip(contentRoot, productRoot, src.FallbackClipPath, identityIndex);
-                var opts = new AudioPlayOptions(
-                    Bus: src.Bus,
-                    Gain: src.Volume,
-                    Pitch: src.Pitch,
-                    Loop: src.Loop,
-                    Spatial: src.Spatial,
-                    Position: pos,
-                    MinDistance: src.MinDistance,
-                    MaxDistance: src.MaxDistance,
-                    Occlusion: src.Occlusion);
-                vh = runtime.PlayClip(clipId, in opts);
+                startupErrors.Add($"Entity '{entity.Name ?? entity.Id}': {ex.Message}");
             }
-            if (vh != 0) entityVoices[entity.Id] = vh;
         }
     }
 
@@ -140,7 +150,12 @@ public sealed class AudioSceneWorld : IDisposable
                 var rot = entity.Transform.Rotation;
                 var (fwd, up) = ForwardUpFromEulerXYZ(rot.x, rot.y, rot.z);
                 runtime.SetListener(pos, fwd, up);
-                runtime.SetBusParams(AudioBus.Master, Math.Clamp(lis.MasterGain, 0f, 2f));
+                float masterGain = Math.Clamp(lis.MasterGain, 0f, 2f);
+                if (!lastAppliedMasterGain.HasValue || MathF.Abs(lastAppliedMasterGain.Value - masterGain) > 1e-4f)
+                {
+                    runtime.SetBusGain(AudioBus.Master, masterGain);
+                    lastAppliedMasterGain = masterGain;
+                }
                 break;
             }
         }

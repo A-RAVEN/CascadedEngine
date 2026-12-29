@@ -86,17 +86,20 @@ public sealed class SandboxProject : IGameScript, IWorkerConsumer, IProjectRende
                 }
 
                 // Initialize optional Packages/Audio session (auto-silent in headless/agent tests).
+                AudioEngineRuntime audioRt = null;
                 try
                 {
                     string contentRoot = scene.ContentRoot;
                     string productRoot = !string.IsNullOrWhiteSpace(contentRoot)
                         ? Path.Combine(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(contentRoot)) ?? contentRoot, "CAAssets")
                         : null;
-                    var audioRt = new AudioEngineRuntime(AudioDeviceMode.Real);
+                    audioRt = new AudioEngineRuntime(AudioDeviceMode.Real);
                     audioWorld = new AudioSceneWorld(audioRt, scene, registry, contentRoot, productRoot, ownsRuntime: true);
+                    audioRt = null;
                 }
                 catch (Exception)
                 {
+                    audioRt?.Dispose();
                     audioWorld = null;
                 }
 

@@ -153,7 +153,8 @@ struct MixerCommand {
 enum class ClipState : uint32_t {
     Free = 0,
     Ready = 1,
-    Unloading = 2
+    Unloading = 2,
+    UnloadingRtDone = 3
 };
 
 struct ClipSlot {
@@ -210,6 +211,8 @@ struct VoiceSlot {
     float maxDistance = 50.0f;
     float occlusion = 0.0f;
     float reverbSend = 0.0f;
+    float lastStreamL = 0.0f;
+    float lastStreamR = 0.0f;
     SmoothedFloat voiceGain;
     SmoothedFloat panGainL;
     SmoothedFloat panGainR;
@@ -267,12 +270,15 @@ struct ca_audio_engine {
     std::atomic<uint32_t> nextClipId{1};
     std::atomic<uint32_t> nextVoiceHandle{1};
 
-    // Double-buffered atomic listener snapshot (Game -> RT)
-    ca_audio_listener_t listenerBuf[2]{};
-    std::atomic<uint32_t> listenerReadIdx{0};
+    // Seqlock-protected listener snapshot (Game -> RT: zero torn reads, strictly wait-free on RT)
+    std::mutex listenerWriteMutex; // Non-RT writer serialization only; NEVER touched on RT thread!
+    std::atomic<uint64_t> listenerSeq{0};
+    ca_audio_listener_t listenerPublished{};
+    ca_audio_listener_t listenerRtCached{};
 
     // Preallocated clip table
     std::mutex clipManageMutex; // Non-RT clip load/unload serialization only; NEVER touched on RT thread!
+    std::atomic<uint32_t> pendingClipUnloads{0};
     std::array<cascaded::audio::ClipSlot, cascaded::audio::kMaxClips> clips;
 
     // Preallocated voice pools & DSP state (RT thread owned)
@@ -322,19 +328,20 @@ struct ca_audio_engine {
     };
     std::array<CursorSnapshot, kCursorCacheSize> cursorSnapshots;
 
-    void InitializeState(const ca_audio_config_t& cfg) {
+    void InitializeState(const ca_audio_config_t& cfg, bool hasExplicitConfig) {
         sampleRate = (cfg.sample_rate >= 8000 && cfg.sample_rate <= 192000) ? cfg.sample_rate : 48000;
         maxVoices = std::clamp(cfg.max_voices == 0 ? 64u : cfg.max_voices, 1u, cascaded::audio::kMaxPhysicalVoices);
-        maxVirtualVoices = std::min(cfg.max_virtual_voices == 0 ? 64u : cfg.max_virtual_voices, cascaded::audio::kMaxVirtualVoices);
+        uint32_t reqVirt = hasExplicitConfig ? cfg.max_virtual_voices : (cfg.max_virtual_voices == 0 ? 64u : cfg.max_virtual_voices);
+        maxVirtualVoices = std::min(reqVirt, cascaded::audio::kMaxVirtualVoices);
         float rampMs = (cfg.ramp_ms >= 0.0f && cfg.ramp_ms <= 200.0f) ? cfg.ramp_ms : 8.0f;
         rampSamples = std::max(1u, static_cast<uint32_t>(std::round(rampMs * 0.001f * static_cast<float>(sampleRate))));
 
         ca_audio_listener_t defL{};
         defL.fwd_z = -1.0f;
         defL.up_y = 1.0f;
-        listenerBuf[0] = defL;
-        listenerBuf[1] = defL;
-        listenerReadIdx.store(0, std::memory_order_relaxed);
+        listenerPublished = defL;
+        listenerRtCached = defL;
+        listenerSeq.store(0, std::memory_order_relaxed);
 
         for (int b = 0; b < CA_AUDIO_BUS_COUNT; ++b) {
             buses[b].targetGain = 1.0f;
@@ -351,18 +358,25 @@ struct ca_audio_engine {
     }
 
     int32_t ReserveStreamSlot(uint32_t clipSlotIdx, uint32_t voiceHandle, bool loop) {
-        for (uint32_t i = 0; i < cascaded::audio::kMaxStreams; ++i) {
-            uint8_t expected = 0;
-            if (streams[i].inUse.compare_exchange_strong(expected, 1, std::memory_order_acq_rel)) {
-                streams[i].ring.Reset();
-                streams[i].eof.store(0, std::memory_order_relaxed);
-                streams[i].needClose.store(0, std::memory_order_relaxed);
-                streams[i].loop.store(loop ? 1 : 0, std::memory_order_relaxed);
-                streams[i].clipSlotIndex.store(clipSlotIdx, std::memory_order_relaxed);
-                streams[i].voiceHandle.store(voiceHandle, std::memory_order_relaxed);
-                streams[i].needOpen.store(1, std::memory_order_release);
-                WakeStreamThread();
-                return static_cast<int32_t>(i);
+        std::lock_guard<std::mutex> pumpLock(streamPumpMutex);
+        for (int pass = 0; pass < 2; ++pass) {
+            for (uint32_t i = 0; i < cascaded::audio::kMaxStreams; ++i) {
+                if (streams[i].inUse.load(std::memory_order_acquire) == 0) {
+                    streams[i].ring.Reset();
+                    streams[i].eof.store(0, std::memory_order_relaxed);
+                    streams[i].needClose.store(0, std::memory_order_relaxed);
+                    streams[i].loop.store(loop ? 1 : 0, std::memory_order_relaxed);
+                    streams[i].clipSlotIndex.store(clipSlotIdx, std::memory_order_relaxed);
+                    streams[i].voiceHandle.store(voiceHandle, std::memory_order_relaxed);
+                    streams[i].needOpen.store(1, std::memory_order_relaxed);
+                    streams[i].inUse.store(1, std::memory_order_release);
+                    WakeStreamThread();
+                    return static_cast<int32_t>(i);
+                }
+            }
+            if (pass == 0) {
+                // Reclaim any slots marked needClose immediately before reporting exhaustion.
+                PumpStreamsOnceLocked();
             }
         }
         return -1;
@@ -379,6 +393,10 @@ struct ca_audio_engine {
 
     void PumpStreamsOnce() {
         std::lock_guard<std::mutex> pumpLock(streamPumpMutex);
+        PumpStreamsOnceLocked();
+    }
+
+    void PumpStreamsOnceLocked() {
         for (uint32_t i = 0; i < cascaded::audio::kMaxStreams; ++i) {
             auto& s = streams[i];
             if (s.inUse.load(std::memory_order_acquire) == 0) continue;
@@ -411,8 +429,13 @@ struct ca_audio_engine {
                         s.decoderOpen = true;
                         s.openVoiceHandle = s.voiceHandle.load(std::memory_order_relaxed);
                         s.decodedFrames = 0;
-                        s.loopStart = clips[cIdx].loopStart;
-                        s.loopEnd = clips[cIdx].loopEnd;
+                        double scale = (clips[cIdx].sampleRate > 0)
+                            ? static_cast<double>(sampleRate) / static_cast<double>(clips[cIdx].sampleRate)
+                            : 1.0;
+                        s.loopStart = static_cast<uint64_t>(std::llround(static_cast<double>(clips[cIdx].loopStart) * scale));
+                        s.loopEnd = (clips[cIdx].loopEnd > clips[cIdx].loopStart)
+                            ? static_cast<uint64_t>(std::llround(static_cast<double>(clips[cIdx].loopEnd) * scale))
+                            : 0;
                     } else {
                         s.eof.store(1, std::memory_order_release);
                     }
@@ -426,25 +449,60 @@ struct ca_audio_engine {
 
             // Fill lock-free ring buffer with stereo float32 chunks.
             while (s.ring.AvailableToWrite() >= 1024) {
-                ma_uint64 framesRead = 0;
-                ma_result r = ma_decoder_read_pcm_frames(&s.decoder, s.decodeScratch.data(), 512, &framesRead);
-                if (framesRead > 0) {
-                    for (ma_uint64 f = 0; f < framesRead; ++f) {
-                        s.ring.TryPush(s.decodeScratch[f * 2 + 0]);
-                        s.ring.TryPush(s.decodeScratch[f * 2 + 1]);
+                ma_uint64 toRead = 512;
+                bool hitLoopEnd = false;
+                if (s.loopEnd > s.loopStart && s.decodedFrames < s.loopEnd) {
+                    ma_uint64 rem = s.loopEnd - s.decodedFrames;
+                    if (rem <= toRead) {
+                        toRead = rem;
+                        hitLoopEnd = true;
                     }
-                    s.decodedFrames += framesRead;
+                } else if (s.loopEnd > s.loopStart && s.decodedFrames >= s.loopEnd) {
+                    hitLoopEnd = true;
+                    toRead = 0;
                 }
-                if (r != MA_SUCCESS || framesRead < 512) {
+
+                ma_uint64 framesRead = 0;
+                ma_result r = MA_SUCCESS;
+                if (toRead > 0) {
+                    r = ma_decoder_read_pcm_frames(&s.decoder, s.decodeScratch.data(), toRead, &framesRead);
+                    if (framesRead > 0) {
+                        for (ma_uint64 f = 0; f < framesRead; ++f) {
+                            s.ring.TryPush(s.decodeScratch[f * 2 + 0]);
+                            s.ring.TryPush(s.decodeScratch[f * 2 + 1]);
+                        }
+                        s.decodedFrames += framesRead;
+                    }
+                }
+                if (hitLoopEnd || r != MA_SUCCESS || framesRead < toRead) {
                     if (s.loop.load(std::memory_order_relaxed) != 0) {
                         ma_decoder_seek_to_pcm_frame(&s.decoder, s.loopStart);
                         s.decodedFrames = s.loopStart;
-                        if (framesRead == 0) break;
+                        if (framesRead == 0 && !hitLoopEnd) break;
                     } else {
                         s.eof.store(1, std::memory_order_release);
                         break;
                     }
                 }
+            }
+        }
+
+        // Reclaim any Stream clips that RT has finished unloading once no active StreamSlot references them.
+        for (uint32_t c = 0; c < cascaded::audio::kMaxClips; ++c) {
+            if (clips[c].state.load(std::memory_order_acquire) != static_cast<uint32_t>(cascaded::audio::ClipState::UnloadingRtDone))
+                continue;
+            bool referenced = false;
+            for (uint32_t i = 0; i < cascaded::audio::kMaxStreams; ++i) {
+                if (streams[i].inUse.load(std::memory_order_acquire) != 0 &&
+                    streams[i].clipSlotIndex.load(std::memory_order_relaxed) == c) {
+                    referenced = true;
+                    break;
+                }
+            }
+            if (!referenced) {
+                clips[c].encodedRaw.clear();
+                clips[c].pcmFloat.clear();
+                clips[c].state.store(static_cast<uint32_t>(cascaded::audio::ClipState::Free), std::memory_order_release);
             }
         }
     }
@@ -464,10 +522,52 @@ struct ca_audio_engine {
         }
     }
 
-    void PushCommand(const cascaded::audio::MixerCommand& cmd) noexcept {
+    bool PushCommand(const cascaded::audio::MixerCommand& cmd) noexcept {
         if (!cmdQueue.TryPush(cmd)) {
             droppedCommands.fetch_add(1, std::memory_order_relaxed);
+            return false;
         }
+        return true;
+    }
+
+    ca_audio_listener_t ReadListenerRt() noexcept {
+        for (int attempt = 0; attempt < 4; ++attempt) {
+            uint64_t s1 = listenerSeq.load(std::memory_order_acquire);
+            if ((s1 & 1u) != 0) continue;
+            ca_audio_listener_t snap = listenerPublished;
+            std::atomic_thread_fence(std::memory_order_acquire);
+            uint64_t s2 = listenerSeq.load(std::memory_order_relaxed);
+            if (s1 == s2) {
+                listenerRtCached = snap;
+                return snap;
+            }
+        }
+        return listenerRtCached;
+    }
+
+    void ProcessClipUnloadRt(uint32_t clipSlot) noexcept {
+        using namespace cascaded::audio;
+        if (clipSlot >= kMaxClips) return;
+        if (clips[clipSlot].state.load(std::memory_order_acquire) != static_cast<uint32_t>(ClipState::Unloading))
+            return;
+        for (uint32_t i = 0; i < maxVoices; ++i) {
+            if (voices[i].active && voices[i].clipSlot == clipSlot) {
+                ReleaseVoice(voices[i]);
+            }
+        }
+        for (uint32_t i = 0; i < maxVirtualVoices; ++i) {
+            if (virtualVoices[i].active && virtualVoices[i].clipSlot == clipSlot) {
+                virtualVoices[i].active = false;
+                virtualVoices[i].handle = 0;
+            }
+        }
+        if (clips[clipSlot].loadMode == CA_AUDIO_LOAD_PRELOAD) {
+            clips[clipSlot].state.store(static_cast<uint32_t>(ClipState::Free), std::memory_order_release);
+        } else {
+            clips[clipSlot].state.store(static_cast<uint32_t>(ClipState::UnloadingRtDone), std::memory_order_release);
+        }
+        uint32_t prev = pendingClipUnloads.load(std::memory_order_relaxed);
+        while (prev > 0 && !pendingClipUnloads.compare_exchange_weak(prev, prev - 1, std::memory_order_release, std::memory_order_relaxed)) {}
     }
 
     // ---- Real-Time Audio Thread Path (STRICT: ZERO LOCKS, ZERO ALLOCS, ZERO IO) ----
@@ -612,6 +712,8 @@ struct ca_audio_engine {
                 v.maxDistance = std::max(v.minDistance + 0.05f, SanitizeFinite(cmd.f6, 50.0f));
                 v.occlusion = std::clamp(SanitizeFinite(cmd.f7, 0.0f), 0.0f, 1.0f);
                 v.reverbSend = std::clamp(static_cast<float>((cmd.i2 >> 8) & 0xFF) / 255.0f, 0.0f, 1.0f);
+                v.lastStreamL = 0.0f;
+                v.lastStreamR = 0.0f;
 
                 // Smooth fade-in from 0 to eliminate onset clicks.
                 v.voiceGain.Snap(0.0f);
@@ -718,21 +820,7 @@ struct ca_audio_engine {
                 break;
             }
             case CmdKind::UnloadClip: {
-                for (uint32_t i = 0; i < maxVoices; ++i) {
-                    if (voices[i].active && voices[i].clipSlot == cmd.clipSlot) {
-                        ReleaseVoice(voices[i]);
-                    }
-                }
-                for (uint32_t i = 0; i < maxVirtualVoices; ++i) {
-                    if (virtualVoices[i].active && virtualVoices[i].clipSlot == cmd.clipSlot) {
-                        virtualVoices[i].active = false;
-                        virtualVoices[i].handle = 0;
-                    }
-                }
-                // Safe to mark Free if preload; for stream clips, wait until stream slot closes.
-                if (cmd.clipSlot < kMaxClips && clips[cmd.clipSlot].loadMode == CA_AUDIO_LOAD_PRELOAD) {
-                    clips[cmd.clipSlot].state.store(static_cast<uint32_t>(ClipState::Free), std::memory_order_release);
-                }
+                ProcessClipUnloadRt(cmd.clipSlot);
                 break;
             }
         }
@@ -812,11 +900,20 @@ struct ca_audio_engine {
         using namespace cascaded::audio;
         ScopedFtzDaz ftz;
 
-        const ca_audio_listener_t listener = listenerBuf[listenerReadIdx.load(std::memory_order_acquire) & 1u];
+        const ca_audio_listener_t listener = ReadListenerRt();
 
         MixerCommand cmd{};
         while (cmdQueue.TryPop(cmd)) {
             ApplyCommandRt(cmd, listener);
+        }
+
+        // Guarantee clip unloads are never lost even when the SPSC command queue was saturated.
+        if (pendingClipUnloads.load(std::memory_order_acquire) > 0) {
+            for (uint32_t c = 0; c < kMaxClips; ++c) {
+                if (clips[c].state.load(std::memory_order_acquire) == static_cast<uint32_t>(ClipState::Unloading)) {
+                    ProcessClipUnloadRt(c);
+                }
+            }
         }
 
         for (int b = 0; b < CA_AUDIO_BUS_COUNT; ++b) {
@@ -889,7 +986,9 @@ struct ca_audio_engine {
             float* dstR = busR[v.bus].data();
             float* revL = busL[CA_AUDIO_BUS_REVERB_RETURN].data();
             float* revR = busR[CA_AUDIO_BUS_REVERB_RETURN].data();
-            float revSend = std::max(v.reverbSend, buses[v.bus].reverbSend);
+            // Post-fader / mute / solo-respecting reverb send: muted or non-soloed buses send 0 wet signal.
+            float busPostFactor = buses[v.bus].smoothGain.current;
+            float revSend = std::max(v.reverbSend, buses[v.bus].reverbSend) * busPostFactor;
 
             if (v.streamSlot >= 0) {
                 // Streaming voice: consume stereo float32 from lock-free ring buffer.
@@ -899,11 +998,18 @@ struct ca_audio_engine {
                     if (s.ring.AvailableToRead() >= 2) {
                         s.ring.TryPop(sL);
                         s.ring.TryPop(sR);
+                        v.lastStreamL = sL;
+                        v.lastStreamR = sR;
                         v.cursorFrames += 1.0;
                     } else if (s.eof.load(std::memory_order_acquire) != 0) {
                         ReleaseVoice(v);
                         break;
                     } else {
+                        // Soft exponential decay on transient stream underrun to suppress clicks.
+                        v.lastStreamL *= 0.95f;
+                        v.lastStreamR *= 0.95f;
+                        sL = v.lastStreamL;
+                        sR = v.lastStreamR;
                         statStreamUnderruns.fetch_add(1, std::memory_order_relaxed);
                     }
                     float g = v.voiceGain.Next();
@@ -1090,49 +1196,54 @@ void MiniaudioDataCallback(ma_device* device, void* pOutput, const void* /*pInpu
 extern "C" {
 
 CA_AUDIO_API ca_audio_engine_t* ca_audio_engine_create(const ca_audio_config_t* config) {
-    ca_audio_config_t cfg{};
-    if (config) {
-        cfg = *config;
-    } else {
-        cfg.sample_rate = 48000;
-        cfg.max_voices = 64;
-        cfg.max_virtual_voices = 64;
-        cfg.device_mode = CA_AUDIO_DEVICE_REAL;
-        cfg.ramp_ms = 8.0f;
-    }
+    try {
+        ca_audio_config_t cfg{};
+        bool hasExplicit = (config != nullptr);
+        if (config) {
+            cfg = *config;
+        } else {
+            cfg.sample_rate = 48000;
+            cfg.max_voices = 64;
+            cfg.max_virtual_voices = 64;
+            cfg.device_mode = CA_AUDIO_DEVICE_REAL;
+            cfg.ramp_ms = 8.0f;
+        }
 
-    auto engine = std::make_unique<ca_audio_engine>();
-    engine->InitializeState(cfg);
+        auto engine = std::make_unique<ca_audio_engine>();
+        engine->InitializeState(cfg, hasExplicit);
 
-    engine->streamRunning.store(true, std::memory_order_release);
-    engine->streamThread = std::thread([e = engine.get()]() { e->StreamThreadLoop(); });
+        engine->streamRunning.store(true, std::memory_order_release);
+        engine->streamThread = std::thread([e = engine.get()]() { e->StreamThreadLoop(); });
 
-    if (cfg.device_mode == CA_AUDIO_DEVICE_REAL) {
-        ma_device_config devCfg = ma_device_config_init(ma_device_type_playback);
-        devCfg.playback.format = ma_format_f32;
-        devCfg.playback.channels = 2;
-        devCfg.sampleRate = engine->sampleRate;
-        devCfg.dataCallback = MiniaudioDataCallback;
-        devCfg.pUserData = engine.get();
-        if (ma_device_init(nullptr, &devCfg, &engine->device) == MA_SUCCESS) {
-            if (ma_device_start(&engine->device) == MA_SUCCESS) {
-                engine->deviceInitialized = true;
-                engine->actualDeviceMode = CA_AUDIO_DEVICE_REAL;
+        if (cfg.device_mode == CA_AUDIO_DEVICE_REAL) {
+            ma_device_config devCfg = ma_device_config_init(ma_device_type_playback);
+            devCfg.playback.format = ma_format_f32;
+            devCfg.playback.channels = 2;
+            devCfg.sampleRate = engine->sampleRate;
+            devCfg.dataCallback = MiniaudioDataCallback;
+            devCfg.pUserData = engine.get();
+            if (ma_device_init(nullptr, &devCfg, &engine->device) == MA_SUCCESS) {
+                if (ma_device_start(&engine->device) == MA_SUCCESS) {
+                    engine->deviceInitialized = true;
+                    engine->actualDeviceMode = CA_AUDIO_DEVICE_REAL;
+                } else {
+                    ma_device_uninit(&engine->device);
+                    engine->actualDeviceMode = CA_AUDIO_DEVICE_NULL;
+                }
             } else {
-                ma_device_uninit(&engine->device);
+                // Graceful fallback when host has no physical audio output device.
                 engine->actualDeviceMode = CA_AUDIO_DEVICE_NULL;
             }
-        } else {
-            // Graceful fallback when host has no physical audio output device.
+        } else if (cfg.device_mode == CA_AUDIO_DEVICE_NULL) {
             engine->actualDeviceMode = CA_AUDIO_DEVICE_NULL;
+        } else {
+            engine->actualDeviceMode = CA_AUDIO_DEVICE_OFFLINE;
         }
-    } else if (cfg.device_mode == CA_AUDIO_DEVICE_NULL) {
-        engine->actualDeviceMode = CA_AUDIO_DEVICE_NULL;
-    } else {
-        engine->actualDeviceMode = CA_AUDIO_DEVICE_OFFLINE;
-    }
 
-    return engine.release();
+        return engine.release();
+    } catch (...) {
+        return nullptr;
+    }
 }
 
 CA_AUDIO_API void ca_audio_engine_destroy(ca_audio_engine_t* engine) {
@@ -1162,141 +1273,147 @@ CA_AUDIO_API int32_t ca_audio_import_to_caau(
     char* err_buf,
     int32_t err_cap) {
     using namespace cascaded::audio;
-    if (!src_path_utf8 || !dst_path_utf8 || !src_path_utf8[0] || !dst_path_utf8[0]) {
-        CopyError(err_buf, err_cap, "Source and destination paths must be non-empty");
-        return 1;
-    }
-
-    std::string srcStr(src_path_utf8);
-    std::string dstStr(dst_path_utf8);
-    std::vector<uint8_t> rawBytes;
-    {
-        std::ifstream ifs(std::filesystem::u8path(srcStr), std::ios::binary | std::ios::ate);
-        if (!ifs) {
-            CopyError(err_buf, err_cap, "Cannot open source audio file: " + srcStr);
-            return 2;
+    try {
+        if (!src_path_utf8 || !dst_path_utf8 || !src_path_utf8[0] || !dst_path_utf8[0]) {
+            CopyError(err_buf, err_cap, "Source and destination paths must be non-empty");
+            return 1;
         }
-        auto sz = ifs.tellg();
-        if (sz <= 0) {
-            CopyError(err_buf, err_cap, "Source audio file is empty: " + srcStr);
-            return 3;
-        }
-        rawBytes.resize(static_cast<size_t>(sz));
-        ifs.seekg(0, std::ios::beg);
-        if (!ifs.read(reinterpret_cast<char*>(rawBytes.data()), sz)) {
-            CopyError(err_buf, err_cap, "Failed reading source audio file: " + srcStr);
-            return 4;
-        }
-    }
 
-    // Probe native metadata with miniaudio decoder.
-    ma_decoder probe{};
-    ma_decoder_config probeCfg = ma_decoder_config_init(ma_format_f32, 0, 0);
-    if (ma_decoder_init_memory(rawBytes.data(), rawBytes.size(), &probeCfg, &probe) != MA_SUCCESS) {
-        CopyError(err_buf, err_cap, "Unsupported or corrupted audio source: " + srcStr);
-        return 5;
-    }
-    uint32_t nativeRate = probe.outputSampleRate;
-    uint32_t nativeChannels = probe.outputChannels;
-    ma_uint64 nativeTotalFrames = 0;
-    if (ma_decoder_get_length_in_pcm_frames(&probe, &nativeTotalFrames) != MA_SUCCESS || nativeTotalFrames == 0) {
-        // Fallback: count decoded frames for formats without header length.
-        std::vector<float> tmp(4096 * std::max(1u, nativeChannels));
-        ma_uint64 total = 0;
-        while (true) {
-            ma_uint64 got = 0;
-            ma_result r = ma_decoder_read_pcm_frames(&probe, tmp.data(), 4096, &got);
-            total += got;
-            if (r != MA_SUCCESS || got < 4096) break;
-        }
-        nativeTotalFrames = total;
-    }
-    ma_decoder_uninit(&probe);
-
-    if (nativeTotalFrames == 0 || nativeRate < 8000 || nativeRate > 192000) {
-        CopyError(err_buf, err_cap, "Invalid audio stream metadata (0 frames or bad sample rate): " + srcStr);
-        return 6;
-    }
-
-    double durationSec = static_cast<double>(nativeTotalFrames) / static_cast<double>(nativeRate);
-    uint8_t resolvedMode = (load_mode == CA_AUDIO_LOAD_PRELOAD) ? CA_AUDIO_LOAD_PRELOAD
-                         : (load_mode == CA_AUDIO_LOAD_STREAM)  ? CA_AUDIO_LOAD_STREAM
-                         : (durationSec <= 5.0 ? CA_AUDIO_LOAD_PRELOAD : CA_AUDIO_LOAD_STREAM);
-
-    uint64_t srcHash = Fnv1a64(rawBytes.data(), rawBytes.size());
-    ca_audio_caau_header_t header{};
-    header.format_version = kCaauVersion;
-    header.load_mode = resolvedMode;
-    header.payload_offset = kCaauHeaderSize;
-    header.source_hash64 = srcHash;
-
-    std::vector<float> decodedPcm;
-    const uint8_t* payloadPtr = nullptr;
-    size_t payloadBytes = 0;
-
-    if (resolvedMode == CA_AUDIO_LOAD_PRELOAD) {
-        uint32_t outRate = (target_sample_rate >= 8000 && target_sample_rate <= 192000) ? target_sample_rate : 48000;
-        uint16_t outCh = force_mono ? 1 : static_cast<uint16_t>(std::clamp(nativeChannels, 1u, 2u));
-
-        ma_decoder dec{};
-        ma_decoder_config decCfg = ma_decoder_config_init(ma_format_f32, outCh, outRate);
-        if (ma_decoder_init_memory(rawBytes.data(), rawBytes.size(), &decCfg, &dec) != MA_SUCCESS) {
-            CopyError(err_buf, err_cap, "Failed decoding audio for Preload: " + srcStr);
-            return 7;
-        }
-        std::vector<float> chunk(4096 * outCh);
-        uint64_t totalOutFrames = 0;
-        while (true) {
-            ma_uint64 got = 0;
-            ma_result r = ma_decoder_read_pcm_frames(&dec, chunk.data(), 4096, &got);
-            if (got > 0) {
-                decodedPcm.insert(decodedPcm.end(), chunk.begin(), chunk.begin() + static_cast<size_t>(got * outCh));
-                totalOutFrames += got;
+        std::string srcStr(src_path_utf8);
+        std::string dstStr(dst_path_utf8);
+        std::vector<uint8_t> rawBytes;
+        {
+            std::ifstream ifs(std::filesystem::u8path(srcStr), std::ios::binary | std::ios::ate);
+            if (!ifs) {
+                CopyError(err_buf, err_cap, "Cannot open source audio file: " + srcStr);
+                return 2;
             }
-            if (r != MA_SUCCESS || got < 4096) break;
+            auto sz = ifs.tellg();
+            if (sz <= 0 || static_cast<uint64_t>(sz) > kMaxCaauPayloadBytes) {
+                CopyError(err_buf, err_cap, "Source audio file is empty or exceeds size limit: " + srcStr);
+                return 3;
+            }
+            rawBytes.resize(static_cast<size_t>(sz));
+            ifs.seekg(0, std::ios::beg);
+            if (!ifs.read(reinterpret_cast<char*>(rawBytes.data()), sz)) {
+                CopyError(err_buf, err_cap, "Failed reading source audio file: " + srcStr);
+                return 4;
+            }
         }
-        ma_decoder_uninit(&dec);
-        if (totalOutFrames == 0) {
-            CopyError(err_buf, err_cap, "Decoded 0 PCM frames from: " + srcStr);
-            return 8;
+
+        // Probe native metadata with miniaudio decoder.
+        ma_decoder probe{};
+        ma_decoder_config probeCfg = ma_decoder_config_init(ma_format_f32, 0, 0);
+        if (ma_decoder_init_memory(rawBytes.data(), rawBytes.size(), &probeCfg, &probe) != MA_SUCCESS) {
+            CopyError(err_buf, err_cap, "Unsupported or corrupted audio source: " + srcStr);
+            return 5;
+        }
+        uint32_t nativeRate = probe.outputSampleRate;
+        uint32_t nativeChannels = probe.outputChannels;
+        ma_uint64 nativeTotalFrames = 0;
+        if (ma_decoder_get_length_in_pcm_frames(&probe, &nativeTotalFrames) != MA_SUCCESS || nativeTotalFrames == 0) {
+            std::vector<float> tmp(4096 * std::max(1u, nativeChannels));
+            ma_uint64 total = 0;
+            while (true) {
+                ma_uint64 got = 0;
+                ma_result r = ma_decoder_read_pcm_frames(&probe, tmp.data(), 4096, &got);
+                total += got;
+                if (r != MA_SUCCESS || got < 4096) break;
+            }
+            nativeTotalFrames = total;
+        }
+        ma_decoder_uninit(&probe);
+
+        if (nativeTotalFrames == 0 || nativeRate < 8000 || nativeRate > 192000) {
+            CopyError(err_buf, err_cap, "Invalid audio stream metadata (0 frames or bad sample rate): " + srcStr);
+            return 6;
         }
 
-        header.sample_rate = outRate;
-        header.channels = outCh;
-        header.encoding = CA_AUDIO_ENC_PCM_F32;
-        header.total_frames = totalOutFrames;
-        header.loop_start_frame = loop_start_frame;
-        header.loop_end_frame = loop_end_frame;
-        payloadPtr = reinterpret_cast<const uint8_t*>(decodedPcm.data());
-        payloadBytes = decodedPcm.size() * sizeof(float);
-        header.payload_bytes = payloadBytes;
-    } else {
-        // Stream mode: preserve original compressed bytes verbatim while storing exact probed metadata in header.
-        header.sample_rate = nativeRate;
-        header.channels = static_cast<uint16_t>(std::clamp(nativeChannels, 1u, 2u));
-        header.encoding = DetectSourceEncoding(srcStr, rawBytes);
-        header.total_frames = nativeTotalFrames;
-        header.loop_start_frame = loop_start_frame;
-        header.loop_end_frame = loop_end_frame;
-        payloadPtr = rawBytes.data();
-        payloadBytes = rawBytes.size();
-        header.payload_bytes = payloadBytes;
-    }
+        double durationSec = static_cast<double>(nativeTotalFrames) / static_cast<double>(nativeRate);
+        uint8_t resolvedMode = (load_mode == CA_AUDIO_LOAD_PRELOAD) ? CA_AUDIO_LOAD_PRELOAD
+                             : (load_mode == CA_AUDIO_LOAD_STREAM)  ? CA_AUDIO_LOAD_STREAM
+                             : (durationSec <= 5.0 ? CA_AUDIO_LOAD_PRELOAD : CA_AUDIO_LOAD_STREAM);
 
-    if (header.loop_start_frame >= header.total_frames ||
-        (header.loop_end_frame != 0 && (header.loop_end_frame <= header.loop_start_frame || header.loop_end_frame > header.total_frames))) {
-        CopyError(err_buf, err_cap, "Loop frame range exceeds totalFrames in: " + srcStr);
-        return 9;
-    }
+        uint64_t srcHash = Fnv1a64(rawBytes.data(), rawBytes.size());
+        ca_audio_caau_header_t header{};
+        header.format_version = kCaauVersion;
+        header.load_mode = resolvedMode;
+        header.payload_offset = kCaauHeaderSize;
+        header.source_hash64 = srcHash;
 
-    uint8_t hdrBytes[kCaauHeaderSize];
-    SerializeCaauHeader(header, hdrBytes);
-    std::string writeErr;
-    if (!WriteFileAtomic(dstStr, hdrBytes, payloadPtr, payloadBytes, writeErr)) {
-        CopyError(err_buf, err_cap, writeErr);
-        return 10;
+        std::vector<float> decodedPcm;
+        const uint8_t* payloadPtr = nullptr;
+        size_t payloadBytes = 0;
+
+        if (resolvedMode == CA_AUDIO_LOAD_PRELOAD) {
+            uint32_t outRate = (target_sample_rate >= 8000 && target_sample_rate <= 192000) ? target_sample_rate : 48000;
+            uint16_t outCh = force_mono ? 1 : static_cast<uint16_t>(std::clamp(nativeChannels, 1u, 2u));
+
+            ma_decoder dec{};
+            ma_decoder_config decCfg = ma_decoder_config_init(ma_format_f32, outCh, outRate);
+            if (ma_decoder_init_memory(rawBytes.data(), rawBytes.size(), &decCfg, &dec) != MA_SUCCESS) {
+                CopyError(err_buf, err_cap, "Failed decoding audio for Preload: " + srcStr);
+                return 7;
+            }
+            std::vector<float> chunk(4096 * outCh);
+            uint64_t totalOutFrames = 0;
+            while (true) {
+                ma_uint64 got = 0;
+                ma_result r = ma_decoder_read_pcm_frames(&dec, chunk.data(), 4096, &got);
+                if (got > 0) {
+                    decodedPcm.insert(decodedPcm.end(), chunk.begin(), chunk.begin() + static_cast<size_t>(got * outCh));
+                    totalOutFrames += got;
+                }
+                if (r != MA_SUCCESS || got < 4096) break;
+            }
+            ma_decoder_uninit(&dec);
+            if (totalOutFrames == 0) {
+                CopyError(err_buf, err_cap, "Decoded 0 PCM frames from: " + srcStr);
+                return 8;
+            }
+
+            header.sample_rate = outRate;
+            header.channels = outCh;
+            header.encoding = CA_AUDIO_ENC_PCM_F32;
+            header.total_frames = totalOutFrames;
+            header.loop_start_frame = loop_start_frame;
+            header.loop_end_frame = loop_end_frame;
+            payloadPtr = reinterpret_cast<const uint8_t*>(decodedPcm.data());
+            payloadBytes = decodedPcm.size() * sizeof(float);
+            header.payload_bytes = payloadBytes;
+        } else {
+            header.sample_rate = nativeRate;
+            header.channels = static_cast<uint16_t>(std::clamp(nativeChannels, 1u, 2u));
+            header.encoding = DetectSourceEncoding(srcStr, rawBytes);
+            header.total_frames = nativeTotalFrames;
+            header.loop_start_frame = loop_start_frame;
+            header.loop_end_frame = loop_end_frame;
+            payloadPtr = rawBytes.data();
+            payloadBytes = rawBytes.size();
+            header.payload_bytes = payloadBytes;
+        }
+
+        if (header.loop_start_frame >= header.total_frames ||
+            (header.loop_end_frame != 0 && (header.loop_end_frame <= header.loop_start_frame || header.loop_end_frame > header.total_frames))) {
+            CopyError(err_buf, err_cap, "Loop frame range exceeds totalFrames in: " + srcStr);
+            return 9;
+        }
+
+        uint8_t hdrBytes[kCaauHeaderSize];
+        SerializeCaauHeader(header, hdrBytes);
+        std::string writeErr;
+        if (!WriteFileAtomic(dstStr, hdrBytes, payloadPtr, payloadBytes, writeErr)) {
+            CopyError(err_buf, err_cap, writeErr);
+            return 10;
+        }
+        return 0;
+    } catch (const std::exception& ex) {
+        CopyError(err_buf, err_cap, std::string("Exception importing audio: ") + ex.what());
+        return 11;
+    } catch (...) {
+        CopyError(err_buf, err_cap, "Unknown exception importing audio");
+        return 11;
     }
-    return 0;
 }
 
 CA_AUDIO_API int32_t ca_audio_read_caau_header(
@@ -1305,32 +1422,40 @@ CA_AUDIO_API int32_t ca_audio_read_caau_header(
     char* err_buf,
     int32_t err_cap) {
     using namespace cascaded::audio;
-    if (!caau_path_utf8 || !out_header) {
-        CopyError(err_buf, err_cap, "Invalid arguments to ca_audio_read_caau_header");
-        return 1;
+    try {
+        if (!caau_path_utf8 || !out_header) {
+            CopyError(err_buf, err_cap, "Invalid arguments to ca_audio_read_caau_header");
+            return 1;
+        }
+        std::ifstream ifs(std::filesystem::u8path(caau_path_utf8), std::ios::binary | std::ios::ate);
+        if (!ifs) {
+            CopyError(err_buf, err_cap, std::string("Cannot open CAAU file: ") + caau_path_utf8);
+            return 2;
+        }
+        auto fileSize = ifs.tellg();
+        if (fileSize < static_cast<std::streampos>(kCaauHeaderSize)) {
+            CopyError(err_buf, err_cap, std::string("CAAU file smaller than 64-byte header: ") + caau_path_utf8);
+            return 3;
+        }
+        uint8_t hdr[kCaauHeaderSize];
+        ifs.seekg(0, std::ios::beg);
+        if (!ifs.read(reinterpret_cast<char*>(hdr), kCaauHeaderSize)) {
+            CopyError(err_buf, err_cap, std::string("Failed reading CAAU header: ") + caau_path_utf8);
+            return 4;
+        }
+        std::string parseErr;
+        if (!ParseAndValidateCaauHeader(hdr, static_cast<size_t>(fileSize), *out_header, parseErr)) {
+            CopyError(err_buf, err_cap, parseErr + " (" + caau_path_utf8 + ")");
+            return 5;
+        }
+        return 0;
+    } catch (const std::exception& ex) {
+        CopyError(err_buf, err_cap, std::string("Exception reading CAAU header: ") + ex.what());
+        return 6;
+    } catch (...) {
+        CopyError(err_buf, err_cap, "Unknown exception reading CAAU header");
+        return 6;
     }
-    std::ifstream ifs(std::filesystem::u8path(caau_path_utf8), std::ios::binary | std::ios::ate);
-    if (!ifs) {
-        CopyError(err_buf, err_cap, std::string("Cannot open CAAU file: ") + caau_path_utf8);
-        return 2;
-    }
-    auto fileSize = ifs.tellg();
-    if (fileSize < static_cast<std::streampos>(kCaauHeaderSize)) {
-        CopyError(err_buf, err_cap, std::string("CAAU file smaller than 64-byte header: ") + caau_path_utf8);
-        return 3;
-    }
-    uint8_t hdr[kCaauHeaderSize];
-    ifs.seekg(0, std::ios::beg);
-    if (!ifs.read(reinterpret_cast<char*>(hdr), kCaauHeaderSize)) {
-        CopyError(err_buf, err_cap, std::string("Failed reading CAAU header: ") + caau_path_utf8);
-        return 4;
-    }
-    std::string parseErr;
-    if (!ParseAndValidateCaauHeader(hdr, static_cast<size_t>(fileSize), *out_header, parseErr)) {
-        CopyError(err_buf, err_cap, parseErr + " (" + caau_path_utf8 + ")");
-        return 5;
-    }
-    return 0;
 }
 
 CA_AUDIO_API int32_t ca_audio_load_clip_caau(
@@ -1340,78 +1465,96 @@ CA_AUDIO_API int32_t ca_audio_load_clip_caau(
     char* err_buf,
     int32_t err_cap) {
     using namespace cascaded::audio;
-    if (!engine || !caau_path_utf8 || !out_clip_id) {
-        CopyError(err_buf, err_cap, "Invalid arguments to ca_audio_load_clip_caau");
-        return 1;
-    }
-    std::ifstream ifs(std::filesystem::u8path(caau_path_utf8), std::ios::binary | std::ios::ate);
-    if (!ifs) {
-        CopyError(err_buf, err_cap, std::string("Cannot open CAAU file: ") + caau_path_utf8);
-        return 2;
-    }
-    auto fileSize = ifs.tellg();
-    if (fileSize < static_cast<std::streampos>(kCaauHeaderSize)) {
-        CopyError(err_buf, err_cap, std::string("CAAU file truncated: ") + caau_path_utf8);
-        return 3;
-    }
-    std::vector<uint8_t> bytes(static_cast<size_t>(fileSize));
-    ifs.seekg(0, std::ios::beg);
-    if (!ifs.read(reinterpret_cast<char*>(bytes.data()), fileSize)) {
-        CopyError(err_buf, err_cap, std::string("Failed reading CAAU file: ") + caau_path_utf8);
-        return 4;
-    }
-    ca_audio_caau_header_t hdr{};
-    std::string parseErr;
-    if (!ParseAndValidateCaauHeader(bytes.data(), bytes.size(), hdr, parseErr)) {
-        CopyError(err_buf, err_cap, parseErr + " (" + caau_path_utf8 + ")");
-        return 5;
-    }
-
-    std::lock_guard<std::mutex> lk(engine->clipManageMutex);
-    uint32_t freeIdx = kMaxClips;
-    for (uint32_t i = 0; i < kMaxClips; ++i) {
-        if (engine->clips[i].state.load(std::memory_order_acquire) == static_cast<uint32_t>(ClipState::Free)) {
-            freeIdx = i;
-            break;
+    try {
+        if (!engine || !caau_path_utf8 || !out_clip_id) {
+            CopyError(err_buf, err_cap, "Invalid arguments to ca_audio_load_clip_caau");
+            return 1;
         }
-    }
-    if (freeIdx >= kMaxClips) {
-        CopyError(err_buf, err_cap, "Clip table full (max 256 clips)");
-        return 6;
-    }
+        std::ifstream ifs(std::filesystem::u8path(caau_path_utf8), std::ios::binary | std::ios::ate);
+        if (!ifs) {
+            CopyError(err_buf, err_cap, std::string("Cannot open CAAU file: ") + caau_path_utf8);
+            return 2;
+        }
+        auto fileSize = ifs.tellg();
+        if (fileSize < static_cast<std::streampos>(kCaauHeaderSize)) {
+            CopyError(err_buf, err_cap, std::string("CAAU file truncated: ") + caau_path_utf8);
+            return 3;
+        }
+        if (static_cast<uint64_t>(fileSize) > kMaxCaauPayloadBytes + kCaauHeaderSize + 1024ULL * 1024ULL) {
+            CopyError(err_buf, err_cap, std::string("CAAU file exceeds safety limit: ") + caau_path_utf8);
+            return 5;
+        }
+        std::vector<uint8_t> bytes(static_cast<size_t>(fileSize));
+        ifs.seekg(0, std::ios::beg);
+        if (!ifs.read(reinterpret_cast<char*>(bytes.data()), fileSize)) {
+            CopyError(err_buf, err_cap, std::string("Failed reading CAAU file: ") + caau_path_utf8);
+            return 4;
+        }
+        ca_audio_caau_header_t hdr{};
+        std::string parseErr;
+        if (!ParseAndValidateCaauHeader(bytes.data(), bytes.size(), hdr, parseErr)) {
+            CopyError(err_buf, err_cap, parseErr + " (" + caau_path_utf8 + ")");
+            return 5;
+        }
 
-    auto& slot = engine->clips[freeIdx];
-    slot.pcmFloat.clear();
-    slot.encodedRaw.clear();
-    slot.sampleRate = hdr.sample_rate;
-    slot.channels = hdr.channels;
-    slot.loadMode = hdr.load_mode;
-    slot.encoding = hdr.encoding;
-    slot.totalFrames = hdr.total_frames;
-    slot.loopStart = hdr.loop_start_frame;
-    slot.loopEnd = hdr.loop_end_frame;
-
-    const uint8_t* payload = bytes.data() + hdr.payload_offset;
-    if (hdr.load_mode == CA_AUDIO_LOAD_PRELOAD) {
-        size_t totalSamples = static_cast<size_t>(hdr.total_frames * hdr.channels);
-        slot.pcmFloat.resize(totalSamples);
-        if (hdr.encoding == CA_AUDIO_ENC_PCM_F32) {
-            std::memcpy(slot.pcmFloat.data(), payload, totalSamples * sizeof(float));
-        } else {
-            const auto* src16 = reinterpret_cast<const int16_t*>(payload);
-            for (size_t s = 0; s < totalSamples; ++s) {
-                slot.pcmFloat[s] = static_cast<float>(src16[s]) / 32768.0f;
+        std::lock_guard<std::mutex> lk(engine->clipManageMutex);
+        uint32_t freeIdx = kMaxClips;
+        for (int pass = 0; pass < 2 && freeIdx >= kMaxClips; ++pass) {
+            for (uint32_t i = 0; i < kMaxClips; ++i) {
+                if (engine->clips[i].state.load(std::memory_order_acquire) == static_cast<uint32_t>(ClipState::Free)) {
+                    freeIdx = i;
+                    break;
+                }
+            }
+            if (freeIdx >= kMaxClips && pass == 0) {
+                // Reclaim any Stream clips marked UnloadingRtDone synchronously before failing.
+                engine->PumpStreamsOnce();
             }
         }
-    } else {
-        slot.encodedRaw.assign(payload, payload + static_cast<size_t>(hdr.payload_bytes));
-    }
+        if (freeIdx >= kMaxClips) {
+            CopyError(err_buf, err_cap, "Clip table full (max 256 clips)");
+            return 6;
+        }
 
-    uint32_t id = engine->nextClipId.fetch_add(1, std::memory_order_relaxed);
-    slot.clipId = id;
-    slot.state.store(static_cast<uint32_t>(ClipState::Ready), std::memory_order_release);
-    *out_clip_id = id;
-    return 0;
+        auto& slot = engine->clips[freeIdx];
+        slot.pcmFloat.clear();
+        slot.encodedRaw.clear();
+        slot.sampleRate = hdr.sample_rate;
+        slot.channels = hdr.channels;
+        slot.loadMode = hdr.load_mode;
+        slot.encoding = hdr.encoding;
+        slot.totalFrames = hdr.total_frames;
+        slot.loopStart = hdr.loop_start_frame;
+        slot.loopEnd = hdr.loop_end_frame;
+
+        const uint8_t* payload = bytes.data() + hdr.payload_offset;
+        if (hdr.load_mode == CA_AUDIO_LOAD_PRELOAD) {
+            size_t totalSamples = static_cast<size_t>(hdr.total_frames) * static_cast<size_t>(hdr.channels);
+            slot.pcmFloat.resize(totalSamples);
+            if (hdr.encoding == CA_AUDIO_ENC_PCM_F32) {
+                std::memcpy(slot.pcmFloat.data(), payload, totalSamples * sizeof(float));
+            } else {
+                const auto* src16 = reinterpret_cast<const int16_t*>(payload);
+                for (size_t s = 0; s < totalSamples; ++s) {
+                    slot.pcmFloat[s] = static_cast<float>(src16[s]) / 32768.0f;
+                }
+            }
+        } else {
+            slot.encodedRaw.assign(payload, payload + static_cast<size_t>(hdr.payload_bytes));
+        }
+
+        uint32_t id = engine->nextClipId.fetch_add(1, std::memory_order_relaxed);
+        slot.clipId = id;
+        slot.state.store(static_cast<uint32_t>(ClipState::Ready), std::memory_order_release);
+        *out_clip_id = id;
+        return 0;
+    } catch (const std::exception& ex) {
+        CopyError(err_buf, err_cap, std::string("Exception loading CAAU clip: ") + ex.what());
+        return 7;
+    } catch (...) {
+        CopyError(err_buf, err_cap, "Unknown exception loading CAAU clip");
+        return 7;
+    }
 }
 
 CA_AUDIO_API int32_t ca_audio_load_clip_pcm(
@@ -1424,35 +1567,47 @@ CA_AUDIO_API int32_t ca_audio_load_clip_pcm(
     uint64_t loop_end_frame,
     uint32_t* out_clip_id) {
     using namespace cascaded::audio;
-    if (!engine || !interleaved_pcm || frame_count == 0 || !out_clip_id ||
-        sample_rate < 8000 || sample_rate > 192000 || (channels != 1 && channels != 2)) {
-        return 1;
-    }
-    std::lock_guard<std::mutex> lk(engine->clipManageMutex);
-    uint32_t freeIdx = kMaxClips;
-    for (uint32_t i = 0; i < kMaxClips; ++i) {
-        if (engine->clips[i].state.load(std::memory_order_acquire) == static_cast<uint32_t>(ClipState::Free)) {
-            freeIdx = i;
-            break;
+    try {
+        if (!engine || !interleaved_pcm || frame_count == 0 || !out_clip_id ||
+            sample_rate < 8000 || sample_rate > 192000 || (channels != 1 && channels != 2)) {
+            return 1;
         }
-    }
-    if (freeIdx >= kMaxClips) return 2;
+        const uint64_t maxFrames = kMaxCaauPayloadBytes / (static_cast<uint64_t>(channels) * sizeof(float));
+        if (frame_count > maxFrames) return 1;
 
-    auto& slot = engine->clips[freeIdx];
-    slot.encodedRaw.clear();
-    slot.sampleRate = sample_rate;
-    slot.channels = channels;
-    slot.loadMode = CA_AUDIO_LOAD_PRELOAD;
-    slot.encoding = CA_AUDIO_ENC_PCM_F32;
-    slot.totalFrames = frame_count;
-    slot.loopStart = (loop_start_frame < frame_count) ? loop_start_frame : 0;
-    slot.loopEnd = (loop_end_frame > slot.loopStart && loop_end_frame <= frame_count) ? loop_end_frame : 0;
-    slot.pcmFloat.assign(interleaved_pcm, interleaved_pcm + static_cast<size_t>(frame_count * channels));
-    uint32_t id = engine->nextClipId.fetch_add(1, std::memory_order_relaxed);
-    slot.clipId = id;
-    slot.state.store(static_cast<uint32_t>(ClipState::Ready), std::memory_order_release);
-    *out_clip_id = id;
-    return 0;
+        std::lock_guard<std::mutex> lk(engine->clipManageMutex);
+        uint32_t freeIdx = kMaxClips;
+        for (int pass = 0; pass < 2 && freeIdx >= kMaxClips; ++pass) {
+            for (uint32_t i = 0; i < kMaxClips; ++i) {
+                if (engine->clips[i].state.load(std::memory_order_acquire) == static_cast<uint32_t>(ClipState::Free)) {
+                    freeIdx = i;
+                    break;
+                }
+            }
+            if (freeIdx >= kMaxClips && pass == 0) {
+                engine->PumpStreamsOnce();
+            }
+        }
+        if (freeIdx >= kMaxClips) return 2;
+
+        auto& slot = engine->clips[freeIdx];
+        slot.encodedRaw.clear();
+        slot.sampleRate = sample_rate;
+        slot.channels = channels;
+        slot.loadMode = CA_AUDIO_LOAD_PRELOAD;
+        slot.encoding = CA_AUDIO_ENC_PCM_F32;
+        slot.totalFrames = frame_count;
+        slot.loopStart = (loop_start_frame < frame_count) ? loop_start_frame : 0;
+        slot.loopEnd = (loop_end_frame > slot.loopStart && loop_end_frame <= frame_count) ? loop_end_frame : 0;
+        slot.pcmFloat.assign(interleaved_pcm, interleaved_pcm + static_cast<size_t>(frame_count) * static_cast<size_t>(channels));
+        uint32_t id = engine->nextClipId.fetch_add(1, std::memory_order_relaxed);
+        slot.clipId = id;
+        slot.state.store(static_cast<uint32_t>(ClipState::Ready), std::memory_order_release);
+        *out_clip_id = id;
+        return 0;
+    } catch (...) {
+        return 3;
+    }
 }
 
 CA_AUDIO_API void ca_audio_unload_clip(ca_audio_engine_t* engine, uint32_t clip_id) {
@@ -1463,10 +1618,12 @@ CA_AUDIO_API void ca_audio_unload_clip(ca_audio_engine_t* engine, uint32_t clip_
         if (engine->clips[i].state.load(std::memory_order_acquire) == static_cast<uint32_t>(ClipState::Ready) &&
             engine->clips[i].clipId == clip_id) {
             engine->clips[i].state.store(static_cast<uint32_t>(ClipState::Unloading), std::memory_order_release);
+            engine->pendingClipUnloads.fetch_add(1, std::memory_order_release);
             MixerCommand cmd{};
             cmd.kind = CmdKind::UnloadClip;
             cmd.clipSlot = i;
             engine->PushCommand(cmd);
+            engine->WakeStreamThread();
             break;
         }
     }
@@ -1477,24 +1634,28 @@ CA_AUDIO_API uint32_t ca_audio_play(ca_audio_engine_t* engine, const ca_audio_pl
     if (!engine || !params || params->clip_id == 0) return 0;
 
     uint32_t foundSlot = kMaxClips;
-    uint8_t loadMode = CA_AUDIO_LOAD_PRELOAD;
-    for (uint32_t i = 0; i < kMaxClips; ++i) {
-        if (engine->clips[i].state.load(std::memory_order_acquire) == static_cast<uint32_t>(ClipState::Ready) &&
-            engine->clips[i].clipId == params->clip_id) {
-            foundSlot = i;
-            loadMode = engine->clips[i].loadMode;
-            break;
-        }
-    }
-    if (foundSlot >= kMaxClips) return 0;
-
-    uint32_t handle = engine->nextVoiceHandle.fetch_add(1, std::memory_order_relaxed);
-    if (handle == 0) handle = engine->nextVoiceHandle.fetch_add(1, std::memory_order_relaxed);
-
+    uint32_t handle = 0;
     int32_t streamSlot = -1;
-    if (loadMode == CA_AUDIO_LOAD_STREAM) {
-        streamSlot = engine->ReserveStreamSlot(foundSlot, handle, params->loop != 0);
-        if (streamSlot < 0) return 0;
+    {
+        std::lock_guard<std::mutex> lk(engine->clipManageMutex);
+        uint8_t loadMode = CA_AUDIO_LOAD_PRELOAD;
+        for (uint32_t i = 0; i < kMaxClips; ++i) {
+            if (engine->clips[i].state.load(std::memory_order_acquire) == static_cast<uint32_t>(ClipState::Ready) &&
+                engine->clips[i].clipId == params->clip_id) {
+                foundSlot = i;
+                loadMode = engine->clips[i].loadMode;
+                break;
+            }
+        }
+        if (foundSlot >= kMaxClips) return 0;
+
+        handle = engine->nextVoiceHandle.fetch_add(1, std::memory_order_relaxed);
+        if (handle == 0) handle = engine->nextVoiceHandle.fetch_add(1, std::memory_order_relaxed);
+
+        if (loadMode == CA_AUDIO_LOAD_STREAM) {
+            streamSlot = engine->ReserveStreamSlot(foundSlot, handle, params->loop != 0);
+            if (streamSlot < 0) return 0;
+        }
     }
 
     int32_t revByte = static_cast<int32_t>(std::round(std::clamp(SanitizeFinite(params->reverb_send, 0.0f), 0.0f, 1.0f) * 255.0f));
@@ -1520,7 +1681,13 @@ CA_AUDIO_API uint32_t ca_audio_play(ca_audio_engine_t* engine, const ca_audio_pl
     cmd.f5 = params->min_distance;
     cmd.f6 = params->max_distance;
     cmd.f7 = params->occlusion;
-    engine->PushCommand(cmd);
+    if (!engine->PushCommand(cmd)) {
+        if (streamSlot >= 0) {
+            engine->ReleaseStreamSlotFromRt(streamSlot);
+            engine->WakeStreamThread();
+        }
+        return 0;
+    }
     return handle;
 }
 
@@ -1579,9 +1746,11 @@ CA_AUDIO_API void ca_audio_set_voice_gain_pitch(
 
 CA_AUDIO_API void ca_audio_set_listener(ca_audio_engine_t* engine, const ca_audio_listener_t* listener) {
     if (!engine || !listener) return;
-    uint32_t writeIdx = (engine->listenerReadIdx.load(std::memory_order_relaxed) + 1u) & 1u;
-    engine->listenerBuf[writeIdx] = *listener;
-    engine->listenerReadIdx.store(writeIdx, std::memory_order_release);
+    std::lock_guard<std::mutex> lk(engine->listenerWriteMutex);
+    uint64_t seq = engine->listenerSeq.load(std::memory_order_relaxed);
+    engine->listenerSeq.store(seq + 1, std::memory_order_release);
+    engine->listenerPublished = *listener;
+    engine->listenerSeq.store(seq + 2, std::memory_order_release);
 }
 
 CA_AUDIO_API void ca_audio_set_bus_params(
