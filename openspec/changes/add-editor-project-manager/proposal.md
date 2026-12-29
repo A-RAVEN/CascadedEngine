@@ -20,7 +20,7 @@
    - 零修改 `IImGui` 公共头与 CodeGen 绑定指纹，完全复用既有 `IImGui` 表面绘制：
      - **最近工程面板**：列表展示、选中高亮、点击「打开工程」、定位文件夹、移除记录、点击「打开已有工程...」（支持输入路径或 Win32 原生文件夹选择对话框 `IFileDialog`，无头/测试态禁用系统弹窗）；
      - **新建工程向导面板**：工程名称、目标父目录、模板选择（`Empty` / `2D` / `3D`）、可选包复选框（`Math3D` / `Jolt` / `Audio` / `RuntimeUI`），点击「创建并打开」后台异步调用 `PROJ-01` 的 `cascaded_project.py new` + `build`，失败在界面输出可读诊断而不崩溃，成功后自动记入最近列表并打开；
-     - **进程干净移交（Process Handoff）**：打开目标工程时拉起新进程 `CascadedEditor.exe --project "<dir>" --backend <backend>`，确认拉起成功后本管理器进程有序 `CASCADED_EDITOR_STOP=1` 退码 0 退出（确保新工程 GPU 后端、ShaderLibrary、C# `AssemblyLoadContext` 100% 干净零残留）。
+     - **进程干净移交（Process Handoff）**：打开目标工程时清理会话期 `CASCADED_*`（仅白名单透传 `CASCADED_ENGINE_SDK`、`CASCADED_RECENT_PROJECTS_FILE`、`CASCADED_TMP_DIR`），拉起新进程 `CascadedEditor.exe --project "<dir>" --backend <backend>`，确认拉起成功后触发主窗口关闭请求（`Host.ScriptMainWindow()?.CloseWindow()` + 主循环有序关停退码 0，确保新工程 GPU 后端、端口、ShaderLibrary、C# `AssemblyLoadContext` 100% 干净零残留）。
    - 在编辑器 `文件` 菜单新增 **`工程管理器...` / `切换工程`** 入口：安全检查未保存脏改动后拉起 `CascadedEditor.exe --project-manager`（或直接打开目标工程）并有序退出当前编辑会话。
 4. **双门禁端到端验收（`Tools/check_project_manager.py`）**：
    - **静默门禁**（零弹窗、零抢焦点、剥离 `CASCADED_*` 并重定向 `CASCADED_RECENT_PROJECTS_FILE` 至 `%TEMP%`）：验证 `--project-manager --headless` 双后端 0 报错退出、`--headless` 缺 `--project` 仍被拒绝、`ProjectManagerStore` 增删改查/损坏恢复/失效检测单元测试，以及 CJK 界面字形零缺失校验；
