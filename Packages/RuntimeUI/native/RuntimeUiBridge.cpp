@@ -22,6 +22,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace cascaded::runtimeui {
@@ -31,17 +32,28 @@ namespace {
 constexpr size_t kMaxDiagnostics = 128;
 constexpr size_t kMaxPendingEvents = 256;
 constexpr size_t kMaxFileBytes = 64ULL * 1024ULL * 1024ULL;
+constexpr int kMaxTextureDim = 8192;
+
+size_t ClampUtf8Prefix(const std::string& src, size_t maxBytes) {
+    if (src.size() <= maxBytes) return src.size();
+    size_t n = maxBytes;
+    // Back off continuation bytes (10xxxxxx) so we never split a multi-byte UTF-8 codepoint.
+    while (n > 0 && (static_cast<uint8_t>(src[n]) & 0xC0u) == 0x80u) {
+        --n;
+    }
+    return n;
+}
 
 void CopyStr(char* dst, int32_t cap, const std::string& src) {
     if (!dst || cap <= 0) return;
-    size_t n = std::min(src.size(), static_cast<size_t>(cap - 1));
+    size_t n = ClampUtf8Prefix(src, static_cast<size_t>(cap - 1));
     std::memcpy(dst, src.data(), n);
     dst[n] = '\0';
 }
 
 template <size_t N>
 void CopyFixed(char (&dst)[N], const std::string& src) {
-    size_t n = std::min(src.size(), N - 1);
+    size_t n = ClampUtf8Prefix(src, N - 1);
     std::memcpy(dst, src.data(), n);
     dst[n] = '\0';
 }
@@ -51,11 +63,26 @@ std::string PathToUtf8(const std::filesystem::path& p) {
     return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
 }
 
+std::filesystem::path NormalizeRootPath(const char* rawRoot) {
+    if (!rawRoot || !rawRoot[0]) return {};
+    std::string s(rawRoot);
+    // Strip trailing slashes unless this is a bare drive root like "C:/" or "/".
+    while (s.size() > 1 && (s.back() == '/' || s.back() == '\\')) {
+        if (s.size() == 3 && s[1] == ':') break;
+        s.pop_back();
+    }
+    std::error_code ec;
+    std::filesystem::path canon = std::filesystem::weakly_canonical(std::filesystem::u8path(s), ec);
+    return ec ? std::filesystem::u8path(s).lexically_normal() : canon;
+}
+
 bool IsPathInsideRoot(const std::filesystem::path& rootCanon, const std::filesystem::path& candidateCanon) {
     if (rootCanon.empty()) return false;
     auto rIt = rootCanon.begin();
     auto cIt = candidateCanon.begin();
-    for (; rIt != rootCanon.end(); ++rIt, ++cIt) {
+    while (rIt != rootCanon.end()) {
+        if (rIt->empty()) { ++rIt; continue; }
+        while (cIt != candidateCanon.end() && cIt->empty()) ++cIt;
         if (cIt == candidateCanon.end()) return false;
 #if defined(_WIN32)
         std::string a = PathToUtf8(*rIt);
@@ -66,6 +93,8 @@ bool IsPathInsideRoot(const std::filesystem::path& rootCanon, const std::filesys
 #else
         if (*rIt != *cIt) return false;
 #endif
+        ++rIt;
+        ++cIt;
     }
     return true;
 }
@@ -166,11 +195,11 @@ struct ca_ui_context {
     uint32_t nextDocId = 1;
     std::unordered_map<uint32_t, cascaded::runtimeui::DocRecord> docs;
 
-    // Retained GPU resource mirror owned by this context
+    // Retained GPU resource mirror owned by this context (textures are shared globally across RmlUi contexts).
     uint32_t nextGeomId = 1;
-    uint32_t nextTexId = 1;
     std::unordered_map<uint32_t, std::unique_ptr<cascaded::runtimeui::GeometryRecord>> geometries;
-    std::unordered_map<uint32_t, std::unique_ptr<cascaded::runtimeui::TextureRecord>> textures;
+    std::unordered_set<uint32_t> uploadedTextures;
+    std::vector<uint32_t> frameNewTextures;
     std::vector<uint32_t> pendingGeomReleases;
     std::vector<uint32_t> pendingTexReleases;
 
@@ -329,18 +358,18 @@ public:
     }
 };
 
-// Map handle -> owning context so ReleaseGeometry / ReleaseTexture from RmlUi teardown route cleanly.
-std::unordered_map<uint64_t, ca_ui_context*> g_GeomOwner;
-std::unordered_map<uint64_t, ca_ui_context*> g_TexOwner;
+// Global texture store (shared across all Rml::Context instances because RmlUi's FontEngine & TextureDatabase are global)
+// + live context registry for propagating ReleaseTexture cleanly.
 uint64_t g_NextGlobalGeomHandle = 1;
-uint64_t g_NextGlobalTexHandle = 1;
+uint32_t g_NextGlobalTexId = 1;
 
 struct EncodedHandle {
     ca_ui_context* owner = nullptr;
     uint32_t localId = 0;
 };
 std::unordered_map<uint64_t, EncodedHandle> g_GeomHandles;
-std::unordered_map<uint64_t, EncodedHandle> g_TexHandles;
+std::unordered_map<uint32_t, std::unique_ptr<TextureRecord>> g_GlobalTextures;
+std::vector<ca_ui_context*> g_LiveContexts;
 
 class CascadedRmlRenderInterface final : public Rml::RenderInterface {
 public:
@@ -389,11 +418,15 @@ public:
         if (gIt == g_GeomHandles.end() || gIt->second.owner != ctx) return;
         uint32_t localGeomId = gIt->second.localId;
 
-        uint32_t localTexId = 0;
+        uint32_t texId = 0;
         if (texture != 0) {
-            auto tIt = g_TexHandles.find(static_cast<uint64_t>(texture));
-            if (tIt != g_TexHandles.end() && tIt->second.owner == ctx) {
-                localTexId = tIt->second.localId;
+            uint32_t candidateId = static_cast<uint32_t>(texture);
+            if (g_GlobalTextures.find(candidateId) != g_GlobalTextures.end()) {
+                texId = candidateId;
+                if (ctx->uploadedTextures.find(texId) == ctx->uploadedTextures.end()) {
+                    ctx->uploadedTextures.insert(texId);
+                    ctx->frameNewTextures.push_back(texId);
+                }
             }
         }
 
@@ -413,7 +446,7 @@ public:
 
         ca_ui_draw_cmd_t cmd{};
         cmd.geometry_id = localGeomId;
-        cmd.texture_id = localTexId;
+        cmd.texture_id = texId;
         cmd.translate_x = translation.x;
         cmd.translate_y = translation.y;
         cmd.has_transform = ctx->hasTransform ? 1 : 0;
@@ -466,16 +499,26 @@ public:
         ifs.seekg(0, std::ios::beg);
         if (!ifs.read(reinterpret_cast<char*>(raw.data()), sz)) return 0;
 
+        int infoW = 0, infoH = 0, infoComp = 0;
+        if (!stbi_info_from_memory(raw.data(), static_cast<int>(raw.size()), &infoW, &infoH, &infoComp) ||
+            infoW <= 0 || infoH <= 0 || infoW > kMaxTextureDim || infoH > kMaxTextureDim ||
+            static_cast<uint64_t>(infoW) * static_cast<uint64_t>(infoH) * 4ULL > kMaxFileBytes) {
+            ctx->PushDiagnostic("[RenderInterface] UI texture invalid or exceeds dimension limit (max 8192x8192): " + source);
+            return 0;
+        }
+
         int w = 0, h = 0, comp = 0;
         stbi_uc* pixels = stbi_load_from_memory(raw.data(), static_cast<int>(raw.size()), &w, &h, &comp, 4);
-        if (!pixels || w <= 0 || h <= 0) {
+        if (!pixels || w <= 0 || h <= 0 || w > kMaxTextureDim || h > kMaxTextureDim) {
             if (pixels) stbi_image_free(pixels);
             ctx->PushDiagnostic("[RenderInterface] Failed decoding UI texture: " + source);
             return 0;
         }
 
         auto rec = std::make_unique<TextureRecord>();
-        rec->id = ctx->nextTexId++;
+        uint32_t texId = g_NextGlobalTexId++;
+        if (texId == 0) texId = g_NextGlobalTexId++;
+        rec->id = texId;
         rec->width = static_cast<uint32_t>(w);
         rec->height = static_cast<uint32_t>(h);
         size_t byteCount = static_cast<size_t>(w) * static_cast<size_t>(h) * 4;
@@ -492,45 +535,36 @@ public:
 
         texture_dimensions.x = w;
         texture_dimensions.y = h;
-        uint32_t localId = rec->id;
-        ctx->textures.emplace(localId, std::move(rec));
-
-        uint64_t handle = g_NextGlobalTexHandle++;
-        g_TexHandles[handle] = EncodedHandle{ctx, localId};
-        return static_cast<Rml::TextureHandle>(handle);
+        g_GlobalTextures.emplace(texId, std::move(rec));
+        return static_cast<Rml::TextureHandle>(texId);
     }
 
     Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte> source, Rml::Vector2i source_dimensions) override {
-        ca_ui_context* ctx = g_ActiveCtx;
-        if (!ctx || source_dimensions.x <= 0 || source_dimensions.y <= 0) return 0;
-        size_t expected = static_cast<size_t>(source_dimensions.x) * static_cast<size_t>(source_dimensions.y) * 4;
-        if (source.size() < expected) return 0;
+        if (source_dimensions.x <= 0 || source_dimensions.y <= 0 ||
+            source_dimensions.x > kMaxTextureDim || source_dimensions.y > kMaxTextureDim) return 0;
+        uint64_t expected64 = static_cast<uint64_t>(source_dimensions.x) * static_cast<uint64_t>(source_dimensions.y) * 4ULL;
+        if (expected64 > kMaxFileBytes || source.size() < expected64) return 0;
+        size_t expected = static_cast<size_t>(expected64);
 
         auto rec = std::make_unique<TextureRecord>();
-        rec->id = ctx->nextTexId++;
+        uint32_t texId = g_NextGlobalTexId++;
+        if (texId == 0) texId = g_NextGlobalTexId++;
+        rec->id = texId;
         rec->width = static_cast<uint32_t>(source_dimensions.x);
         rec->height = static_cast<uint32_t>(source_dimensions.y);
         rec->rgba8Premul.assign(source.data(), source.data() + expected);
-        rec->needsUpload = true;
-
-        uint32_t localId = rec->id;
-        ctx->textures.emplace(localId, std::move(rec));
-
-        uint64_t handle = g_NextGlobalTexHandle++;
-        g_TexHandles[handle] = EncodedHandle{ctx, localId};
-        return static_cast<Rml::TextureHandle>(handle);
+        g_GlobalTextures.emplace(texId, std::move(rec));
+        return static_cast<Rml::TextureHandle>(texId);
     }
 
     void ReleaseTexture(Rml::TextureHandle texture) override {
         if (texture == 0) return;
-        auto it = g_TexHandles.find(static_cast<uint64_t>(texture));
-        if (it == g_TexHandles.end()) return;
-        ca_ui_context* owner = it->second.owner;
-        uint32_t localId = it->second.localId;
-        g_TexHandles.erase(it);
-        if (owner) {
-            owner->textures.erase(localId);
-            owner->pendingTexReleases.push_back(localId);
+        uint32_t texId = static_cast<uint32_t>(texture);
+        g_GlobalTextures.erase(texId);
+        for (ca_ui_context* liveCtx : g_LiveContexts) {
+            if (liveCtx && liveCtx->uploadedTextures.erase(texId) > 0) {
+                liveCtx->pendingTexReleases.push_back(texId);
+            }
         }
     }
 
@@ -595,7 +629,8 @@ void ReleaseRmlLocked() {
         Rml::SetFileInterface(nullptr);
         Rml::SetSystemInterface(nullptr);
         g_GeomHandles.clear();
-        g_TexHandles.clear();
+        g_GlobalTextures.clear();
+        g_LiveContexts.clear();
         g_RenderIface.reset();
         g_FileIface.reset();
         g_SysIface.reset();
@@ -653,13 +688,14 @@ CA_UI_API ca_ui_context_t* ca_ui_context_create(
             CopyStr(err_buf, err_cap, initErr);
             return nullptr;
         }
+        struct RmlRefGuard {
+            bool active = true;
+            ~RmlRefGuard() { if (active) ReleaseRmlLocked(); }
+        } refGuard;
 
         auto ctx = std::make_unique<ca_ui_context>();
         ctx->name = (name_utf8 && name_utf8[0]) ? name_utf8 : ("ca_ui_" + std::to_string(g_NextGlobalGeomHandle++));
-        if (content_root_utf8 && content_root_utf8[0]) {
-            std::error_code ec;
-            ctx->contentRootCanon = std::filesystem::weakly_canonical(std::filesystem::u8path(content_root_utf8), ec);
-        }
+        ctx->contentRootCanon = NormalizeRootPath(content_root_utf8);
         ctx->viewportWidth = std::max(1, width);
         ctx->viewportHeight = std::max(1, height);
         ctx->dpRatio = (std::isfinite(dp_ratio) && dp_ratio >= 0.25f && dp_ratio <= 8.0f) ? dp_ratio : 1.0f;
@@ -673,12 +709,14 @@ CA_UI_API ca_ui_context_t* ca_ui_context_create(
         ctx->name = uniqueName;
         ctx->rmlContext = Rml::CreateContext(ctx->name, Rml::Vector2i(ctx->viewportWidth, ctx->viewportHeight));
         if (!ctx->rmlContext) {
-            ReleaseRmlLocked();
             CopyStr(err_buf, err_cap, "Rml::CreateContext failed");
             return nullptr;
         }
         ctx->rmlContext->SetDensityIndependentPixelRatio(ctx->dpRatio);
-        return ctx.release();
+        ca_ui_context* raw = ctx.release();
+        g_LiveContexts.push_back(raw);
+        refGuard.active = false;
+        return raw;
     } catch (const std::exception& ex) {
         CopyStr(err_buf, err_cap, std::string("Exception creating UI context: ") + ex.what());
         return nullptr;
@@ -704,15 +742,12 @@ CA_UI_API void ca_ui_context_destroy(ca_ui_context_t* ctx) {
                 Rml::RemoveContext(ctx->name);
                 ctx->rmlContext = nullptr;
             }
-            // Detach any remaining handle table entries pointing at this context before deleting it.
+            // Detach per-context geometry handles; keep shared global textures alive for sibling contexts.
             for (auto it = g_GeomHandles.begin(); it != g_GeomHandles.end(); ) {
                 if (it->second.owner == ctx) it = g_GeomHandles.erase(it);
                 else ++it;
             }
-            for (auto it = g_TexHandles.begin(); it != g_TexHandles.end(); ) {
-                if (it->second.owner == ctx) it = g_TexHandles.erase(it);
-                else ++it;
-            }
+            g_LiveContexts.erase(std::remove(g_LiveContexts.begin(), g_LiveContexts.end(), ctx), g_LiveContexts.end());
         }
         delete ctx;
         ReleaseRmlLocked();
@@ -909,6 +944,24 @@ CA_UI_API int32_t ca_ui_reload_document(
             return 2;
         }
         bool wasVisible = it->second.doc ? it->second.doc->IsVisible() : true;
+        // Reject reloading an empty or whitespace-only RML file so the previous valid document stays intact.
+        std::filesystem::path resolvedDoc;
+        std::string pathErr;
+        if (!ResolveSafePath(ctx->contentRootCanon, it->second.relPath, {}, resolvedDoc, pathErr)) {
+            CopyStr(err_buf, err_cap, pathErr);
+            ctx->PushDiagnostic("[ReloadDocument] " + pathErr);
+            return 3;
+        }
+        {
+            std::ifstream checkIfs(resolvedDoc, std::ios::binary);
+            std::string body((std::istreambuf_iterator<char>(checkIfs)), std::istreambuf_iterator<char>());
+            bool hasNonWs = std::any_of(body.begin(), body.end(), [](unsigned char c) { return !std::isspace(c); });
+            if (!hasNonWs) {
+                CopyStr(err_buf, err_cap, "Refused reloading empty RML document (keeping previous document): " + it->second.relPath);
+                ctx->PushDiagnostic("[ReloadDocument] Refused empty RML file: " + it->second.relPath);
+                return 3;
+            }
+        }
         Rml::Factory::ClearStyleSheetCache();
         Rml::Factory::ClearTemplateCache();
         Rml::ElementDocument* fresh = ctx->rmlContext->LoadDocument(it->second.relPath);
@@ -1065,7 +1118,12 @@ static int32_t BindVarInternal(
                 }
                 ctx->PushEvent(ev);
             });
-        return ok ? 0 : 4;
+        if (!ok) {
+            rec.byName.erase(slot->name);
+            rec.vars.pop_back();
+            return 4;
+        }
+        return 0;
     } catch (...) {
         return 5;
     }
@@ -1356,6 +1414,7 @@ CA_UI_API int32_t ca_ui_render(ca_ui_context_t* ctx, ca_ui_frame_data_t* out_fra
         ctx->frameGeomReleases.clear();
         ctx->frameTexUploads.clear();
         ctx->frameTexReleases.clear();
+        ctx->frameNewTextures.clear();
         ctx->scissorEnabled = false;
         ctx->hasTransform = false;
 
@@ -1365,7 +1424,7 @@ CA_UI_API int32_t ca_ui_render(ca_ui_context_t* ctx, ca_ui_frame_data_t* out_fra
         ctx->frameGeomReleases.swap(ctx->pendingGeomReleases);
         ctx->frameTexReleases.swap(ctx->pendingTexReleases);
 
-        // Export incremental uploads only for newly created / dirty geometries and textures.
+        // Export incremental uploads only for newly created / dirty geometries and per-context newly referenced global textures.
         for (auto& [id, rec] : ctx->geometries) {
             if (rec && rec->needsUpload && !rec->vertices.empty() && !rec->indices.empty()) {
                 ctx->frameGeomUploads.push_back(ca_ui_geom_upload_t{
@@ -1378,15 +1437,15 @@ CA_UI_API int32_t ca_ui_render(ca_ui_context_t* ctx, ca_ui_frame_data_t* out_fra
                 rec->needsUpload = false;
             }
         }
-        for (auto& [id, rec] : ctx->textures) {
-            if (rec && rec->needsUpload && !rec->rgba8Premul.empty()) {
+        for (uint32_t texId : ctx->frameNewTextures) {
+            auto tIt = g_GlobalTextures.find(texId);
+            if (tIt != g_GlobalTextures.end() && tIt->second && !tIt->second->rgba8Premul.empty()) {
                 ctx->frameTexUploads.push_back(ca_ui_tex_upload_t{
-                    rec->id,
-                    rec->width,
-                    rec->height,
-                    rec->rgba8Premul.data()
+                    tIt->second->id,
+                    tIt->second->width,
+                    tIt->second->height,
+                    tIt->second->rgba8Premul.data()
                 });
-                rec->needsUpload = false;
             }
         }
 
@@ -1438,7 +1497,7 @@ CA_UI_API void ca_ui_get_stats(ca_ui_context_t* ctx, ca_ui_stats_t* out_stats) {
     try {
         std::lock_guard<std::mutex> lk(g_RmlMutex);
         out_stats->live_geometries = static_cast<uint32_t>(ctx->geometries.size());
-        out_stats->live_textures = static_cast<uint32_t>(ctx->textures.size());
+        out_stats->live_textures = static_cast<uint32_t>(ctx->uploadedTextures.size());
         out_stats->last_draw_count = static_cast<uint32_t>(ctx->frameDrawCmds.size());
         out_stats->last_geom_upload_count = ctx->lastGeomUploadCount;
         out_stats->last_tex_upload_count = ctx->lastTexUploadCount;

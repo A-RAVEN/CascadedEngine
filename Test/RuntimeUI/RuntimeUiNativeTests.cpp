@@ -253,6 +253,169 @@ void TestPathTraversalDiagnosticsAndMultiContextLifecycle(const std::filesystem:
     std::cout << "PASS: TestPathTraversalDiagnosticsAndMultiContextLifecycle (diag=\"" << diag << "\")\n";
 }
 
+void WriteTinyTga2x2(const std::filesystem::path& path) {
+    // 18-byte uncompressed 32-bit RGBA TGA + 2x2 opaque orange pixels
+    uint8_t data[18 + 16] = {
+        0, 0, 2, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 2, 0, 2, 0, 32, 0x20,
+        0x20, 0x80, 0xFF, 0xFF,  0x20, 0x80, 0xFF, 0xFF,
+        0x20, 0x80, 0xFF, 0xFF,  0x20, 0x80, 0xFF, 0xFF
+    };
+    std::ofstream ofs(path, std::ios::binary);
+    ofs.write(reinterpret_cast<const char*>(data), sizeof(data));
+}
+
+void WriteOversizedPngHeader(const std::filesystem::path& path, uint32_t w, uint32_t h) {
+    uint8_t png[33] = {
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0x00, 0x00, 0x00, 0x0D,
+        'I', 'H', 'D', 'R',
+        static_cast<uint8_t>((w >> 24) & 0xFF), static_cast<uint8_t>((w >> 16) & 0xFF),
+        static_cast<uint8_t>((w >> 8) & 0xFF),  static_cast<uint8_t>(w & 0xFF),
+        static_cast<uint8_t>((h >> 24) & 0xFF), static_cast<uint8_t>((h >> 16) & 0xFF),
+        static_cast<uint8_t>((h >> 8) & 0xFF),  static_cast<uint8_t>(h & 0xFF),
+        8, 6, 0, 0, 0,
+        0, 0, 0, 0
+    };
+    uint32_t crc = 0xFFFFFFFFu;
+    for (int i = 12; i < 29; ++i) {
+        crc ^= png[i];
+        for (int b = 0; b < 8; ++b) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+    }
+    crc ^= 0xFFFFFFFFu;
+    png[29] = static_cast<uint8_t>((crc >> 24) & 0xFF);
+    png[30] = static_cast<uint8_t>((crc >> 16) & 0xFF);
+    png[31] = static_cast<uint8_t>((crc >> 8) & 0xFF);
+    png[32] = static_cast<uint8_t>(crc & 0xFF);
+    std::ofstream ofs(path, std::ios::binary);
+    ofs.write(reinterpret_cast<const char*>(png), sizeof(png));
+}
+
+void TestMultiContextSharedTexturesAndFlexbox(const std::filesystem::path& root) {
+    // Regression for B1: shared RmlUi font atlas & <img> textures must upload cleanly to sibling/new contexts
+    // even after earlier contexts render or are destroyed. Also exercises display:flex + border-radius.
+    WriteTinyTga2x2(root / "tiny.tga");
+    std::string fontPath = FindSystemFont();
+
+    const char* rml = R"RML(
+<rml>
+<head>
+<style>
+  body, div { display: block; }
+  body { margin: 0; padding: 0; width: 100%; height: 100%; font-family: sans-serif; font-size: 16px; color: #ffffff; }
+  .row { display: flex; flex-direction: row; gap: 8px; padding: 8px; border-radius: 6px; background-color: #203040; }
+  .icon { width: 24px; height: 24px; }
+</style>
+</head>
+<body>
+  <div class="row">
+    <img class="icon" src="tiny.tga" />
+    <div>多上下文共享纹理测试</div>
+  </div>
+</body>
+</rml>
+)RML";
+
+    char err[256] = {};
+    auto* ctx1 = ca_ui_context_create("shared_1", PathToUtf8(root).c_str(), 400, 200, 1.0f, err, sizeof(err));
+    auto* ctx2 = ca_ui_context_create("shared_2", PathToUtf8(root).c_str(), 400, 200, 1.0f, err, sizeof(err));
+    Require(ctx1 != nullptr && ctx2 != nullptr, "Failed creating shared texture test contexts");
+    if (!fontPath.empty()) {
+        Require(ca_ui_load_font_face(ctx1, fontPath.c_str(), 1, 1, err, sizeof(err)) == 0, "Font load failed");
+    }
+
+    Require(ca_ui_load_document_memory(ctx1, rml, 1, err, sizeof(err)) != 0, "ctx1 doc load failed");
+    Require(ca_ui_load_document_memory(ctx2, rml, 1, err, sizeof(err)) != 0, "ctx2 doc load failed");
+    ca_ui_update(ctx1, 0.016);
+    ca_ui_update(ctx2, 0.016);
+
+    ca_ui_frame_data_t f1{}, f2{};
+    Require(ca_ui_render(ctx1, &f1) == 0, "ctx1 render failed");
+    Require(ca_ui_render(ctx2, &f2) == 0, "ctx2 render failed");
+
+    auto countTextured = [](const ca_ui_frame_data_t& f) {
+        uint32_t n = 0;
+        for (uint32_t i = 0; i < f.draw_cmd_count; ++i) {
+            if (f.draw_cmds[i].texture_id != 0) ++n;
+        }
+        return n;
+    };
+    Require(countTextured(f1) >= 1 && f1.tex_upload_count >= 1, "ctx1 must upload & draw textured font/img");
+    Require(countTextured(f2) >= 1 && f2.tex_upload_count >= 1, "B1 regression: ctx2 did not receive shared texture uploads!");
+
+    // Destroy ctx1 while ctx2 remains alive, then spawn ctx3 -> ctx3 MUST still receive texture uploads!
+    ca_ui_context_destroy(ctx1);
+    auto* ctx3 = ca_ui_context_create("shared_3", PathToUtf8(root).c_str(), 400, 200, 1.0f, err, sizeof(err));
+    Require(ctx3 != nullptr, "ctx3 create failed");
+    Require(ca_ui_load_document_memory(ctx3, rml, 1, err, sizeof(err)) != 0, "ctx3 doc load failed");
+    ca_ui_update(ctx3, 0.016);
+    ca_ui_frame_data_t f3{};
+    Require(ca_ui_render(ctx3, &f3) == 0, "ctx3 render failed");
+    Require(countTextured(f3) >= 1 && f3.tex_upload_count >= 1, "B1 regression: ctx3 did not receive shared texture uploads after ctx1 destroy!");
+
+    ca_ui_context_destroy(ctx2);
+    ca_ui_context_destroy(ctx3);
+    std::cout << "PASS: TestMultiContextSharedTexturesAndFlexbox (f1Tex=" << f1.tex_upload_count
+              << ", f2Tex=" << f2.tex_upload_count << ", f3Tex=" << f3.tex_upload_count << ")\n";
+}
+
+void TestOversizedImageGuardTrailingSlashRootAndUtf8Truncation(const std::filesystem::path& baseDir) {
+    // NB5: Non-existent contentRoot with trailing slash
+    auto delayedRoot = baseDir / "DelayedRoot";
+    std::string trailingRoot = PathToUtf8(delayedRoot) + "/";
+    char err[256] = {};
+    auto* ctx = ca_ui_context_create("edge_cases", trailingRoot.c_str(), 320, 200, 1.0f, err, sizeof(err));
+    Require(ctx != nullptr, "NB5 regression: failed creating context with trailing-slash non-existent root");
+
+    std::filesystem::create_directories(delayedRoot);
+    WriteOversizedPngHeader(delayedRoot / "bomb.png", 20000, 2);
+    {
+        std::ofstream ofs(delayedRoot / "valid.rml");
+        ofs << "<rml><head><style>body, img { display: block; } img { width: 32px; height: 32px; }</style></head>"
+               "<body><img src=\"bomb.png\" /></body></rml>";
+    }
+
+    uint32_t doc = ca_ui_load_document(ctx, "valid.rml", 1, err, sizeof(err));
+    Require(doc != 0, "NB5 regression: valid document inside trailing-slash delayed root failed to load");
+    ca_ui_update(ctx, 0.016);
+    ca_ui_frame_data_t f{};
+    Require(ca_ui_render(ctx, &f) == 0, "Render with oversized image failed");
+    Require(f.tex_upload_count == 0, "NB2 regression: oversized 20000x2 image must be rejected before upload");
+
+    // NB3: Empty/whitespace reload must fail cleanly and preserve previous document
+    {
+        std::ofstream ofs(delayedRoot / "valid.rml");
+        ofs << "   \n\t  ";
+    }
+    Require(ca_ui_reload_document(ctx, doc, err, sizeof(err)) != 0,
+            "NB3 regression: empty/whitespace reload must fail instead of unloading valid document");
+    ca_ui_update(ctx, 0.016);
+    Require(ca_ui_render(ctx, &f) == 0, "Render after rejected empty reload failed");
+
+    // NB6: UTF-8 safe truncation for long CJK string (> 256 bytes)
+    Require(ca_ui_model_begin(ctx, "utf8", err, sizeof(err)) == 0, "utf8 model_begin failed");
+    Require(ca_ui_model_bind_string(ctx, "utf8", "msg", "") == 0, "utf8 bind_string failed");
+    Require(ca_ui_model_seal(ctx, "utf8") == 0, "utf8 model_seal failed");
+    std::string longCjk;
+    for (int i = 0; i < 120; ++i) longCjk += "\xE6\xB5\x8B"; // "测" (3 bytes each -> 360 bytes)
+    Require(ca_ui_model_set_string(ctx, "utf8", "msg", longCjk.c_str()) == 0, "set_string longCjk failed");
+
+    char out[256] = {};
+    Require(ca_ui_model_get_string(ctx, "utf8", "msg", out, sizeof(out)) == 0, "get_string longCjk failed");
+    size_t len = std::strlen(out);
+    Require(len > 0 && len < sizeof(out) && (len % 3 == 0),
+            "NB6 regression: truncated UTF-8 string split a 3-byte CJK character!");
+    for (size_t i = 0; i < len; i += 3) {
+        Require(static_cast<uint8_t>(out[i]) == 0xE6 &&
+                static_cast<uint8_t>(out[i + 1]) == 0xB5 &&
+                static_cast<uint8_t>(out[i + 2]) == 0x8B,
+                "NB6 regression: invalid UTF-8 sequence after truncation!");
+    }
+
+    ca_ui_context_destroy(ctx);
+    std::cout << "PASS: TestOversizedImageGuardTrailingSlashRootAndUtf8Truncation (truncatedBytes=" << len << ")\n";
+}
+
 } // namespace
 
 int main() {
@@ -266,6 +429,8 @@ int main() {
     TestRetainedGeometryCachingAndScissorClamp(contentRoot);
     TestMvvmEventsTwoWaySliderAndCjkFont(contentRoot);
     TestPathTraversalDiagnosticsAndMultiContextLifecycle(contentRoot);
+    TestMultiContextSharedTexturesAndFlexbox(contentRoot);
+    TestOversizedImageGuardTrailingSlashRootAndUtf8Truncation(baseDir);
 
     std::filesystem::remove_all(baseDir, ec);
     std::cout << "ALL RuntimeUiNativeTests PASSED!\n";

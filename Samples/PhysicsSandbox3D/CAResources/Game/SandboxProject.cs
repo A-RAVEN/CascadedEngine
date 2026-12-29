@@ -170,8 +170,13 @@ public sealed class SandboxProject : IGameScript, IWorkerConsumer, IProjectRende
             if (playWorld == null) return;
 
             bool uiBlocking = uiPauseMenuOpen || (uiContext != null && uiContext.BlocksGameplayInput);
-            if (character != null && update.Input != null && !uiBlocking)
-                character.LatchInput(update.Input);
+            if (character != null)
+            {
+                // Always latch zero input when UI blocks gameplay so movement never stays stuck across hover/pause.
+                character.LatchInput(!uiBlocking && update.Input != null
+                    ? CharacterInput3D.FromSnapshot(update.Input)
+                    : default);
+            }
 
             bool effectivePaused = uiPauseMenuOpen || (update.Simulation?.Paused ?? false);
             if (!uiPauseMenuOpen)

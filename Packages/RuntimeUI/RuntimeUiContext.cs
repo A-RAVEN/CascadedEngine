@@ -16,8 +16,9 @@ public sealed class RuntimeUiContext : IDisposable
     {
         public uint DocId;
         public string RelativePath;
+        public readonly List<string> ExtraWatchRelativePaths = new();
         public readonly List<string> WatchedFiles = new();
-        public readonly Dictionary<string, (DateTime WriteUtc, byte[] Hash)> FileStamps = new(StringComparer.OrdinalIgnoreCase);
+        public readonly Dictionary<string, (bool Existed, DateTime WriteUtc, byte[] Hash)> FileStamps = new(StringComparer.OrdinalIgnoreCase);
     }
 
     private readonly object gate = new();
@@ -309,14 +310,15 @@ public sealed class RuntimeUiContext : IDisposable
                 throw new InvalidDataException($"加载 RML 文档失败：{relativePath}（{RuntimeUiNative.ReadUtf8Z(err)}）");
 
             var watched = new WatchedDocument { DocId = docId, RelativePath = relativePath };
-            RegisterWatchFile(watched, relativePath);
             if (extraWatchRelativePaths != null)
             {
                 foreach (string extra in extraWatchRelativePaths)
-                    RegisterWatchFile(watched, extra);
+                {
+                    if (!string.IsNullOrWhiteSpace(extra))
+                        watched.ExtraWatchRelativePaths.Add(extra);
+                }
             }
-            // Automatically watch sibling .rcss files referenced via <link ... href="..."/>
-            DiscoverLinkedStylesheets(watched, relativePath);
+            RebuildWatchedFiles(watched);
             watchedDocs[docId] = watched;
             return docId;
         }
@@ -360,6 +362,8 @@ public sealed class RuntimeUiContext : IDisposable
                 RecordDiagnostic($"[HotReload] {RuntimeUiNative.ReadUtf8Z(err)}");
                 return false;
             }
+            if (watchedDocs.TryGetValue(docId, out var watched))
+                RebuildWatchedFiles(watched);
             return true;
         }
     }
@@ -399,17 +403,26 @@ public sealed class RuntimeUiContext : IDisposable
                 bool changed = false;
                 foreach (string fullPath in doc.WatchedFiles)
                 {
-                    if (!File.Exists(fullPath)) continue;
+                    bool exists = File.Exists(fullPath);
+                    doc.FileStamps.TryGetValue(fullPath, out var prev);
+                    if (!exists)
+                    {
+                        if (prev.Existed)
+                        {
+                            doc.FileStamps[fullPath] = (false, default, null);
+                            changed = true;
+                        }
+                        continue;
+                    }
                     DateTime writeUtc = File.GetLastWriteTimeUtc(fullPath);
-                    if (doc.FileStamps.TryGetValue(fullPath, out var prev) && prev.WriteUtc == writeUtc)
+                    if (prev.Existed && prev.WriteUtc == writeUtc)
                         continue;
                     try
                     {
                         byte[] bytes = File.ReadAllBytes(fullPath);
                         byte[] hash = SHA256.HashData(bytes);
-                        bool hashDiff = !doc.FileStamps.TryGetValue(fullPath, out prev) ||
-                                        prev.Hash == null || !prev.Hash.AsSpan().SequenceEqual(hash);
-                        doc.FileStamps[fullPath] = (writeUtc, hash);
+                        bool hashDiff = !prev.Existed || prev.Hash == null || !prev.Hash.AsSpan().SequenceEqual(hash);
+                        doc.FileStamps[fullPath] = (true, writeUtc, hash);
                         if (hashDiff) changed = true;
                     }
                     catch (IOException)
@@ -432,11 +445,32 @@ public sealed class RuntimeUiContext : IDisposable
         return reloaded;
     }
 
+    private void RebuildWatchedFiles(WatchedDocument doc)
+    {
+        doc.WatchedFiles.Clear();
+        RegisterWatchFile(doc, doc.RelativePath);
+        foreach (string extra in doc.ExtraWatchRelativePaths)
+            RegisterWatchFile(doc, extra);
+        DiscoverLinkedStylesheets(doc, doc.RelativePath);
+    }
+
+    private static bool IsStrictlyInsideRoot(string rootFull, string candidateFull)
+    {
+        if (string.IsNullOrEmpty(rootFull) || string.IsNullOrEmpty(candidateFull)) return false;
+        string rel = Path.GetRelativePath(rootFull, candidateFull);
+        if (string.IsNullOrEmpty(rel) || Path.IsPathRooted(rel)) return false;
+        if (rel == ".." ||
+            rel.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
+            rel.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal))
+            return false;
+        return true;
+    }
+
     private void RegisterWatchFile(WatchedDocument doc, string relativePath)
     {
         if (string.IsNullOrEmpty(contentRoot) || string.IsNullOrWhiteSpace(relativePath)) return;
         string full = Path.GetFullPath(Path.Combine(contentRoot, relativePath.Replace('/', Path.DirectorySeparatorChar)));
-        if (!full.StartsWith(contentRoot, StringComparison.OrdinalIgnoreCase)) return;
+        if (!IsStrictlyInsideRoot(contentRoot, full)) return;
         if (!doc.WatchedFiles.Contains(full))
         {
             doc.WatchedFiles.Add(full);
@@ -445,9 +479,13 @@ public sealed class RuntimeUiContext : IDisposable
                 try
                 {
                     byte[] hash = SHA256.HashData(File.ReadAllBytes(full));
-                    doc.FileStamps[full] = (File.GetLastWriteTimeUtc(full), hash);
+                    doc.FileStamps[full] = (true, File.GetLastWriteTimeUtc(full), hash);
                 }
                 catch (IOException) { }
+            }
+            else
+            {
+                doc.FileStamps[full] = (false, default, null);
             }
         }
     }
@@ -456,24 +494,28 @@ public sealed class RuntimeUiContext : IDisposable
     {
         if (string.IsNullOrEmpty(contentRoot)) return;
         string full = Path.GetFullPath(Path.Combine(contentRoot, rmlRelPath.Replace('/', Path.DirectorySeparatorChar)));
-        if (!File.Exists(full)) return;
+        if (!IsStrictlyInsideRoot(contentRoot, full) || !File.Exists(full)) return;
         try
         {
             string text = File.ReadAllText(full);
             string baseDir = Path.GetDirectoryName(rmlRelPath.Replace('\\', '/')) ?? string.Empty;
-            int idx = 0;
-            while ((idx = text.IndexOf("href=\"", idx, StringComparison.OrdinalIgnoreCase)) >= 0)
+            foreach (char quote in new[] { '"', '\'' })
             {
-                idx += 6;
-                int end = text.IndexOf('"', idx);
-                if (end < 0) break;
-                string href = text.Substring(idx, end - idx).Trim();
-                if (href.EndsWith(".rcss", StringComparison.OrdinalIgnoreCase))
+                string marker = "href=" + quote;
+                int idx = 0;
+                while ((idx = text.IndexOf(marker, idx, StringComparison.OrdinalIgnoreCase)) >= 0)
                 {
-                    string rel = string.IsNullOrEmpty(baseDir) ? href : baseDir + "/" + href;
-                    RegisterWatchFile(doc, rel);
+                    idx += marker.Length;
+                    int end = text.IndexOf(quote, idx);
+                    if (end < 0) break;
+                    string href = text.Substring(idx, end - idx).Trim();
+                    if (href.EndsWith(".rcss", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string rel = string.IsNullOrEmpty(baseDir) ? href : baseDir + "/" + href;
+                        RegisterWatchFile(doc, rel);
+                    }
+                    idx = end + 1;
                 }
-                idx = end + 1;
             }
         }
         catch (IOException) { }
@@ -565,12 +607,8 @@ public sealed class RuntimeUiContext : IDisposable
             SendMouseButton(0, true);
             lastLeftDown = true;
         }
-        else if (!nav.LeftDown && lastLeftDown)
-        {
-            SendMouseButton(0, false);
-            lastLeftDown = false;
-        }
-        else if (nav.LeftReleased && lastLeftDown)
+        // Independent check (not else-if) so fast single-frame press+release clicks always deliver mouse-up.
+        if ((nav.LeftReleased || !nav.LeftDown) && lastLeftDown)
         {
             SendMouseButton(0, false);
             lastLeftDown = false;
@@ -616,26 +654,47 @@ public sealed class RuntimeUiContext : IDisposable
         }
 
         // Dispatch managed callbacks OUTSIDE lock (gate) so handlers may safely mutate UI state without deadlock!
+        // Ensure all queued events execute AND post-dispatch flush runs even if an individual handler throws.
         if (dispatched != null && dispatched.Count > 0)
         {
-            foreach (var ev in dispatched)
+            List<Exception> handlerErrors = null;
+            try
             {
-                RuntimeUiDataModel model;
-                lock (gate) models.TryGetValue(ev.Model, out model);
-                if (model == null) continue;
-                if (ev.Kind == RuntimeUiEventKind.Action)
-                    model.DispatchAction(ev.Name, ev.S);
-                else if (ev.Kind == RuntimeUiEventKind.VarChanged)
-                    model.DispatchVarChanged(ev.VarType, ev.Name, ev.F, ev.I, ev.B, ev.S);
-            }
-            // Flush any data-model mutations made by event handlers immediately so clicks/sliders render with 0-frame lag.
-            lock (gate)
-            {
-                if (!disposed && handle != 0)
+                foreach (var ev in dispatched)
                 {
-                    RuntimeUiNative.ca_ui_update(handle, 0.0);
-                    DrainNativeDiagnosticsLocked();
+                    RuntimeUiDataModel model;
+                    lock (gate) models.TryGetValue(ev.Model, out model);
+                    if (model == null) continue;
+                    try
+                    {
+                        if (ev.Kind == RuntimeUiEventKind.Action)
+                            model.DispatchAction(ev.Name, ev.S);
+                        else if (ev.Kind == RuntimeUiEventKind.VarChanged)
+                            model.DispatchVarChanged(ev.VarType, ev.Name, ev.F, ev.I, ev.B, ev.S);
+                    }
+                    catch (Exception ex)
+                    {
+                        (handlerErrors ??= new()).Add(ex);
+                    }
                 }
+            }
+            finally
+            {
+                // Flush any data-model mutations made by event handlers immediately so clicks/sliders render with 0-frame lag.
+                lock (gate)
+                {
+                    if (!disposed && handle != 0)
+                    {
+                        RuntimeUiNative.ca_ui_update(handle, 0.0);
+                        DrainNativeDiagnosticsLocked();
+                    }
+                }
+            }
+            if (handlerErrors != null)
+            {
+                if (handlerErrors.Count == 1)
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(handlerErrors[0]).Throw();
+                throw new AggregateException(handlerErrors);
             }
         }
     }

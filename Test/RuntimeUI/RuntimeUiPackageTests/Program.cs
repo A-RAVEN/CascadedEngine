@@ -26,7 +26,8 @@ internal static class Program
         TestHotReloadAndCorruptStylesheetDiagnostics();
         TestUiAssetCreatorsAndSceneComponentRegistration();
         TestRepeatedCreateDisposeAndPathTraversal();
-        Console.WriteLine("PASS: RuntimeUiPackageTests (MVVM & two-way slider, ViewportNavigation input isolation, hot-reload & corrupt CSS diagnostics, .rml/.rcss asset creators, ui.document component, repeated Dispose)");
+        TestReviewRegressionsFastClickSiblingWatchDeleteLinkAndExceptions();
+        Console.WriteLine("PASS: RuntimeUiPackageTests (MVVM & two-way slider, ViewportNavigation input isolation, hot-reload & corrupt CSS diagnostics, .rml/.rcss asset creators, ui.document component, repeated Dispose, B2/B4/NB3/NB4 regressions)");
     }
 
     private static void TestMvvmNavigationInputIsolationAndEvents()
@@ -222,6 +223,113 @@ internal static class Program
         finally
         {
             Directory.Delete(root, true);
+        }
+    }
+
+    private static void TestReviewRegressionsFastClickSiblingWatchDeleteLinkAndExceptions()
+    {
+        string parent = TempDir();
+        string root = Path.Combine(parent, "CAResources");
+        string evilRoot = Path.Combine(parent, "CAResourcesEvil");
+        Directory.CreateDirectory(Path.Combine(root, "UI"));
+        Directory.CreateDirectory(evilRoot);
+        try
+        {
+            // B2: Sibling prefix collision in RegisterWatchFile
+            string evilCss = Path.Combine(evilRoot, "evil.rcss");
+            File.WriteAllText(evilCss, "body { background-color: #111; }");
+            string s1Css = Path.Combine(root, "UI", "S1.rcss");
+            string s2Css = Path.Combine(root, "UI", "S2.rcss");
+            string rmlPath = Path.Combine(root, "UI", "Panel.rml");
+            File.WriteAllText(s1Css, "body, div { display: block; } #p { width: 80px; height: 40px; background-color: #4488ff; }");
+            File.WriteAllText(s2Css, "body, div { display: block; } #p { width: 120px; height: 60px; background-color: #44ff88; }");
+            File.WriteAllText(rmlPath,
+                "<rml><head>" +
+                "<link type=\"text/rcss\" href=\"S1.rcss\" />" +
+                "<link type=\"text/rcss\" href=\"../../CAResourcesEvil/evil.rcss\" />" +
+                "</head><body><div id=\"p\"></div></body></rml>");
+
+            using var ctx = new RuntimeUiContext("regressions", root, 400, 300, 1.0f);
+            ctx.LoadDocument("UI/Panel.rml", showImmediately: true, extraWatchRelativePaths: new[] { "../../CAResourcesEvil/evil.rcss" });
+            ctx.Update(0.016);
+
+            File.WriteAllText(evilCss, "body { background-color: #999; }");
+            File.SetLastWriteTimeUtc(evilCss, DateTime.UtcNow.AddSeconds(2));
+            Require(ctx.PollHotReload(0.5, pollIntervalSeconds: 0.1) == 0,
+                "B2 regression: editing sibling CAResourcesEvil file must NOT trigger hot-reload watch!");
+
+            // NB3a: Deleting a watched .rcss must trigger hot-reload
+            File.Delete(s1Css);
+            Require(ctx.PollHotReload(0.5, pollIntervalSeconds: 0.1) == 1,
+                "NB3 regression: deleting watched S1.rcss must trigger hot-reload!");
+
+            // NB3b: Dynamically adding a newly-linked single-quoted .rcss after reload must be watched
+            File.WriteAllText(rmlPath,
+                "<rml><head><link type='text/rcss' href='S2.rcss' /></head><body><div id='p'></div></body></rml>");
+            File.SetLastWriteTimeUtc(rmlPath, DateTime.UtcNow.AddSeconds(4));
+            Require(ctx.PollHotReload(0.5, pollIntervalSeconds: 0.1) == 1,
+                "NB3 regression: editing Panel.rml to add S2.rcss must reload");
+
+            File.WriteAllText(s2Css, "body, div { display: block; } #p { width: 140px; height: 70px; background-color: #ff8844; }");
+            File.SetLastWriteTimeUtc(s2Css, DateTime.UtcNow.AddSeconds(6));
+            Require(ctx.PollHotReload(0.5, pollIntervalSeconds: 0.1) == 1,
+                "NB3 regression: newly linked S2.rcss was not watched after reload!");
+
+            // NB3c: Empty/whitespace .rml save must NOT unload valid document
+            File.WriteAllText(rmlPath, "   \r\n\t  ");
+            File.SetLastWriteTimeUtc(rmlPath, DateTime.UtcNow.AddSeconds(8));
+            Require(ctx.PollHotReload(0.5, pollIntervalSeconds: 0.1) == 0,
+                "NB3 regression: whitespace-only RML must refuse reload and preserve existing document");
+
+            // B4 & NB4: Single-frame fast click (LeftPressed | LeftReleased in same frame) + exception resilience across multiple queued events
+            int fastClicks = 0;
+            bool secondRan = false;
+            var model = ctx.CreateDataModel("fast")
+                .BindString("label", "init")
+                .BindAction("hit", _ => fastClicks++)
+                .BindAction("boom", _ => throw new InvalidOperationException("intentional test exception"))
+                .BindAction("after", _ => secondRan = true)
+                .Seal();
+            ctx.LoadDocumentFromMemory("""
+                <rml><head><style>
+                  body, button { display: block; }
+                  body { margin: 0; width: 100%; height: 100%; }
+                  #b1 { position: absolute; left: 10px; top: 10px; width: 100px; height: 40px; }
+                  #b2 { position: absolute; left: 120px; top: 10px; width: 100px; height: 40px; }
+                  #b3 { position: absolute; left: 230px; top: 10px; width: 100px; height: 40px; }
+                </style></head>
+                <body data-model="fast">
+                  <button id="b1" data-event-click="hit()">Hit</button>
+                  <button id="b2" data-event-click="boom()">Boom</button>
+                  <button id="b3" data-event-click="after()">After</button>
+                </body></rml>
+                """, showImmediately: true);
+            ctx.Update(0.016);
+
+            // B4: Single-frame fast click on #b1
+            var fastNav = new ViewportNavigation(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.016f, 50f, 25f,
+                ViewportNavFlags.Hovered | ViewportNavFlags.Focused | ViewportNavFlags.LeftPressed | ViewportNavFlags.LeftReleased);
+            ctx.FeedViewportNavigation(in fastNav);
+            ctx.Update(0.016);
+            Require(fastClicks == 1, $"B4 regression: single-frame fast click did not trigger action (fastClicks={fastClicks})");
+
+            // NB4: Queue both #b2 (throws) and #b3 (succeeds) in same tick -> #b3 must STILL run and exception must propagate
+            var click2 = new ViewportNavigation(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.016f, 160f, 25f,
+                ViewportNavFlags.Hovered | ViewportNavFlags.Focused | ViewportNavFlags.LeftPressed | ViewportNavFlags.LeftReleased);
+            var click3 = new ViewportNavigation(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.016f, 270f, 25f,
+                ViewportNavFlags.Hovered | ViewportNavFlags.Focused | ViewportNavFlags.LeftPressed | ViewportNavFlags.LeftReleased);
+            ctx.FeedViewportNavigation(in click2);
+            ctx.FeedViewportNavigation(in click3);
+            bool caught = false;
+            try { ctx.Update(0.016); }
+            catch (InvalidOperationException ex) when (ex.Message == "intentional test exception") { caught = true; }
+            Require(caught && secondRan, $"NB4 regression: handler exception blocked subsequent queued event (caught={caught}, secondRan={secondRan})");
+            model.SetString("label", "post-exception-ok");
+            ctx.Update(0.016);
+        }
+        finally
+        {
+            Directory.Delete(parent, true);
         }
     }
 }

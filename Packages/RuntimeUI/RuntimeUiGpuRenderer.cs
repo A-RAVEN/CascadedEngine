@@ -56,6 +56,7 @@ public sealed class RuntimeUiGpuRenderer : IDisposable
     private readonly Dictionary<uint, Gfx.GPUTexture> textures = new();
     private readonly List<CachedUniformBuffer> uniformSlots = new();
     private Gfx.GPUTexture whiteTexture;
+    private RuntimeUiContext boundContext;
     private bool disposed;
 
     private static readonly VertexInputsDescriptor UiVertexLayout = new()
@@ -99,6 +100,13 @@ public sealed class RuntimeUiGpuRenderer : IDisposable
         ArgumentNullException.ThrowIfNull(context);
         if (disposed || context.IsDisposed || frame.Width == 0 || frame.Height == 0)
             return true;
+
+        // If bound to a fresh RuntimeUiContext (e.g. Play -> Stop -> Play), evict prior session's GPU cache cleanly.
+        if (!ReferenceEquals(boundContext, context))
+        {
+            ResetSessionCache();
+            boundContext = context;
+        }
 
         var root = frame.Device.FindShaderRootStructData(shaderPath);
         if (root == null)
@@ -355,16 +363,22 @@ public sealed class RuntimeUiGpuRenderer : IDisposable
         return rendered && ok;
     }
 
-    public void Dispose()
+    public void ResetSessionCache()
     {
-        if (disposed) return;
-        disposed = true;
         foreach (var g in geometries.Values) g.Dispose();
         geometries.Clear();
         foreach (var t in textures.Values) t.Dispose();
         textures.Clear();
         foreach (var u in uniformSlots) u.Dispose();
         uniformSlots.Clear();
+    }
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        boundContext = null;
+        ResetSessionCache();
         whiteTexture?.Dispose();
         whiteTexture = null;
     }
