@@ -680,6 +680,17 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | ASSET-05a | [`separate-source-resources-and-runtime-assets`](../openspec/changes/archive/2026-12-29-separate-source-resources-and-runtime-assets/evidence/verification.md) | 已归档 2026-12-29 | `CAResources/`（纯源文件）与 `CAAssets/`（全部引擎直用文件）彻底分离：`.gitignore` 精准仅忽略机器产物、`.scene`/`.cue`/`.rml`/`.rcss` 归位 `CAAssets/`、`.cue` 直引 `.aud` 且移除 `CAResources/` 后完整可跑、编辑器双根按类型分流创建/保存、`Editor/main.cpp` 无头隔离兼容、`Tools/check_assets.py` 双目录跨界混放拦截与全量双门禁绿过。 |
 | PKG-01 | [`add-standalone-player-and-export`](../openspec/changes/archive/2026-12-29-add-standalone-player-and-export/evidence/verification.md) | 已归档 2026-12-29 | 脱离编辑器与源码目录的便携式独立游戏发布闭环：`CascadedPlayer.exe` 零编辑器/CEF/ImGui/WebView2 污染、支持 `PlayerManifest.json` 双击零参启动、原生独立窗口支持完整玩法输入与 RuntimeUI 鼠标/`Esc` 交互（含编辑器「模式:独立窗」）、`Tools/export_standalone.py` 与编辑器菜单一键导出（原样复制 `CAAssets/` 零 `CAResources/` 零倒腾，`PhysicsSandbox3D` 按需携带 `Jolt`/`Audio`/`RuntimeUI`，`TwoPass2D` 零可选包泄漏），并通过 `Tools/check_standalone_player.py` 双后端静默与真桌面 `--interactive` 双门禁验收。 |
 
+#### 已立项（阶段 8：独立工程目录、Engine SDK 与内置工程管理器）
+
+> **架构裁定（2026-12-29）**：
+> 1. **引擎 SDK 与独立工程目录物理分离（`PROJ-01`）**：引擎侧提供只读自包含 Engine SDK（`bin/`、`tools/`、`sdk/msbuild/Cascaded.Game.{props,targets}`、`sdk/managed/`、`sdk/packages/{Math3D,Jolt,Audio,RuntimeUI}/`、`templates/{empty,2d,3d}/`）；用户工程可放在硬盘任意目录，通过 `EditorProject.json`（v2，向后兼容 v1）声明默认场景与启用可选包，脚本与热重载产物落工程本地 `.cascaded/`，提供 UI/CLI 共用的 `Tools/cascaded_project.py` 模板新建与构建脚手架，彻底解除开发期对仓库相对路径与手写 `build.py` 的依赖。
+> 2. **Godot 式单二进制内置工程管理器（`PROJ-02`）**：不额外维护独立 Hub App，直接双击无参启动 `CascadedEditor.exe`（或显式 `--project-manager`）进入内置 ImGui 工程管理器（最近工程列表持久化、图形化新建工程向导、打开已有外部工程目录、编辑器 `文件 → 工程管理器...` 切换入口），打开/创建后干净拉起 `CascadedEditor.exe --project "<dir>"` 并优雅退出原管理器进程；顺带补齐 ImGui 中文 UI 字形表并保留无头缺目标的非零拦截守卫。
+
+| 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
+| --- | --- | --- | --- |
+| PROJ-01 | [`decouple-external-project-and-engine-sdk`](../openspec/changes/decouple-external-project-and-engine-sdk/proposal.md) | ASSET-05a、PKG-01 | 在仓库外 `%TEMP%` 组装独立只读 Engine SDK 并用 `empty`/`2d`/`3d` 模板在另一独立目录新建外部工程：MSBuild 按 `<CascadedPackages>` 自动解析预编译可选包（2D 零泄漏）、工程本地 `.cascaded/build/` 产出、外部 SDK `CascadedEditor.exe` 双后端打开与 `.cs`/`.slang` 热编译生效、外部 SDK 导出独立 `CascadedPlayer.exe` 双后端运行读回非空白像素，且既有 `Samples/` 零回归。 |
+| PROJ-02 | [`add-editor-project-manager`](../openspec/changes/add-editor-project-manager/proposal.md) | PROJ-01 | 无参双击启动 `CascadedEditor.exe` 进入内置 ImGui 工程管理器（零 CEF 子进程、零 `IImGui` 指纹变化、中文字形零 `?`），通过 `Tools/check_project_manager.py` 双门禁验收：双后端 `--project-manager --headless` 静默通过、最近工程持久化与失效/损坏恢复、真桌面 `SendInput` 新建外部 3D 工程并干净进程移交进入编辑器主窗、编辑器内 `文件 → 工程管理器...` 切换与锁屏 `ENVIRONMENT_BLOCKED`（退出码 `3`）。 |
+
 #### 后续候选 change
 
 下表为排期建议，尚未创建 OpenSpec 工件。前置列标明可以并行的部分。
@@ -688,6 +699,7 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | --- | --- | --- | --- |
 | 资产身份策略下放 | ASSET-05 `declare-asset-identity-storage-per-type` | 3D-08（可独立推进） | 将当前集中在 `AssetMeta.cs` 中的硬编码身份存储判定（是否生成旁路 `.meta` / 文件头内嵌 `assetGuid` / 不分配身份）下放到资源类型能力契约（如 `AssetIdentityStorageMode`: `None` / `EmbeddedHeader` / `SidecarMeta` 挂载至 `AssetTypeCapabilities` 或资源类型描述符），支持引擎内置类型、可选包与工程自定义扩展名各自声明身份存储策略与跨大类改后缀守卫，同时为未显式登记的未知文件和无程序集离线扫描保留默认兜底规则。 |
 | 源-产强绑定与无源直通缓存服 | ASSET-06 `decouple-source-files-and-artifact-cache` | 3D-08、ASSET-05（可先于多端发布推进） | 面向中大型团队与资产服务器协作，**不采用源文件与导入产物断连的孤立模式**，而是建立统一的「源-产强绑定 + 源文件可缺省（仅产物只读直通）+ 远程 DDC/产物缓存服」管线（统一覆盖音频 `.aud`、贴图 `.tex`、模型 `.mesh` 等外部导入型资产）：① 本地含源文件时按 `assetGuid` + 逻辑路径 + `sourceHash/importHash` 自动增量重导并可推送产物至资产缓存服；② 程序/策划/QA 稀疏检出跳过大体积源素材目录时，导入器与运行时不因缺源文件报错，而是按逻辑资产身份直接命中本地 `CAAssets/` 或从资产服务器按 `(assetGuid, importHash, platform)` 拉取导入产物运行与预览；③ 资产浏览器统一展示逻辑资产并标记「本地含源 / 仅产物只读」状态，仅在修改导入设置或重导时提示拉取源文件。 |
+| 编辑器通用资源自动重导入与热刷新 | ASSET-07 `editor-auto-reimport-and-asset-hot-reload` | ASSET-05a（可与 ASSET-05/06 并行） | 补齐编辑器对非代码/非 Shader 资源的统一自动刷新闭环（对齐现有 `.cs`/`.slang` 热重载体验）：① 常驻监听 `CAResources/`，当贴图（`.png`/`.jpg`）、模型（`.obj`）、音频源（`.wav`/`.ogg`/`.mp3`/`.flac`）新增、修改或删除时防抖并在后台按内容哈希增量触发对应导入器更新 `CAAssets/` 产物（`.tex`/`.mesh`/`.aud`），导入失败保活旧产物并在 Console 输出诊断；② 常驻监听 `CAAssets/`，当导入产物落盘或外部编辑 `.rml`/`.rcss`/`.cue`/`.mat` 等原生资产时，自动推送资产浏览器刷新并对已加载的贴图、网格、音频与 RuntimeUI 文档执行安全边界热重载（Play 期间不撕裂运行态资源）。 |
 
 **优先跑通试玩。** 资源身份和 Prefab 依次推进，这条线可与物理和角色控制并行，首个手工摆放的关卡无需等待两者。沙盒可玩后，按内容需要分别立项骨骼与动画采样、蒙皮接入、空间音频和运行时 UI。蒙皮与图形开发线共同核对接口。阶段 7 用同一工程验证独立发布。
 
