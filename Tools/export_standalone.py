@@ -1,0 +1,443 @@
+#!/usr/bin/env python3
+"""Self-contained standalone game exporter for CascadedEngine (PKG-01).
+
+Exports any compliant CascadedEngine project (2D, 3D, or empty) into a portable,
+zero-arg double-clickable directory containing:
+- CascadedPlayer.exe + minimal engine runtime DLLs (transitive PE import closure)
+- PresentationShaders/ + PresentationShaders.shader-manifests/
+- Game/GameScripts.dll + GameScripts.deps.json + project-selected optional package DLLs
+- CAAssets/ + CAAssets.shader-manifests/ (copied verbatim, filtered to selected backend(s))
+- PlayerManifest.json (declaring single assetRoot="CAAssets")
+
+Strictly excludes: CAResources/, CascadedEditor.exe, CefWebView.dll, cef/, IMGUI*,
+WebView2*, EditorShaders/, GPUBackendTester.exe, ShaderLibraryCompiler.exe, .pdb/.ilk,
+and pure source files (.cs/.slang/.wav/.meta).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+FORBIDDEN_NAME_SUBSTRINGS = (
+    "cascadededitor",
+    "cefwebview",
+    "libcef",
+    "imgui",
+    "webview2",
+    "editorshaders",
+    "gpubackendtester",
+    "shaderlibrarycompiler",
+    "shadercompilerslang",
+    "slang-compiler",
+    "slang-glslang",
+    "libclang",
+    "codegen",
+)
+FORBIDDEN_DIR_NAMES = {"caresources", "cef", "editorshaders", "editor-web", ".cascaded"}
+FORBIDDEN_EXTS = {
+    ".pdb", ".ilk", ".exp", ".lib",
+    ".cs", ".slang", ".hslang",
+    ".wav", ".ogg", ".mp3", ".flac",
+    ".obj", ".fbx", ".gltf", ".glb",
+    ".meta",
+}
+
+
+def read_pe_imports(pe_path: Path) -> list[str]:
+    """Parse PE32/PE32+ import directory DLL names using only stdlib."""
+    data = pe_path.read_bytes()
+    if len(data) < 64 or data[:2] != b"MZ":
+        return []
+    pe_off = struct.unpack_from("<I", data, 0x3C)[0]
+    if pe_off + 24 > len(data) or data[pe_off : pe_off + 4] != b"PE\x00\x00":
+        return []
+    num_sections = struct.unpack_from("<H", data, pe_off + 6)[0]
+    opt_size = struct.unpack_from("<H", data, pe_off + 20)[0]
+    opt_off = pe_off + 24
+    magic = struct.unpack_from("<H", data, opt_off)[0]
+    if magic == 0x20B:  # PE32+
+        import_dir_rva, import_dir_size = struct.unpack_from("<II", data, opt_off + 120)
+    elif magic == 0x10B:  # PE32
+        import_dir_rva, import_dir_size = struct.unpack_from("<II", data, opt_off + 104)
+    else:
+        return []
+    if import_dir_rva == 0 or import_dir_size == 0:
+        return []
+
+    sec_off = opt_off + opt_size
+    sections: list[tuple[int, int, int, int]] = []
+    for i in range(num_sections):
+        off = sec_off + i * 40
+        vsize, vaddr, rsize, roff = struct.unpack_from("<IIII", data, off + 8)
+        sections.append((vaddr, max(vsize, rsize), roff, rsize))
+
+    def rva_to_off(rva: int) -> int | None:
+        for vaddr, span, roff, rsize in sections:
+            if vaddr <= rva < vaddr + span:
+                delta = rva - vaddr
+                if delta < rsize:
+                    return roff + delta
+        return None
+
+    imp_off = rva_to_off(import_dir_rva)
+    if imp_off is None:
+        return []
+    names: list[str] = []
+    while imp_off + 20 <= len(data):
+        ilt_rva, ts, fwd, name_rva, iat_rva = struct.unpack_from("<IIIII", data, imp_off)
+        imp_off += 20
+        if ilt_rva == 0 and name_rva == 0 and iat_rva == 0:
+            break
+        n_off = rva_to_off(name_rva)
+        if n_off is None:
+            continue
+        end = data.find(b"\x00", n_off)
+        if end > n_off:
+            names.append(data[n_off:end].decode("ascii", errors="ignore"))
+    return names
+
+
+def collect_local_pe_closure(bin_dir: Path, seeds: list[Path]) -> list[Path]:
+    """Compute transitive closure of DLLs present in bin_dir imported by seeds."""
+    available = {p.name.lower(): p for p in bin_dir.iterdir() if p.is_file()}
+    queue = list(seeds)
+    visited: dict[str, Path] = {}
+    while queue:
+        cur = queue.pop(0)
+        key = cur.name.lower()
+        if key in visited:
+            continue
+        visited[key] = cur
+        for dep in read_pe_imports(cur):
+            dep_low = dep.lower()
+            if dep_low in available and dep_low not in visited:
+                queue.append(available[dep_low])
+    return sorted(visited.values(), key=lambda p: p.name.lower())
+
+
+def copy_shader_library_dir(src_dir: Path, dst_dir: Path, backends: list[str]) -> int:
+    """Copy selected backend .shLib files and sibling .shader-manifests."""
+    wanted_prefixes = {("vulkan" if b == "vulkan" else "d3d12") for b in backends}
+    lib_files = [
+        ("vulkan", "VulkanShaderLibrary.shLib"),
+        ("d3d12", "D3D12ShaderLibrary.shLib"),
+    ]
+    copied = 0
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    src_manifests = src_dir.parent / f"{src_dir.name}.shader-manifests"
+    dst_manifests = dst_dir.parent / f"{dst_dir.name}.shader-manifests"
+    for key, filename in lib_files:
+        if key not in wanted_prefixes:
+            continue
+        src_lib = src_dir / filename
+        if src_lib.is_file():
+            shutil.copy2(src_lib, dst_dir / filename)
+            copied += 1
+            mf = src_manifests / f"{filename}.manifest"
+            if mf.is_file():
+                dst_manifests.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(mf, dst_manifests / mf.name)
+    return copied
+
+
+def copy_runtime_assets(src_assets: Path, dst_assets: Path, backends: list[str]) -> int:
+    """Copy CAAssets/ verbatim (filtering unselected backend .shLib) + sibling .shader-manifests."""
+    dst_assets.mkdir(parents=True, exist_ok=True)
+    wanted_libs = set()
+    if "vulkan" in backends:
+        wanted_libs.add("vulkanshaderlibrary.shlib")
+    if "d3d12" in backends:
+        wanted_libs.add("d3d12shaderlibrary.shlib")
+
+    file_count = 0
+    if src_assets.is_dir():
+        for src in sorted(src_assets.rglob("*")):
+            if src.is_symlink():
+                continue
+            rel = src.relative_to(src_assets)
+            if src.is_dir():
+                (dst_assets / rel).mkdir(parents=True, exist_ok=True)
+                continue
+            if not src.is_file():
+                continue
+            low = src.name.lower()
+            if low.endswith(".shlib") and low not in wanted_libs:
+                continue
+            dst = dst_assets / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            file_count += 1
+
+    src_manifests = src_assets.parent / "CAAssets.shader-manifests"
+    dst_manifests = dst_assets.parent / "CAAssets.shader-manifests"
+    if src_manifests.is_dir():
+        for mf in sorted(src_manifests.iterdir()):
+            if not mf.is_file() or not mf.name.lower().endswith(".manifest"):
+                continue
+            lib_name = mf.name[: -len(".manifest")].lower()
+            if lib_name not in wanted_libs:
+                continue
+            dst_manifests.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(mf, dst_manifests / mf.name)
+            file_count += 1
+    return file_count
+
+
+def audit_export_directory(export_dir: Path) -> list[str]:
+    """Enforce zero editor/CEF/ImGui/WebView2/CAResources/source-file contamination."""
+    violations: list[str] = []
+    for item in sorted(export_dir.rglob("*")):
+        rel = item.relative_to(export_dir).as_posix()
+        low_name = item.name.lower()
+        if item.is_dir():
+            if low_name in FORBIDDEN_DIR_NAMES:
+                violations.append(f"Forbidden directory in export: {rel}")
+            continue
+        for bad in FORBIDDEN_NAME_SUBSTRINGS:
+            if bad in low_name:
+                violations.append(f"Forbidden editor/compiler binary in export: {rel}")
+                break
+        ext = item.suffix.lower()
+        if ext in FORBIDDEN_EXTS:
+            violations.append(f"Forbidden source/debug file in export: {rel}")
+        if low_name == "scripting.managed.deps.json":
+            violations.append(f"Forbidden Scripting.Managed.deps.json in export: {rel}")
+    return violations
+
+
+def resolve_project_assembly(
+    project_root: Path,
+    manifest: dict,
+    build_dir: Path,
+    explicit_assembly: str | None,
+) -> Path | None:
+    if explicit_assembly:
+        p = Path(explicit_assembly).resolve()
+        return p if p.is_file() else None
+    mf_asm = manifest.get("gameAssembly")
+    if isinstance(mf_asm, str) and mf_asm.strip():
+        cand = (project_root / mf_asm).resolve()
+        if cand.is_file():
+            return cand
+    fixture = build_dir / "render-fixtures" / project_root.name / "GameScripts.dll"
+    if fixture.is_file():
+        return fixture
+    return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Export a self-contained CascadedEngine standalone game.")
+    parser.add_argument("--project", required=True, help="Project directory (e.g. Samples/PhysicsSandbox3D)")
+    parser.add_argument("--output", required=True, help="Target export directory (will be created/cleaned)")
+    parser.add_argument("--config", choices=["RelWithDebInfo", "Debug"], default="RelWithDebInfo")
+    parser.add_argument("--build-dir", default=None, help="Override engine build dir (defaults to out/build/<preset>)")
+    parser.add_argument("--backend", choices=["vulkan", "d3d12", "all"], default="vulkan")
+    parser.add_argument("--default-backend", choices=["vulkan", "d3d12"], default=None)
+    parser.add_argument("--scene", default=None, help="Override defaultScene relative to CAAssets/")
+    parser.add_argument("--assembly", default=None, help="Override GameScripts.dll path")
+    parser.add_argument("--name", default=None, help="Override projectName in PlayerManifest.json")
+    parser.add_argument("--width", type=int, default=1280)
+    parser.add_argument("--height", type=int, default=720)
+    parser.add_argument("--build-project", action="store_true", help="Run project build.py if present before exporting")
+    args = parser.parse_args(argv)
+
+    project_root = Path(args.project).resolve()
+    if not project_root.is_dir():
+        print(f"ERROR: Project directory not found: {project_root}", file=sys.stderr)
+        return 1
+
+    preset = "x64-relWithDebugInfo" if args.config == "RelWithDebInfo" else "x64-debug"
+    build_dir = Path(args.build_dir).resolve() if args.build_dir else (REPO_ROOT / "out" / "build" / preset)
+    bin_dir = build_dir / "bin"
+    player_exe = bin_dir / "CascadedPlayer.exe"
+    if not player_exe.is_file():
+        print(f"ERROR: CascadedPlayer.exe not found at {player_exe}. Build engine first via build.py.", file=sys.stderr)
+        return 1
+
+    if args.build_project and (project_root / "build.py").is_file():
+        rc = subprocess.run([sys.executable, str(project_root / "build.py"), "--build-dir", str(build_dir)], cwd=REPO_ROOT).returncode
+        if rc != 0:
+            print(f"ERROR: Project build.py failed with rc={rc}", file=sys.stderr)
+            return rc
+
+    manifest: dict = {}
+    ed_manifest = project_root / "EditorProject.json"
+    if ed_manifest.is_file():
+        manifest = json.loads(ed_manifest.read_text(encoding="utf-8-sig"))
+
+    # Run static boundary check before exporting (zero source files allowed in CAAssets/).
+    check_assets = REPO_ROOT / "Tools" / "check_assets.py"
+    if check_assets.is_file():
+        chk = subprocess.run(
+            [sys.executable, "-B", str(check_assets), "--project", str(project_root)],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+        )
+        if chk.returncode != 0:
+            print(f"ERROR: Asset boundary validation failed before export:\n{chk.stdout}\n{chk.stderr}", file=sys.stderr)
+            return 1
+
+    game_dll = resolve_project_assembly(project_root, manifest, build_dir, args.assembly)
+    if game_dll is None:
+        print(
+            f"ERROR: Could not locate GameScripts.dll for {project_root}. "
+            f"Build the project first or pass --assembly <path>.",
+            file=sys.stderr,
+        )
+        return 1
+
+    backends = ["vulkan", "d3d12"] if args.backend == "all" else [args.backend]
+    default_backend = args.default_backend or backends[0]
+    if default_backend not in backends:
+        print(f"ERROR: --default-backend '{default_backend}' is not included in --backend '{args.backend}'", file=sys.stderr)
+        return 1
+
+    src_assets = project_root / "CAAssets"
+    if not src_assets.is_dir():
+        print(f"ERROR: Project runtime asset directory CAAssets/ not found: {src_assets}", file=sys.stderr)
+        return 1
+
+    default_scene = args.scene if args.scene is not None else str(manifest.get("defaultScene", "") or "")
+    if default_scene:
+        scene_file = (src_assets / default_scene).resolve()
+        if not scene_file.is_file():
+            print(f"ERROR: Default scene '{default_scene}' not found under {src_assets}", file=sys.stderr)
+            return 1
+
+    # Ensure precompiled project shaders exist for every requested backend when project has Shaders/*.slang.
+    src_shaders = project_root / "CAResources" / "Shaders"
+    if src_shaders.is_dir() and any(src_shaders.rglob("*.slang")):
+        slc = bin_dir / "ShaderLibraryCompiler.exe"
+        for b in backends:
+            lib_name = "VulkanShaderLibrary.shLib" if b == "vulkan" else "D3D12ShaderLibrary.shLib"
+            lib_path = src_assets / lib_name
+            mf_path = project_root / "CAAssets.shader-manifests" / f"{lib_name}.manifest"
+            if not (lib_path.is_file() and mf_path.is_file()):
+                if not slc.is_file():
+                    print(f"ERROR: Missing precompiled {lib_name} and ShaderLibraryCompiler.exe unavailable.", file=sys.stderr)
+                    return 1
+                host_backend = "Vulkan" if b == "vulkan" else "D3D12"
+                cache_dir = build_dir / "shader-cache"
+                rc = subprocess.run(
+                    [str(slc), "--host", host_backend, str(project_root / "CAResources"), str(src_assets), str(cache_dir)],
+                    cwd=bin_dir,
+                ).returncode
+                if rc != 0:
+                    print(f"ERROR: ShaderLibraryCompiler failed for {b} (rc={rc})", file=sys.stderr)
+                    return rc
+
+    export_dir = Path(args.output).resolve()
+    if export_dir.exists():
+        shutil.rmtree(export_dir)
+    export_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. Copy CascadedPlayer.exe + minimal core runtime modules + PE transitive DLL closure.
+    seed_names = [
+        "CascadedPlayer.exe",
+        "ThreadManager.dll",
+        "WindowSystem.dll",
+        "IOManager_FS.dll",
+        "CAGeneralReourceSystem.dll",
+        "CSharpHost.dll",
+    ]
+    if "vulkan" in backends:
+        seed_names.append("VulkanRenderBackend.dll")
+    if "d3d12" in backends:
+        seed_names.append("D3D12RenderBackend.dll")
+
+    seeds: list[Path] = []
+    for name in seed_names:
+        p = bin_dir / name
+        if not p.is_file():
+            print(f"ERROR: Required runtime binary missing: {p}", file=sys.stderr)
+            return 1
+        seeds.append(p)
+
+    native_bins = collect_local_pe_closure(bin_dir, seeds)
+    for nb in native_bins:
+        shutil.copy2(nb, export_dir / nb.name)
+
+    # Managed core host assembly (explicitly omit Scripting.Managed.deps.json which lists WebView2!).
+    for mname in ("Scripting.Managed.dll", "Scripting.Managed.runtimeconfig.json"):
+        mp = bin_dir / mname
+        if not mp.is_file():
+            print(f"ERROR: Required managed host file missing: {mp}", file=sys.stderr)
+            return 1
+        shutil.copy2(mp, export_dir / mname)
+
+    # PresentationShaders + sibling PresentationShaders.shader-manifests
+    present_copied = copy_shader_library_dir(bin_dir / "PresentationShaders", export_dir / "PresentationShaders", backends)
+    if present_copied < len(backends):
+        print(f"ERROR: PresentationShaders incomplete under {bin_dir / 'PresentationShaders'}", file=sys.stderr)
+        return 1
+
+    # 2. Copy Game/GameScripts.dll + GameScripts.deps.json + project-selected optional packages.
+    game_out = export_dir / "Game"
+    game_out.mkdir(parents=True, exist_ok=True)
+    game_src_dir = game_dll.parent
+    optional_packages: list[str] = []
+    for item in sorted(game_src_dir.iterdir()):
+        if not item.is_file():
+            continue
+        low = item.name.lower()
+        ext = item.suffix.lower()
+        if ext in FORBIDDEN_EXTS:
+            continue
+        if any(bad in low for bad in FORBIDDEN_NAME_SUBSTRINGS):
+            continue
+        # Skip Scripting.Managed.* copies that dotnet output may place beside GameScripts.dll; host loads root Scripting.Managed.dll.
+        if low.startswith("scripting.managed."):
+            continue
+        if ext in {".dll", ".json"}:
+            shutil.copy2(item, game_out / item.name)
+            if low.startswith("cascaded.") and low.endswith(".dll") and low != "cascaded.assetgenerator.dll":
+                optional_packages.append(item.name)
+
+    # 3. Copy CAAssets/ + sibling CAAssets.shader-manifests/ verbatim (ZERO CAResources contact!).
+    asset_count = copy_runtime_assets(src_assets, export_dir / "CAAssets", backends)
+
+    # 4. Write PlayerManifest.json (single assetRoot="CAAssets").
+    project_name = args.name or project_root.name
+    player_manifest = {
+        "schemaVersion": 1,
+        "projectName": project_name,
+        "defaultScene": default_scene,
+        "defaultBackend": default_backend,
+        "gameAssembly": "Game/GameScripts.dll",
+        "assetRoot": "CAAssets",
+        "windowWidth": args.width,
+        "windowHeight": args.height,
+    }
+    (export_dir / "PlayerManifest.json").write_text(
+        json.dumps(player_manifest, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+
+    # 5. Strict post-export contamination audit.
+    violations = audit_export_directory(export_dir)
+    if violations:
+        for v in violations:
+            print(f"EXPORT AUDIT VIOLATION: {v}", file=sys.stderr)
+        return 1
+
+    total_files = sum(1 for p in export_dir.rglob("*") if p.is_file())
+    total_bytes = sum(p.stat().st_size for p in export_dir.rglob("*") if p.is_file())
+    print(
+        f"EXPORT OK: {export_dir} | project={project_name} | backends={','.join(backends)} "
+        f"| files={total_files} ({total_bytes / (1024 * 1024):.2f} MB) "
+        f"| assets={asset_count} | optionalPackages=[{', '.join(optional_packages)}]"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -366,7 +366,19 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
         var result = backend.ExecuteGraphWithResult(graph);
         trace?.Result(kind, (ulong)graph.NativeSelf, result);
         if (result.status != GraphStatus.Success || result.error != GraphError.None || result.submissions == 0)
+        {
+            // Transient WSI swapchain out-of-date / minimize-restore acquire miss (0 GPU submissions):
+            // backend has already marked the swapchain for recreation on the next frame.
+            bool isTransientSwapchainAcquire =
+                (kind == OutputKind.Present || kind == OutputKind.ClearPresent) &&
+                result.status == GraphStatus.Failed &&
+                result.error == GraphError.Acquire &&
+                result.submissions == 0 &&
+                trace == null &&
+                Environment.GetEnvironmentVariable("CASCADED_PIPELINE_PROBE") != "1";
+            if (isTransientSwapchainAcquire) return;
             throw new InvalidOperationException($"Viewport {kind} submission: {result.status}/{result.error}, accepted {result.submissions}");
+        }
     }
 
     private bool RenderAutomatic(IViewportPipeline pipeline, ViewportFrame frame)

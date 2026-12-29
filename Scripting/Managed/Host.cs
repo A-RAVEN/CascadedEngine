@@ -398,6 +398,8 @@ namespace Scripting.Managed
                 s_gameSession.ReleaseSurfaces();
                 s_gameSession.CloseWindow();
                 s_gameSession = new();
+                s_standaloneSceneLoaded = false;
+                if (StandalonePlayerEnabled) SceneNS.SceneRuntime.Unregister();
                 ReleaseTestSceneTarget();
                 // csharp-resource-asset-foundation 4.3：资源资产探针的图 / 目标 / 纹理也在后端表面之前释放。
                 Assets.ResourceAssetProbe.ReleaseSurfaces();
@@ -512,8 +514,9 @@ namespace Scripting.Managed
 
                 s_tickCount++;
                 bool profileEditor = Editor.EditorService.Enabled;
+                bool standalonePlayer = StandalonePlayerEnabled;
                 bool verboseFrameLogs = Environment.GetEnvironmentVariable("CASCADED_VERBOSE_FRAME_LOGS") == "1";
-                if (s_tickCount <= 3 || verboseFrameLogs || !profileEditor)
+                if (s_tickCount <= 3 || verboseFrameLogs || (!profileEditor && !standalonePlayer))
                 {
                     using (profileEditor ? Profiler.Scope("Host.TickLog") : default)
                         LogLine($"Tick #{s_tickCount}：dt = {deltaSeconds:F3} 秒");
@@ -558,13 +561,29 @@ namespace Scripting.Managed
                     play = waitingForScripts || (!offscreen && (s_system == null || s_window == null))
                         ? null : Editor.ImGuiEditorShell.AdvancePlay(s_system, s_window, offscreen);
                 var session = play ?? s_gameSession;
+                if (standalonePlayer && !waitingForScripts && !s_standaloneSceneLoaded)
+                {
+                    s_standaloneSceneLoaded = true;
+                    if (!offscreen && s_system != null)
+                    {
+                        int winW = int.TryParse(Environment.GetEnvironmentVariable("CASCADED_PLAYER_WINDOW_WIDTH"), out int pw) ? pw : 1280;
+                        int winH = int.TryParse(Environment.GetEnvironmentVariable("CASCADED_PLAYER_WINDOW_HEIGHT"), out int ph) ? ph : 720;
+                        string winTitle = Environment.GetEnvironmentVariable("CASCADED_PLAYER_WINDOW_TITLE") ?? "CascadedPlayer";
+                        bool visible = Environment.GetEnvironmentVariable("CASCADED_EDITOR_HEADLESS") != "1";
+                        s_gameSession.EnsureStandaloneWindow(s_system, winW, winH, winTitle, visible);
+                    }
+                    LoadStandaloneInitialScene();
+                }
                 if (!waitingForScripts && play == null && !Editor.EditorService.Enabled)
                     session.StartModules(GameAssembly.Modules);
                 if (play != null && Editor.ImGuiEditorShell.PlayDockedActive)
                     play.RouteDockedInput(s_window, Editor.ImGuiEditorShell.GameInputAllowed);
                 GameUpdateContext update;
                 using (profileEditor ? Profiler.Scope("Host.BeginUpdate") : default)
-                    update = session.BeginUpdate(deltaSeconds) with { Play = play?.Lifetime };
+                    update = session.BeginUpdate(deltaSeconds) with
+                    {
+                        Play = play?.Lifetime ?? (standalonePlayer ? s_gameSession.Lifetime : null),
+                    };
                 if (!waitingForScripts)
                 {
                     using var gameUpdate = profileEditor ? Profiler.Scope("Host.GameUpdate") : default;
@@ -671,8 +690,9 @@ namespace Scripting.Managed
                     if (!s_renderTablesBound) BindRenderInterfaces();
                     if (offscreen) EnsureTestSceneTarget();
                     var window = offscreen || (s_engineWindowClosed && !session.HasWindow) ? null : session.GetPresentationWindow(s_system, s_window);
+                    var nav = !offscreen && window != null ? session.SampleStandaloneWindowNavigation(window, deltaSeconds) : default;
                     using var submission = SceneNS.SceneProbe.ObserveSubmissions(s_tickCount, session.Viewport);
-                    session.Render(s_renderBackend, window, offscreen ? s_testSceneTarget : null);
+                    session.Render(s_renderBackend, window, offscreen ? s_testSceneTarget : null, nav);
                     submission?.Complete();
                     gameMs += (System.Diagnostics.Stopwatch.GetTimestamp() - renderStartTs) * tickFreqMs;
                 }
@@ -724,7 +744,34 @@ namespace Scripting.Managed
         private static bool s_userScriptCalled;
         // unified-content-resource-model 1.2：游戏钩子（OnEngineReady / OnStart）也只调一次。
         private static bool s_gameHooksCalled;
+        private static bool s_standaloneSceneLoaded;
         private static ScriptRenderTarget s_testSceneTarget;
+
+        private static bool StandalonePlayerEnabled =>
+            Environment.GetEnvironmentVariable("CASCADED_STANDALONE_PLAYER") == "1";
+
+        private static void LoadStandaloneInitialScene()
+        {
+            string sceneRel = Environment.GetEnvironmentVariable("CASCADED_PLAYER_SCENE");
+            string assetRoot = Environment.GetEnvironmentVariable("CASCADED_PLAYER_ASSET_ROOT");
+            if (string.IsNullOrWhiteSpace(sceneRel)) return;
+            if (string.IsNullOrWhiteSpace(assetRoot))
+                throw new InvalidOperationException("CASCADED_PLAYER_ASSET_ROOT is required when CASCADED_PLAYER_SCENE is set.");
+            string normalizedRel = sceneRel.Trim().Replace('/', System.IO.Path.DirectorySeparatorChar);
+            string fullRoot = System.IO.Path.GetFullPath(assetRoot);
+            string fullScene = System.IO.Path.GetFullPath(System.IO.Path.Combine(fullRoot, normalizedRel));
+            string relCheck = System.IO.Path.GetRelativePath(fullRoot, fullScene);
+            if (System.IO.Path.IsPathRooted(relCheck) || relCheck == ".." ||
+                relCheck.StartsWith(".." + System.IO.Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
+                relCheck.StartsWith(".." + System.IO.Path.AltDirectorySeparatorChar, StringComparison.Ordinal))
+                throw new InvalidOperationException($"Standalone scene path escapes asset root: '{sceneRel}'");
+            if (!System.IO.File.Exists(fullScene))
+                throw new System.IO.FileNotFoundException($"Standalone scene not found: {fullScene}", fullScene);
+            var loaded = SceneNS.SceneCodec.Load(fullScene);
+            loaded.ContentRoot = fullRoot;
+            SceneNS.SceneRuntime.Register(loaded);
+            LogLine($"[Player] 已加载场景：{sceneRel}（{loaded.Entities.Count} 个实体）");
+        }
 
         internal static RenderViewport GameViewport => Editor.ImGuiEditorShell.PlayViewport ?? s_gameSession.Viewport;
 
@@ -817,7 +864,7 @@ namespace Scripting.Managed
             void* windowInstance = null;
             uint windowWritten = s_api->GetInterfaceApi(InterfaceIdWindow, null, EngineApiBindings.TableVersion, windowSize,
                                                        windowTable, &windowInstance);
-            if (windowWritten != windowSize || windowInstance == null)
+            if (windowWritten != windowSize || (windowInstance == null && !StandalonePlayerEnabled))
             {
                 SuspendWindowPair(string.Empty);
                 LogLine($"[托管侧] 取 IWindow 函数表失败：写入 {windowWritten} 字节、实例 {(long)windowInstance}");
@@ -845,11 +892,17 @@ namespace Scripting.Managed
                 return;
             }
             ReleaseWindowPair();
-            if (!sameWindow || !s_engineWindowClosed)
+            IWindowBindings.Bind(windowTable);
+            if (windowInstance != null && (!sameWindow || !s_engineWindowClosed))
             {
-                IWindowBindings.Bind(windowTable);
                 s_window = new IWindow(new IWindowLease { Self = windowInstance });
                 s_boundWindowInstance = windowInstance;
+                s_engineWindowClosed = false;
+            }
+            else if (windowInstance == null)
+            {
+                s_window = null;
+                s_boundWindowInstance = null;
                 s_engineWindowClosed = false;
             }
             IWindowSystemBindings.Bind(systemTable);
@@ -862,7 +915,7 @@ namespace Scripting.Managed
             // 任务 2.2：两张表都绑定成功之后调一次用户脚本，整个进程只调一次。
             // 先置标志再调用：脚本抛异常时由 `Tick` 的 catch 转成非零返回码 + `s_lastError`，
             // 且不会因为下一帧重试而反复抛。
-            if (!s_userScriptCalled && s_system != null && !Editor.EditorService.Enabled && !GalleryWindow)
+            if (!s_userScriptCalled && s_system != null && !Editor.EditorService.Enabled && !GalleryWindow && !StandalonePlayerEnabled)
             {
                 s_userScriptCalled = true;
                 UserScript.OnEngineReady(s_system);

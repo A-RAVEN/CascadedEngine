@@ -1,4 +1,5 @@
 #pragma once
+#include <CAWindow/IWindowEnumeration.h>
 #include <CAWindow/WindowSystem.h>
 #include <CASTL/CAVector.h>
 #include <CASTL/CASharedPtr.h>
@@ -7,7 +8,7 @@
 
 namespace cawindow
 {
-	class WindowSystem : public IWindowSystem
+	class WindowSystem : public IWindowSystem, public IWindowEnumeration
 	{
 	public:
 		WindowEvents inputEvents;
@@ -18,6 +19,7 @@ namespace cawindow
 		// 通过 IWindowSystem 继承
 		castl::weak_ptr<IWindow> NewWindow(int width, int height, castl::string_view const& windowName, bool visible, bool focused, bool decorate, bool floating) override;
 		int GetWindowCount() const override;
+		castl::weak_ptr<IWindow> GetWindow(int index) const override;
 		int GetMonitorCount() const override;
 		void UpdateSystem() override;
 		MonitorInfo GetMonitor(int monitorID) const override;

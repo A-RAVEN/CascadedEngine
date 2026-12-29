@@ -289,6 +289,8 @@ namespace Scripting.Managed.Editor
         private static ItemRect? s_gamePreset16x9Rect;
         private static ItemRect? s_gamePreset1280x720Rect;
         private static ItemRect? s_gameModeToggleRect;
+        private static int s_exportRunning;
+        private static volatile string s_exportStatus = string.Empty;
 
         private static string ResolveContentRoot()
         {
@@ -652,6 +654,101 @@ namespace Scripting.Managed.Editor
             }
         }
 
+        private static void StartStandaloneExportAsync()
+        {
+            if (System.Threading.Interlocked.CompareExchange(ref s_exportRunning, 1, 0) != 0)
+                return;
+            string projectRoot = Environment.GetEnvironmentVariable("CASCADED_EDITOR_PROJECT_ROOT")
+                ?? Environment.GetEnvironmentVariable("CASCADED_MOUNTED_PROJECT_ROOT");
+            if (string.IsNullOrWhiteSpace(projectRoot) || !Directory.Exists(projectRoot))
+            {
+                s_exportStatus = "[导出失败] 无法定位当前工程根目录";
+                System.Threading.Volatile.Write(ref s_exportRunning, 0);
+                return;
+            }
+            string projectName = Path.GetFileName(Path.TrimEndingDirectorySeparator(projectRoot));
+            string outputDir = Path.Combine(projectRoot, "Export", projectName);
+            string exeDir = AppContext.BaseDirectory;
+            string repoRoot = FindRepoRootForExport(exeDir) ?? FindRepoRootForExport(projectRoot);
+            if (string.IsNullOrWhiteSpace(repoRoot))
+            {
+                s_exportStatus = "[导出失败] 未找到 Tools/export_standalone.py";
+                System.Threading.Volatile.Write(ref s_exportRunning, 0);
+                return;
+            }
+            string scriptPath = Path.Combine(repoRoot, "Tools", "export_standalone.py");
+            string buildDir = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(exeDir));
+            s_exportStatus = $"[导出独立游戏] 正在导出至 {outputDir} ...";
+            Host.LogFromEditor(s_exportStatus);
+
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    var psi = new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = "python",
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        CreateNoWindow = true,
+                        WorkingDirectory = repoRoot,
+                    };
+                    psi.ArgumentList.Add("-B");
+                    psi.ArgumentList.Add(scriptPath);
+                    psi.ArgumentList.Add("--project");
+                    psi.ArgumentList.Add(projectRoot);
+                    psi.ArgumentList.Add("--output");
+                    psi.ArgumentList.Add(outputDir);
+                    psi.ArgumentList.Add("--backend");
+                    psi.ArgumentList.Add("all");
+                    if (!string.IsNullOrWhiteSpace(buildDir) && File.Exists(Path.Combine(buildDir, "bin", "CascadedPlayer.exe")))
+                    {
+                        psi.ArgumentList.Add("--build-dir");
+                        psi.ArgumentList.Add(buildDir);
+                    }
+                    using var proc = System.Diagnostics.Process.Start(psi)
+                        ?? throw new InvalidOperationException("无法启动 python 导出脚本");
+                    string stdout = proc.StandardOutput.ReadToEnd();
+                    string stderr = proc.StandardError.ReadToEnd();
+                    proc.WaitForExit();
+                    if (proc.ExitCode == 0)
+                    {
+                        string line = (stdout ?? string.Empty).Trim();
+                        s_exportStatus = string.IsNullOrEmpty(line) ? $"[导出成功] {outputDir}" : "[导出成功] " + line;
+                    }
+                    else
+                    {
+                        string err = string.IsNullOrWhiteSpace(stderr) ? stdout : stderr;
+                        s_exportStatus = $"[导出失败 rc={proc.ExitCode}] {(err ?? string.Empty).Trim()}";
+                    }
+                    Host.LogFromEditor(s_exportStatus);
+                }
+                catch (Exception ex)
+                {
+                    s_exportStatus = $"[导出失败] {ex.Message}";
+                    Host.LogFromEditor(s_exportStatus);
+                }
+                finally
+                {
+                    System.Threading.Volatile.Write(ref s_exportRunning, 0);
+                }
+            });
+        }
+
+        private static string FindRepoRootForExport(string startDir)
+        {
+            if (string.IsNullOrWhiteSpace(startDir)) return null;
+            string cur = Path.GetFullPath(startDir);
+            for (int i = 0; i < 8 && !string.IsNullOrEmpty(cur); ++i)
+            {
+                if (File.Exists(Path.Combine(cur, "Tools", "export_standalone.py")))
+                    return cur;
+                cur = Path.GetDirectoryName(cur);
+            }
+            return null;
+        }
+
         private static void DrawMainMenuBar(string contentRoot)
         {
             s_menuFileRect = null;
@@ -711,6 +808,11 @@ namespace Scripting.Managed.Editor
                     bool clickClose = s_imgui.MenuItem("关闭场景", false, !locked && hasDoc);
                     s_menuCloseRect = s_imgui.LastItemRect();
                     if (clickClose) Document.RequestClose();
+                    s_imgui.Separator();
+                    bool exporting = System.Threading.Volatile.Read(ref s_exportRunning) != 0;
+                    string exportLabel = exporting ? "导出独立游戏 (进行中...)" : "导出独立游戏";
+                    if (s_imgui.MenuItem(exportLabel, false, !locked && !exporting && !string.IsNullOrWhiteSpace(contentRoot)))
+                        StartStandaloneExportAsync();
                 }
                 s_imgui.EndMenu();
             }
@@ -878,6 +980,8 @@ namespace Scripting.Managed.Editor
                     if (!string.IsNullOrEmpty(status)) s_imgui.Text(status);
                     if (!string.IsNullOrEmpty(s_initialSceneError)) s_imgui.Text(s_initialSceneError);
                     if (!string.IsNullOrEmpty(s_sceneError)) s_imgui.Text(s_sceneError);
+                    string exportMsg = s_exportStatus;
+                    if (!string.IsNullOrEmpty(exportMsg)) s_imgui.Text(exportMsg);
                 }
                 s_imgui.End();
                 s_windowConsole = 1;

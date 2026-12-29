@@ -1,0 +1,588 @@
+#!/usr/bin/env python3
+"""Dual-gate acceptance verifier for CascadedPlayer.exe & standalone export (PKG-01).
+
+Gate 1 (default): clean-env quiet headless gate (zero popups, zero foreground activation):
+- Negative CLI / manifest tests on CascadedPlayer.exe
+- Export Samples/TwoPass2D & Samples/PhysicsSandbox3D to outside-repo %TEMP% directories
+- Enforce zero editor/CEF/ImGui/WebView2/CAResources/source contamination & zero optional-package leak on 2D
+- Zero-arg manifest boot (--headless + --screenshot) on Vulkan & D3D12 with real pixel non-blank & HUD verification
+
+Gate 2 (--interactive --backends vulkan d3d12): real-desktop interactive gate:
+- Zero-arg launch of exported PhysicsSandbox3D CascadedPlayer.exe from outside-repo %TEMP% directory
+- Verify single visible top-level window (zero rogue popups), resize, minimize/restore throttling
+- Real SendInput WASD + Space movement & HUD pixel delta
+- Real SendInput HUD menu click / Esc pause menu open + slider drag + resume
+- WM_CLOSE clean exit (rc=0) and zero lingering processes
+- Returns exit code 3 (ENVIRONMENT_BLOCKED) if desktop is locked/non-interactive.
+"""
+from __future__ import annotations
+
+import argparse
+import ctypes
+import ctypes.wintypes as wt
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import zlib
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+EXIT_ENVIRONMENT_BLOCKED = 3
+
+
+def require(cond: bool, msg: str) -> None:
+    if not cond:
+        raise RuntimeError(msg)
+
+
+def clean_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if not k.upper().startswith("CASCADED_")}
+
+
+def decode_rgba_png(path: Path) -> tuple[int, int, bytes]:
+    data = path.read_bytes()
+    require(data[:8] == b"\x89PNG\r\n\x1a\n", f"Invalid PNG signature: {path}")
+    pos = 8
+    w = h = 0
+    color_type = 6
+    idat = bytearray()
+    while pos + 8 <= len(data):
+        length = struct.unpack_from(">I", data, pos)[0]
+        ctype = data[pos + 4 : pos + 8]
+        chunk = data[pos + 8 : pos + 8 + length]
+        pos += 12 + length
+        if ctype == b"IHDR":
+            w, h, bit_depth, color_type = struct.unpack_from(">IIBB", chunk, 0)
+            require(bit_depth == 8 and color_type in (2, 6), f"Unsupported PNG format: {bit_depth}/{color_type}")
+        elif ctype == b"IDAT":
+            idat.extend(chunk)
+        elif ctype == b"IEND":
+            break
+    raw = zlib.decompress(bytes(idat))
+    bpp = 4 if color_type == 6 else 3
+    stride = w * bpp
+    out = bytearray(w * h * 4)
+    prev = bytearray(stride)
+    idx = 0
+    for y in range(h):
+        flt = raw[idx]
+        idx += 1
+        row = bytearray(raw[idx : idx + stride])
+        idx += stride
+        if flt == 1:
+            for i in range(bpp, stride):
+                row[i] = (row[i] + row[i - bpp]) & 0xFF
+        elif flt == 2:
+            for i in range(stride):
+                row[i] = (row[i] + prev[i]) & 0xFF
+        elif flt == 3:
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                row[i] = (row[i] + ((a + prev[i]) >> 1)) & 0xFF
+        elif flt == 4:
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                row[i] = (row[i] + pr) & 0xFF
+        prev = row
+        dst_off = y * w * 4
+        if bpp == 4:
+            out[dst_off : dst_off + w * 4] = row
+        else:
+            for x in range(w):
+                out[dst_off + x * 4 + 0] = row[x * 3 + 0]
+                out[dst_off + x * 4 + 1] = row[x * 3 + 1]
+                out[dst_off + x * 4 + 2] = row[x * 3 + 2]
+                out[dst_off + x * 4 + 3] = 255
+    return w, h, bytes(out)
+
+
+def analyze_region(w: int, h: int, rgba: bytes, x0: int, y0: int, x1: int, y1: int) -> dict[str, float]:
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(w, x1), min(h, y1)
+    n = 0
+    colors: set[tuple[int, int, int]] = set()
+    sum_r = sum_g = sum_b = 0.0
+    for y in range(y0, y1, 2):
+        row_off = y * w * 4
+        for x in range(x0, x1, 2):
+            off = row_off + x * 4
+            r, g, b = rgba[off], rgba[off + 1], rgba[off + 2]
+            sum_r += r
+            sum_g += g
+            sum_b += b
+            colors.add((r >> 3, g >> 3, b >> 3))
+            n += 1
+    n = max(1, n)
+    return {"mean_r": sum_r / n, "mean_g": sum_g / n, "mean_b": sum_b / n, "unique_bins": float(len(colors))}
+
+
+def region_mean_diff(
+    img_a: tuple[int, int, bytes],
+    img_b: tuple[int, int, bytes],
+    x0: int,
+    y0: int,
+    x1: int,
+    y1: int,
+) -> float:
+    wa, ha, ra = img_a
+    wb, hb, rb = img_b
+    require(wa == wb and ha == hb, f"Image size mismatch: {(wa, ha)} vs {(wb, hb)}")
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(wa, x1), min(ha, y1)
+    total = 0.0
+    n = 0
+    for y in range(y0, y1, 2):
+        off_y = y * wa * 4
+        for x in range(x0, x1, 2):
+            off = off_y + x * 4
+            total += (abs(ra[off] - rb[off]) + abs(ra[off + 1] - rb[off + 1]) + abs(ra[off + 2] - rb[off + 2])) / 3.0
+            n += 1
+    return total / max(1, n)
+
+
+def count_visible_windows_for_pid(pid: int) -> list[tuple[int, str, tuple[int, int, int, int]]]:
+    user32 = ctypes.windll.user32
+
+    class RECT(ctypes.Structure):
+        _fields_ = [("left", wt.LONG), ("top", wt.LONG), ("right", wt.LONG), ("bottom", wt.LONG)]
+
+    found: list[tuple[int, str, tuple[int, int, int, int]]] = []
+
+    @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def cb(hwnd, lparam):
+        wpid = wt.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(wpid))
+        if wpid.value == pid and user32.IsWindowVisible(hwnd):
+            r = RECT()
+            user32.GetWindowRect(hwnd, ctypes.byref(r))
+            if (r.right - r.left) > 50 and (r.bottom - r.top) > 50:
+                buf = ctypes.create_unicode_buffer(256)
+                user32.GetWindowTextW(hwnd, buf, 256)
+                found.append((hwnd, buf.value, (r.left, r.top, r.right, r.bottom)))
+        return True
+
+    user32.EnumWindows(cb, 0)
+    return found
+
+
+def export_project(project: Path, out_dir: Path, build_dir: Path, backend: str = "all") -> None:
+    cmd = [
+        sys.executable,
+        "-B",
+        str(REPO_ROOT / "Tools" / "export_standalone.py"),
+        "--project",
+        str(project),
+        "--output",
+        str(out_dir),
+        "--build-dir",
+        str(build_dir),
+        "--backend",
+        backend,
+    ]
+    res = subprocess.run(cmd, cwd=REPO_ROOT, env=clean_env(), capture_output=True, text=True)
+    require(res.returncode == 0, f"export_standalone failed for {project}:\n{res.stdout}\n{res.stderr}")
+
+
+def run_quiet_gate(build_dir: Path) -> None:
+    player_exe = build_dir / "bin" / "CascadedPlayer.exe"
+    require(player_exe.is_file(), f"Missing {player_exe}")
+    env = clean_env()
+
+    # 1. Negative CLI tests
+    r_help = subprocess.run([str(player_exe), "--help"], env=env, capture_output=True, text=True, timeout=15)
+    require(r_help.returncode == 0 and "PlayerManifest.json" in r_help.stdout, f"--help failed: {r_help.returncode}")
+
+    r_no_mf = subprocess.run([str(player_exe)], cwd=tempfile.gettempdir(), env=env, capture_output=True, text=True, timeout=15)
+    require(r_no_mf.returncode != 0, "Expected non-zero exit when PlayerManifest.json is missing")
+
+    r_bad_be = subprocess.run([str(player_exe), "--backend", "opengl"], env=env, capture_output=True, text=True, timeout=15)
+    require(r_bad_be.returncode != 0, "Expected non-zero exit on invalid --backend")
+
+    r_miss_mf = subprocess.run([str(player_exe), "--manifest", "nonexistent_manifest.json"], env=env, capture_output=True, text=True, timeout=15)
+    require(r_miss_mf.returncode != 0, "Expected non-zero exit on missing --manifest")
+    print("[check_standalone_player] negative_cli_checks=PASS")
+
+    scratch = Path(tempfile.mkdtemp(prefix="cascaded-standalone-quiet-"))
+    try:
+        # 2. Export & verify TwoPass2D (ZERO optional packages, ZERO .scene, ZERO editor/CEF/ImGui/WebView2)
+        exp_2d = scratch / "TwoPass2D"
+        export_project(REPO_ROOT / "Samples" / "TwoPass2D", exp_2d, build_dir, backend="all")
+        leaked_2d = [
+            p.name
+            for p in exp_2d.rglob("*.dll")
+            if any(tok in p.name.lower() for tok in ("jolt", "math3d", "audio", "runtimeui"))
+        ]
+        require(not leaked_2d, f"TwoPass2D export leaked optional package DLLs: {leaked_2d}")
+        require(not (exp_2d / "CAResources").exists(), "TwoPass2D export must not contain CAResources/")
+
+        exe_2d = exp_2d / "CascadedPlayer.exe"
+        for be in ("vulkan", "d3d12"):
+            shot = scratch / f"twopass2d_{be}.png"
+            proc = subprocess.Popen(
+                [str(exe_2d), "--backend", be, "--headless", "6", "--screenshot", str(shot)],
+                cwd=str(exp_2d),
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            vis_seen = 0
+            deadline = time.monotonic() + 30.0
+            while proc.poll() is None and time.monotonic() < deadline:
+                vis_seen = max(vis_seen, len(count_visible_windows_for_pid(proc.pid)))
+                time.sleep(0.05)
+            out, err = proc.communicate(timeout=10)
+            require(proc.returncode == 0, f"TwoPass2D ({be}) failed rc={proc.returncode}:\n{out}\n{err}")
+            require(vis_seen == 0, f"TwoPass2D ({be}) opened visible window in headless mode!")
+            require(shot.is_file(), f"TwoPass2D ({be}) missing screenshot {shot}")
+            w, h, rgba = decode_rgba_png(shot)
+            st = analyze_region(w, h, rgba, 0, 0, w, h)
+            require(st["unique_bins"] >= 2, f"TwoPass2D ({be}) screenshot looks blank: {st}")
+            print(f"[check_standalone_player] TwoPass2D ({be})=PASS ({w}x{h}, bins={int(st['unique_bins'])}, 0 visible)")
+
+        # 3. Export & verify PhysicsSandbox3D (outside-repo zero-arg manifest boot, zero CAResources/.wav, HUD + 3D rendered)
+        exp_3d = scratch / "PhysicsSandbox3D"
+        export_project(REPO_ROOT / "Samples" / "PhysicsSandbox3D", exp_3d, build_dir, backend="all")
+        require(not (exp_3d / "CAResources").exists(), "PhysicsSandbox3D export must not contain CAResources/")
+        require((exp_3d / "CAAssets" / "Scenes" / "Sandbox.scene").is_file(), "Missing CAAssets/Scenes/Sandbox.scene in export")
+        require((exp_3d / "CAAssets" / "UI" / "SandboxHud.rml").is_file(), "Missing CAAssets/UI/SandboxHud.rml in export")
+        require((exp_3d / "CAAssets" / "Audio" / "Jump.aud").is_file(), "Missing pre-imported CAAssets/Audio/Jump.aud in export")
+        require(not list(exp_3d.rglob("*.wav")), "Raw .wav source file leaked into export!")
+
+        exe_3d = exp_3d / "CascadedPlayer.exe"
+        # Negative path-escape scene override test
+        r_esc = subprocess.run(
+            [str(exe_3d), "--scene", "../PlayerManifest.json", "--headless", "2"],
+            cwd=str(exp_3d),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        require(r_esc.returncode != 0, "Path-escaping --scene override must fail")
+
+        for be in ("vulkan", "d3d12"):
+            shot = scratch / f"sandbox3d_{be}.png"
+            # Notice: NO --project, NO --manifest, NO --scene, NO --assembly! Pure PlayerManifest.json boot!
+            proc = subprocess.Popen(
+                [str(exe_3d), "--backend", be, "--headless", "10", "--screenshot", str(shot)],
+                cwd=str(exp_3d),
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            vis_seen = 0
+            deadline = time.monotonic() + 30.0
+            while proc.poll() is None and time.monotonic() < deadline:
+                vis_seen = max(vis_seen, len(count_visible_windows_for_pid(proc.pid)))
+                time.sleep(0.05)
+            out, err = proc.communicate(timeout=10)
+            require(proc.returncode == 0, f"PhysicsSandbox3D ({be}) failed rc={proc.returncode}:\n{out}\n{err}")
+            require(vis_seen == 0, f"PhysicsSandbox3D ({be}) opened visible window in headless mode!")
+            require(shot.is_file(), f"PhysicsSandbox3D ({be}) missing screenshot {shot}")
+            w, h, rgba = decode_rgba_png(shot)
+            full_st = analyze_region(w, h, rgba, 0, 0, w, h)
+            hud_st = analyze_region(w, h, rgba, 20, 20, 260, 140)
+            sky_st = analyze_region(w, h, rgba, w - 200, 20, w - 20, 120)
+            require(full_st["unique_bins"] >= 10, f"PhysicsSandbox3D ({be}) frame looks blank: {full_st}")
+            # Top-left HUD card is dark navy glass (mean_b > mean_r, darker than bright sky blue on top-right)
+            require(hud_st["mean_b"] < sky_st["mean_b"] - 25.0,
+                    f"PhysicsSandbox3D ({be}) missing top-left RuntimeUI HUD overlay (hud={hud_st}, sky={sky_st})")
+            print(
+                f"[check_standalone_player] PhysicsSandbox3D ({be})=PASS "
+                f"({w}x{h}, bins={int(full_st['unique_bins'])}, hudB={hud_st['mean_b']:.1f} vs skyB={sky_st['mean_b']:.1f}, 0 visible)"
+            )
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    print("PASS check_standalone_player: clean-env quiet gate (2D + 3D + zero-bloat + zero-arg manifest + screenshots) verified")
+
+
+def capture_window_client_rgba(hwnd: int, out_png: Path) -> tuple[int, int, bytes]:
+    user32 = ctypes.windll.user32
+    gdi32 = ctypes.windll.gdi32
+
+    class RECT(ctypes.Structure):
+        _fields_ = [("left", wt.LONG), ("top", wt.LONG), ("right", wt.LONG), ("bottom", wt.LONG)]
+
+    class BITMAPINFOHEADER(ctypes.Structure):
+        _fields_ = [
+            ("biSize", wt.DWORD), ("biWidth", wt.LONG), ("biHeight", wt.LONG),
+            ("biPlanes", wt.WORD), ("biBitCount", wt.WORD), ("biCompression", wt.DWORD),
+            ("biSizeImage", wt.DWORD), ("biXPelsPerMeter", wt.LONG), ("biYPelsPerMeter", wt.LONG),
+            ("biClrUsed", wt.DWORD), ("biClrImportant", wt.DWORD),
+        ]
+
+    rc = RECT()
+    require(bool(user32.GetClientRect(hwnd, ctypes.byref(rc))), "GetClientRect failed")
+    w, h = rc.right - rc.left, rc.bottom - rc.top
+    require(w > 0 and h > 0, f"Invalid client rect: {w}x{h}")
+
+    class POINT(ctypes.Structure):
+        _fields_ = [("x", wt.LONG), ("y", wt.LONG)]
+
+    pt = POINT(0, 0)
+    user32.ClientToScreen(hwnd, ctypes.byref(pt))
+
+    hdc_screen = user32.GetDC(0)
+    hdc_mem = gdi32.CreateCompatibleDC(hdc_screen)
+    hbmp = gdi32.CreateCompatibleBitmap(hdc_screen, w, h)
+    old = gdi32.SelectObject(hdc_mem, hbmp)
+    try:
+        gdi32.BitBlt(hdc_mem, 0, 0, w, h, hdc_screen, pt.x, pt.y, 0x00CC0020)
+        bmi = BITMAPINFOHEADER()
+        bmi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+        bmi.biWidth = w
+        bmi.biHeight = -h  # top-down
+        bmi.biPlanes = 1
+        bmi.biBitCount = 32
+        bmi.biCompression = 0
+        buf = ctypes.create_string_buffer(w * h * 4)
+        gdi32.GetDIBits(hdc_mem, hbmp, 0, h, buf, ctypes.byref(bmi), 0)
+        bgra = buf.raw
+        rgba = bytearray(len(bgra))
+        rgba[0::4] = bgra[2::4]
+        rgba[1::4] = bgra[1::4]
+        rgba[2::4] = bgra[0::4]
+        rgba[3::4] = b"\xff" * (w * h)
+        # Write PNG via zlib
+        raw = bytearray()
+        stride = w * 4
+        for y in range(h):
+            raw.append(0)
+            raw.extend(rgba[y * stride : (y + 1) * stride])
+        comp = zlib.compress(bytes(raw), level=6)
+
+        def chunk(ctype: bytes, payload: bytes) -> bytes:
+            return struct.pack(">I", len(payload)) + ctype + payload + struct.pack(">I", zlib.crc32(ctype + payload) & 0xFFFFFFFF)
+
+        ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+        out_png.parent.mkdir(parents=True, exist_ok=True)
+        out_png.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", comp) + chunk(b"IEND", b""))
+        return w, h, bytes(rgba)
+    finally:
+        gdi32.SelectObject(hdc_mem, old)
+        gdi32.DeleteObject(hbmp)
+        gdi32.DeleteDC(hdc_mem)
+        user32.ReleaseDC(0, hdc_screen)
+
+
+def is_desktop_interactive() -> bool:
+    user32 = ctypes.windll.user32
+    hdesk = user32.OpenInputDesktop(0, False, 0x0001)
+    if not hdesk:
+        return False
+    user32.CloseDesktop(hdesk)
+    return True
+
+
+def send_vk(vk: int, hold_s: float = 0.08) -> None:
+    user32 = ctypes.windll.user32
+    scan = user32.MapVirtualKeyW(vk, 0)
+    user32.keybd_event(vk, scan, 0, 0)
+    time.sleep(hold_s)
+    user32.keybd_event(vk, scan, 0x0002, 0)
+
+
+def send_left_click_client(hwnd: int, cx: int, cy: int, hold_s: float = 0.05) -> None:
+    user32 = ctypes.windll.user32
+
+    class POINT(ctypes.Structure):
+        _fields_ = [("x", wt.LONG), ("y", wt.LONG)]
+
+    pt = POINT(cx, cy)
+    user32.ClientToScreen(hwnd, ctypes.byref(pt))
+    user32.SetCursorPos(pt.x, pt.y)
+    time.sleep(0.05)
+    user32.mouse_event(0x0002, 0, 0, 0, 0)  # LEFTDOWN
+    time.sleep(hold_s)
+    user32.mouse_event(0x0004, 0, 0, 0, 0)  # LEFTUP
+
+
+def send_left_drag_client(hwnd: int, x0: int, y0: int, x1: int, y1: int) -> None:
+    user32 = ctypes.windll.user32
+
+    class POINT(ctypes.Structure):
+        _fields_ = [("x", wt.LONG), ("y", wt.LONG)]
+
+    p0 = POINT(x0, y0)
+    p1 = POINT(x1, y1)
+    user32.ClientToScreen(hwnd, ctypes.byref(p0))
+    user32.ClientToScreen(hwnd, ctypes.byref(p1))
+    user32.SetCursorPos(p0.x, p0.y)
+    time.sleep(0.05)
+    user32.mouse_event(0x0002, 0, 0, 0, 0)
+    for step in range(1, 7):
+        nx = int(p0.x + (p1.x - p0.x) * step / 6)
+        ny = int(p0.y + (p1.y - p0.y) * step / 6)
+        user32.SetCursorPos(nx, ny)
+        time.sleep(0.025)
+    user32.mouse_event(0x0004, 0, 0, 0, 0)
+
+
+def run_interactive_backend(build_dir: Path, backend: str, shots_dir: Path) -> None:
+    user32 = ctypes.windll.user32
+    try:
+        user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+    except Exception:
+        pass
+    scratch = Path(tempfile.mkdtemp(prefix=f"cascaded-standalone-live-{backend}-"))
+    if shots_dir.exists():
+        shutil.rmtree(shots_dir, ignore_errors=True)
+    shots_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        exp_3d = scratch / "PhysicsSandbox3D"
+        export_project(REPO_ROOT / "Samples" / "PhysicsSandbox3D", exp_3d, build_dir, backend=backend)
+        exe_3d = exp_3d / "CascadedPlayer.exe"
+        # Pure zero-arg launch! PlayerManifest.json sets defaultBackend = backend.
+        out_log = scratch / "stdout.log"
+        err_log = scratch / "stderr.log"
+        # Redirect to files (not PIPE) so >4KB startup logs never block CascadedPlayer on Win32 pipe buffers.
+        out_f = out_log.open("w", encoding="utf-8", errors="replace")
+        err_f = err_log.open("w", encoding="utf-8", errors="replace")
+        proc = subprocess.Popen(
+            [str(exe_3d)],
+            cwd=str(exp_3d),
+            env=clean_env(),
+            stdout=out_f,
+            stderr=err_f,
+        )
+        try:
+            hwnd = 0
+            deadline = time.monotonic() + 20.0
+            while time.monotonic() < deadline:
+                require(proc.poll() is None, f"CascadedPlayer exited prematurely rc={proc.returncode}")
+                wins = count_visible_windows_for_pid(proc.pid)
+                if wins:
+                    require(len(wins) == 1, f"Expected single player window, got {len(wins)}: {wins}")
+                    hwnd = wins[0][0]
+                    break
+                time.sleep(0.1)
+            require(hwnd != 0, f"CascadedPlayer ({backend}) window did not appear")
+            user32.ShowWindow(hwnd, 9)
+            user32.SetForegroundWindow(hwnd)
+            # Wait for first rendered GPU frame (pipeline compile + first swapchain present)
+            img0 = None
+            render_deadline = time.monotonic() + 15.0
+            while time.monotonic() < render_deadline:
+                require(proc.poll() is None, f"CascadedPlayer exited while waiting for first frame rc={proc.returncode}")
+                time.sleep(0.25)
+                user32.SetForegroundWindow(hwnd)
+                cand = capture_window_client_rgba(hwnd, shots_dir / "01_initial.png")
+                interior = analyze_region(*cand, 40, 40, cand[0] - 40, cand[1] - 40)
+                if interior["unique_bins"] >= 8:
+                    img0 = cand
+                    break
+            require(img0 is not None, f"CascadedPlayer ({backend}) never presented a non-blank frame within 15s")
+            require(user32.GetForegroundWindow() == hwnd, f"Could not bring CascadedPlayer ({backend}) to foreground")
+
+            # 1. Baseline 3D + HUD frame
+            w0, h0, _ = img0
+            hud0 = analyze_region(*img0, 20, 20, 260, 140)
+            sky0 = analyze_region(*img0, w0 - 200, 20, w0 - 20, 120)
+            require(hud0["mean_b"] < sky0["mean_b"] - 25.0, f"Missing HUD on standalone window ({backend}): hud={hud0}, sky={sky0}")
+            print(f"[standalone:{backend}] 1_zero_arg_launch_and_hud=PASS ({w0}x{h0}, 1 window)")
+
+            # 2. WASD + Space gameplay input
+            send_vk(ord("W"), hold_s=0.35)
+            send_vk(0x20, hold_s=0.10)  # Space
+            time.sleep(0.25)
+            img_move = capture_window_client_rgba(hwnd, shots_dir / "02_after_wasd_jump.png")
+            move_diff = region_mean_diff(img0, img_move, 0, 0, w0, h0)
+            require(move_diff > 1.5, f"WASD+Space did not change standalone player frame ({backend}): diff={move_diff:.2f}")
+            print(f"[standalone:{backend}] 2_wasd_jump_gameplay=PASS (diff={move_diff:.2f})")
+
+            # 3. Click HUD '菜单' button -> Pause & Audio Settings overlay opens!
+            # Measured exact button bounds at 1280x720: x=[26,109], y=[77,96] -> center (68, 86).
+            send_left_click_client(hwnd, 68, 86, hold_s=0.06)
+            time.sleep(0.30)
+            img_pause = capture_window_client_rgba(hwnd, shots_dir / "03_pause_menu_clicked.png")
+            center_diff = region_mean_diff(img_move, img_pause, w0 // 3, h0 // 3, 2 * w0 // 3, 2 * h0 // 3)
+            require(center_diff > 10.0, f"Clicking HUD menu button did not open Pause overlay ({backend}): centerDiff={center_diff:.2f}")
+            print(f"[standalone:{backend}] 3_hud_button_click_pause_menu=PASS (centerDiff={center_diff:.2f})")
+
+            # 4. Drag master volume slider thumb (measured at x=[730,743], y=[320,335] for 1280x720) left,
+            # assert real pixel delta in the slider & percentage readout band, then press Esc to resume.
+            send_left_drag_client(hwnd, 736, 327, 620, 327)
+            time.sleep(0.25)
+            img_drag = capture_window_client_rgba(hwnd, shots_dir / "04_after_slider_drag.png")
+            slider_diff = region_mean_diff(img_pause, img_drag, 560, 315, 795, 340)
+            require(slider_diff > 2.5, f"Dragging master volume slider did not update UI ({backend}): sliderDiff={slider_diff:.2f}")
+            send_vk(0x1B, hold_s=0.06)  # VK_ESCAPE
+            time.sleep(0.30)
+            img_resumed = capture_window_client_rgba(hwnd, shots_dir / "05_resumed_after_esc.png")
+            resume_diff = region_mean_diff(img_drag, img_resumed, w0 // 3, h0 // 3, 2 * w0 // 3, 2 * h0 // 3)
+            require(resume_diff > 10.0, f"Pressing Esc did not close Pause overlay ({backend}): resumeDiff={resume_diff:.2f}")
+            print(f"[standalone:{backend}] 4_slider_drag_and_esc_resume=PASS (sliderDiff={slider_diff:.2f}, resumeDiff={resume_diff:.2f})")
+
+            # 5. Resize -> verify non-blank frame -> minimize -> restore -> WM_CLOSE clean exit
+            user32.SetWindowPos(hwnd, 0, 120, 80, 960, 540, 0x0004)  # SWP_NOZORDER
+            time.sleep(0.30)
+            img_resized = capture_window_client_rgba(hwnd, shots_dir / "06_after_resize.png")
+            rw, rh, _ = img_resized
+            require(rw != w0 or rh != h0, f"Window resize did not change client rect ({backend}): {(rw, rh)} vs {(w0, h0)}")
+            resized_stats = analyze_region(*img_resized, 40, 40, rw - 40, rh - 40)
+            require(resized_stats["unique_bins"] >= 8, f"Resized frame blank ({backend}): {resized_stats}")
+            user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
+            time.sleep(0.35)
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            time.sleep(0.35)
+            user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+            proc.wait(timeout=12)
+            out_f.close()
+            err_f.close()
+            out = out_log.read_text(encoding="utf-8", errors="replace")
+            err = err_log.read_text(encoding="utf-8", errors="replace")
+            require(proc.returncode == 0, f"CascadedPlayer ({backend}) non-zero exit rc={proc.returncode}:\n{out}\n{err}")
+            print(f"[standalone:{backend}] 5_resize_minimize_restore_and_clean_exit=PASS (resized={rw}x{rh}, shots={shots_dir})")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+            try:
+                out_f.close()
+            except Exception:
+                pass
+            try:
+                err_f.close()
+            except Exception:
+                pass
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Verify CascadedPlayer.exe and standalone export (PKG-01).")
+    parser.add_argument("--build-dir", default=str(REPO_ROOT / "out" / "build" / "x64-relWithDebugInfo"))
+    parser.add_argument("--interactive", action="store_true")
+    parser.add_argument("--backends", nargs="+", choices=["vulkan", "d3d12"], default=["vulkan", "d3d12"])
+    parser.add_argument("--simulate-blocked", action="store_true")
+    args = parser.parse_args(argv)
+    build_dir = Path(args.build_dir).resolve()
+
+    if not args.interactive:
+        run_quiet_gate(build_dir)
+        return 0
+
+    if args.simulate_blocked or not is_desktop_interactive():
+        print("ENVIRONMENT_BLOCKED: Interactive unlocked desktop required for --interactive verification.")
+        return EXIT_ENVIRONMENT_BLOCKED
+
+    for be in args.backends:
+        run_interactive_backend(build_dir, be, REPO_ROOT / "tmp" / f"standalone-shots-{be}")
+    print(f"PASS check_standalone_player --interactive: verified real desktop loop on {args.backends}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

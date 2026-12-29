@@ -102,7 +102,11 @@ namespace cawindow
 		if (event.kind == InputKind::Focus)
 		{
 			inputFocused_ = event.action != 0;
-			if (!inputFocused_) for (auto& key : keys_) key.Set(false);
+			if (!inputFocused_)
+			{
+				for (auto& key : keys_) key.Set(false);
+				for (auto& btn : mouseButtons_) btn.Set(false);
+			}
 		}
 		if (inputSink)
 		{
@@ -112,6 +116,14 @@ namespace cawindow
 		if (inputFocused_ && event.source == InputSource::Keyboard && event.kind == InputKind::Key && event.physicalKey >= 0 &&
 			event.physicalKey <= GLFW_KEY_LAST && event.action != GLFW_REPEAT)
 			keys_[event.physicalKey].Set(event.action == GLFW_PRESS);
+		if (event.source == InputSource::Mouse && event.kind == InputKind::Button && event.key >= 0 &&
+			event.key <= GLFW_MOUSE_BUTTON_LAST)
+		{
+			if (event.action == GLFW_RELEASE)
+				mouseButtons_[event.key].Set(false);
+			else if (event.action == GLFW_PRESS && (inputFocused_ || GetWindowFocus()))
+				mouseButtons_[event.key].Set(true);
+		}
 	}
 
 	void WindowImpl::Initialize(WindowSystem* windowSystem, castl::string const& windowName, int initialWidth, int initialHeight, bool visible, bool focused, bool decorate, bool floating)

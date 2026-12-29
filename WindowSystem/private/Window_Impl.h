@@ -19,11 +19,15 @@ namespace cawindow
 		bool externalComposition() { return inputSink && inputSink->OwnsComposition(this); }
 	private:
 		std::array<ButtonTransitions, GLFW_KEY_LAST + 1> keys_{};
+		std::array<ButtonTransitions, GLFW_MOUSE_BUTTON_LAST + 1> mouseButtons_{};
 		bool inputFocused_{};
 		uint32_t GetKeyTransitionCount(int source, int key) const override
 		{
-			return source == static_cast<int>(InputSource::Keyboard) && key >= 0 && key <= GLFW_KEY_LAST
-				? keys_[key].Count() : 0;
+			if (source == static_cast<int>(InputSource::Keyboard) && key >= 0 && key <= GLFW_KEY_LAST)
+				return keys_[key].Count();
+			if (source == static_cast<int>(InputSource::Mouse) && key >= 0 && key <= GLFW_MOUSE_BUTTON_LAST)
+				return mouseButtons_[key].Count();
+			return 0;
 		}
 		void Initialize(WindowSystem* windowSystem
 			, castl::string const& windowName

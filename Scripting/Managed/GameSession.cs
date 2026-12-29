@@ -5,12 +5,149 @@ using Scripting.Managed.Scene;
 
 namespace Scripting.Managed
 {
+    /// <summary>
+    /// 维度无关的原生独立窗口 UI/导航输入采样器：
+    /// 复用既有 IWindow::GetKeyTransitionCount(Mouse/Keyboard) 与 GetMouseX/Y（Win32 1:1 物理客户区坐标），
+    /// 同时服务独立播放器主窗（CascadedPlayer.exe）与编辑器「模式:独立窗」试玩窗。
+    /// </summary>
+    internal sealed class StandaloneWindowNavigationTracker
+    {
+        private const int DesktopKeyboard = 1; // cawindow::InputSource::Keyboard
+        private const int DesktopMouse = 2;    // cawindow::InputSource::Mouse
+        private const int LeftMouseButton = 0; // GLFW_MOUSE_BUTTON_LEFT
+        private const int EscapeKey = 256;     // GLFW_KEY_ESCAPE
+
+        private struct EdgeChannel
+        {
+            private readonly int source;
+            private readonly int control;
+            private uint cursor;
+            private bool held;
+            private bool waitForRelease;
+
+            public EdgeChannel(int source, int control)
+            {
+                this.source = source;
+                this.control = control;
+                cursor = 0;
+                held = false;
+                waitForRelease = false;
+            }
+
+            public void RouteTo(Func<int, int, uint> next)
+            {
+                held = false;
+                cursor = next?.Invoke(source, control) ?? 0;
+                waitForRelease = (cursor & 1) != 0;
+            }
+
+            public ButtonState Sample(Func<int, int, uint> reader, bool active)
+            {
+                if (!active || reader == null)
+                {
+                    bool wasHeld = held;
+                    held = false;
+                    waitForRelease = false;
+                    return new ButtonState(false, false, wasHeld);
+                }
+                uint current = reader(source, control);
+                uint changes = unchecked(current - cursor);
+                cursor = current;
+                if (changes == 0)
+                    return new ButtonState(false, held, false);
+                if (waitForRelease)
+                {
+                    waitForRelease = false;
+                    if (--changes == 0)
+                        return new ButtonState(false, held, false);
+                }
+                bool down = (current & 1) != 0;
+                bool pressed = changes >= 2 || down;
+                bool released = changes >= 2 || !down;
+                held = down;
+                return new ButtonState(pressed, held, released);
+            }
+        }
+
+        private EdgeChannel leftButton = new(DesktopMouse, LeftMouseButton);
+        private EdgeChannel escapeKey = new(DesktopKeyboard, EscapeKey);
+        private object activeOwner;
+        private bool wasFocused;
+
+        internal void Reset()
+        {
+            activeOwner = null;
+            wasFocused = false;
+            leftButton.RouteTo(null);
+            escapeKey.RouteTo(null);
+        }
+
+        internal SceneViewRect Sample(
+            object sourceOwner,
+            bool focused,
+            int width,
+            int height,
+            float mouseX,
+            float mouseY,
+            Func<int, int, uint> transitionReader,
+            double deltaSeconds)
+        {
+            bool ownerChanged = !ReferenceEquals(activeOwner, sourceOwner);
+            if (ownerChanged)
+            {
+                activeOwner = sourceOwner;
+                leftButton.RouteTo(focused ? transitionReader : null);
+                escapeKey.RouteTo(focused ? transitionReader : null);
+                wasFocused = focused;
+            }
+            else if (focused && !wasFocused)
+            {
+                leftButton.RouteTo(transitionReader);
+                escapeKey.RouteTo(transitionReader);
+                wasFocused = true;
+            }
+            else if (!focused && wasFocused)
+            {
+                wasFocused = false;
+            }
+
+            var left = leftButton.Sample(transitionReader, focused);
+            var esc = escapeKey.Sample(transitionReader, focused);
+
+            bool validSize = width > 0 && height > 0;
+            bool inBounds = validSize && mouseX >= 0f && mouseY >= 0f && mouseX < width && mouseY < height;
+            bool hovered = focused && inBounds;
+
+            ViewportNavFlags flags = ViewportNavFlags.None;
+            if (focused) flags |= ViewportNavFlags.Focused;
+            if (hovered) flags |= ViewportNavFlags.Hovered;
+            if (left.Pressed) flags |= ViewportNavFlags.LeftPressed;
+            if (left.Held) flags |= ViewportNavFlags.LeftDown;
+            if (left.Released) flags |= ViewportNavFlags.LeftReleased;
+            if (left.Released && inBounds) flags |= ViewportNavFlags.LeftClicked;
+            if (esc.Pressed) flags |= ViewportNavFlags.CancelPressed;
+
+            return new SceneViewRect
+            {
+                x = 0f,
+                y = 0f,
+                width = Math.Max(0, width),
+                height = Math.Max(0, height),
+                pointerX = mouseX,
+                pointerY = mouseY,
+                deltaSeconds = (float)Math.Clamp(deltaSeconds, 0.0, 0.25),
+                navFlags = (uint)flags,
+            };
+        }
+    }
+
     internal sealed class GameSession
     {
         private const int DesktopKeyboard = 1; // cawindow::InputSource::Keyboard
         private const int SpaceKey = 32;       // CA_KEY_SPACE
         private readonly GameInput input = new(DesktopKeyboard,
             forwardControl: 'W', backwardControl: 'S', leftControl: 'A', rightControl: 'D', jumpControl: SpaceKey);
+        private readonly StandaloneWindowNavigationTracker standaloneNav = new();
         internal readonly RenderViewport Viewport = new(
             Environment.GetEnvironmentVariable("CASCADED_PIPELINE_PROBE") == "1" &&
             Environment.GetEnvironmentVariable("CASCADED_TEST_VIEWPORT_PURPOSE") == "preview"
@@ -32,7 +169,40 @@ namespace Scripting.Managed
         }
         private ScriptRenderTarget windowTarget;
         private IWindow window;
+        private bool ownsWindow;
         private bool dockedInputRouted;
+
+        internal IWindow EnsureStandaloneWindow(IWindowSystem windows, int width, int height, string title, bool visible)
+        {
+            if (window != null && WindowAlive && !window.WindowShouldClose()) return window;
+            if (windows is null or { Disposed: true })
+                throw new SceneRenderException("独立播放器：窗口系统未就绪");
+            int clampedW = Math.Clamp(width, 320, 7680);
+            int clampedH = Math.Clamp(height, 240, 4320);
+            string windowTitle = string.IsNullOrWhiteSpace(title) ? "CascadedPlayer" : title;
+            CloseWindow();
+            window = windows.NewWindow(clampedW, clampedH, windowTitle, visible, visible, true, false)
+                ?? throw new SceneRenderException("独立播放器：建立主窗口失败");
+            ownsWindow = true;
+            owner = windows;
+            standaloneNav.Reset();
+            input.RouteTo(window.GetKeyTransitionCount);
+            return window;
+        }
+
+        internal SceneViewRect SampleStandaloneWindowNavigation(IWindow surface, double deltaSeconds)
+        {
+            if (surface is null or { Disposed: true })
+            {
+                standaloneNav.Reset();
+                return default;
+            }
+            var (w, h) = surface.GetWindowSize();
+            bool focused = surface.GetWindowFocus();
+            float mx = surface.GetMouseX();
+            float my = surface.GetMouseY();
+            return standaloneNav.Sample(surface, focused, w, h, mx, my, surface.GetKeyTransitionCount, deltaSeconds);
+        }
 
         internal void Render(ScriptRenderBackend backend, IWindow surface, ScriptRenderTarget offscreen,
             SceneViewRect navigation = default)
@@ -43,7 +213,7 @@ namespace Scripting.Managed
             if (surface != null)
             {
                 var (width, height) = surface.GetWindowSize();
-                if (width <= 0 || height <= 0)
+                if (width <= 0 || height <= 0 || surface.GetWindowMinimized())
                 {
                     if (Viewport.HasLiveOutput)
                     {
@@ -111,8 +281,9 @@ namespace Scripting.Managed
         private IWindowSystem owner;
         // NewWindow returns a weak handle. The native event pump can collect a
         // closed window before the next managed update observes its close flag.
-        private unsafe bool WindowAlive => window != null &&
-            IWindowBindings.ResolveTargetHandle(owner.NativeSelf.ToPointer(), (ulong)window.Token) != null;
+        private unsafe bool WindowAlive => window != null && (!ownsWindow
+            ? !window.Disposed
+            : owner != null && IWindowBindings.ResolveTargetHandle(owner.NativeSelf.ToPointer(), (ulong)window.Token) != null);
         internal bool HasWindow => window != null;
         internal bool WindowClosing => window != null && (!WindowAlive || window.WindowShouldClose());
 
@@ -134,13 +305,16 @@ namespace Scripting.Managed
             if (width <= 0 || height <= 0) return null;
             window = windows.NewWindow(width, height, "C# 场景窗口", true, true, true, false)
                 ?? throw new SceneRenderException("建立游戏窗口失败");
+            ownsWindow = true;
             owner = windows;
+            standaloneNav.Reset();
             input.RouteTo(window.GetKeyTransitionCount);
             return window;
         }
 
         internal void CloseWindow()
         {
+            standaloneNav.Reset();
             if (dockedInputRouted)
             {
                 input.RouteTo(null, previousTargetAlive: false);
@@ -150,9 +324,13 @@ namespace Scripting.Managed
             ReleaseSurfaces();
             bool alive = WindowAlive;
             input.RouteTo(null, previousTargetAlive: alive);
-            if (alive) window.CloseWindow();
-            window.Dispose();
+            if (ownsWindow)
+            {
+                if (alive) window.CloseWindow();
+                window.Dispose();
+            }
             window = null;
+            ownsWindow = false;
             owner = null;
         }
     }

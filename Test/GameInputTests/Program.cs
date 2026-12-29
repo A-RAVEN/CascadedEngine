@@ -104,6 +104,45 @@ internal static class Program
         // Re-routing while 'D' is still held must wait for release before firing again.
         multi.RouteTo((_, ctrl) => counts[ctrl]);
         Check(multi.BeginUpdate(.016).Input.MoveRight == default, "held MoveRight fired without fresh press");
-        Console.WriteLine("PASS: windowless source, two scripts, short press, snapshot retention, target switch and 5-action input");
+        // PKG-01: StandaloneWindowNavigationTracker unit test (single-frame fast click, drag hold, focus loss, Esc edge, 1:1 coords)
+        var navTracker = new StandaloneWindowNavigationTracker();
+        uint mouseLeft = 0, escCount = 0;
+        uint ReadNav(int src, int key) => (src, key) switch
+        {
+            (2, 0) => mouseLeft,
+            (1, 256) => escCount,
+            _ => 0,
+        };
+        static ViewportNavigation ToNav(Scripting.Generated.Bindings.ImguiDisplay.SceneViewRect r) => new(
+            r.orbitX, r.orbitY, r.altOrbitX, r.altOrbitY, r.panX, r.panY, r.zoom,
+            r.moveRight, r.moveUp, r.moveForward, r.deltaSeconds, r.pointerX, r.pointerY,
+            (ViewportNavFlags)r.navFlags);
+
+        var navOwner = new object();
+        var n0 = ToNav(navTracker.Sample(navOwner, true, 1280, 720, 120f, 80f, ReadNav, 0.016));
+        Check(n0.Focused && n0.Hovered && !n0.LeftPressed && !n0.LeftDown && !n0.LeftReleased && !n0.CancelPressed &&
+              n0.PointerX == 120f && n0.PointerY == 80f && MathF.Abs(n0.DeltaSeconds - 0.016f) < 1e-5f,
+              "standalone nav initial frame");
+
+        // Single-frame fast click (down + up -> mouseLeft += 2) + Esc tap (escCount += 2)
+        mouseLeft += 2;
+        escCount += 2;
+        var nFast = ToNav(navTracker.Sample(navOwner, true, 1280, 720, 120f, 80f, ReadNav, 0.016));
+        Check(nFast.LeftPressed && nFast.LeftReleased && nFast.LeftClicked && !nFast.LeftDown && nFast.CancelPressed,
+              "standalone nav single-frame fast click & Esc edge");
+
+        // Next frame: edges must NOT replay
+        var nNext = ToNav(navTracker.Sample(navOwner, true, 1280, 720, 120f, 80f, ReadNav, 0.016));
+        Check(!nNext.LeftPressed && !nNext.LeftReleased && !nNext.LeftDown && !nNext.CancelPressed,
+              "standalone nav no edge replay");
+
+        // Hold drag then lose focus -> emits LeftReleased and clears LeftDown
+        mouseLeft += 1;
+        var nHold = ToNav(navTracker.Sample(navOwner, true, 1280, 720, 200f, 90f, ReadNav, 0.016));
+        Check(nHold.LeftPressed && nHold.LeftDown && !nHold.LeftReleased, "standalone nav drag start");
+        var nLost = ToNav(navTracker.Sample(navOwner, false, 1280, 720, 200f, 90f, ReadNav, 0.016));
+        Check(!nLost.Focused && !nLost.Hovered && !nLost.LeftDown && nLost.LeftReleased, "standalone nav focus loss releases drag");
+
+        Console.WriteLine("PASS: windowless source, two scripts, short press, snapshot retention, target switch, 5-action input and standalone nav");
     }
 }

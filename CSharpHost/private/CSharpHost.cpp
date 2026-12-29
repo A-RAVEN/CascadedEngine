@@ -554,6 +554,13 @@ namespace cs_script
 		}
 		static int32_t HostInterfaceRequiresInstance(uint32_t interfaceId)
 		{
+			if (interfaceId == kBindingInterfaceIdcawindow__IWindow)
+			{
+				char buf[16]{};
+				if (GetEnvironmentVariableA("CASCADED_STANDALONE_PLAYER", buf, sizeof(buf)) > 0
+					&& buf[0] == '1' && buf[1] == '\0')
+					return 0;
+			}
 			for (BindingPolicyEntry const& policy : kBindingPolicies)
 			{
 				if (policy.id == interfaceId)
@@ -735,12 +742,14 @@ namespace cs_script
 					return GetEnvironmentVariableA("CASCADED_VERBOSE_FRAME_LOGS", buf, sizeof(buf)) > 0
 						&& buf[0] == '1' && buf[1] == '\0';
 				}();
-				bool const inEditor = []() {
+				bool const quietRuntime = []() {
 					char buf[16]{};
-					return GetEnvironmentVariableA("CASCADED_EDITOR", buf, sizeof(buf)) > 0
+					if (GetEnvironmentVariableA("CASCADED_EDITOR", buf, sizeof(buf)) > 0 && buf[0] == '1' && buf[1] == '\0')
+						return true;
+					return GetEnvironmentVariableA("CASCADED_STANDALONE_PLAYER", buf, sizeof(buf)) > 0
 						&& buf[0] == '1' && buf[1] == '\0';
 				}();
-				if (m_expectedTick <= 3 || verbose || !inEditor)
+				if (m_expectedTick <= 3 || verbose || !quietRuntime)
 				{
 					CA_LOG("托管侧 Tick #{} 回值 {}（引擎侧计数与之一致）", m_expectedTick, value);
 				}

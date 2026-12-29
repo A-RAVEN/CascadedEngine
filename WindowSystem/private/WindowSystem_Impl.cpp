@@ -273,6 +273,12 @@ namespace cawindow
 	{
 		return m_Windows.size();
 	}
+	castl::weak_ptr<IWindow> WindowSystem::GetWindow(int index) const
+	{
+		if (index < 0 || static_cast<size_t>(index) >= m_Windows.size())
+			return {};
+		return m_Windows[static_cast<size_t>(index)];
+	}
 	int WindowSystem::GetMonitorCount() const
 	{
 		return m_Monitors.size();
