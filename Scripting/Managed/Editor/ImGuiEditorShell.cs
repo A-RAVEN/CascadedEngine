@@ -1003,6 +1003,35 @@ namespace Scripting.Managed.Editor
             }
         }
 
+        private static SceneViewRect MapGameNavigationRect(SceneViewRect rect, int texW, int texH)
+        {
+            if (!rect.visible || texW <= 0 || texH <= 0 || rect.width <= 0.0f || rect.height <= 0.0f)
+                return default;
+            // Match IMGUIContext::DrawExternalTextureInCurrentWindow(..., fitInside=true) exact letterbox size.
+            float drawW = rect.width;
+            float drawH = rect.height;
+            float texAspect = (float)texW / texH;
+            float availAspect = drawW / drawH;
+            if (MathF.Abs(texAspect - availAspect) > 0.01f)
+            {
+                if (availAspect > texAspect) drawW = MathF.Min(drawW, drawH * texAspect);
+                else drawH = MathF.Min(drawH, drawW / texAspect);
+            }
+            if (drawW < 1.0f || drawH < 1.0f) return default;
+
+            bool insideImage = float.IsFinite(rect.pointerX) && float.IsFinite(rect.pointerY) &&
+                               rect.pointerX >= 0.0f && rect.pointerX <= drawW &&
+                               rect.pointerY >= 0.0f && rect.pointerY <= drawH;
+            float px = float.IsFinite(rect.pointerX) ? Math.Clamp(rect.pointerX * (texW / drawW), 0.0f, texW) : 0.0f;
+            float py = float.IsFinite(rect.pointerY) ? Math.Clamp(rect.pointerY * (texH / drawH), 0.0f, texH) : 0.0f;
+            uint flags = rect.navFlags;
+            if (!insideImage) flags &= ~1u; // Clear Hovered bit when pointer is in letterbox margin.
+            rect.pointerX = px;
+            rect.pointerY = py;
+            rect.navFlags = flags;
+            return rect;
+        }
+
         /// <summary>
         /// 内嵌停靠 Game 视口（ED-04，id=2）：
         /// 仅在页签可见时按需渲染（编辑态使用 ViewportPurpose.Game 预览，停靠试玩态直渲 GameSession）；
@@ -1075,7 +1104,10 @@ namespace Scripting.Managed.Editor
                     {
                         if (hasGamePipeline)
                         {
-                            Document.Play.Session.Render(s_gameTarget.Backend, null, s_gameTarget.Target);
+                            SceneViewRect gameNav = s_hasGameRect
+                                ? MapGameNavigationRect(s_lastGameRect, s_gameTarget.Width, s_gameTarget.Height)
+                                : default;
+                            Document.Play.Session.Render(s_gameTarget.Backend, null, s_gameTarget.Target, gameNav);
                             s_gameError = string.Empty;
                             ++s_gameRenders;
                         }

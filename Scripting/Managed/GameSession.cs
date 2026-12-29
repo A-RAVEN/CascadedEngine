@@ -1,5 +1,6 @@
 using System;
 using Scripting.Generated.Bindings.Cawindow;
+using Scripting.Generated.Bindings.ImguiDisplay;
 using Scripting.Managed.Scene;
 
 namespace Scripting.Managed
@@ -33,7 +34,8 @@ namespace Scripting.Managed
         private IWindow window;
         private bool dockedInputRouted;
 
-        internal void Render(ScriptRenderBackend backend, IWindow surface, ScriptRenderTarget offscreen)
+        internal void Render(ScriptRenderBackend backend, IWindow surface, ScriptRenderTarget offscreen,
+            SceneViewRect navigation = default)
         {
             Viewport.Executions = Viewport.LastPresentCount = 0;
             var target = offscreen;
@@ -73,7 +75,7 @@ namespace Scripting.Managed
                 return;
             }
             bool drawn = Viewport.Draw(target, renderWidth, renderHeight, out _,
-                SceneRuntime.Snapshot, SceneRuntime.Generation);
+                SceneRuntime.Snapshot, SceneRuntime.Generation, navigation);
             Viewport.Finish(backend, target, drawn);
             Viewport.LastPresentCount = target.IsBackbuffer() ? 1 : 0;
         }

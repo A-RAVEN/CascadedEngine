@@ -104,6 +104,52 @@ def ensure_audio_native(repo_root: Path, audio_build_dir: Path, rebuild: bool) -
     raise SystemExit(f"ERROR: CascadedAudioNative.dll not found under {audio_build_dir}")
 
 
+def find_runtimeui_dep(repo_root: Path, name: str, sentinel: str) -> Path | None:
+    candidates = [
+        repo_root / "out" / "runtimeui" / "_deps" / f"{name}-src",
+        repo_root / "out" / "build" / "x64-relWithDebugInfo" / "_deps" / f"{name}-src",
+        repo_root / "out" / "build" / "x64-debug" / "_deps" / f"{name}-src",
+    ]
+    for path in candidates:
+        if (path / sentinel).is_file():
+            return path
+    return None
+
+
+def ensure_runtimeui_native(repo_root: Path, ui_build_dir: Path, rebuild: bool) -> Path:
+    native_dll = ui_build_dir / "CascadedRuntimeUiNative.dll"
+    release_dll = ui_build_dir / "Release" / "CascadedRuntimeUiNative.dll"
+    if not rebuild:
+        if release_dll.is_file():
+            return release_dll
+        if native_dll.is_file():
+            return native_dll
+
+    cfg = [
+        "cmake",
+        "-S", str(repo_root / "Packages" / "RuntimeUI"),
+        "-B", str(ui_build_dir),
+        "-DCA_RUNTIME_UI_TESTS=ON",
+    ]
+    ft_src = find_runtimeui_dep(repo_root, "freetype", "CMakeLists.txt")
+    if ft_src is not None:
+        cfg.append(f"-DFETCHCONTENT_SOURCE_DIR_FREETYPE={ft_src.as_posix()}")
+    rml_src = find_runtimeui_dep(repo_root, "rmlui", "CMakeLists.txt")
+    if rml_src is not None:
+        cfg.append(f"-DFETCHCONTENT_SOURCE_DIR_RMLUI={rml_src.as_posix()}")
+    stb_src = find_runtimeui_dep(repo_root, "stb", "stb_image.h")
+    if stb_src is not None:
+        cfg.append(f"-DFETCHCONTENT_SOURCE_DIR_STB={stb_src.as_posix()}")
+    run(cfg, cwd=repo_root)
+    run(["cmake", "--build", str(ui_build_dir), "--config", "Release"], cwd=repo_root)
+
+    if release_dll.is_file():
+        return release_dll
+    if native_dll.is_file():
+        return native_dll
+    raise SystemExit(f"ERROR: CascadedRuntimeUiNative.dll not found under {ui_build_dir}")
+
+
 def main() -> int:
     repo_root = Path(__file__).resolve().parents[2]
     parser = argparse.ArgumentParser(description="Build Samples/PhysicsSandbox3D (project-side, opt-in).")
@@ -127,6 +173,11 @@ def main() -> int:
         action="store_true",
         help="Force rebuilding Packages/Audio native DLL even if already present",
     )
+    parser.add_argument(
+        "--rebuild-ui",
+        action="store_true",
+        help="Force rebuilding Packages/RuntimeUI native DLL even if already present",
+    )
     args = parser.parse_args()
 
     engine_build = Path(args.build_dir).resolve()
@@ -136,6 +187,7 @@ def main() -> int:
 
     jolt_dll = ensure_jolt_native(repo_root, repo_root / "out" / "jolt", args.rebuild_jolt)
     audio_dll = ensure_audio_native(repo_root, repo_root / "out" / "audio", args.rebuild_audio)
+    ui_dll = ensure_runtimeui_native(repo_root, repo_root / "out" / "runtimeui", args.rebuild_ui)
     output_dir = Path(args.output).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -152,7 +204,12 @@ def main() -> int:
     )
     shutil.copy2(jolt_dll, output_dir / "CascadedJoltNative.dll")
     shutil.copy2(audio_dll, output_dir / "CascadedAudioNative.dll")
-    print(f"PhysicsSandbox3D ready: {output_dir / 'GameScripts.dll'} (+ CascadedJoltNative.dll, CascadedAudioNative.dll)")
+    shutil.copy2(ui_dll, output_dir / "CascadedRuntimeUiNative.dll")
+    # Invalidate stale editor shader-reload releases so fresh GameScripts.dll & newly added .slang shaders load immediately.
+    stale_reload = repo_root / "Samples" / "PhysicsSandbox3D" / ".cascaded" / "shader-reload"
+    if stale_reload.is_dir():
+        shutil.rmtree(stale_reload, ignore_errors=True)
+    print(f"PhysicsSandbox3D ready: {output_dir / 'GameScripts.dll'} (+ CascadedJoltNative.dll, CascadedAudioNative.dll, CascadedRuntimeUiNative.dll)")
     return 0
 
 

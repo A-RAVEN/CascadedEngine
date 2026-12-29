@@ -4,6 +4,7 @@ using System.Linq;
 using System.Numerics;
 using Cascaded.Audio;
 using Cascaded.Jolt;
+using Cascaded.RuntimeUI;
 using Scripting.Managed;
 using Scripting.Managed.Scene;
 
@@ -16,8 +17,14 @@ public sealed class SandboxProject : IGameScript, IWorkerConsumer, IProjectRende
     private PlayLifetime activePlay;
     private JoltSceneWorld playWorld;
     private AudioSceneWorld audioWorld;
+    private RuntimeUiContext uiContext;
+    private RuntimeUiDataModel hudModel;
     private CharacterController3D character;
     private bool wasGrounded = true;
+    private bool uiPauseMenuOpen;
+    private float masterVolume = 1.0f;
+    private float sfxVolume = 1.0f;
+    private float bgmVolume = 1.0f;
     private float footstepTimer;
     private readonly ThirdPersonCamera3D playCamera = new();
     private readonly object playLock = new();
@@ -27,12 +34,32 @@ public sealed class SandboxProject : IGameScript, IWorkerConsumer, IProjectRende
         get { lock (playLock) return activePlay != null && playWorld != null ? playCamera : null; }
     }
 
+    internal bool RenderPlayUiOverlay(ViewportFrame frame, RuntimeUiGpuRenderer uiRenderer)
+    {
+        lock (playLock)
+        {
+            if (activePlay == null || uiContext == null || uiContext.IsDisposed)
+                return true;
+            uiContext.SetViewport((int)frame.Width, (int)frame.Height, 1.0f);
+            bool escPressed = uiContext.FeedViewportNavigation(frame.Navigation);
+            if (escPressed)
+            {
+                SetPauseMenuOpenLocked(!uiPauseMenuOpen);
+            }
+            uiContext.PollHotReload(frame.Navigation.DeltaSeconds);
+            uiContext.Update(frame.Navigation.DeltaSeconds > 0f ? frame.Navigation.DeltaSeconds : 0.0);
+            return uiRenderer.RenderOverlay(frame, uiContext);
+        }
+    }
+
     public void InitializeWorkers(NativeWorkers value) => workers = value;
 
     public void RegisterSceneComponents(SceneComponentRegistry registry)
     {
         JoltSceneComponents.Register(registry);
         AudioSceneComponents.Register(registry);
+        UiSceneComponents.Register(registry);
+        UiAssetCreators.Register();
         if (registry.Find(TransformParent.ComponentId) == null)
             global::Cascaded.Generated.GameScripts.SceneComponents.Register(registry);
     }
@@ -103,8 +130,16 @@ public sealed class SandboxProject : IGameScript, IWorkerConsumer, IProjectRende
                     audioWorld = null;
                 }
 
+                // Initialize optional Packages/RuntimeUI HUD & Esc Pause/Audio menu.
+                uiPauseMenuOpen = false;
+                masterVolume = 1.0f;
+                sfxVolume = 1.0f;
+                bgmVolume = 1.0f;
+                InitializePlayUiLocked(scene.ContentRoot);
+
                 var sessionWorld = playWorld;
                 var sessionAudio = audioWorld;
+                var sessionUi = uiContext;
                 var sessionPlay = activePlay;
                 var cleanup = new SessionCleanup(() =>
                 {
@@ -116,8 +151,12 @@ public sealed class SandboxProject : IGameScript, IWorkerConsumer, IProjectRende
                             character = null;
                             playWorld = null;
                             audioWorld = null;
+                            uiContext = null;
+                            hudModel = null;
+                            uiPauseMenuOpen = false;
                         }
                     }
+                    sessionUi?.Dispose();
                     sessionAudio?.Dispose();
                     sessionWorld.Dispose();
                 });
@@ -130,28 +169,40 @@ public sealed class SandboxProject : IGameScript, IWorkerConsumer, IProjectRende
 
             if (playWorld == null) return;
 
-            if (character != null && update.Input != null)
+            bool uiBlocking = uiPauseMenuOpen || (uiContext != null && uiContext.BlocksGameplayInput);
+            if (character != null && update.Input != null && !uiBlocking)
                 character.LatchInput(update.Input);
 
-            if (update.Simulation != null)
+            bool effectivePaused = uiPauseMenuOpen || (update.Simulation?.Paused ?? false);
+            if (!uiPauseMenuOpen)
             {
-                playWorld.Step(update.Simulation, update.DeltaSeconds,
-                    beforePhysicsStep: step => character?.StepFixed((float)step.FixedDeltaSeconds));
-            }
-            else
-            {
-                float dt = Math.Clamp((float)update.DeltaSeconds, 1f / 240f, 1f / 30f);
-                character?.StepFixed(dt);
-                playWorld.StepFixed(dt);
+                if (update.Simulation != null)
+                {
+                    playWorld.Step(update.Simulation, update.DeltaSeconds,
+                        beforePhysicsStep: step => character?.StepFixed((float)step.FixedDeltaSeconds));
+                }
+                else
+                {
+                    float dt = Math.Clamp((float)update.DeltaSeconds, 1f / 240f, 1f / 30f);
+                    character?.StepFixed(dt);
+                    playWorld.StepFixed(dt);
+                }
             }
 
             if (character != null)
             {
-                playCamera.Update(character.State.Position, playWorld, (float)update.DeltaSeconds);
-                if (audioWorld != null && !(update.Simulation?.Paused ?? false))
+                if (!effectivePaused)
+                    playCamera.Update(character.State.Position, playWorld, (float)update.DeltaSeconds);
+                var st = character.State;
+                float horizSpeed = MathF.Sqrt(st.Velocity.X * st.Velocity.X + st.Velocity.Z * st.Velocity.Z);
+                if (hudModel != null)
                 {
-                    var st = character.State;
-                    float horizSpeed = MathF.Sqrt(st.Velocity.X * st.Velocity.X + st.Velocity.Z * st.Velocity.Z);
+                    hudModel.SetString("speed_text", $"速度 {horizSpeed:F1} m/s");
+                    hudModel.SetBool("is_grounded", st.IsGrounded);
+                    hudModel.SetString("state_text", st.IsGrounded ? "地面" : "空中");
+                }
+                if (audioWorld != null && !effectivePaused)
+                {
                     if (wasGrounded && !st.IsGrounded && st.Velocity.Y > 1.5f)
                     {
                         TryPlayCue("Audio/Jump.cue", st.Position);
@@ -182,11 +233,77 @@ public sealed class SandboxProject : IGameScript, IWorkerConsumer, IProjectRende
                 var fwd = playCamera.LookTarget - playCamera.EyePosition;
                 audioWorld.Update(
                     update.DeltaSeconds,
-                    paused: update.Simulation?.Paused ?? false,
+                    paused: effectivePaused,
                     listenerOverridePos: playCamera.EyePosition,
                     listenerOverrideForward: fwd);
             }
         }
+    }
+
+    private void InitializePlayUiLocked(string contentRoot)
+    {
+        if (string.IsNullOrWhiteSpace(contentRoot)) return;
+        string hudPath = Path.Combine(contentRoot, "UI", "SandboxHud.rml");
+        if (!File.Exists(hudPath)) return;
+
+        RuntimeUiContext created = null;
+        try
+        {
+            created = new RuntimeUiContext("SandboxHud", contentRoot, 1280, 720, 1.0f);
+            created.TryLoadDefaultSystemFonts();
+            var model = created.CreateDataModel("hud")
+                .BindString("speed_text", "速度 0.0 m/s")
+                .BindBool("is_grounded", true)
+                .BindString("state_text", "地面")
+                .BindBool("is_paused", false)
+                .BindFloat("master_volume", masterVolume, v => ApplyVolumeLocked(AudioBus.Master, v, "master_pct", ref masterVolume))
+                .BindFloat("sfx_volume", sfxVolume, v => ApplyVolumeLocked(AudioBus.Sfx, v, "sfx_pct", ref sfxVolume))
+                .BindFloat("bgm_volume", bgmVolume, v => ApplyVolumeLocked(AudioBus.Bgm, v, "bgm_pct", ref bgmVolume))
+                .BindString("master_pct", "100%")
+                .BindString("sfx_pct", "100%")
+                .BindString("bgm_pct", "100%")
+                .BindAction("toggle_pause", _ => SetPauseMenuOpenLocked(!uiPauseMenuOpen))
+                .BindAction("resume", _ => SetPauseMenuOpenLocked(false))
+                .BindAction("reset_audio", _ => ResetAudioVolumesLocked())
+                .Seal();
+
+            created.LoadDocument("UI/SandboxHud.rml", showImmediately: true);
+            created.Update(0.0);
+            uiContext = created;
+            hudModel = model;
+            created = null;
+        }
+        catch (Exception)
+        {
+            created?.Dispose();
+            uiContext = null;
+            hudModel = null;
+        }
+    }
+
+    private void SetPauseMenuOpenLocked(bool open)
+    {
+        uiPauseMenuOpen = open;
+        if (uiContext != null) uiContext.ModalOpen = open;
+        hudModel?.SetBool("is_paused", open);
+    }
+
+    private void ResetAudioVolumesLocked()
+    {
+        hudModel?.SetFloat("master_volume", 1.0f);
+        hudModel?.SetFloat("sfx_volume", 1.0f);
+        hudModel?.SetFloat("bgm_volume", 1.0f);
+        ApplyVolumeLocked(AudioBus.Master, 1.0f, "master_pct", ref masterVolume);
+        ApplyVolumeLocked(AudioBus.Sfx, 1.0f, "sfx_pct", ref sfxVolume);
+        ApplyVolumeLocked(AudioBus.Bgm, 1.0f, "bgm_pct", ref bgmVolume);
+    }
+
+    private void ApplyVolumeLocked(AudioBus bus, float value, string pctVar, ref float field)
+    {
+        float clamped = Math.Clamp(float.IsFinite(value) ? value : 1.0f, 0.0f, 1.0f);
+        field = clamped;
+        hudModel?.SetString(pctVar, $"{(int)MathF.Round(clamped * 100f)}%");
+        audioWorld?.Runtime.SetBusGain(bus, clamped);
     }
 
     private void TryPlayCue(string cuePath, Vector3 position, float volumeScale = 1f)
@@ -204,6 +321,13 @@ public sealed class SandboxProject : IGameScript, IWorkerConsumer, IProjectRende
     {
         activePlay = null;
         character = null;
+        uiPauseMenuOpen = false;
+        if (uiContext != null)
+        {
+            uiContext.Dispose();
+            uiContext = null;
+            hudModel = null;
+        }
         if (audioWorld != null)
         {
             audioWorld.Dispose();

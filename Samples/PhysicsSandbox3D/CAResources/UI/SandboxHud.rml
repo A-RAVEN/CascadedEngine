@@ -1,0 +1,45 @@
+<rml>
+<head>
+    <title>PhysicsSandbox3D HUD</title>
+    <link type="text/rcss" href="SandboxHud.rcss" />
+</head>
+<body data-model="hud">
+    <div class="hud-bar">
+        <div class="hud-title">PhysicsSandbox3D</div>
+        <div class="hud-stat">
+            <span>{{ speed_text }}</span>
+            <span class="hud-sep">|</span>
+            <span data-class-grounded="is_grounded">{{ state_text }}</span>
+        </div>
+        <div class="hud-hints">WASD 移动 · Space 跳跃 · Esc 菜单</div>
+        <button class="hud-menu-btn" data-event-click="toggle_pause('hud')">菜单</button>
+    </div>
+
+    <div class="pause-backdrop" data-if="is_paused">
+        <div class="pause-card">
+            <div class="pause-header">暂停与音效设置</div>
+
+            <div class="slider-row">
+                <span class="slider-label">主音量</span>
+                <input class="slider-input" type="range" min="0" max="1" step="0.02" data-value="master_volume" />
+                <span class="slider-val">{{ master_pct }}</span>
+            </div>
+            <div class="slider-row">
+                <span class="slider-label">音效 SFX</span>
+                <input class="slider-input" type="range" min="0" max="1" step="0.02" data-value="sfx_volume" />
+                <span class="slider-val">{{ sfx_pct }}</span>
+            </div>
+            <div class="slider-row">
+                <span class="slider-label">音乐 BGM</span>
+                <input class="slider-input" type="range" min="0" max="1" step="0.02" data-value="bgm_volume" />
+                <span class="slider-val">{{ bgm_pct }}</span>
+            </div>
+
+            <div class="pause-actions">
+                <button class="btn-primary" data-event-click="resume('btn')">继续游戏</button>
+                <button class="btn-secondary" data-event-click="reset_audio('btn')">重置音量</button>
+            </div>
+        </div>
+    </div>
+</body>
+</rml>

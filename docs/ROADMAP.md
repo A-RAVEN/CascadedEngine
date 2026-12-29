@@ -660,14 +660,14 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | --- | --- | --- | --- |
 | AUD-01 | [`add-optional-audio-engine-package`](../openspec/changes/archive/2026-12-29-add-optional-audio-engine-package/evidence/verification.md) | 已归档 2026-12-29 | 独立可选包 `Packages/Audio`（`CascadedAudioNative.dll` + `Cascaded.Audio.dll`，默认引擎构建零音频耦合）、双载荷 `CAAU`（`.aud`）音频导入器（短音效预解码 PCM + 长音频压缩流 + `.meta` 导入配置）、自研 C++20 无锁实时混音核（SPSC 命令队列、64 槽 Voice 池/优先级抢占/虚声道、线程局部 `operator new` 实证零堆分配、防爆音 Ramp、`Master`←`BGM`/`SFX`/`UI`/`Voice`+`Reverb` 总线树、Biquad/Freeverb/Ducking/Limiter、3D 空间化与离线确定性渲染）、C# `SoundCueAsset`/`AudioMixerSnapshotAsset`/`audio.listener`/`audio.source`/`AudioSceneWorld` 试玩隔离与 `Samples/PhysicsSandbox3D` 程序化无版权音效实装（离线音频单测、托管测试、双配置静默门禁与双后端真桌面 `--interactive` 门禁全绿）。 |
 
-#### 已立项（可选运行时 GUI 包）
+#### 已归档（可选运行时 GUI 包）
 
 > **架构裁定（2026-12-29）**：
 > - **可选包隔离 + `RmlUi`（MIT）+ `FreeType` + `GPUGraph` 后端无关叠层（`UI-01`）**：参照 `Packages/Jolt` 与 `Packages/Audio` 落地为独立可选包 `Packages/RuntimeUI`（默认引擎构建与无 UI/2D 工程零耦合，不替换编辑器 ImGui/CEF 壳层）；底层采用无浏览器内核/无 JS 引擎的轻量纯 C++ 保留模式引擎 `RmlUi`（通过 `FetchContent` 拉取并静态合并为单 DLL，天然契合人工与 Agent 声明式 Flexbox/CSS 迭代与 MVVM 数据绑定），原生导出后端无关绘制命令与增量几何/纹理缓存，托管层仅借公开 `ViewportFrame.Graph` 契约录制预乘 Alpha + `DrawCall.Scissor` 叠层 `RenderPass`（Vulkan/D3D12 双后端通用）；引擎侧仅补 1 处维度无关 `Game` 视口 `ViewportNavigation` 透传。
 
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
-| UI-01 | [`add-optional-runtime-ui-package`](../openspec/changes/add-optional-runtime-ui-package/proposal.md) | 已立项，待实施 | 独立可选包 `Packages/RuntimeUI`（`CascadedRuntimeUiNative.dll` + `Cascaded.RuntimeUI.dll`，默认引擎构建零 UI 耦合）、保留模式几何缓存/预乘 Alpha/`Scissor`/CSS 变换导出与路径穿越沙箱、`GPUGraph` 双后端叠层绘制与 Vulkan/D3D12 像素一致性、FreeType 中文字体回退、无重入轮询式 MVVM 双向绑定与事件队列、`Game` 视口指针/`Esc` 透传与玩法输入隔离、`.rml`/`.rcss` 资产模板与热重载、`[SceneComponent("ui.document")]`，以及 `Samples/PhysicsSandbox3D` 游戏内 HUD 与 `Esc` 暂停/音量设置菜单（联动 `AUD-01` 总线）与离线/GPU/双门禁全量验收。 |
+| UI-01 | [`add-optional-runtime-ui-package`](../openspec/changes/archive/2026-12-29-add-optional-runtime-ui-package/evidence/verification.md) | 已归档 2026-12-29 | 独立可选包 `Packages/RuntimeUI`（`CascadedRuntimeUiNative.dll` + `Cascaded.RuntimeUI.dll`，默认引擎构建零 UI 耦合）、保留模式几何缓存/预乘 Alpha/`Scissor`/CSS 变换导出与路径穿越沙箱、`GPUGraph` 双后端叠层绘制与 Vulkan/D3D12 像素一致性（`TestRuntimeUiGpu` 实证无 Y 翻转、预乘混合、Scissor 裁剪及非裁剪恢复与零帧延迟点击状态切换）、FreeType 中文字体回退、无重入轮询式 MVVM 双向绑定与事件队列、`Game` 视口信箱指针/`Esc` 透传与玩法输入隔离、`.rml`/`.rcss` 资产模板与热重载、`[SceneComponent("ui.document")]`，以及 `Samples/PhysicsSandbox3D` 游戏内 HUD 与 `Esc` 暂停/音量设置菜单（联动 `AUD-01` 总线）与离线/GPU/双门禁全量验收。 |
 
 #### 后续候选 change
 

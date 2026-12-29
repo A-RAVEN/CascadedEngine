@@ -24121,6 +24121,7 @@ public sealed class Empty : IGameScript {
 	CA_LOG("TestEditorAgentControl 全部断言通过：三命令 + 五红态（门控关 / wrong-src / no-inject / stale-query / 最小化）");
 }
 #include "PhysicsSandboxTest.inc"
+#include "RuntimeUiGpuTest.inc"
 
 #include "CefFrameVerification.inc"
 
@@ -25697,9 +25698,29 @@ int main(int argc, char* argv[])
 	ctx.editorConfigPath = (rootPath / "EditorConfigs").string();
 
 	const bool sandbox3d = testName == "TestPhysicsSandbox3D";
+	const bool runtimeUiGpu = testName == "TestRuntimeUiGpu";
 	const bool editorHost = testName == "TestEditorImGuiShell" || testName == "TestEditorAgentControl" || sandbox3d;
 	const bool webviewEmpty = testName == "TestEditorWindowPanel" && std::getenv("CASCADED_WEBVIEW_EMPTY");
-	if (sandbox3d)
+	if (runtimeUiGpu)
+	{
+		auto sandboxRoot = rootPath / "Samples/PhysicsSandbox3D";
+		ctx.resourcePath = (sandboxRoot / "CAResources").string();
+		auto work = cacore::CascadedTemp::Root() / ("runtimeui-gpu-" + std::to_string(GetCurrentProcessId()));
+		ctx.assetPath = (work / "assets").string();
+		std::filesystem::create_directories(ctx.assetPath);
+		if (!std::getenv("CASCADED_GAME_ASSEMBLY"))
+		{
+			auto dll = rootPath / "out/runtimeui-gpu-fixture/GameScripts.dll";
+			if (!std::filesystem::is_regular_file(dll))
+			{
+				std::cerr << "Missing RuntimeUiGpuFixture assembly: " << dll.string()
+					<< "\nBuild it first with: python Test/RuntimeUI/build_gpu_fixture.py\n";
+				return 1;
+			}
+			SetEnvironmentVariableW(L"CASCADED_GAME_ASSEMBLY", dll.c_str());
+		}
+	}
+	else if (sandbox3d)
 	{
 		auto sandboxRoot = rootPath / "Samples/PhysicsSandbox3D";
 		ctx.resourcePath = (sandboxRoot / "CAResources").string();

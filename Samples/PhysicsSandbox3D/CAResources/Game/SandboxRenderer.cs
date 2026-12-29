@@ -5,6 +5,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Cascaded.Jolt;
 using Cascaded.Math3D;
+using Cascaded.RuntimeUI;
 using Scripting.Generated.Bindings;
 using Scripting.Generated.Graph;
 using Scripting.Managed;
@@ -56,6 +57,7 @@ internal sealed class SandboxRenderer(SandboxProject project) : IViewportPipelin
 
     private readonly SceneViewCamera3D previewCamera = new();
     private readonly TransformGizmo3D gizmo = new();
+    private readonly RuntimeUiGpuRenderer uiRenderer = new();
     private readonly Dictionary<string, BufferEntry> buffers = new(StringComparer.Ordinal);
     private string gizmoEntityId;
     private Vector3 gizmoLastPos, gizmoLastRot, gizmoLastScale;
@@ -236,7 +238,13 @@ internal sealed class SandboxRenderer(SandboxProject project) : IViewportPipelin
             }
         }
 
-        return SubmitDraws(frame, draws, viewProjection, clearColor);
+        if (!SubmitDraws(frame, draws, viewProjection, clearColor))
+            return false;
+
+        if (frame.Purpose == ViewportPurpose.Game)
+            return project.RenderPlayUiOverlay(frame, uiRenderer);
+
+        return true;
     }
 
     private void HandlePreviewGizmoAndPicking(
@@ -554,6 +562,7 @@ internal sealed class SandboxRenderer(SandboxProject project) : IViewportPipelin
 
     public void Dispose()
     {
+        uiRenderer.Dispose();
         foreach (var b in buffers.Values) b.Dispose();
         buffers.Clear();
     }

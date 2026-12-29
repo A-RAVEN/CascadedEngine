@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RuntimeUiNativeDir Condition="'$(RuntimeUiNativeDir)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\..\out\runtimeui\Release\CascadedRuntimeUiNative.dll')">$(MSBuildThisFileDirectory)..\..\..\out\runtimeui\Release</RuntimeUiNativeDir>
+    <RuntimeUiNativeDir Condition="'$(RuntimeUiNativeDir)' == ''">$(MSBuildThisFileDirectory)..\..\..\out\runtimeui</RuntimeUiNativeDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../Packages/RuntimeUI/Cascaded.RuntimeUI.csproj" />
+    <ProjectReference Include="../../../Scripting/Managed/Scripting.Managed.csproj" />
+  </ItemGroup>
+</Project>

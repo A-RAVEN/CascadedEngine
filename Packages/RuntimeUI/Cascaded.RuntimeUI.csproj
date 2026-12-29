@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RuntimeUiNativeDir Condition="'$(RuntimeUiNativeDir)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\out\runtimeui\Release\CascadedRuntimeUiNative.dll')">$(MSBuildThisFileDirectory)..\..\out\runtimeui\Release</RuntimeUiNativeDir>
+    <RuntimeUiNativeDir Condition="'$(RuntimeUiNativeDir)' == ''">$(MSBuildThisFileDirectory)..\..\out\runtimeui</RuntimeUiNativeDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Scripting/Managed/Scripting.Managed.csproj" Condition="'$(GameHostAssembly)' == ''" />
+    <Reference Include="Scripting.Managed" HintPath="$(GameHostAssembly)" Private="false" Condition="'$(GameHostAssembly)' != ''" />
+    <ProjectReference Include="../../Scripting/AssetGenerator/Cascaded.AssetGenerator.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <None Include="$(RuntimeUiNativeDir)/CascadedRuntimeUiNative.dll" Link="CascadedRuntimeUiNative.dll"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+          Pack="true" PackagePath="runtimes/win-x64/native/" />
+  </ItemGroup>
+  <Target Name="CheckRuntimeUiNativeLibrary" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('$(RuntimeUiNativeDir)/CascadedRuntimeUiNative.dll')" Text="Build Packages/RuntimeUI with CMake first or set RuntimeUiNativeDir." />
+  </Target>
+</Project>
