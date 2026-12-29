@@ -33,6 +33,7 @@ RUNTIME_ONLY_EXTS = {
 SOURCE_ONLY_EXTS = {
     ".cs", ".slang", ".hslang",
     ".wav", ".ogg", ".mp3", ".flac",
+    ".png", ".jpg", ".jpeg", ".tga", ".bmp",
     ".obj", ".fbx", ".gltf", ".glb",
 }
 BINARY_PRODUCT_EXTS = {".shlib", ".aud", ".tex", ".mesh", ".res"}

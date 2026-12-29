@@ -46,6 +46,7 @@ FORBIDDEN_EXTS = {
     ".pdb", ".ilk", ".exp", ".lib",
     ".cs", ".slang", ".hslang",
     ".wav", ".ogg", ".mp3", ".flac",
+    ".png", ".jpg", ".jpeg", ".tga", ".bmp",
     ".obj", ".fbx", ".gltf", ".glb",
     ".meta",
 }
@@ -312,6 +313,45 @@ def main(argv: list[str] | None = None) -> int:
         if not scene_file.is_file():
             print(f"ERROR: Default scene '{default_scene}' not found under {src_assets}", file=sys.stderr)
             return 1
+
+    # Validate every .cue asset's referenced .aud pre-imported products exist under CAAssets/.
+    resolved_assets = src_assets.resolve()
+    for cue_file in sorted(src_assets.rglob("*.cue")):
+        if not cue_file.is_file():
+            continue
+        try:
+            cue_doc = json.loads(cue_file.read_text(encoding="utf-8-sig"))
+        except Exception as exc:
+            print(f"ERROR: Malformed cue JSON '{cue_file.relative_to(src_assets)}': {exc}", file=sys.stderr)
+            return 1
+        data_node = cue_doc.get("data") if isinstance(cue_doc, dict) else None
+        clips = data_node.get("Clips") if isinstance(data_node, dict) else None
+        if not isinstance(clips, list):
+            continue
+        for entry in clips:
+            clip_rel = None
+            if isinstance(entry, str):
+                clip_rel = entry.strip()
+            elif isinstance(entry, dict) and isinstance(entry.get("path"), str):
+                clip_rel = entry["path"].strip()
+            if not clip_rel:
+                continue
+            cand = (resolved_assets / clip_rel.replace("\\", "/")).resolve()
+            try:
+                cand.relative_to(resolved_assets)
+            except ValueError:
+                print(
+                    f"ERROR: Cue '{cue_file.relative_to(src_assets)}' clip path escapes CAAssets/: '{clip_rel}'",
+                    file=sys.stderr,
+                )
+                return 1
+            if not cand.is_file():
+                print(
+                    f"ERROR: Missing pre-imported audio asset '{clip_rel}' referenced by "
+                    f"'{cue_file.relative_to(src_assets)}'. Run project build/import first.",
+                    file=sys.stderr,
+                )
+                return 1
 
     # Ensure precompiled project shaders exist for every requested backend when project has Shaders/*.slang.
     src_shaders = project_root / "CAResources" / "Shaders"

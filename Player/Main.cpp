@@ -212,54 +212,219 @@ bool IsPathStrictlyInside(fs::path const& baseDir, fs::path const& candidate)
 	return !rel.is_absolute();
 }
 
-std::string ExtractJsonStringField(std::string const& text, std::string const& key)
+struct StrictJsonParser
 {
-	std::string needle = "\"" + key + "\"";
-	size_t pos = text.find(needle);
-	if (pos == std::string::npos) return {};
-	pos = text.find(':', pos + needle.size());
-	if (pos == std::string::npos) return {};
-	++pos;
-	while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t' || text[pos] == '\r' || text[pos] == '\n'))
-		++pos;
-	if (pos >= text.size() || text[pos] != '"') return {};
-	std::string value;
-	for (size_t i = pos + 1; i < text.size(); ++i)
+	std::string const& s;
+	size_t pos = 0;
+
+	void SkipWs()
 	{
-		char c = text[i];
-		if (c == '\\' && i + 1 < text.size())
+		while (pos < s.size() && (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\r' || s[pos] == '\n'))
+			++pos;
+	}
+
+	bool Consume(char ch)
+	{
+		SkipWs();
+		if (pos < s.size() && s[pos] == ch)
 		{
-			value.push_back(text[++i]);
+			++pos;
+			return true;
 		}
-		else if (c == '"')
+		return false;
+	}
+
+	bool ParseHex4(uint32_t& out)
+	{
+		if (pos + 4 > s.size()) return false;
+		out = 0;
+		for (int i = 0; i < 4; ++i)
 		{
-			return value;
+			char c = s[pos++];
+			out <<= 4;
+			if (c >= '0' && c <= '9') out |= static_cast<uint32_t>(c - '0');
+			else if (c >= 'a' && c <= 'f') out |= static_cast<uint32_t>(10 + (c - 'a'));
+			else if (c >= 'A' && c <= 'F') out |= static_cast<uint32_t>(10 + (c - 'A'));
+			else return false;
+		}
+		return true;
+	}
+
+	static void AppendUtf8(std::string& dst, uint32_t cp)
+	{
+		if (cp <= 0x7Fu)
+		{
+			dst.push_back(static_cast<char>(cp));
+		}
+		else if (cp <= 0x7FFu)
+		{
+			dst.push_back(static_cast<char>(0xC0u | (cp >> 6)));
+			dst.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+		}
+		else if (cp <= 0xFFFFu)
+		{
+			dst.push_back(static_cast<char>(0xE0u | (cp >> 12)));
+			dst.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+			dst.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+		}
+		else if (cp <= 0x10FFFFu)
+		{
+			dst.push_back(static_cast<char>(0xF0u | (cp >> 18)));
+			dst.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
+			dst.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+			dst.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+		}
+	}
+
+	bool ParseString(std::string& out, std::string& err)
+	{
+		SkipWs();
+		if (pos >= s.size() || s[pos] != '"')
+		{
+			err = "Expected JSON string";
+			return false;
+		}
+		++pos;
+		out.clear();
+		while (pos < s.size())
+		{
+			unsigned char uc = static_cast<unsigned char>(s[pos++]);
+			if (uc == '"') return true;
+			if (uc < 0x20u)
+			{
+				err = "Unescaped control character in JSON string";
+				return false;
+			}
+			if (uc == '\\')
+			{
+				if (pos >= s.size()) { err = "Unterminated escape in JSON string"; return false; }
+				char esc = s[pos++];
+				switch (esc)
+				{
+				case '"': out.push_back('"'); break;
+				case '\\': out.push_back('\\'); break;
+				case '/': out.push_back('/'); break;
+				case 'b': out.push_back('\b'); break;
+				case 'f': out.push_back('\f'); break;
+				case 'n': out.push_back('\n'); break;
+				case 'r': out.push_back('\r'); break;
+				case 't': out.push_back('\t'); break;
+				case 'u':
+				{
+					uint32_t cp = 0;
+					if (!ParseHex4(cp)) { err = "Invalid \\uXXXX escape in JSON string"; return false; }
+					AppendUtf8(out, cp);
+					break;
+				}
+				default:
+					err = std::string("Invalid escape sequence \\") + esc + " in JSON string";
+					return false;
+				}
+			}
+			else
+			{
+				out.push_back(static_cast<char>(uc));
+			}
+		}
+		err = "Unterminated JSON string";
+		return false;
+	}
+
+	bool ParseInt(int& outVal, std::string& err)
+	{
+		SkipWs();
+		size_t start = pos;
+		if (pos < s.size() && s[pos] == '-') ++pos;
+		size_t digitsStart = pos;
+		if (pos >= s.size() || s[pos] < '0' || s[pos] > '9')
+		{
+			err = "Expected JSON integer";
+			return false;
+		}
+		if (s[pos] == '0')
+		{
+			++pos;
 		}
 		else
 		{
-			value.push_back(c);
+			while (pos < s.size() && s[pos] >= '0' && s[pos] <= '9') ++pos;
 		}
+		if (pos < s.size() && (s[pos] == '.' || s[pos] == 'e' || s[pos] == 'E'))
+		{
+			err = "Expected integer (not floating-point number)";
+			return false;
+		}
+		if (pos == digitsStart || !ParseIntArg(s.substr(start, pos - start).c_str(), outVal))
+		{
+			err = "Integer out of range in JSON manifest";
+			return false;
+		}
+		return true;
 	}
-	return {};
-}
 
-bool ExtractJsonIntField(std::string const& text, std::string const& key, int& outValue)
-{
-	std::string needle = "\"" + key + "\"";
-	size_t pos = text.find(needle);
-	if (pos == std::string::npos) return false;
-	pos = text.find(':', pos + needle.size());
-	if (pos == std::string::npos) return false;
-	++pos;
-	while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t' || text[pos] == '\r' || text[pos] == '\n'))
-		++pos;
-	if (pos >= text.size()) return false;
-	size_t endPos = pos;
-	if (text[endPos] == '-') ++endPos;
-	while (endPos < text.size() && text[endPos] >= '0' && text[endPos] <= '9') ++endPos;
-	if (endPos == pos) return false;
-	return ParseIntArg(text.substr(pos, endPos - pos).c_str(), outValue);
-}
+	bool SkipNumber(std::string& err)
+	{
+		SkipWs();
+		if (pos < s.size() && s[pos] == '-') ++pos;
+		if (pos >= s.size() || s[pos] < '0' || s[pos] > '9') { err = "Invalid JSON number"; return false; }
+		if (s[pos] == '0') ++pos;
+		else while (pos < s.size() && s[pos] >= '0' && s[pos] <= '9') ++pos;
+		if (pos < s.size() && s[pos] == '.')
+		{
+			++pos;
+			if (pos >= s.size() || s[pos] < '0' || s[pos] > '9') { err = "Invalid JSON fraction"; return false; }
+			while (pos < s.size() && s[pos] >= '0' && s[pos] <= '9') ++pos;
+		}
+		if (pos < s.size() && (s[pos] == 'e' || s[pos] == 'E'))
+		{
+			++pos;
+			if (pos < s.size() && (s[pos] == '+' || s[pos] == '-')) ++pos;
+			if (pos >= s.size() || s[pos] < '0' || s[pos] > '9') { err = "Invalid JSON exponent"; return false; }
+			while (pos < s.size() && s[pos] >= '0' && s[pos] <= '9') ++pos;
+		}
+		return true;
+	}
+
+	bool SkipValue(std::string& err, int depth = 0)
+	{
+		if (depth > 32) { err = "JSON nesting depth exceeded"; return false; }
+		SkipWs();
+		if (pos >= s.size()) { err = "Unexpected end of JSON"; return false; }
+		char c = s[pos];
+		if (c == '"') { std::string ignored; return ParseString(ignored, err); }
+		if (c == '{')
+		{
+			++pos;
+			if (Consume('}')) return true;
+			while (true)
+			{
+				std::string k;
+				if (!ParseString(k, err)) return false;
+				if (!Consume(':')) { err = "Expected ':' in nested JSON object"; return false; }
+				if (!SkipValue(err, depth + 1)) return false;
+				if (Consume('}')) return true;
+				if (!Consume(',')) { err = "Expected ',' or '}' in nested JSON object"; return false; }
+			}
+		}
+		if (c == '[')
+		{
+			++pos;
+			if (Consume(']')) return true;
+			while (true)
+			{
+				if (!SkipValue(err, depth + 1)) return false;
+				if (Consume(']')) return true;
+				if (!Consume(',')) { err = "Expected ',' or ']' in JSON array"; return false; }
+			}
+		}
+		if (s.compare(pos, 4, "true") == 0) { pos += 4; return true; }
+		if (s.compare(pos, 5, "false") == 0) { pos += 5; return true; }
+		if (s.compare(pos, 4, "null") == 0) { pos += 4; return true; }
+		if (c == '-' || (c >= '0' && c <= '9')) return SkipNumber(err);
+		err = std::string("Unexpected JSON token '") + c + "'";
+		return false;
+	}
+};
 
 bool LoadManifestFile(fs::path const& path, PlayerManifest& out, std::string& error)
 {
@@ -270,19 +435,106 @@ bool LoadManifestFile(fs::path const& path, PlayerManifest& out, std::string& er
 		return false;
 	}
 	std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-	if (text.find('{') == std::string::npos)
+	StrictJsonParser p{ text, 0 };
+	if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
+		static_cast<unsigned char>(text[1]) == 0xBB && static_cast<unsigned char>(text[2]) == 0xBF)
+		p.pos = 3;
+
+	if (!p.Consume('{'))
 	{
-		error = "Malformed JSON manifest: " + path.string();
+		error = "Malformed JSON manifest (expected root object): " + path.string();
 		return false;
 	}
-	out.projectName = ExtractJsonStringField(text, "projectName");
-	out.defaultScene = ExtractJsonStringField(text, "defaultScene");
-	out.defaultBackend = ExtractJsonStringField(text, "defaultBackend");
-	out.gameAssembly = ExtractJsonStringField(text, "gameAssembly");
-	out.assetRoot = ExtractJsonStringField(text, "assetRoot");
-	int w = 0, h = 0;
-	if (ExtractJsonIntField(text, "windowWidth", w) && w >= 320 && w <= 7680) out.windowWidth = w;
-	if (ExtractJsonIntField(text, "windowHeight", h) && h >= 240 && h <= 4320) out.windowHeight = h;
+
+	if (!p.Consume('}'))
+	{
+		while (true)
+		{
+			std::string key;
+			if (!p.ParseString(key, error))
+			{
+				error = "Malformed JSON manifest (" + error + "): " + path.string();
+				return false;
+			}
+			if (!p.Consume(':'))
+			{
+				error = "Malformed JSON manifest (expected ':' after key '" + key + "'): " + path.string();
+				return false;
+			}
+			p.SkipWs();
+			if (key == "projectName" || key == "defaultScene" || key == "defaultBackend" ||
+				key == "gameAssembly" || key == "assetRoot")
+			{
+				if (p.pos < text.size() && text.compare(p.pos, 4, "null") == 0)
+				{
+					p.pos += 4;
+				}
+				else
+				{
+					std::string val;
+					if (!p.ParseString(val, error))
+					{
+						error = "Manifest field '" + key + "' must be a string (" + error + "): " + path.string();
+						return false;
+					}
+					if (key == "projectName") out.projectName = std::move(val);
+					else if (key == "defaultScene") out.defaultScene = std::move(val);
+					else if (key == "defaultBackend") out.defaultBackend = std::move(val);
+					else if (key == "gameAssembly") out.gameAssembly = std::move(val);
+					else if (key == "assetRoot") out.assetRoot = std::move(val);
+				}
+			}
+			else if (key == "windowWidth" || key == "windowHeight")
+			{
+				int val = 0;
+				if (!p.ParseInt(val, error))
+				{
+					error = "Manifest field '" + key + "' must be an integer (" + error + "): " + path.string();
+					return false;
+				}
+				if (key == "windowWidth")
+				{
+					if (val < 320 || val > 7680)
+					{
+						error = "Manifest windowWidth out of range [320, 7680]: " + std::to_string(val);
+						return false;
+					}
+					out.windowWidth = val;
+				}
+				else
+				{
+					if (val < 240 || val > 4320)
+					{
+						error = "Manifest windowHeight out of range [240, 4320]: " + std::to_string(val);
+						return false;
+					}
+					out.windowHeight = val;
+				}
+			}
+			else
+			{
+				if (!p.SkipValue(error))
+				{
+					error = "Malformed JSON manifest at key '" + key + "' (" + error + "): " + path.string();
+					return false;
+				}
+			}
+
+			if (p.Consume('}')) break;
+			if (!p.Consume(','))
+			{
+				error = "Malformed JSON manifest (expected ',' or '}'): " + path.string();
+				return false;
+			}
+		}
+	}
+
+	p.SkipWs();
+	if (p.pos != text.size())
+	{
+		error = "Malformed JSON manifest (unexpected trailing characters): " + path.string();
+		return false;
+	}
 	return true;
 }
 

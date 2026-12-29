@@ -193,6 +193,32 @@ def export_project(project: Path, out_dir: Path, build_dir: Path, backend: str =
     require(res.returncode == 0, f"export_standalone failed for {project}:\n{res.stdout}\n{res.stderr}")
 
 
+def run_headless_monitored(cmd: list[str], cwd: Path, env: dict[str, str], log_prefix: Path, timeout_s: float = 30.0) -> tuple[int, int, str, str]:
+    """Run CascadedPlayer headless with file-backed stdout/stderr (no Win32 4KB pipe deadlock) and full-lifetime zero-window polling."""
+    out_log = Path(f"{log_prefix}.out.log")
+    err_log = Path(f"{log_prefix}.err.log")
+    with out_log.open("w", encoding="utf-8", errors="replace") as out_f, err_log.open("w", encoding="utf-8", errors="replace") as err_f:
+        proc = subprocess.Popen(cmd, cwd=str(cwd), env=env, stdout=out_f, stderr=err_f)
+        vis_seen = 0
+        deadline = time.monotonic() + timeout_s
+        try:
+            while proc.poll() is None:
+                vis_seen = max(vis_seen, len(count_visible_windows_for_pid(proc.pid)))
+                if time.monotonic() >= deadline:
+                    proc.kill()
+                    proc.wait(timeout=5)
+                    raise RuntimeError(f"Headless command timed out after {timeout_s}s: {cmd}")
+                time.sleep(0.03)
+            rc = proc.returncode
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+    out_text = out_log.read_text(encoding="utf-8", errors="replace")
+    err_text = err_log.read_text(encoding="utf-8", errors="replace")
+    return rc, vis_seen, out_text, err_text
+
+
 def run_quiet_gate(build_dir: Path) -> None:
     player_exe = build_dir / "bin" / "CascadedPlayer.exe"
     require(player_exe.is_file(), f"Missing {player_exe}")
@@ -210,6 +236,15 @@ def run_quiet_gate(build_dir: Path) -> None:
 
     r_miss_mf = subprocess.run([str(player_exe), "--manifest", "nonexistent_manifest.json"], env=env, capture_output=True, text=True, timeout=15)
     require(r_miss_mf.returncode != 0, "Expected non-zero exit on missing --manifest")
+
+    r_bad_w = subprocess.run([str(player_exe), "--width", "100"], env=env, capture_output=True, text=True, timeout=15)
+    require(r_bad_w.returncode != 0, "Expected non-zero exit on out-of-range --width")
+
+    r_bad_h = subprocess.run([str(player_exe), "--height", "99999"], env=env, capture_output=True, text=True, timeout=15)
+    require(r_bad_h.returncode != 0, "Expected non-zero exit on out-of-range --height")
+
+    r_bad_asm = subprocess.run([str(player_exe), "--project", str(REPO_ROOT / "Samples" / "PhysicsSandbox3D"), "--assembly", "no_such_game.dll"], env=env, capture_output=True, text=True, timeout=15)
+    require(r_bad_asm.returncode != 0, "Expected non-zero exit on missing --assembly")
     print("[check_standalone_player] negative_cli_checks=PASS")
 
     scratch = Path(tempfile.mkdtemp(prefix="cascaded-standalone-quiet-"))
@@ -228,21 +263,13 @@ def run_quiet_gate(build_dir: Path) -> None:
         exe_2d = exp_2d / "CascadedPlayer.exe"
         for be in ("vulkan", "d3d12"):
             shot = scratch / f"twopass2d_{be}.png"
-            proc = subprocess.Popen(
+            rc, vis_seen, out, err = run_headless_monitored(
                 [str(exe_2d), "--backend", be, "--headless", "6", "--screenshot", str(shot)],
-                cwd=str(exp_2d),
-                env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
+                exp_2d,
+                env,
+                scratch / f"twopass2d_{be}",
             )
-            vis_seen = 0
-            deadline = time.monotonic() + 30.0
-            while proc.poll() is None and time.monotonic() < deadline:
-                vis_seen = max(vis_seen, len(count_visible_windows_for_pid(proc.pid)))
-                time.sleep(0.05)
-            out, err = proc.communicate(timeout=10)
-            require(proc.returncode == 0, f"TwoPass2D ({be}) failed rc={proc.returncode}:\n{out}\n{err}")
+            require(rc == 0, f"TwoPass2D ({be}) failed rc={rc}:\n{out}\n{err}")
             require(vis_seen == 0, f"TwoPass2D ({be}) opened visible window in headless mode!")
             require(shot.is_file(), f"TwoPass2D ({be}) missing screenshot {shot}")
             w, h, rgba = decode_rgba_png(shot)
@@ -260,7 +287,7 @@ def run_quiet_gate(build_dir: Path) -> None:
         require(not list(exp_3d.rglob("*.wav")), "Raw .wav source file leaked into export!")
 
         exe_3d = exp_3d / "CascadedPlayer.exe"
-        # Negative path-escape scene override test
+        # Negative path-escape & hostile PlayerManifest.json tests
         r_esc = subprocess.run(
             [str(exe_3d), "--scene", "../PlayerManifest.json", "--headless", "2"],
             cwd=str(exp_3d),
@@ -271,24 +298,101 @@ def run_quiet_gate(build_dir: Path) -> None:
         )
         require(r_esc.returncode != 0, "Path-escaping --scene override must fail")
 
+        bad_json = scratch / "malformed.json"
+        bad_json.write_text('{ "projectName": "Broken", "assetRoot": "CAAssets", GARBAGE_NO_CLOSE', encoding="utf-8")
+        r_bad_json = subprocess.run(
+            [str(exe_3d), "--manifest", str(bad_json), "--headless", "2"],
+            cwd=str(exp_3d),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        require(r_bad_json.returncode != 0, "Malformed truncated PlayerManifest.json must be rejected")
+
+        bad_dim = exp_3d / "bad_dim_manifest.json"
+        bad_dim.write_text(
+            json.dumps({
+                "projectName": "PhysicsSandbox3D",
+                "defaultScene": "Scenes/Sandbox.scene",
+                "defaultBackend": "vulkan",
+                "gameAssembly": "Game/GameScripts.dll",
+                "assetRoot": "CAAssets",
+                "windowWidth": 99999,
+                "windowHeight": 720,
+            }),
+            encoding="utf-8",
+        )
+        r_bad_dim = subprocess.run(
+            [str(exe_3d), "--manifest", str(bad_dim), "--headless", "2"],
+            cwd=str(exp_3d),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        bad_dim.unlink(missing_ok=True)
+        require(r_bad_dim.returncode != 0, "Out-of-range manifest windowWidth must be rejected")
+
+        nested_mf = exp_3d / "nested_manifest.json"
+        nested_mf.write_text(
+            json.dumps({
+                "metadata": {"defaultScene": "Wrong.scene", "windowWidth": 400},
+                "projectName": "PhysicsSandbox3D",
+                "defaultScene": "Scenes/Sandbox.scene",
+                "defaultBackend": "vulkan",
+                "gameAssembly": "Game/GameScripts.dll",
+                "assetRoot": "CAAssets",
+                "windowWidth": 1280,
+                "windowHeight": 720,
+            }),
+            encoding="utf-8",
+        )
+        rc_nested, vis_nested, out_n, err_n = run_headless_monitored(
+            [str(exe_3d), "--manifest", str(nested_mf), "--headless", "2"],
+            exp_3d,
+            env,
+            scratch / "nested_mf",
+        )
+        nested_mf.unlink(missing_ok=True)
+        require(rc_nested == 0 and vis_nested == 0, f"Nested metadata JSON manifest failed rc={rc_nested}:\n{out_n}\n{err_n}")
+
+        # Adversarial export guard: missing .aud referenced by .cue and stray .png in CAAssets/ must both be rejected
+        clone_proj = scratch / "CloneMissingAud"
+        shutil.copytree(REPO_ROOT / "Samples" / "PhysicsSandbox3D", clone_proj, ignore=shutil.ignore_patterns("bin", "obj", "Export"))
+        for aud in (clone_proj / "CAAssets").rglob("*.aud"):
+            aud.unlink()
+        ed_mf_path = clone_proj / "EditorProject.json"
+        ed_mf = json.loads(ed_mf_path.read_text(encoding="utf-8-sig"))
+        ed_mf["gameAssembly"] = str((REPO_ROOT / "out" / "samples" / "PhysicsSandbox3D" / "GameScripts.dll").resolve())
+        ed_mf_path.write_text(json.dumps(ed_mf, indent=2), encoding="utf-8")
+        r_miss_aud = subprocess.run(
+            [sys.executable, "-B", str(REPO_ROOT / "Tools" / "export_standalone.py"),
+             "--project", str(clone_proj), "--output", str(scratch / "BadAudOut"),
+             "--build-dir", str(build_dir), "--backend", "vulkan"],
+            cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=30,
+        )
+        require(r_miss_aud.returncode != 0 and ".aud" in (r_miss_aud.stderr + r_miss_aud.stdout),
+                f"export_standalone must reject missing referenced .aud: rc={r_miss_aud.returncode} {r_miss_aud.stdout} {r_miss_aud.stderr}")
+
+        (clone_proj / "CAAssets" / "stray.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        r_png = subprocess.run(
+            [sys.executable, "-B", str(REPO_ROOT / "Tools" / "check_assets.py"), "--project", str(clone_proj)],
+            cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=15,
+        )
+        require(r_png.returncode != 0, "check_assets.py must reject raw .png inside CAAssets/")
+        print("[check_standalone_player] hostile_manifest_and_missing_aud_checks=PASS")
+
         for be in ("vulkan", "d3d12"):
             shot = scratch / f"sandbox3d_{be}.png"
             # Notice: NO --project, NO --manifest, NO --scene, NO --assembly! Pure PlayerManifest.json boot!
-            proc = subprocess.Popen(
+            rc, vis_seen, out, err = run_headless_monitored(
                 [str(exe_3d), "--backend", be, "--headless", "10", "--screenshot", str(shot)],
-                cwd=str(exp_3d),
-                env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
+                exp_3d,
+                env,
+                scratch / f"sandbox3d_{be}",
             )
-            vis_seen = 0
-            deadline = time.monotonic() + 30.0
-            while proc.poll() is None and time.monotonic() < deadline:
-                vis_seen = max(vis_seen, len(count_visible_windows_for_pid(proc.pid)))
-                time.sleep(0.05)
-            out, err = proc.communicate(timeout=10)
-            require(proc.returncode == 0, f"PhysicsSandbox3D ({be}) failed rc={proc.returncode}:\n{out}\n{err}")
+            require(rc == 0, f"PhysicsSandbox3D ({be}) failed rc={rc}:\n{out}\n{err}")
             require(vis_seen == 0, f"PhysicsSandbox3D ({be}) opened visible window in headless mode!")
             require(shot.is_file(), f"PhysicsSandbox3D ({be}) missing screenshot {shot}")
             w, h, rgba = decode_rgba_png(shot)
@@ -493,8 +597,9 @@ def run_interactive_backend(build_dir: Path, backend: str, shots_dir: Path) -> N
             require(hud0["mean_b"] < sky0["mean_b"] - 25.0, f"Missing HUD on standalone window ({backend}): hud={hud0}, sky={sky0}")
             print(f"[standalone:{backend}] 1_zero_arg_launch_and_hud=PASS ({w0}x{h0}, 1 window)")
 
-            # 2. WASD + Space gameplay input
-            send_vk(ord("W"), hold_s=0.35)
+            # 2. WASD + Space gameplay input (D strafes clear of the front orange crate, then W + Space)
+            send_vk(ord("D"), hold_s=0.35)
+            send_vk(ord("W"), hold_s=0.25)
             send_vk(0x20, hold_s=0.10)  # Space
             time.sleep(0.25)
             img_move = capture_window_client_rgba(hwnd, shots_dir / "02_after_wasd_jump.png")
@@ -512,18 +617,29 @@ def run_interactive_backend(build_dir: Path, backend: str, shots_dir: Path) -> N
             print(f"[standalone:{backend}] 3_hud_button_click_pause_menu=PASS (centerDiff={center_diff:.2f})")
 
             # 4. Drag master volume slider thumb (measured at x=[730,743], y=[320,335] for 1280x720) left,
-            # assert real pixel delta in the slider & percentage readout band, then press Esc to resume.
+            # assert real pixel delta in the slider & percentage readout band, click '继续游戏' button (562, 419),
+            # then verify Esc also opens and closes the Pause overlay cleanly.
             send_left_drag_client(hwnd, 736, 327, 620, 327)
             time.sleep(0.25)
             img_drag = capture_window_client_rgba(hwnd, shots_dir / "04_after_slider_drag.png")
             slider_diff = region_mean_diff(img_pause, img_drag, 560, 315, 795, 340)
             require(slider_diff > 2.5, f"Dragging master volume slider did not update UI ({backend}): sliderDiff={slider_diff:.2f}")
-            send_vk(0x1B, hold_s=0.06)  # VK_ESCAPE
+            send_left_click_client(hwnd, 562, 419, hold_s=0.06)  # '继续游戏' button
             time.sleep(0.30)
-            img_resumed = capture_window_client_rgba(hwnd, shots_dir / "05_resumed_after_esc.png")
-            resume_diff = region_mean_diff(img_drag, img_resumed, w0 // 3, h0 // 3, 2 * w0 // 3, 2 * h0 // 3)
+            img_resumed_btn = capture_window_client_rgba(hwnd, shots_dir / "05_resumed_after_button.png")
+            btn_resume_diff = region_mean_diff(img_drag, img_resumed_btn, w0 // 3, h0 // 3, 2 * w0 // 3, 2 * h0 // 3)
+            require(btn_resume_diff > 10.0, f"Clicking '继续游戏' button did not close Pause overlay ({backend}): diff={btn_resume_diff:.2f}")
+            send_vk(0x1B, hold_s=0.06)  # Esc opens pause overlay
+            time.sleep(0.25)
+            img_esc_open = capture_window_client_rgba(hwnd, shots_dir / "05b_pause_after_esc.png")
+            esc_open_diff = region_mean_diff(img_resumed_btn, img_esc_open, w0 // 3, h0 // 3, 2 * w0 // 3, 2 * h0 // 3)
+            require(esc_open_diff > 10.0, f"Pressing Esc did not open Pause overlay ({backend}): diff={esc_open_diff:.2f}")
+            send_vk(0x1B, hold_s=0.06)  # Esc closes pause overlay
+            time.sleep(0.25)
+            img_resumed = capture_window_client_rgba(hwnd, shots_dir / "05c_resumed_after_esc.png")
+            resume_diff = region_mean_diff(img_esc_open, img_resumed, w0 // 3, h0 // 3, 2 * w0 // 3, 2 * h0 // 3)
             require(resume_diff > 10.0, f"Pressing Esc did not close Pause overlay ({backend}): resumeDiff={resume_diff:.2f}")
-            print(f"[standalone:{backend}] 4_slider_drag_and_esc_resume=PASS (sliderDiff={slider_diff:.2f}, resumeDiff={resume_diff:.2f})")
+            print(f"[standalone:{backend}] 4_slider_drag_button_resume_and_esc_toggle=PASS (sliderDiff={slider_diff:.2f}, btnDiff={btn_resume_diff:.2f}, escDiff={resume_diff:.2f})")
 
             # 5. Resize -> verify non-blank frame -> minimize -> restore -> WM_CLOSE clean exit
             user32.SetWindowPos(hwnd, 0, 120, 80, 960, 540, 0x0004)  # SWP_NOZORDER

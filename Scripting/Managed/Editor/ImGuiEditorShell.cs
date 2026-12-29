@@ -291,6 +291,28 @@ namespace Scripting.Managed.Editor
         private static ItemRect? s_gameModeToggleRect;
         private static int s_exportRunning;
         private static volatile string s_exportStatus = string.Empty;
+        private static readonly System.Collections.Concurrent.ConcurrentQueue<string> s_pendingExportLogs = new();
+
+        internal static bool IsStandaloneExportRunning => System.Threading.Volatile.Read(ref s_exportRunning) != 0;
+        internal static string LastStandaloneExportStatus => s_exportStatus;
+
+        internal static string[] DrainExportLogsForTest()
+        {
+            var list = new System.Collections.Generic.List<string>();
+            while (s_pendingExportLogs.TryDequeue(out string msg))
+                list.Add(msg);
+            return list.ToArray();
+        }
+
+        private static void DrainPendingExportLogsOnMainThread()
+        {
+            if (s_shutdown) return;
+            while (s_pendingExportLogs.TryDequeue(out string msg))
+            {
+                if (!string.IsNullOrEmpty(msg))
+                    Host.LogFromEditor(msg);
+            }
+        }
 
         private static string ResolveContentRoot()
         {
@@ -656,33 +678,61 @@ namespace Scripting.Managed.Editor
 
         private static void StartStandaloneExportAsync()
         {
-            if (System.Threading.Interlocked.CompareExchange(ref s_exportRunning, 1, 0) != 0)
-                return;
             string projectRoot = Environment.GetEnvironmentVariable("CASCADED_EDITOR_PROJECT_ROOT")
                 ?? Environment.GetEnvironmentVariable("CASCADED_MOUNTED_PROJECT_ROOT");
+            string outputOverride = Environment.GetEnvironmentVariable("CASCADED_EDITOR_EXPORT_OUTPUT");
+            _ = RunStandaloneExportAsync(projectRoot, outputOverride, backend: "all", buildDirOverride: null, emitStartLog: true);
+        }
+
+        internal static System.Threading.Tasks.Task<(bool Success, string Status)> RunStandaloneExportAsync(
+            string projectRoot,
+            string outputDirOverride = null,
+            string backend = "all",
+            string buildDirOverride = null,
+            bool emitStartLog = false)
+        {
+            if (System.Threading.Interlocked.CompareExchange(ref s_exportRunning, 1, 0) != 0)
+                return System.Threading.Tasks.Task.FromResult((false, "[导出失败] 已有导出任务正在进行中"));
+
             if (string.IsNullOrWhiteSpace(projectRoot) || !Directory.Exists(projectRoot))
             {
-                s_exportStatus = "[导出失败] 无法定位当前工程根目录";
+                string err = "[导出失败] 无法定位当前工程根目录";
+                s_exportStatus = err;
+                if (emitStartLog) Host.LogFromEditor(err);
+                else s_pendingExportLogs.Enqueue(err);
                 System.Threading.Volatile.Write(ref s_exportRunning, 0);
-                return;
+                return System.Threading.Tasks.Task.FromResult((false, err));
             }
-            string projectName = Path.GetFileName(Path.TrimEndingDirectorySeparator(projectRoot));
-            string outputDir = Path.Combine(projectRoot, "Export", projectName);
+
+            string normalizedProject = Path.GetFullPath(projectRoot);
+            string projectName = Path.GetFileName(Path.TrimEndingDirectorySeparator(normalizedProject));
+            string outputDir = string.IsNullOrWhiteSpace(outputDirOverride)
+                ? Path.Combine(normalizedProject, "Export", projectName)
+                : Path.GetFullPath(outputDirOverride);
             string exeDir = AppContext.BaseDirectory;
-            string repoRoot = FindRepoRootForExport(exeDir) ?? FindRepoRootForExport(projectRoot);
+            string repoRoot = FindRepoRootForExport(exeDir) ?? FindRepoRootForExport(normalizedProject);
             if (string.IsNullOrWhiteSpace(repoRoot))
             {
-                s_exportStatus = "[导出失败] 未找到 Tools/export_standalone.py";
+                string err = "[导出失败] 未找到 Tools/export_standalone.py";
+                s_exportStatus = err;
+                if (emitStartLog) Host.LogFromEditor(err);
+                else s_pendingExportLogs.Enqueue(err);
                 System.Threading.Volatile.Write(ref s_exportRunning, 0);
-                return;
+                return System.Threading.Tasks.Task.FromResult((false, err));
             }
-            string scriptPath = Path.Combine(repoRoot, "Tools", "export_standalone.py");
-            string buildDir = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(exeDir));
-            s_exportStatus = $"[导出独立游戏] 正在导出至 {outputDir} ...";
-            Host.LogFromEditor(s_exportStatus);
 
-            System.Threading.Tasks.Task.Run(() =>
+            string scriptPath = Path.Combine(repoRoot, "Tools", "export_standalone.py");
+            string buildDir = !string.IsNullOrWhiteSpace(buildDirOverride)
+                ? Path.GetFullPath(buildDirOverride)
+                : Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(exeDir));
+            string startMsg = $"[导出独立游戏] 正在导出至 {outputDir} ...";
+            s_exportStatus = startMsg;
+            if (emitStartLog) Host.LogFromEditor(startMsg);
+
+            return System.Threading.Tasks.Task.Run(() =>
             {
+                bool ok = false;
+                string finalStatus;
                 try
                 {
                     var psi = new System.Diagnostics.ProcessStartInfo
@@ -697,11 +747,11 @@ namespace Scripting.Managed.Editor
                     psi.ArgumentList.Add("-B");
                     psi.ArgumentList.Add(scriptPath);
                     psi.ArgumentList.Add("--project");
-                    psi.ArgumentList.Add(projectRoot);
+                    psi.ArgumentList.Add(normalizedProject);
                     psi.ArgumentList.Add("--output");
                     psi.ArgumentList.Add(outputDir);
                     psi.ArgumentList.Add("--backend");
-                    psi.ArgumentList.Add("all");
+                    psi.ArgumentList.Add(string.IsNullOrWhiteSpace(backend) ? "all" : backend);
                     if (!string.IsNullOrWhiteSpace(buildDir) && File.Exists(Path.Combine(buildDir, "bin", "CascadedPlayer.exe")))
                     {
                         psi.ArgumentList.Add("--build-dir");
@@ -709,30 +759,36 @@ namespace Scripting.Managed.Editor
                     }
                     using var proc = System.Diagnostics.Process.Start(psi)
                         ?? throw new InvalidOperationException("无法启动 python 导出脚本");
+                    // Drain stderr concurrently so >4KB stderr never deadlocks on Win32 anonymous pipes.
+                    var stderrTask = proc.StandardError.ReadToEndAsync();
                     string stdout = proc.StandardOutput.ReadToEnd();
-                    string stderr = proc.StandardError.ReadToEnd();
+                    string stderr = stderrTask.GetAwaiter().GetResult();
                     proc.WaitForExit();
                     if (proc.ExitCode == 0)
                     {
+                        ok = true;
                         string line = (stdout ?? string.Empty).Trim();
-                        s_exportStatus = string.IsNullOrEmpty(line) ? $"[导出成功] {outputDir}" : "[导出成功] " + line;
+                        finalStatus = string.IsNullOrEmpty(line) ? $"[导出成功] {outputDir}" : "[导出成功] " + line;
                     }
                     else
                     {
                         string err = string.IsNullOrWhiteSpace(stderr) ? stdout : stderr;
-                        s_exportStatus = $"[导出失败 rc={proc.ExitCode}] {(err ?? string.Empty).Trim()}";
+                        finalStatus = $"[导出失败 rc={proc.ExitCode}] {(err ?? string.Empty).Trim()}";
                     }
-                    Host.LogFromEditor(s_exportStatus);
                 }
                 catch (Exception ex)
                 {
-                    s_exportStatus = $"[导出失败] {ex.Message}";
-                    Host.LogFromEditor(s_exportStatus);
+                    finalStatus = $"[导出失败] {ex.Message}";
                 }
                 finally
                 {
                     System.Threading.Volatile.Write(ref s_exportRunning, 0);
                 }
+
+                s_exportStatus = finalStatus;
+                // Enqueue for main-thread flush in Draw() so Task.Run never touches native Host.LogLine across shutdown.
+                s_pendingExportLogs.Enqueue(finalStatus);
+                return (ok, finalStatus);
             });
         }
 
@@ -923,6 +979,7 @@ namespace Scripting.Managed.Editor
         private static void Draw()
         {
             s_draw = 0;
+            DrainPendingExportLogsOnMainThread();
             if (s_imgui == null)
             {
                 return;

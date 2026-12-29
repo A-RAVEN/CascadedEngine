@@ -41,6 +41,7 @@ vc140.pdb
 # Managed sample and fixture build intermediates
 /Samples/**/obj/
 /Samples/**/bin/
+/Samples/**/Export/
 /Packages/**/bin/
 /Packages/**/obj/
 /Test/Jolt/**/bin/
