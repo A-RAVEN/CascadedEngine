@@ -24,7 +24,7 @@ CascadedEngine 坚持“引擎默认构建最小化、领域能力以可选包�
 ## Decisions
 
 ### D1. 可选包边界与 `miniaudio` 极简裁剪（复用 `Packages/Jolt` 范式）
-- `Packages/Audio/CMakeLists.txt` 独立构建 `CascadedAudioNative.dll` 与测试程序 `AudioMixerTests.exe`；`miniaudio.h`（及可选 `stb_vorbis.c`）以单头文件方式放在 `Packages/Audio/third_party/` 或通过离线友好 `FetchContent` 缓存获取，编译时强制定义：
+- `Packages/Audio/CMakeLists.txt` 独立构建 `CascadedAudioNative.dll` 与测试程序 `AudioMixerTests.exe`；采用与 `Packages/Jolt/CMakeLists.txt` 完全一致的 CMake `FetchContent`（`GIT_REPOSITORY https://github.com/mackron/miniaudio.git`，`GIT_TAG 0.11.21`，`GIT_SHALLOW TRUE`）拉取并离线缓存至 `out/audio/_deps/miniaudio-src`（支持 `FETCHCONTENT_SOURCE_DIR_MINIAUDIO` 离线构建，**零大体积第三方文件入库**），同时直接使用其仓库内置的 `extras/stb_vorbis.c` 支持 OGG 解码。编译时强制定义：
   - `MA_NO_ENGINE`、`MA_NO_NODE_GRAPH`、`MA_NO_GENERATION`、`MA_NO_ENCODING`（仅保留底层 `ma_device` + `ma_decoder`）；
 - C ABI（`Packages/Audio/native/AudioNativeApi.h`）只暴露不透明句柄（`ca_audio_engine*`）、命令提交函数、缓冲区加载/卸载函数、3D Listener/Source 更新函数、总线/快照控制函数与 `ca_audio_render_offline`；所有资源生命周期遵循 RAII 与显式销毁，严禁把 C++ STL/异常跨过 ABI。
 
@@ -48,7 +48,7 @@ CascadedEngine 坚持“引擎默认构建最小化、领域能力以可选包�
 ```
 - **实时音频回调内硬性约束**：
   1. 零 `std::mutex` / 阻塞等待（SPSC 队列满时返回可观测错误计数而非阻塞，流式环形缓冲欠载时平滑淡出至静音并累加 `underrunCount` 诊断读数）；
-  2. 零 `new`/`delete`/`malloc`/`std::vector` 动态扩容（所有 64 个 `VoiceSlot`、总线混音缓冲、Reverb 延迟线与临时块缓冲在 `AudioEngine` 构造期按最大 `maxBlockFrames = 1024` 一次性预分配）；
+  2. 零 `new`/`delete`/`malloc`/`std::vector` 动态扩容（所有 64 个 `VoiceSlot`、总线混音缓冲、Reverb 延迟线与临时块缓冲在 `AudioEngine` 构造期按最大 `maxBlockFrames = 1024` 一次性预分配；并在 `AudioMixerTests.cpp` 中通过线程局部全局 `operator new` 计数探针实测验证渲染回调严格 0 次堆分配）；
   3. 零磁盘 IO 与日志输出；
   4. 回调入口启用 CPU FTZ/DAZ（或显式防非规格化常数偏置），每块输出经 `Master` 软限幅器 `tanh` 曲线与 `!std::isfinite` 清洗，保证输出严格落在 `[-1.0, 1.0]` 且零 NaN/Inf。
 - **反爆音参数平滑（Parameter Smoothing）**：
@@ -71,15 +71,16 @@ CascadedEngine 坚持“引擎默认构建最小化、领域能力以可选包�
   - 通过 `ISpatializer` 保留后续挂接双耳 HRTF / Steam Audio 的干净扩展点，无需改动混音核或 C# 接口。
 
 ### D6. C# 托管层、创作资产与试玩生命周期
-- `Packages/Audio/Cascaded.Audio.csproj`（引用 `Scripting.Managed.dll` 与 `Cascaded.AssetGenerator`，与 `Packages/Jolt` 一致）：
-  - `AudioEngineRuntime`：托管安全句柄包装、`PlayLifetime` 清理钩子、支持 `RealDevice`（有硬件走声卡，无硬件自动降级 `NullDevice` 记诊断而不崩溃）与 `Offline` 模式（测试及无头模式强制静默零出声）；
-  - `[GameAsset("audio.sound-cue", Version = 1, Extension = ".cue", Menu = "Audio/Sound Cue")]` `SoundCueAsset`：包含变体数组（源路径/GUID）、音量/音高基准与随机范围、目标总线、空间模式（2D/3D）、`minDistance`/`maxDistance`、优先级、冷却时间（`cooldownSeconds`）、最大同播数（`maxInstances`）；
-  - `[SceneComponent("audio.listener")]` 与 `[SceneComponent("audio.source")]`：支持 `SoundCue` 路径/稳定引用、自动播放、循环、音量/音高倍率、空间化开关；
-  - `AudioSceneWorld`：每帧将 `Scene` 中活跃实体的 `Transform` 同步到 `AudioEngineRuntime` 的 Listener 与 Source；响应 `Play` / `Pause` / `Stop`（暂停时平滑静音整个 `SFX`/`BGM` 或整引擎，停止时立即停止全部 Voice 并释放试玩态所有句柄，绝不回写编辑文档）。
+- `Packages/Audio/Cascaded.Audio.csproj`（引用 `Scripting.Managed.dll` 与 `Cascaded.AssetGenerator`，与 `Packages/Jolt` 一致，不引用 `Packages/Math3D` 或 `Packages/Jolt`）：
+  - `AudioEngineRuntime`：托管安全句柄包装、`PlayLifetime` 清理钩子、支持 `RealDevice`（有硬件走声卡，无硬件自动降级 `NullDevice` 记诊断而不崩溃）与 `Offline` 模式（在 `CASCADED_AUDIO_NULL=1`、headless 或自动化测试门禁下默认静默零出声）；
+  - `[AssetType("audio.sound-cue", Version = 1, Extension = ".cue")]` + `[CreateAssetMenu("Audio/Sound Cue", Icon = "audio")]` `public sealed partial class SoundCueAsset`（`AssetGenerator` 自动继承 `ResourceBase` 并生成 `GeneratedCodec`）：包含变体源路径数组 `string[] Clips`、音量/音高基准与随机范围、目标总线、空间模式（2D/3D）、`MinDistance`/`MaxDistance`、优先级、冷却时间（`CooldownSeconds`）、最大同播数（`MaxInstances`）；
+  - `[AssetType("audio.mixer-snapshot", Version = 1, Extension = ".mix")]` + `[CreateAssetMenu("Audio/Mixer Snapshot", Icon = "audio")]` `public sealed partial class AudioMixerSnapshotAsset`：各总线增益与低通截止频率预设；
+  - `[SceneComponent("audio.listener")] public struct AudioListenerComponent` 与 `[SceneComponent("audio.source")] public struct AudioSourceComponent`（持强类型 `public AssetRef<SoundCueAsset> Cue;` 及播放/空间参数字段，并提供 `AudioSceneComponents.Register(registry)` 镜像 `JoltSceneComponents.Register`）；
+  - `AudioSceneWorld`：每帧将 `Scene` 中活跃实体的 `Transform` 同步到 `AudioEngineRuntime` 的 Listener 与 Source；响应 `Play` / `Pause` / `Stop`（暂停时平滑静音并保持状态，停止时立即停止全部 Voice 并释放试玩态所有句柄，绝不回写编辑文档）。
 
 ## Risks / Trade-offs
 
 - **[Risk] 无头 CI 或无物理音频输出设备的测试机器打开 WASAPI 设备可能失败或意外发声** → **Mitigation**：混音核与 `ma_device` 完全解耦；提供显式 `AudioDeviceMode.Offline` / `NullDevice`（测试与 `--headless` 默认使用），`RealDevice` 初始化失败时清晰记录诊断并安全回退 `NullDevice`，永不崩溃也不在静默门禁发声。
 - **[Risk] 流式解码线程关闭竞态或 C# 脚本热重载卸载 ALC 时 Native 回调仍在触发** → **Mitigation**：`AudioEngineRuntime.Dispose` 严格按序执行「停 `ma_device` 回调（保证回调已退出）→ 唤醒并 `join` 解码线程 → 释放缓冲与句柄」，并绑定 `PlayLifetime` / `AppDomain` 清理钩子，在 `AudioPackageTests` 中加入重复启停与卸载回归测试。
-- **[Risk] 第三方源码拉取受网络波动影响** → **Mitigation**：将单头文件 MIT-0 `miniaudio.h`（及 Public Domain `stb_vorbis.c`）直接按规范收纳到 `Packages/Audio/third_party/`（附带版本与 LICENSE 说明）或支持本地源码优先，保证完全离线可复现构建。
+- **[Risk] 第三方源码拉取受网络波动影响** → **Mitigation**：采用与 `Packages/Jolt` 相同的 CMake `FetchContent` + `out/audio/_deps/miniaudio-src` 本地缓存机制（构建脚本自动探测本地缓存并传 `-DFETCHCONTENT_SOURCE_DIR_MINIAUDIO=...`），首次拉取后完全离线可复现构建，且零大体积第三方源码入库。
 - **[Risk] 大量短音效同时触发引起叠加削波或音头爆音** → **Mitigation**：所有增益/停播切换走 Ramp 平滑 + `Master` 软限幅器，并在 `AudioMixerTests` 用数学断言强制校验最大相邻样本跳变（de-click）与峰值上限（`<= 1.0`）。

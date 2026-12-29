@@ -38,7 +38,7 @@
 
 ### Requirement: C# 托管创作层、试玩生命周期隔离与沙盒接入
 
-`Packages/Audio/Cascaded.Audio.csproj` MUST 复用引擎既有 `[GameAsset]` 与 `[SceneComponent]` 契约提供 `SoundCueAsset`（`.cue`，支持变体随机、音量/音高抖动、冷却时间、最大同播数、目标总线与空间参数，兼容 `3D-08` 稳定引用）、`AudioMixerSnapshotAsset`、`audio.listener` 与 `audio.source` 组件，以及 `AudioSceneWorld` 场景同步器。`AudioEngineRuntime` MUST 在无音频设备或无头测试环境下安全降级至 `NullDevice`/静默模式而不崩溃；试玩期间（Play/Pause/Stop）MUST 自动联动暂停/恢复与停止全部 Voice 并释放原生资源，严禁污染编辑文档，且完全兼容 `3D-09` 子场景实例化复用。`Samples/PhysicsSandbox3D` MUST 通过其工程侧构建脚本接入 `Packages/Audio` 与程序化合成的无版权测试音效，验证角色脚步、跳跃与物理箱碰撞发声且保持静默与真桌面双门禁全绿。
+`Packages/Audio/Cascaded.Audio.csproj` MUST 复用引擎既有 `[AssetType]` + `[CreateAssetMenu]` 与 `[SceneComponent]` 契约提供 `SoundCueAsset`（`.cue`，支持变体随机、音量/音高抖动、冷却时间、最大同播数、目标总线与空间参数，兼容 `3D-08` 稳定引用）、`AudioMixerSnapshotAsset`（`.mix`）、`audio.listener` 与 `audio.source`（支持强类型 `AssetRef<SoundCueAsset>`）组件，以及 `AudioSceneWorld` 场景同步器。`AudioEngineRuntime` MUST 在无音频设备或无头/自动化测试环境下安全降级至 `NullDevice`/静默模式而不崩溃；试玩期间（Play/Pause/Stop）MUST 自动联动暂停/恢复与停止全部 Voice 并释放原生资源，严禁污染编辑文档，且完全兼容 `3D-09` 子场景实例化复用。`Samples/PhysicsSandbox3D` MUST 通过其工程侧构建脚本接入 `Packages/Audio` 与程序化合成的无版权测试音效，验证角色脚步、跳跃与物理箱碰撞发声且保持静默与真桌面双门禁全绿。
 
 #### Scenario: SoundCue 规则、子场景复用与试玩隔离
 

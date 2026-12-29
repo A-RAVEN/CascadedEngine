@@ -1,6 +1,6 @@
 ## 1. 独立可选包骨架与底层 `miniaudio` 裁剪接入（`Packages/Audio`）
 
-- [ ] 1.1 [US1] 建立独立可选包骨架 `Packages/Audio/CMakeLists.txt`、`Packages/Audio/Cascaded.Audio.csproj` 与 `Packages/Audio/third_party/`（收纳 MIT-0 单头文件 `miniaudio.h` 及可选 Public Domain `stb_vorbis.c` 并附带来源与许可证说明）：强制启用 `MA_NO_ENGINE` / `MA_NO_NODE_GRAPH` / `MA_NO_GENERATION` / `MA_NO_ENCODING`，确保不修改根 `CMakeLists.txt` 与任何引擎核心 C++ 接口/绑定。
+- [ ] 1.1 [US1] 建立独立可选包骨架 `Packages/Audio/CMakeLists.txt` 与 `Packages/Audio/Cascaded.Audio.csproj`：通过 CMake `FetchContent` 拉取 MIT-0 `miniaudio`（`0.11.21`，自带 `extras/stb_vorbis.c` 解 OGG）并支持 `FETCHCONTENT_SOURCE_DIR_MINIAUDIO` 离线缓存（不向 Git 提交大体积第三方源码），强制启用 `MA_NO_ENGINE` / `MA_NO_NODE_GRAPH` / `MA_NO_GENERATION` / `MA_NO_ENCODING`，确保不修改根 `CMakeLists.txt` 与任何引擎核心 C++ 接口/绑定。
 - [ ] 1.2 [US1] 设计并冻结 C ABI 头文件 `Packages/Audio/native/AudioNativeApi.h`：仅使用不透明句柄、POD 结构体与显式错误码，支持 `RealDevice`（无设备自动降级 `NullDevice`）与 `Offline` 确定性渲染模式。
 
 ## 2. 双载荷二进制音频产物 `CAAU`（`.aud`）格式与导入器
@@ -17,11 +17,11 @@
 
 ## 4. C# 托管创作层与 `Samples/PhysicsSandbox3D` 接入
 
-- [ ] 4.1 [US5] 在 `Packages/Audio/` 实现托管封装 `AudioEngineRuntime`（安全句柄、`IDisposable`、`PlayLifetime` 自动清理与有序关停）、`[GameAsset("audio.sound-cue")]` `SoundCueAsset`（变体随机、音量/音高抖动、冷却、最大并发数、目标总线、空间参数，支持 `3D-08` 稳定引用）、`AudioMixerSnapshotAsset`、`[SceneComponent("audio.listener")]` / `[SceneComponent("audio.source")]` 及 `AudioSceneWorld`（同步变换与 Play/Pause/Stop 隔离）。
+- [ ] 4.1 [US5] 在 `Packages/Audio/` 实现托管封装 `AudioEngineRuntime`（安全句柄、`IDisposable`、`PlayLifetime` 自动清理与有序关停）、`[AssetType("audio.sound-cue", Version = 1, Extension = ".cue")]` + `[CreateAssetMenu("Audio/Sound Cue", Icon = "audio")]` `SoundCueAsset`（变体随机、音量/音高抖动、冷却、最大并发数、目标总线、空间参数，支持 `3D-08` 稳定引用）、`[AssetType("audio.mixer-snapshot", Version = 1, Extension = ".mix")]` `AudioMixerSnapshotAsset`、`[SceneComponent("audio.listener")]` / `[SceneComponent("audio.source")]`（持强类型 `AssetRef<SoundCueAsset>` 及 `AudioSceneComponents.Register`）与 `AudioSceneWorld`（同步变换与 Play/Pause/Stop 隔离）。
 - [ ] 4.2 [US5] 扩展 `Samples/PhysicsSandbox3D/build.py`（镜像 `ensure_jolt_native` 增加 `ensure_audio_native` 编译复制 `CascadedAudioNative.dll`）与 `Samples/PhysicsSandbox3D/Scripting/Game/`：用脚本程序化生成无版权示例 `.wav`（脚步、跳跃、箱体碰撞、轻柔环境音）与 `.cue` 资产并接入角色/物理箱事件，无头/测试环境下自动走静默模式不发声。
 
 ## 5. 离线确定性测试、双配置全量构建与回归验收
 
-- [ ] 5.1 [P] [US3] [US4] 新增原生离线确定性测试 `Test/Audio/AudioMixerTests.cpp`（编译为 `AudioMixerTests.exe`）：零声卡逐样本验证 SPSC 命令、零堆分配实时回调、Preload 与 Stream `.aud` 渲染、去爆音最大跳变、优先级抢占与虚声道游标恢复、3D 左右声像与距离衰减、Biquad 低通/遮挡、Reverb Send、侧链闪避、`Master` 限幅器与 NaN/Inf 清洗及重复启停无泄漏。
+- [ ] 5.1 [P] [US3] [US4] 新增原生离线确定性测试 `Test/Audio/AudioMixerTests.cpp`（编译为 `AudioMixerTests.exe`）：零声卡逐样本验证 SPSC 命令、线程局部 `operator new` 探针实证零堆分配实时回调、Preload 与 Stream `.aud` 渲染、去爆音最大跳变、优先级抢占与虚声道游标恢复、3D 左右声像与距离衰减、Biquad 低通/遮挡、Reverb Send、侧链闪避、`Master` 限幅器与 NaN/Inf 清洗及重复启停无泄漏。
 - [ ] 5.2 [P] [US2] [US5] 新增托管测试 `Test/Audio/AudioPackageTests`：覆盖 `CAAU` 导入与 `.meta` 导入配置、坏文件诊断、`SoundCue` 冷却/并发上限/变体选择、`AudioSceneWorld` Play/Pause/Stop 隔离与 `3D-08` 移动改名 / `3D-09` 子场景实例化音源复用。
 - [ ] 5.3 编译验证与全量回归：运行 `python build.py --config RelWithDebInfo --render-fixtures`（及 `build.bat` 路径）、`python build.py --config Debug --render-fixtures`、`python Samples/PhysicsSandbox3D/build.py`，跑通 `AudioMixerTests.exe`、`AudioPackageTests`、`CoreTests`、`GameInputTests`、`Tools/check_interface_encapsulation.py`（双配置 0 违规，确认默认构建与 `TwoPass2D` 零音频依赖）、`Tools/run_gpu_regression.py`、双后端 `TestPhysicsSandbox3D` 及双配置静默启动门禁（若失败则分析并修复直至全部 `BUILD SUCCESSFUL` 且全绿），在 `evidence/verification.md` 记录完整实测证据。
