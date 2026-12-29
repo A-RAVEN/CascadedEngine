@@ -91,7 +91,7 @@
 | 4 | C# 结构化缓冲参数（已归档到 `openspec/changes/archive/2026-11-04-csharp-render-structured-buffer/`，10/10，2026-11-04） | C# 能按字段名把图内已登记的结构化缓冲绑进参数结构，字段级校验当场做、缓冲名在提交时按本图解析；字段未写、缓冲名不在本图、含缓冲字段的子结构都在进入后端执行前被点名拒绝；结构化缓冲驱动的三角形在 D3D12 与 Vulkan 上通过原生真实像素检查。 |
 | 5 | C# 纹理与采样（已归档到 `openspec/changes/archive/2026-11-04-csharp-render-texture-sampling/`，12/12，2026-11-04） | C# 能一次调用创建 RGBA8 纹理（创建 + 上传 + 转采样态），按元数据把纹理与采样器绑进参数块，用位置 + 纹理坐标顶点流提交；纹理字节驱动的采样色在 D3D12 与 Vulkan 上通过原生真实像素检查。 |
 
-前四个 change 均已归档，第五个（纹理与采样）也于 2026-11-04 实施完成 12/12 并归档到 `openspec/changes/archive/2026-11-04-csharp-render-texture-sampling/`。后续方向还包括**其它 GPU 后端接口的 C# 绑定**：按现有后端测试与产品需要，分批覆盖多阶段图、计算、读回和 GPU 查询等能力。上述后续方向均尚未立 OpenSpec change，需分别明确接口范围、资源所有权与可失败的验收，不代表通用渲染框架已获批准。首个切片与未决问题见 `TODO/006-csharp-render-backend-binding.md`。
+前四个 change 均已归档，第五个（纹理与采样）也于 2026-11-04 实施完成 12/12 并归档到 `openspec/changes/archive/2026-11-04-csharp-render-texture-sampling/`。后续方向还包括**其它 GPU 后端接口的 C# 绑定**：按现有后端测试与产品需要，分批覆盖多阶段图、计算、读回和 GPU 查询等能力。上述后续方向均尚未立 OpenSpec change，需分别明确接口范围、资源所有权与可失败的验收，不代表通用渲染框架已获批准。首个切片与未决问题见 `docs/notes/006-csharp-render-backend-binding.md`。
 
 排期后续方向（用户 2026-11-04 提出）：在绑定批次照现有窄接口形态跑通之后，要把**合并 C++ 端渲染接口**提上日程——现在 C++ 侧是两层并行的接口面（原生 `CRenderBackend`/`GPUGraph` 与手写的 `IScriptRender*` ScriptBridge 适配层），目标是合并为一致的 C++ 接口面，且合并后必须保证 C++ 端的易用性不下降。该方向已立 change `openspec/changes/archive/2026-11-06-render-interface-merge/`，2026-11-05 完成机械层合并（登记表/函数表生成、手写分派与手抄表退役，15/15 验证）；**同日用户两次裁定该成果不合格**：其一，"我的合并 interface 的要求就是合并 IScript 和原本的 CRenderBackend"，只并机械层是打折扣；其二，判据的出处是 CodeGen 的定义性要求（用户原话逐字）："我对codegen的要求就是在不牺牲c++接口易用性的前提下直接生成C#binding，你现在写这些iscripting就是在妥协"——`IScript*`+`CScript*` 适配层本身就该退役，原生接口是唯一绑定来源，跨界形状问题由生成器能力补齐（`std::span`、序列化记录、参数注入、错误通道），组合便利按阶段 4 目标既有约定留在 C# 侧。该 change 的机械层成果（登记表/函数表生成、手写分派与手抄表退役，15/15 验证）已于 2026-11-06 归档到 `openspec/changes/archive/2026-11-06-render-interface-merge/`，作为后续直绑批的底座；字面合并与适配层退役由后续批承接（见下一条与 `docs/backlog.md` 直绑批账），本段裁定原文不改。
 
@@ -123,7 +123,7 @@
 
 目标：网页负责编辑器界面，C# 编辑器服务负责命令、事件、选择、撤销与编辑器对象编号，C++ 保留原生视口和引擎状态。编辑器接口与游戏脚本接口分开，资源导入、场景编辑和 GPU 诊断逐步接入同一工作流。
 
-阶段结果：使用者能够通过网页界面操作真实引擎状态，完成资源与场景编辑，并保留原生 Vulkan/D3D12 渲染。架构与首个窗口属性面板切片见 `TODO/005-web-editor.md`。
+阶段结果：使用者能够通过网页界面操作真实引擎状态，完成资源与场景编辑，并保留原生 Vulkan/D3D12 渲染。架构与首个窗口属性面板切片见 `docs/notes/005-web-editor.md`。
 
 **首切片已落地（2026-11-22）**：change `editor-window-panel` 22/22 完成并归档到 `openspec/changes/archive/2026-11-22-editor-window-panel/`（提交 `2ead9b0`）——单窗口分栏壳（左原生 scene view 视口 + 右 WebView2 属性面板）、本机 HttpListener/WebSocket 编辑器服务（监听线程/主线程边界、对象单调编号 + 轮询失效、协议 v1、命令级撤销）、EditorWeb 纯 TS+Vite 前端、两后端 Readback 扩 Backbuffer 呈现前受控读回（resource-readback 规范 MODIFIED，零接口签名改动）。验收：两后端 18/18 + 默认关 17 用例与基线零差异 + 绑定基线 0/0/0 + codegen 77 份逐字节全同 + **截图视觉验收**（真面板 + scene view 绿底红三角 + 协议改标题生效；视觉验收抓出并修复面板静态根 bug）。新主规范 `openspec/specs/editor-window-panel/spec.md` 生效。后续切片（多对象编辑、场景编辑、GPU 诊断、复杂视口合并）尚未立项；资产浏览器已立项（见下段）；场景编辑依赖阶段 5 的 C# 场景模型与序列化。
 
@@ -133,7 +133,7 @@
 
 **代码型源文件显示 + 条目极简已落地（2026-11-25）**：change `editor-code-source-display` 14/14 完成归档到 `openspec/changes/archive/2026-11-25-editor-code-source-display/`——**代码型资产隐程序集显源文件**（shader-library 隐 shLib 显 .slang 源、csharp-script 隐 dll 显手写 .cs），显示提供者按**类型+路径**注册（资源类型自决展示），shader 源映射**从 shLib 字节读实际编译源路径**（PathHash 序列化即字符串），提供者纯投影（IO 主线程）、浏览器忠实渲染（含缺源/虚拟条目）。**用户裁定条目极简**：AssetEntry 只剩 **path+kind 两字段**，删 sizeBytes/modifiedUtc/registered/children/nodeId（审计标准「代码里只有用户要求的设计 + AI 幻想，没要求过的就是幻想」），dock 两列（路径/种类）；源条目路径相对工程根（数据型相对资源根），PROTOCOL 三处镜像。验收：TestCodeSourceDisplay 8 条 + off 差分 + 源根非法红态 + 两列截图视觉 + 22 用例零差异 + CoreTests 26 + 基线 0/0/0。新能力规范 `openspec/specs/editor-code-source-display/spec.md` 生效，`editor-asset-browser` 规范 MODIFIED（dock/协议/显示提供者/视觉四要求改极简两字段）。**显示模型确立：提供者全权决定显示内容，浏览器忠实渲染，不强加固定元数据字段**。
 
-**自由 dock 编辑器方向（2026-11-24 立项探索，原生网页方案）**：当前「原生壳嵌网页子窗」三分区适合固定分区、不适合自由 dock（布局写死、每面板独立子 HWND）。下一编辑器方向取**原生网页方案**——网页全窗 + 网页侧 dock 框架（拖拽/页签/浮动/多窗/布局持久化）+ 原生渲染合成进网页（路线 A 共享纹理 / 路线 B 透明叠层）。协议/服务层不变。最大不确定项是原生渲染进网页（Vulkan↔WebGPU 互操作），故**先做最小 spike 验证渲染进网页（D3D12 优先），跑通再立完整 dock 框架 change**。设计笔记 `TODO/008-free-dock-editor.md`（种子，待 spike 后转 proposal）。
+**自由 dock 编辑器方向（2026-11-24 立项探索，原生网页方案）**：当前「原生壳嵌网页子窗」三分区适合固定分区、不适合自由 dock（布局写死、每面板独立子 HWND）。下一编辑器方向取**原生网页方案**——网页全窗 + 网页侧 dock 框架（拖拽/页签/浮动/多窗/布局持久化）+ 原生渲染合成进网页（路线 A 共享纹理 / 路线 B 透明叠层）。协议/服务层不变。最大不确定项是原生渲染进网页（Vulkan↔WebGPU 互操作），故**先做最小 spike 验证渲染进网页（D3D12 优先），跑通再立完整 dock 框架 change**。设计笔记 `docs/notes/008-free-dock-editor.md`（种子，待 spike 后转 proposal）。
 
 **渲染进网页 spike 已落地（2026-11-24，双后端）**：change `editor-web-render-spike` 15/15 完成归档到 `openspec/changes/archive/2026-11-24-editor-web-render-spike/`——单全窗 WebView2 原型窗（复用编辑器宿主设施 + 独立进程门控）+ D3D12/Vulkan 双后端非绑定面共享纹理助手（`D3D12_HEAP_FLAG_SHARED`/`VK_KHR_external_memory` Win32 句柄，不改 GPUTexture 绑定面）+ CPU 读回→C++→C#→网页 canvas（path=cpu-readback）。**结论：原生渲染进网页用 CPU 读回可行（双后端同源对账证，帧 hash 跨后端一致）；零拷贝互操作当前 WebView2 不可行**（WebGPU 无导入平台句柄入口，GPUWeb #5167），自由 dock 后续走**路线 B 透明叠层或 CPU-GPU 桥**。验收：双后端绿跑 + 各四红态 + 截图视觉（不前置）+ 22 用例零差异 + CoreTests 26 + 绑定基线 0/0/0。新能力规范 `openspec/specs/editor-web-render-spike/spec.md` 生效。**环境修复**：VS 更新致 libclang18 解析不了 MSVC 14.52 STL，升 libclang 21（外部 CACodeGen 仓）+ build.py 工具集 pin VS2022 14.44（14.52 对 string_literal constexpr NTTP 回归 C2975）。
 

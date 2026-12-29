@@ -38,6 +38,8 @@ pipeline_cache.bin
 _synth.json
 vc140.pdb
 *_rerun.log
+# Local agent skills / scratch
+/.agent/
 # Managed sample and fixture build intermediates
 /Samples/**/obj/
 /Samples/**/bin/

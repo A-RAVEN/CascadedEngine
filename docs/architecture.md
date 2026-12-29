@@ -86,12 +86,6 @@ CascadedEngine 是一个多后端渲染引擎，采用可插拔的图形后端�
 | Test/AsyncMesh | 可执行程序 | 通用 | 已启用 | 异步网格加载与执行调度原型测试 |
 | Test/RenderProbes | 内部探针头 | 通用 | 按需启用 | 渲染后端测试专用依赖追踪、同步轨迹与受控预算探针头，仅在 `CA_SHADER_LIFETIME_PROBES=ON` 时作为私有 include 目录注入 |
 
-### 实验性项目 (Experimental)
-
-| 子项目 | 类型 | 后端域 | 状态 | 描述 |
-|--------|------|--------|------|------|
-| ShaderProcessor | 可执行程序 | 通用 | 未启用 | 早期着色器处理器工具 |
-
 ## 模块对外文档索引
 
 与代码同目录的 README（对外能力/参数/退出码/示例）：
@@ -172,8 +166,7 @@ CascadedEngine/
 ├── README.md                   # 人类入口
 ├── CLAUDE.md                   # agent 规则 + 文档地图
 ├── openspec/                   # 规范与变更（specs / changes / archive）
-├── docs/                       # 项目文档（架构/方向/测试/调试/台账）
-├── TODO/                       # 设计笔记（001…008，不构成要求）
+├── docs/                       # 项目文档（架构/方向/测试/调试/台账/设计笔记 notes/）
 ├── Interface/                  # 接口模块（RenderInterface/ShaderCompiler/IOManager/Profiler）
 ├── Test/                       # 测试项目（CoreTests/GPUBackendTester/各后端 Tester）
 ├── CACore/                     # 核心模块

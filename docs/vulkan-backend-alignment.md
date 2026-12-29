@@ -6,7 +6,7 @@
 **Version**: 1.0
 **Created**: 2026-05-02
 **Status**: Active
-**参考文档**: `Documents/Vulkan后端与D3D12后端对齐分析.md`
+**参考文档**: `docs/Vulkan后端与D3D12后端对齐分析.md`
 
 ---
 

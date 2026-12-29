@@ -16,7 +16,7 @@ D3D12RenderBackend/         D3D12 渲染后端
 Interface/                  GPU 渲染接口（GPUBackend、WindowHandle 等）
 Test/                       GPUBackendTester / 各后端 Tester
 openspec/                   OpenSpec 变更与规格文档
-CAResources/ ShaderCompilerSlang/ ShaderProcessor/ WindowSystem/ IMGUIContext/ ...  其余模块
+CAResources/ ShaderCompilerSlang/ WindowSystem/ IMGUIContext/ ...  其余模块
 ```
 
 ## Commands
@@ -39,7 +39,7 @@ CAResources/ ShaderCompilerSlang/ ShaderProcessor/ WindowSystem/ IMGUIContext/ .
 | **这条要求到底存不存在** | `openspec/specs/<能力>/spec.md` | **已生效的规范只有这里算数**。73 个能力目录，一个能力一份 `spec.md`，`### Requirement` + `#### Scenario`。C# 相关三份：`csharp-bindable-surface`（跨界的形状规矩）、`csharp-bindings`（生成器两侧产物规矩）、`csharp-host`（宿主与运行时）。**索引 / 路线图不算规范**，别往这里放（放进来 `openspec validate --all` 会一直红） |
 | **正在做的改动** | `openspec/changes/<change>/` | `proposal.md` / `design.md` / `specs/` / `tasks.md`（`tasks.md` 是唯一进度事实源，`- [ ]`/`- [x]`） |
 | **做完的改动** | `openspec/changes/archive/<日期>-<change>/` | 现有 93 个；里面的 `evidence/` 放实测记录（例如唯一一份可绑定面审计表 `…csharp-bindable-surface/evidence/bindable-audit.md`） |
-| **设计笔记 / 探索结论（还没成 spec）** | `TODO/<序号>-<kebab>.md` | 索引在 `TODO/README.md`。C# 绑定这套的原始目标与决策在 `TODO/001-csharp-scripting-framework.md`（"生成 C# 函数和包装""IDisposable 包装"这些要求最早写在这里）。状态栏写明是否已达 proposal 水位 |
+| **设计笔记 / 探索结论（还没成 spec）** | `docs/notes/<序号>-<kebab>.md` | 索引在 `docs/notes/README.md`。C# 绑定这套的原始目标与决策在 `docs/notes/001-csharp-scripting-framework.md`（"生成 C# 函数和包装""IDisposable 包装"这些要求最早写在这里）。状态栏写明是否已达 proposal 水位 |
 | **测试怎么写、分几层、现有几条** | `docs/testing.md` | 三层：① CoreTests ② GPUBackendTester ③ `Tools/check_*.py` + `Tools/CodeGen/check_*.py`。新功能至少在一层留一条能变红的断言 |
 | **跨 change 的待办账** | `docs/backlog.md` | **只放跨 change 的账**（原 `docs/TODO.md`，改名消歧）；某个 change 范围内的未修项写回它自己的 `tasks.md`（用户 2026-10-25 裁定） |
 | **试过并失败的做法** | `docs/failed-approaches.md` | 提方案前先读；同一条重提要给出"这次哪里不同" |
@@ -50,7 +50,7 @@ CAResources/ ShaderCompilerSlang/ ShaderProcessor/ WindowSystem/ IMGUIContext/ .
 | **无人值守长任务与批量执行 change 规范** | `docs/unattended-batch-guide.md` | 批次边界与时间预留、单 change 逐项闭环、六类禁令、遇阻止损、证据入库体积边界、整批独立双复审与最终汇报模板（与 `AGENTS.md` 配套） |
 | **对外文档（给使用者看）** | 与代码同目录 | `Tools/CodeGen/README.md`（生成器的能力边界、参数、退出码、示例 + 真实输出）、`CSharpHost/README.md`（接口编号表、环境变量表）、`docs/vulkan-api-docs/README.md` |
 
-**判断一条要求"算不算数"的顺序**：先查 `openspec/specs/`（生效规范）→ 再查 `openspec/changes/<change>/specs/`（本次改动引入的增量）→ 最后查 `TODO/*.md`（只是设计笔记，**不构成要求**，要变成要求得走 proposal）。三处都没有，才可以说"没有这条要求"。
+**判断一条要求"算不算数"的顺序**：先查 `openspec/specs/`（生效规范）→ 再查 `openspec/changes/<change>/specs/`（本次改动引入的增量）→ 最后查 `docs/notes/*.md`（只是设计笔记，**不构成要求**，要变成要求得走 proposal）。三处都没有，才可以说"没有这条要求"。
 
 ## 文档维护
 
@@ -61,7 +61,7 @@ CAResources/ ShaderCompilerSlang/ ShaderProcessor/ WindowSystem/ IMGUIContext/ .
 | `docs/ROADMAP.md` | 只写阶段与方向。**不写任务、不写欠账、不写改动细节** | 一个 change 归档时，阶段状态变化时，下一阶段立项时 | `python -B Tools/check_roadmap.py`（检查范围见该文件第五节） |
 | `openspec/changes/<change>/tasks.md` | 唯一进度事实源 | 每做完一条，当轮就勾 | `openspec instructions apply --change <名字> --json` 的 remaining |
 | `docs/backlog.md` | 只放跨 change 的账。**不抄改法与验收**（那是 `tasks.md` 的事） | 发现跨 change 未修项时；修好即删该条 | 每条「相关」点名的路径能 `Test-Path` |
-| `TODO/<序号>-<kebab>.md` 与 `TODO/README.md` | 设计笔记，不构成要求 | 新增 / 升级 / 废弃一篇时，同步索引与状态栏 | 索引里列出的文件名都存在 |
+| `docs/notes/<序号>-<kebab>.md` 与 `docs/notes/README.md` | 设计笔记，不构成要求 | 新增 / 升级 / 废弃一篇时，同步索引与状态栏 | 索引里列出的文件名都存在 |
 | `docs/vulkan-backend-alignment.md` | 后端对齐的阶段差距表 | 某个差距项状态变化时 | 表里每个 change 名能在 `openspec/changes/` 找到 |
 | `docs/architecture.md` | 架构与模块索引 | 新增或删除子项目时 | 表里的模块目录都存在 |
 | `docs/testing.md` | 测试分层、清单、最小集合 | 增删测试时 | 清单条目与 `GPUBackendTester.exe --list` 输出一致 |
@@ -84,7 +84,7 @@ CAResources/ ShaderCompilerSlang/ ShaderProcessor/ WindowSystem/ IMGUIContext/ .
 | 时机 | 必更文档 | 更新什么 | 过期判据 |
 |---|---|---|---|
 | **立项 propose** | `docs/ROADMAP.md` | 新方向 / 阶段登记（若属新方向）与优先级 | 方向能在 ROADMAP 找到 |
-| **立项 propose** | `TODO/<序号>.md` | 若从设计笔记升级，标记「已升级」+ 链 change | 笔记状态栏与 change 一致 |
+| **立项 propose** | `docs/notes/<序号>.md` | 若从设计笔记升级，标记「已升级」+ 链 change | 笔记状态栏与 change 一致 |
 | **完成 apply** | `docs/testing.md` | 新测试进清单（名称 / 层 / 红态） | 清单 == `GPUBackendTester --list` |
 | **完成 apply** | 模块同目录 README | 对外能力 / 参数 / 退出码 / 示例 + 真实输出 | `python Tools/CodeGen/verify_readme.py` 过 |
 | **完成 apply** | `docs/architecture.md` | 新增 / 删除模块、架构 / 依赖变化 | 表里模块目录都 `Test-Path` |
@@ -146,7 +146,7 @@ C++（CMake 构建）：遵循标准 C++ 约定。
 
 ## TODO 设计文档
 
-- **位置与命名**: `TODO/` 下，一份文档记录一个探索主题，用 `<序号>-<kebab-case>.md` 命名，序号递增。目录索引见 `TODO/README.md`。
+- **位置与命名**: `docs/notes/` 下，一份文档记录一个探索主题，用 `<序号>-<kebab-case>.md` 命名，序号递增。目录索引见 `docs/notes/README.md`。
 - **TODO ≠ spec**: TODO 是探索/设计笔记（讨论、权衡、待确认点），**不是** OpenSpec 规格。规格只在 `openspec/changes/` 与 `openspec/specs/`。TODO 是"种子"。
 - **升级路径**: 只有当某篇 TODO 文档成熟到"决策收敛、未决问题能写成 proposal 的 design"时，才用 `/opsx:propose` 建 OpenSpec change 并把该文档**标记已升级**；否则继续留在 TODO 演进，**不建 change**。
 - **文档结构**: 每篇头部元信息（`状态`：探索中 / 待确认 / 可转 proposal（标注 READY FOR PROPOSAL）/ 已废弃；`日期`；`关联`）；正文含：背景与目标、现状核实、关键决策轴与结论、已核实事实（带来源 file:line / URL）、**被反驳/排除的结论**、对抗验证结论、未决问题、升级建议。

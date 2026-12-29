@@ -14,7 +14,7 @@
    - 若用户给出总时长或截止时间，**强制预留至少 15%～20%（且不少于 45 分钟）作为整批收尾复审与修订窗口**。
    - 到达「停止开新 change 截止线」时，禁止再启动新的 change，直接转入收尾复审；若当前正在收尾的 change 无法在合理时间内完成验证，按第四节止损。
 3. **干净起点**：核对 `git status` 与起点 commit，不携带未解释的脏改动开工；若存在历史失败方案，先查阅 [`docs/failed-approaches.md`](failed-approaches.md)。
-4. **规范与范围核对**：要求是否成立按 `openspec/specs/` → `openspec/changes/<change>/specs/` → `TODO/*.md` 核查；确认测试工具、构建配置与硬件环境可用。
+4. **规范与范围核对**：要求是否成立按 `openspec/specs/` → `openspec/changes/<change>/specs/` → `docs/notes/*.md` 核查；确认测试工具、构建配置与硬件环境可用。
 
 ---
 

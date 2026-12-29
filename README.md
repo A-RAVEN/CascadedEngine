@@ -27,7 +27,7 @@ python build.py --config Debug
 | 架构与模块索引（含 CodeGen 绑定生成器） | [`docs/architecture.md`](docs/architecture.md) |
 | 项目往哪走（阶段与方向） | [`docs/ROADMAP.md`](docs/ROADMAP.md) |
 | 跨 change 欠账 | [`docs/backlog.md`](docs/backlog.md) |
-| 设计笔记（探索结论，不构成要求） | [`TODO/README.md`](TODO/README.md) |
+| 设计笔记（探索结论，不构成要求） | [`docs/notes/README.md`](docs/notes/README.md) |
 | 生效规范 / 正在做的改动 / 做完的改动 | `openspec/specs/` / `openspec/changes/` / `openspec/changes/archive/` |
 | C# 工程如何绘制游戏和 SceneView | [工程管线 API 与示例](docs/project-rendering.md) |
 | 如何组合托管游戏模块 | [登记、依赖与会话生命周期](docs/game-modules.md) |
@@ -44,4 +44,4 @@ python build.py --config Debug
 - **C# 绑定一律由 CodeGen 生成**（`CA_BIND` 接口 → C ABI + C# 包装），不引外来生成器；愿意暴露的是 renderBackend 抽象，不是裸 Vulkan/D3D12。
 - **统一内容根 `CAResources/`**：shader/图/模型/用户脚本混放，脚本也是资源。
 - **代码与文档同批**：立项 / 完成 / 归档时按 [`CLAUDE.md`](CLAUDE.md)「功能生命周期文档同步」表同步对应文档（ROADMAP / architecture / testing / backlog / 模块 README），缺文档同步视作未完成。
-- 要求算不算数的顺序：`openspec/specs/`（生效）→ `openspec/changes/<change>/specs/`（增量）→ `TODO/*.md`（仅设计笔记）。
+- 要求算不算数的顺序：`openspec/specs/`（生效）→ `openspec/changes/<change>/specs/`（增量）→ `docs/notes/*.md`（仅设计笔记）。
