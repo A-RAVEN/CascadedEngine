@@ -36,5 +36,5 @@
 ## Impact
 
 - **版本控制**：`.gitignore`（精准忽略 `CAAssets` 内可重建机器产物而非整目录）。
-- **引擎与工具**：`Editor/main.cpp`、`Scripting/Managed/Editor/EditorService.cs`、`ImGuiEditorShell.cs`、`EditorSceneDocument.cs`、`AssetAuthoring.cs`、`AssetDisplay.cs`、`Scripting/Managed/Assets/IAssetCreator.cs`、`Packages/Audio/AudioEngineRuntime.cs`、`AudioSourceImporter.cs`、`Tools/check_assets.py`、`Tools/check_editor_launcher.py`。
-- **示例与测试**：`Samples/PhysicsSandbox3D/`（目录迁移 + `build.py` 音频预导入 + `SandboxProject.cs` 只读 `CAAssets`）、`Samples/Mesh3D/`（`Triangle.scene` 归位）、`Test/Audio/AudioPackageTests/`、`Test/GPUBackendTester/` 受影响场景路径同步。
+- **引擎与工具**：`Editor/main.cpp`、`Scripting/Managed/Editor/EditorService.cs`、`ImGuiEditorShell.cs`、`EditorSceneDocument.cs`、`AssetAuthoring.cs`、`AssetDisplay.cs`、`Scripting/Managed/Assets/AssetTypeCapabilities.cs`、`AssetRef.cs`、`Packages/Audio/AudioEngineRuntime.cs`、`AudioSourceImporter.cs`、`AudioSceneWorld.cs`、`Tools/check_assets.py`、`Tools/check_editor_launcher.py`。
+- **示例与测试**：`Samples/PhysicsSandbox3D/`（目录迁移 + `build.py` 音频预导入 + `SandboxProject.cs` 只读 `CAAssets`）、`Samples/Mesh3D/`（`Triangle.scene` 归位）、`Samples/Ecs/`（`Movement.scene` 归位 + `Test/EcsGame/EcsGame.csproj`）、`Test/Audio/AudioPackageTests/`、`Test/GPUBackendTester/` 受影响场景路径同步。

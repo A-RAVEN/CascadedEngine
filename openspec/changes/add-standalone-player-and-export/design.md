@@ -46,33 +46,35 @@ CascadedEngine 已通过 `3D-15` 交付独立编辑器启动器 `CascadedEditor.
   }
   ```
 - **零参体验**：在导出目录直接双击或无参执行 `CascadedPlayer.exe` 时自动加载同目录 `PlayerManifest.json`（场景、UI、Audio Cue 与预编译产物均统一从 `assetRoot` 解析）；开发态传入 `--project <dir>` 直接运行未导出工程时，则自动以 `<project>/CAResources` 为源根、`<project>/CAAssets` 为产物根兼容调试。若既无清单又未传 `--project`，打印清晰用法并以非零退出码终止。
-- **无头自检**：`--headless <frames>` 以隐藏窗口模式运行 N 帧（可选 `--screenshot <pngPath>` 在最后一帧离屏或呈现前读回校验，供静默验收使用），退出码 0。
+- **无头自检与截图**：`--headless <frames>` 以隐藏窗口模式运行 N 帧（可选 `--screenshot <pngPath>` 在最后一帧 `pScriptHost->Tick(dt)` 前通过 `CRenderBackend::Readback(ImageHandle(surface), pixels)` 预约呈现前背缓冲读回，结束后 `Wait()`、按 `E_B8G8R8A8_UNORM` 转换 BGRA→RGBA 并写出 PNG，不链接 `IMGUI`），退出码 0。
+- **可选 `defaultScene`**：对于像 `Samples/TwoPass2D` 这类纯程序化渲染、无 `.scene` 文件的工程，`PlayerManifest.json` 允许 `defaultScene` 为空字符串或省略（跳过 `SceneCodec.Load`，直接由 `GameAssembly.Rendering` 渲染 `ViewportPurpose.Game`）。
 
 ### D3. 单主窗口试玩会话与单一运行时资产根（`CASCADED_STANDALONE_PLAYER=1`）
 - **决策**：`CascadedPlayer.exe` 设置环境配置（`CASCADED_STANDALONE_PLAYER=1`、`CASCADED_PLAYER_ASSET_ROOT`、`CASCADED_PLAYER_SCENE`、`CASCADED_GAME_ASSEMBLY`）并把主窗口 `window` 登记为默认 `IWindow` 实例。在前置 `ASSET-05a`（`separate-source-resources-and-runtime-assets`）完成后，无论开发态 `--project <dir>` 还是导出发布包零参启动，运行时都**唯一只读 `CAAssets/`**，绝不触碰 `CAResources/`。
 - **托管侧会话衔接（`Host.cs` + `GameSession.cs`）**：
-  - 独立播放器模式下，`EditorService.Enabled == false`，`Host` 在首帧按 `CASCADED_PLAYER_ASSET_ROOT` + `CASCADED_PLAYER_SCENE` 通过 `SceneCodec.Load` 激活 `SceneRuntime.Active`（`ContentRoot = assetRoot`），并在每帧 `GameAssembly.Update(update)` 时将 `update.Play` 设为 `s_gameSession.Lifetime`（与编辑器 Play 会话语义完全同构，因此 `PhysicsSandbox3D`、`TwoPass2D`、`Empty` 等项目脚本零改动即可自动进入完整试玩态）。
-  - `GameSession.GetPresentationWindow` 在独立播放器模式下**直接复用宿主主窗 `s_window`**（不调用 `NewWindow` 另弹第二窗口），并将输入路由直接绑定至 `s_window`；窗口最小化时挂起渲染与休眠节流（不触发无效交换链提交），用户点关闭按钮或 `Alt+F4` 时有序释放 `PlayLifetime`（清理 Jolt/Audio/RuntimeUI）、等待 GPU 空闲并退出 `CSharpHost`。
+  - **禁止弹出 `UserScript` 测试窗**：在 `Host.cs`（`!s_userScriptCalled && s_system != null && !Editor.EditorService.Enabled && !GalleryWindow`）增加 `&& !StandalonePlayerEnabled` 守卫，防止 `UserScript.OnEngineReady` 另弹 `320x240` 窗。
+  - 独立播放器模式下，`EditorService.Enabled == false`，`Host` 在首帧按 `CASCADED_PLAYER_ASSET_ROOT` + 可选 `CASCADED_PLAYER_SCENE` 通过 `SceneCodec.Load` 激活 `SceneRuntime.Active`（`ContentRoot = assetRoot`），将键盘输入路由至 `s_window.GetKeyTransitionCount`，并在每帧 `GameAssembly.Update(update)` 时将 `update.Play` 设为 `s_gameSession.Lifetime`（使 `PhysicsSandbox3D`、`TwoPass2D`、`Empty` 等项目脚本零改动即可自动进入完整试玩态）。
+  - `GameSession` 追踪 `ownsWindow` 标志：独立播放器模式下复用宿主主窗 `s_window` 时 `ownsWindow = false`（避免与 `Host.Shutdown()` 双重释放 `s_window`），关闭时仅释放渲染目标与输入路由；编辑器「模式:独立窗」新建窗时 `ownsWindow = true`。
 
 ### D4. 原生独立窗口的指针与 `Esc` 路由（同时覆盖独立播放器与编辑器「模式:独立窗」）
 - **决策**：不新增任何 C++/C# 绑定方法，零 CodeGen 指纹变动：
-  1. 在 `WindowSystem/private/Window_Impl.h` / `Window_Impl.cpp` 中增加 `std::array<ButtonTransitions, GLFW_MOUSE_BUTTON_LAST + 1> mouseButtons_{}`，在 `DispatchInput` 中处理 `InputSource::Mouse && InputKind::Button`（含失焦清零），并在 `GetKeyTransitionCount(int source, int key)` 中响应 `source == static_cast<int>(InputSource::Mouse)`。这补齐了 `IWindow::GetKeyTransitionCount` 原本就接受 `source` 参数的既有契约。
-  2. 在 `GameSession.cs` 中实现维度无关的 `SampleStandaloneWindowNavigation(IWindow surface, double deltaSeconds)`：
+  1. 在 `WindowSystem/private/Window_Impl.h` / `Window_Impl.cpp` 中增加 `std::array<ButtonTransitions, GLFW_MOUSE_BUTTON_LAST + 1> mouseButtons_{}`，在 `DispatchInput` 中处理 `event.source == InputSource::Mouse && event.kind == InputKind::Button` 时读取 **`event.key`**（`WindowSystem_ImplGlfw_MouseButtonCallback` 写入 `event.key = button`，非 `event.physicalKey`），失焦时一并清零 `mouseButtons_`，并在 `GetKeyTransitionCount(int source, int key)` 中响应 `source == static_cast<int>(InputSource::Mouse)`。
+  2. **Win32 1:1 物理像素坐标**：`WindowImpl::GetWindowSize()`（`glfwGetWindowSize`）与 `GetMouseX()/GetMouseY()`（`glfwGetCursorPos`）在 Per-Monitor-V2 DPI 感知下同处 1:1 物理客户区像素空间，与交换链和 `GameSession.Render` 尺寸完全一致，**严禁再乘 `GetDpiScale()`**。
+  3. 在 `GameSession.cs` 中实现维度无关的 `SampleStandaloneWindowNavigation(IWindow surface, double deltaSeconds)`：
      - 读取 `surface.GetWindowFocus()`、`surface.GetWindowSize()`、`surface.GetMouseX()`、`surface.GetMouseY()`；
-     - 用与 `GameInput.ButtonChannel` 同构的边沿状态机读取 `GetKeyTransitionCount(Mouse=2, Left=0 / Right=1 / Middle=2)` 与 `GetKeyTransitionCount(Keyboard=1, Escape=256)`，精确产出 `LeftPressed` / `LeftDown` / `LeftReleased`（包含单帧快点不丢失抬起边沿）与 `CancelPressed`（`Esc` 边沿）；
-     - 将逻辑鼠标坐标换算至窗口渲染像素空间并填入 `SceneViewRect`（`ViewportNavFlags.Hovered | Focused | Left* | CancelPressed`），传入 `session.Render(backend, window, offscreen, navigation)`。
-  3. 当 `CascadedPlayer.exe` 主窗或编辑器「模式:独立窗」试玩窗运行时，同一份 `SampleStandaloneWindowNavigation` 自动生效，一举打通独立播放器与编辑器独立试玩窗内的 RuntimeUI 鼠标点击、滑条拖动与 `Esc` 暂停菜单。
+     - 用与 `GameInput.ButtonChannel` 同构的边沿状态机读取 `GetKeyTransitionCount(Mouse=2, Left=0)` 与 `GetKeyTransitionCount(Keyboard=1, Escape=256)`，精确产出 `LeftPressed` / `LeftDown` / `LeftReleased`（包含单帧快点不丢失抬起边沿）与 `CancelPressed`（`Esc` 边沿），并**必须填充 `deltaSeconds = (float)deltaSeconds`**（驱动 `RuntimeUiContext.Update` 与 `PollHotReload`）；
+     - 填入 `SceneViewRect`（`ViewportNavFlags.Hovered | Focused | Left* | CancelPressed`），传入 `session.Render(backend, window, offscreen, navigation)`。
+  4. 当 `CascadedPlayer.exe` 主窗或编辑器「模式:独立窗」试玩窗运行时，同一份 `SampleStandaloneWindowNavigation` 自动生效，一举打通独立播放器与编辑器独立试玩窗内的 RuntimeUI 鼠标点击、滑条拖动与 `Esc` 暂停菜单。
 
 ### D5. 自包含导出工具 `Tools/export_standalone.py` 与编辑器菜单入口
 - **导出流程**：
-  1. 校验工程目录、`EditorProject.json`、`CAResources/` 与目标构建配置（默认 `RelWithDebInfo`，可选 `Debug`），必要时支持 `--build-project` 触发项目构建脚本；
-  2. 预导入音频资产（若工程输出目录包含 `Cascaded.Audio.dll` 与 `CAResources/Audio/` 且存在未导入/过期的 `.wav/.ogg/.mp3/.flac`，调用音频导入确保导出包内 `CAAssets/Audio/*.aud` 完整就绪，无需首次运行再写盘）；
-  3. 复制 `CascadedPlayer.exe`、最小引擎原生/托管运行库（`ThreadManager.dll`、`WindowSystem.dll`、`IOManager_FS.dll`、`CAGeneralReourceSystem.dll`、`CSharpHost.dll`、所选后端 DLL、`Scripting.Managed.dll` + `runtimeconfig.json` + 必要非编辑器依赖库、`PresentationShaders/`），**白名单式组装并做黑名单强断言**：导出目录中绝不允许出现 `CascadedEditor.exe`、`CefWebView.dll`、`cef/`、`libcef.dll`、`IMGUI*`、`WebView2*`、`EditorShaders/`、`GPUBackendTester.exe`、`ShaderLibraryCompiler.exe`、`CAResources/`；
-  4. 按项目构建输出目录白名单复制 `GameScripts.dll` 及该项目实际依赖的可选包 DLL（`Cascaded.*.dll`、`Cascaded*Native.dll`、`*.deps.json`、`*.runtimeconfig.json`），确保 `TwoPass2D` 导出包零 Jolt/Audio/RuntimeUI 残留，而 `PhysicsSandbox3D` 完整携带三套可选包；
-  5. **原样复制 `CAAssets/`（零接触 `CAResources/`、零跨目录拼装）**：
-     - 直接复制工程 `CAAssets/`（含 `.scene`、`.cue`、`.rml`、`.rcss`、`.mat`、`.aud`、`.tex`、`.mesh` 与所选后端的 `.shLib` + `.manifest`），仅按 `--backend` 参数过滤掉未选中的另一图形后端 `.shLib`；
+  1. 校验工程目录与目标构建配置（默认 `RelWithDebInfo`，可选 `Debug`）；`EditorProject.json` 为**可选**（支持像 `Samples/TwoPass2D` 这类无 `EditorProject.json` 的工程，自动回退 `<buildDir>/render-fixtures/<projectName>/GameScripts.dll` 或 `--assembly`，并支持 `--build` 自动触发项目构建）；
+  2. 白名单种子 + **自动 PE 传递依赖闭包**：从 `CascadedPlayer.exe`、`ThreadManager.dll`、`WindowSystem.dll`、`IOManager_FS.dll`、`CAGeneralReourceSystem.dll`、`CSharpHost.dll` 及所选后端（`VulkanRenderBackend.dll` / `D3D12RenderBackend.dll`）自动解析 `bin/` 目录下的直接/传递本地 PE 依赖（自动覆盖 `fmt.dll`/`fmtd.dll`、`glfw3.dll`、`nethost.dll` 及 D3D12 的 `D3D12MArd.dll`/`D3D12MAd.dll`、`DirectXTex.dll`），复制 `Scripting.Managed.dll` + `Scripting.Managed.runtimeconfig.json`（**明确排除 `Scripting.Managed.deps.json`** 以免引入 WebView2 清单项），同时复制 `PresentationShaders/` **及旁路 `PresentationShaders.shader-manifests/`**（按所选后端过滤）；并对整个导出目录执行黑名单强断言（零 `CascadedEditor.exe`、`CefWebView.dll`、`cef/`、`libcef.dll`、`IMGUI*`、`WebView2*`、`EditorShaders/`、`GPUBackendTester.exe`、`ShaderLibraryCompiler.exe`、`CAResources/`）；
+  3. 按项目构建输出目录白名单复制 `<export>/Game/GameScripts.dll`、**`GameScripts.deps.json`**（供 `GameScriptVersion` 的 `GameContext` 解析同目录可选包与原生 DLL）及该项目实际依赖的可选包 DLL（`Cascaded.*.dll`、`Cascaded*Native.dll`、`*.runtimeconfig.json`），确保 `TwoPass2D` 导出包零 Jolt/Audio/RuntimeUI 残留，而 `PhysicsSandbox3D` 完整携带三套可选包；
+  4. **原样复制 `CAAssets/` 及旁路 `CAAssets.shader-manifests/`（零接触 `CAResources/`、零跨目录拼装）**：
+     - 直接复制工程 `CAAssets/`（含 `.scene`、`.cue`、`.rml`、`.rcss`、`.mat`、`.aud`、`.tex`、`.mesh` 与所选后端的 `.shLib`）及其旁路 `CAAssets.shader-manifests/`（仅按 `--backend` 过滤掉未选中的另一图形后端 `.shLib`/`.manifest`）；
      - 导出前调用 `check_assets.py` 规则校验 `CAAssets/` 不含任何纯源文件（`.cs`/`.slang`/`.wav`/`.obj`/`.meta`）；
-  6. 写入仅含单一 `"assetRoot": "CAAssets"` 的 `PlayerManifest.json` 并输出导出清单摘要（文件数、总大小、包含后端与可选包列表）。
+  5. 写入仅含单一 `"assetRoot": "CAAssets"` 的 `PlayerManifest.json` 并输出导出清单摘要（文件数、总大小、包含后端与可选包列表）。
 - **编辑器入口**：在 [ImGuiEditorShell.cs](file:///e:/Projects/CascadedEngine/Scripting/Managed/Editor/ImGuiEditorShell.cs) 的 `文件` 菜单新增 `导出独立游戏`（导出至 `<projectRoot>/Export/<ProjectName>`，在后台任务调用 `Tools/export_standalone.py` 避免阻塞 UI 主线程，进度与成功/失败结果打印至 Console，并防止并发重复导出）。
 
 ## Risks / Trade-offs

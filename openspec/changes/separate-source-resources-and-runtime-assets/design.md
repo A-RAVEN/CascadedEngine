@@ -28,15 +28,17 @@
 - **引擎运行时资产目录 `CAAssets/`**（引擎运行时**唯一读取根**）：
   - 编译/导入二进制产物（可由 `CAResources/` 重建）：`.shLib`（及其旁路 `CAAssets.shader-manifests/`）、`.aud`、`.tex`、`.mesh`
   - 引擎原生直接读写资产（人/编辑器维护，受 Git 追踪）：`.scene`、`.cue`、`.mix`、`.mat`、`.rml`、`.rcss`、运行时字体 `.ttf`/`.otf`/`.ttc`
-- **`.gitignore` 调整**：移除整目录 `CAAssets`，改为精确忽略机器产物：
+- **`.gitignore` 调整**：移除无锚整目录规则 `CAAssets`，保留仓库根测试目录 `/CAAssets/` 忽略，并对各工程 `CAAssets/` 精确忽略机器产物：
   ```gitignore
+  /CAAssets/
   **/CAAssets/**/*.shLib
   **/CAAssets/**/*.aud
   **/CAAssets/**/*.tex
   **/CAAssets/**/*.mesh
+  **/CAAssets/**/*.res
   CAAssets.shader-manifests/
   ```
-  这样 `Samples/PhysicsSandbox3D/CAAssets/Scenes/Sandbox.scene`、`Audio/*.cue`、`UI/*.rml`/`.rcss`、`Samples/Mesh3D/CAAssets/Triangle.scene` 均干净入库，而本地生成的 `.shLib` 与 `.aud` 不污染 Git。
+  这样 `Samples/PhysicsSandbox3D/CAAssets/Scenes/Sandbox.scene`、`Audio/*.cue`、`UI/*.rml`/`.rcss`、`Samples/Mesh3D/CAAssets/Triangle.scene`、`Samples/Ecs/CAAssets/Movement.scene` 均干净入库，而本地生成的 `.shLib`/`.aud` 及仓库根 `CAAssets/CSharpProbe/*.res` 均不污染 Git。
 
 ### D2. 编辑器双根架构（`AssetRoot = CAAssets` vs `SourceRoot = CAResources`）
 - **`EditorService` 明确维护双根**：
@@ -46,25 +48,26 @@
   - `EditorSceneDocument` 的打开、新建、保存、另存、枚举项目场景、以及 `Scene.ContentRoot` 全部以 `assetRoot`（`CAAssets/`）为唯一根；
   - `ImGuiEditorShell.ResolveContentRoot()` 返回 `assetRoot`（`CAAssets/`），不再回退拼接 `CAResources`。
 - **资产创建器目标根路由（`AssetTargetRoot`）**：
-  - 在 `AssetCreatorDescriptor`（`Scripting/Managed/Assets/IAssetCreator.cs`）新增带默认值的可选枚举属性 `AssetTargetRoot TargetRoot = AssetTargetRoot.RuntimeAssets`（`RuntimeAssets` → `CAAssets/`，`SourceFiles` → `CAResources/`），保持现有自定义创建器源码级向后兼容：
-    - `CSharpScriptAssetCreator`（`.cs`）、`ShaderAssetCreator`（`.slang`）声明 `TargetRoot = SourceFiles`（落盘至 `CAResources/`）；
-    - `SceneAssetCreator`（`.scene`）、`[GameAsset]`（`.mat`/`.cue`/`.mix`）、`UiAssetCreators`（`.rml`/`.rcss`）与文件夹默认 `RuntimeAssets`（落盘至 `CAAssets/`）。
-- **资产浏览器视图**：
-  - 主内容区浏览 `CAAssets/`（展示 `.scene`、`.cue`、`.mat`、`.rml`、`.rcss`、`.aud`、`.tex`、`.mesh`、`.shLib` 模块）；
-  - 代码类源显示（`editor-code-source-display`）继续读取 `sourceRoot`（`CAResources/`）将 `.cs` 与 `.slang` 投影给开发者查看和右键创建（在路径或来源分区中清晰标识归属，不与 `CAAssets/` 资产文件混存同一物理目录）。
+  - 在 `AssetCreatorDescriptor`（`Scripting/Managed/Assets/AssetTypeCapabilities.cs`）新增可选属性 `AssetTargetRoot TargetRoot = AssetTargetRoot.RuntimeAssets`（`RuntimeAssets` → `CAAssets/`，`SourceFiles` → `CAResources/`），并保留 7 参数转发构造函数重载以维持与可选包（如 `UiAssetCreators.cs`）的二进制兼容：
+    - `CSharpScriptCreator`（`.cs`）、`ShaderCreator`（`.slang`）声明 `TargetRoot = SourceFiles`（落盘至 `CAResources/`）；
+    - `SceneCreator`（`.scene`）、`[GameAsset]`（`.mat`/`.cue`/`.mix`）、`UiAssetCreators`（`.rml`/`.rcss`）默认 `RuntimeAssets`（落盘至 `CAAssets/`）；`FolderCreator` 跟随父目录所在根（父目录仅存于 `sourceRoot` 时建在 `sourceRoot`，否则建在 `assetRoot`）。在目标根创建文件时若目标相对父目录尚不存在则自动创建。
+- **资产浏览器双根合并视图与归属解析（零回归既有 DOM 契约）**：
+  - `EditorService` 枚举 `assetRoot`（`CAAssets/`，存在时扫描并继续按 `IsProductKind` 隐藏 `.shLib`/`.dll`/`.tex`/`.mesh`/`.aud` 机器产物）与 `sourceRoot`（`CAResources/`，编辑器模式下存在性校验保持不变以兼容 `E_ASSET_ROOT` 与空工程 `assets: []` 契约），合并进统一的无前缀相对路径命名空间（保留 `{path, kind}` 极简契约与全部既有 `EditorWeb` 选择器）。
+  - 新增统一解析辅助 `ResolveOwningRoot(assetRoot, sourceRoot, relPath)` 供 `asset-details`（`DefaultFileDisplayProvider.DescribeDetails`）、`asset-authoring`（`rename`/`move`/`delete`/`reveal`/`select`）、`EditorSceneDocument.Apply`（`.scene` 在 `assetRoot`，`.obj` 在 `sourceRoot`）与 `AssetRef`（`.png` 查 `sourceRoot`，`[GameAsset]` 查 `assetRoot`）使用。
 
 ### D3. `Editor/main.cpp` 无头模式兼容 `CAAssets/` 持久资产
 - **问题**：此前 `Editor/main.cpp` 在 `--headless` 模式下将 `assetRoot` 设为全新空目录 `%TMP%/editor-launcher-<pid>/CAAssets`，导致找不到项目持久存放在 `CAAssets/` 中的 `.scene`/`.cue`/`.rml`。
-- **决策**：`--headless` 模式下将 `projectRoot/CAAssets` 中既有文件（或硬链接/浅复制）镜像到临时隔离目录后再运行无头扫描与校验，既保护真实工作区 `CAAssets/` 不被无头测试写脏，又保证无头模式能完整加载 `CAAssets/Scenes/Sandbox.scene` 与 `UI/SandboxHud.rml`、`Audio/*.cue`！
+- **决策**：`--headless` 模式下将 `projectRoot/CAAssets` 中非 `.shLib` 持久资产镜像拷贝到临时隔离目录 `headlessGuard.dir / "CAAssets"`（若同时需要复用预编译 `.shLib` 则连同旁路 `projectRoot/CAAssets.shader-manifests/` 一并镜像，绝不只拷 `.shLib` 漏 `.manifest`），既保护真实工作区 `CAAssets/` 不被无头测试写脏，又保证无头模式能完整加载 `CAAssets/Scenes/Sandbox.scene`、`UI/SandboxHud.rml`、`Audio/*.cue` 与 `.aud`！
 
 ### D4. 音频 `.cue` 直接引用 `.aud` 与无源运行
 - **决策**：
   - `Samples/PhysicsSandbox3D/CAAssets/Audio/{Footstep,Jump,BoxImpact}.cue` 的 `Clips` 直接引用 `"Audio/Footstep1.aud"`、`"Audio/Jump.aud"` 等运行时产物路径。
-  - `AudioEngineRuntime.LoadOrImportClip(string assetRoot, string sourceRootOrNull, string clipKeyOrGuid, ...)`（保留原有重载签名向后兼容）：
-    1. 若 `clipKey` 以 `.aud` 结尾：优先在 `assetRoot` 直接加载该 `.aud` 文件（`LoadClipFromCaau`），完全不依赖 `sourceRoot`；仅当 `.aud` 缺失且提供了有效的 `sourceRoot` 时，尝试按同相对路径查找 `.wav`/`.ogg`/`.mp3`/`.flac` 源文件并自动导入到 `assetRoot` 后再加载。
-    2. 若 `clipKey` 为旧版源后缀（`.wav`/`.ogg`/`.mp3`/`.flac`）：计算镜像 `.aud` 路径；若源存在则走增量导入，若源缺失而 `.aud` 合法存在则无源直通加载。
-  - `Samples/PhysicsSandbox3D/build.py` 新增音频源导入步骤（调用 `AudioSourceImporter` 或轻量 CLI 将 `CAResources/Audio/*.wav` 导入为 `CAAssets/Audio/*.aud`），使构建完成后 `CAAssets/` 即刻完整可用。
-  - `SandboxProject.cs` 试玩初始化时：`AudioSceneWorld` 与 `RuntimeUiContext` 直接以 `scene.ContentRoot`（即 `CAAssets/`）作为唯一运行时根目录，不再硬编码拼接 `../CAAssets`。
+  - **严格保持既有参数顺序（禁止调换 `contentRoot`/`productRoot` 位置）**：`AudioEngineRuntime.LoadOrImportClip(string contentRoot, string productRoot, string sourceKeyOrGuid, AssetIdentityIndex index = null)`、`PlayCue` 与 `AudioSceneWorld` 保持 `(contentRoot, productRoot, ...)` 签名，但允许 `contentRoot` 为 `null`（纯发布/无源模式）：
+    1. 加载 `.cue`（`LoadCueFile`）时优先在 `productRoot`（即 `CAAssets/`）查找，不存在时回退 `contentRoot`（兼容旧单元测试）；
+    2. `LoadOrImportClip` 当 `sourceKeyOrGuid` 以 `.aud` 结尾时，优先直接从 `productRoot` 加载该 `.aud`（`LoadClipFromCaau`），完全不依赖 `contentRoot`；仅当 `.aud` 缺失且提供了有效的 `contentRoot` 时，按同相对路径查找 `.wav`/`.ogg`/`.mp3`/`.flac` 自动导入到 `productRoot` 后再加载；
+    3. 当 `sourceKeyOrGuid` 为旧版源后缀（`.wav`/`.ogg`/`.mp3`/`.flac`）时，若源缺失但 `productRoot` 中镜像 `.aud` 已存在且通过 `ReadHeader` 校验，直接无源复用 `.aud`。
+  - `Samples/PhysicsSandbox3D/build.py` 在构建项目时通过 Python `ctypes` 直接调用已就位的 `CascadedAudioNative.dll` 的 `ca_audio_import_to_caau` 将 `CAResources/Audio/*.wav` 导入为 `CAAssets/Audio/*.aud`（零额外编译工具），使构建完成后 `CAAssets/` 即刻完整可用。
+  - `SandboxProject.cs` 试玩初始化时：`AudioSceneWorld` 传入 `contentRoot = siblingCAResourcesIfExists, productRoot = scene.ContentRoot`（即 `CAAssets/`），`RuntimeUiContext` 直接以 `scene.ContentRoot`（`CAAssets/`）为唯一根；即使 `CAResources/` 完全不存在也能正常运行全部物理、音频与 HUD。
 
 ### D5. 既有测试与工具对齐
 - 更新 `Tools/check_assets.py`：默认校验 `<project>/CAAssets`（运行时资产 GUID、双写引用与禁止源文件守卫）及可选存在的 `<project>/CAResources`（源 `.meta` 合法性与禁止运行时资产守卫）。
