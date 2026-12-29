@@ -1,0 +1,19 @@
+{
+  "formatVersion": 5,
+  "assetGuid": "{{SCENE_GUID}}",
+  "scene": {
+    "name": "{{PROJECT_NAME}}",
+    "entities": [
+      {
+        "id": "10000000-0000-4000-8000-000000000001",
+        "name": "CenterQuad",
+        "transform": {
+          "position": [0, 0, 0],
+          "rotation": [0, 0, 0],
+          "scale": [1, 1, 1]
+        },
+        "components": []
+      }
+    ]
+  }
+}

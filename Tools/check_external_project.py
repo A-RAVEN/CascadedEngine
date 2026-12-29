@@ -1,0 +1,633 @@
+#!/usr/bin/env python3
+"""End-to-end external-project & read-only Engine SDK verification suite (PROJ-01).
+
+Runs completely outside the source repository (in %TEMP%) with stripped CASCADED_* env:
+1. Stages a self-contained Engine SDK via Tools/stage_engine_sdk.py and snapshots all files/mtimes.
+2. Creates Empty, 2D, and 3D external projects via <SDK>/tools/cascaded_project.py new.
+3. Validates check_assets.py (0 errors) and cascaded_project.py info on all 3 projects.
+4. Verifies cold-start auto-compilation of an unbuilt external project (TwoDApp) in CascadedEditor.exe.
+5. Builds all 3 projects via <SDK>/tools/cascaded_project.py build and verifies package isolation.
+6. Verifies dual-backend headless loading of all 3 projects via <SDK>/bin/CascadedEditor.exe.
+7. Verifies live .cs + .slang hot-reload on external ThreeDApp (observing shader_active & shader_assembly increment).
+8. Exports 2D and 3D external projects via <SDK>/tools/export_standalone.py and runs zero-arg
+   CascadedPlayer.exe --headless --screenshot on Vulkan & D3D12, asserting non-blank rendered pixels.
+9. Verifies all negative cases (non-empty dir, illegal name, unknown package, SDK-dir target,
+   missing CascadedEngineSdk CASCADED001, unknown MSBuild package CASCADED003, malformed JSON, v2 path escape).
+10. Verifies strict read-only zero-write invariant on the Engine SDK directory.
+
+Uses explicit require() checks (never bare assert) so it is safe under `python -O`.
+"""
+from __future__ import annotations
+
+import argparse
+import ctypes
+import ctypes.wintypes as wt
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import zlib
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+WM_CLOSE = 0x0010
+
+
+def require(cond: bool, message: str) -> None:
+    if not cond:
+        raise RuntimeError(f"FAIL: {message}")
+
+
+def clean_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("CASCADED_")}
+    if extra:
+        env.update(extra)
+    return env
+
+
+def run_logged(
+    cmd: list[str],
+    *,
+    cwd: Path,
+    env: dict[str, str],
+    log_path: Path,
+    timeout: int = 180,
+) -> tuple[int, str]:
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("wb") as fh:
+        proc = subprocess.run(
+            cmd,
+            cwd=cwd,
+            env=env,
+            stdout=fh,
+            stderr=subprocess.STDOUT,
+            timeout=timeout,
+        )
+    text = log_path.read_text(encoding="utf-8", errors="replace")
+    return proc.returncode, text
+
+
+def snapshot_directory(root: Path) -> dict[str, tuple[int, int]]:
+    snap: dict[str, tuple[int, int]] = {}
+    for item in sorted(root.rglob("*")):
+        rel = item.relative_to(root).as_posix()
+        st = item.stat()
+        if item.is_file():
+            snap[rel] = (st.st_size, st.st_mtime_ns)
+        elif item.is_dir():
+            snap[rel + "/"] = (-1, 0)
+    return snap
+
+
+def close_pid_windows(pid: int) -> int:
+    user32 = ctypes.windll.user32
+    hwnds: list[int] = []
+    EnumWindowsProc = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+
+    def _cb(hwnd: int, _lparam: int) -> bool:
+        wpid = wt.DWORD(0)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(wpid))
+        if wpid.value == pid:
+            hwnds.append(hwnd)
+        return True
+
+    user32.EnumWindows(EnumWindowsProc(_cb), 0)
+    for h in hwnds:
+        user32.PostMessageW(h, WM_CLOSE, 0, 0)
+    return len(hwnds)
+
+
+def parse_readings(path: Path) -> dict[str, str]:
+    result: dict[str, str] = {}
+    if not path.is_file():
+        return result
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return result
+    for line in text.splitlines():
+        if "=" in line and not line.startswith("["):
+            k, v = line.split("=", 1)
+            result[k.strip()] = v.strip()
+    return result
+
+
+def decode_rgba_png(path: Path, label: str) -> tuple[int, int, bytes]:
+    require(path.is_file(), f"{label}: screenshot missing at {path}")
+    data = path.read_bytes()
+    require(data[:8] == b"\x89PNG\r\n\x1a\n", f"{label}: expected PNG signature at {path}")
+    pos = 8
+    w = h = 0
+    color_type = 6
+    idat = bytearray()
+    while pos + 8 <= len(data):
+        length = struct.unpack_from(">I", data, pos)[0]
+        ctype = data[pos + 4 : pos + 8]
+        chunk = data[pos + 8 : pos + 8 + length]
+        pos += 12 + length
+        if ctype == b"IHDR":
+            w, h, bit_depth, color_type = struct.unpack_from(">IIBB", chunk, 0)
+            require(bit_depth == 8 and color_type in (2, 6), f"{label}: unsupported PNG {bit_depth}/{color_type}")
+        elif ctype == b"IDAT":
+            idat.extend(chunk)
+        elif ctype == b"IEND":
+            break
+    require(w >= 64 and h >= 64, f"{label}: unexpected PNG dimensions {w}x{h}")
+    raw = zlib.decompress(bytes(idat))
+    bpp = 4 if color_type == 6 else 3
+    stride = w * bpp
+    out = bytearray(w * h * 4)
+    prev = bytearray(stride)
+    idx = 0
+    for y in range(h):
+        flt = raw[idx]
+        idx += 1
+        row = bytearray(raw[idx : idx + stride])
+        idx += stride
+        if flt == 1:
+            for i in range(bpp, stride):
+                row[i] = (row[i] + row[i - bpp]) & 0xFF
+        elif flt == 2:
+            for i in range(stride):
+                row[i] = (row[i] + prev[i]) & 0xFF
+        elif flt == 3:
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                row[i] = (row[i] + ((a + prev[i]) >> 1)) & 0xFF
+        elif flt == 4:
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                row[i] = (row[i] + pr) & 0xFF
+        prev = row
+        dst_off = y * w * 4
+        if bpp == 4:
+            out[dst_off : dst_off + w * 4] = row
+        else:
+            for x in range(w):
+                out[dst_off + x * 4 + 0] = row[x * 3 + 0]
+                out[dst_off + x * 4 + 1] = row[x * 3 + 1]
+                out[dst_off + x * 4 + 2] = row[x * 3 + 2]
+                out[dst_off + x * 4 + 3] = 255
+    return w, h, bytes(out)
+
+
+def check_png_non_blank(png_path: Path, label: str) -> None:
+    width, height, pixels = decode_rgba_png(png_path, label)
+    step = max(1, (width * height) // 4096)
+    colors: set[tuple[int, int, int]] = set()
+    non_zero = 0
+    for i in range(0, width * height, step):
+        off = i * 4
+        rgb = (pixels[off], pixels[off + 1], pixels[off + 2])
+        colors.add(rgb)
+        if rgb != (0, 0, 0):
+            non_zero += 1
+    require(non_zero > 0, f"{label}: screenshot is completely black")
+    require(len(colors) >= 4, f"{label}: screenshot looks flat/blank (only {len(colors)} unique sampled colors)")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Verify PROJ-01 external projects and read-only Engine SDK.")
+    parser.add_argument(
+        "--build-dir",
+        default=str(REPO_ROOT / "out" / "build" / "x64-relWithDebugInfo"),
+        help="Engine CMake build directory",
+    )
+    parser.add_argument("--keep-temp", action="store_true", help="Preserve temporary external workspace on exit")
+    args = parser.parse_args(argv)
+
+    build_dir = Path(args.build_dir).resolve()
+    work_root = Path(tempfile.mkdtemp(prefix="cascaded-ext-proj-")).resolve()
+    logs_dir = work_root / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    print(f"[check_external_project] build_dir={build_dir} | work_root={work_root}", flush=True)
+
+    try:
+        # Ensure work_root is strictly outside the source repository.
+        try:
+            work_root.relative_to(REPO_ROOT)
+            raise RuntimeError(f"work_root must be outside repository: {work_root}")
+        except ValueError:
+            pass
+
+        # 1. Assemble standalone Engine SDK outside repository.
+        sdk_dir = work_root / "EngineSDK"
+        rc, out = run_logged(
+            [sys.executable, "-B", str(REPO_ROOT / "Tools" / "stage_engine_sdk.py"),
+             "--build-dir", str(build_dir), "--output", str(sdk_dir)],
+            cwd=REPO_ROOT,
+            env=clean_env(),
+            log_path=logs_dir / "stage_sdk.log",
+            timeout=240,
+        )
+        require(rc == 0, f"stage_engine_sdk.py failed (rc={rc}):\n{out}")
+        sdk_before = snapshot_directory(sdk_dir)
+        print(f"  [1/10] Staged standalone Engine SDK ({len(sdk_before)} entries)", flush=True)
+
+        proj_cli = sdk_dir / "tools" / "cascaded_project.py"
+        assets_cli = sdk_dir / "tools" / "check_assets.py"
+        export_cli = sdk_dir / "tools" / "export_standalone.py"
+        editor_exe = sdk_dir / "bin" / "CascadedEditor.exe"
+
+        # 2. Create Empty, 2D, 3D external projects completely outside repo with stripped env.
+        projects_root = work_root / "Projects"
+        projects_root.mkdir(parents=True, exist_ok=True)
+        specs = [
+            ("EmptyApp", "empty", []),
+            ("TwoDApp", "2d", []),
+            ("ThreeDApp", "3d", ["Math3D"]),
+        ]
+        proj_dirs: dict[str, Path] = {}
+        for name, tmpl, expected_pkgs in specs:
+            pdir = projects_root / name
+            proj_dirs[name] = pdir
+            rc, out = run_logged(
+                [sys.executable, "-B", str(proj_cli), "new", str(pdir), "--name", name, "--template", tmpl],
+                cwd=projects_root,
+                env=clean_env(),
+                log_path=logs_dir / f"new_{name}.log",
+            )
+            require(rc == 0, f"cascaded_project.py new {name} failed (rc={rc}):\n{out}")
+            require(not (pdir / "build.py").exists(), f"{name}: must not contain handwritten build.py")
+            csproj_text = (pdir / "Scripting" / "Game" / "Cascaded.Game.csproj").read_text(encoding="utf-8")
+            require("..\\..\\..\\.." not in csproj_text, f"{name}: csproj contains repo-relative path")
+
+            # Verify `info` subcommand.
+            rc, info_out = run_logged(
+                [sys.executable, "-B", str(proj_cli), "info", str(pdir)],
+                cwd=projects_root,
+                env=clean_env(),
+                log_path=logs_dir / f"info_{name}.log",
+            )
+            require(rc == 0, f"cascaded_project.py info {name} failed (rc={rc}):\n{info_out}")
+            info_doc = json.loads(info_out)
+            require(info_doc.get("valid") is True, f"{name}: info valid != True")
+            require(info_doc.get("schemaVersion") == 2, f"{name}: expected schemaVersion 2")
+            require(info_doc.get("name") == name, f"{name}: name mismatch")
+            require(info_doc.get("packages") == expected_pkgs, f"{name}: packages mismatch {info_doc.get('packages')}")
+
+            # Verify check_assets.py 0 errors.
+            rc, chk_out = run_logged(
+                [sys.executable, "-B", str(assets_cli), "--project", str(pdir)],
+                cwd=projects_root,
+                env=clean_env(),
+                log_path=logs_dir / f"check_assets_{name}_pre.log",
+            )
+            require(rc == 0, f"check_assets.py failed on {name} (rc={rc}):\n{chk_out}")
+        print("  [2/10] Created EmptyApp, TwoDApp, ThreeDApp & passed check_assets.py", flush=True)
+
+        # 3. Cold-start auto-compile test on unbuilt external TwoDApp (no .cascaded/build/GameScripts.dll yet!).
+        twod_dir = proj_dirs["TwoDApp"]
+        require(not (twod_dir / ".cascaded" / "build" / "GameScripts.dll").exists(), "TwoDApp should start unbuilt")
+        cold_readings = logs_dir / "cold_start_readings.txt"
+        cold_log = logs_dir / "cold_start_editor.log"
+        with cold_log.open("wb") as log_fh:
+            cold_proc = subprocess.Popen(
+                [str(editor_exe), "--project", str(twod_dir), "--backend", "vulkan", "--headless", "4000"],
+                cwd=projects_root,
+                env=clean_env({
+                    "CASCADED_EDITOR_READINGS_FILE": str(cold_readings),
+                    "CASCADED_EDITOR_FRAME_DIAGNOSTICS": "1",
+                }),
+                stdout=log_fh,
+                stderr=subprocess.STDOUT,
+            )
+            deadline = time.monotonic() + 90.0
+            cold_activated = False
+            last_cold: dict[str, str] = {}
+            while time.monotonic() < deadline:
+                if cold_proc.poll() is not None:
+                    break
+                last_cold = parse_readings(cold_readings)
+                active_ver = int(last_cold.get("shader_active", "0") or "0")
+                asm_id = last_cold.get("shader_assembly", "")
+                if active_ver >= 1 and asm_id and asm_id != "00000000-0000-0000-0000-000000000000":
+                    cold_activated = True
+                    break
+                time.sleep(0.25)
+            if cold_proc.poll() is None:
+                close_pid_windows(cold_proc.pid)
+                try:
+                    cold_proc.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    cold_proc.kill()
+                    cold_proc.wait(timeout=5)
+        cold_text = cold_log.read_text(encoding="utf-8", errors="replace")
+        require(
+            cold_activated,
+            f"Cold-start auto-compile on unbuilt TwoDApp failed. readings={last_cold}\nlog:\n{cold_text[-2000:]}",
+        )
+        require(cold_proc.returncode == 0, f"Cold-start editor exited with rc={cold_proc.returncode}:\n{cold_text[-2000:]}")
+        print(
+            f"  [3/10] Cold-start auto-compile passed (shader_active={last_cold.get('shader_active')}, "
+            f"assembly={last_cold.get('shader_assembly')})",
+            flush=True,
+        )
+
+        # 4. Build all 3 external projects via <SDK>/tools/cascaded_project.py build and verify package isolation.
+        for name, _, expected_pkgs in specs:
+            pdir = proj_dirs[name]
+            rc, out = run_logged(
+                [sys.executable, "-B", str(proj_cli), "build", str(pdir), "--backend", "all"],
+                cwd=projects_root,
+                env=clean_env(),
+                log_path=logs_dir / f"build_{name}.log",
+                timeout=180,
+            )
+            require(rc == 0, f"cascaded_project.py build {name} failed (rc={rc}):\n{out}")
+            build_out = pdir / ".cascaded" / "build"
+            require((build_out / "GameScripts.dll").is_file(), f"{name}: missing .cascaded/build/GameScripts.dll")
+            present_pkgs = {
+                p.name.lower()
+                for p in build_out.iterdir()
+                if p.is_file() and p.name.lower().startswith("cascaded.") and p.suffix.lower() == ".dll"
+            }
+            expected_dlls = {f"cascaded.{pkg.lower()}.dll" for pkg in expected_pkgs}
+            require(
+                present_pkgs == expected_dlls,
+                f"{name}: optional package mismatch. present={sorted(present_pkgs)} expected={sorted(expected_dlls)}",
+            )
+            if "Jolt" not in expected_pkgs:
+                require(not (build_out / "CascadedJoltNative.dll").exists(), f"{name}: Jolt native leaked")
+            if "Audio" not in expected_pkgs:
+                require(not (build_out / "CascadedAudioNative.dll").exists(), f"{name}: Audio native leaked")
+            if "RuntimeUI" not in expected_pkgs:
+                require(not (build_out / "CascadedRuntimeUiNative.dll").exists(), f"{name}: RuntimeUI native leaked")
+
+            rc, chk_out = run_logged(
+                [sys.executable, "-B", str(assets_cli), "--project", str(pdir)],
+                cwd=projects_root,
+                env=clean_env(),
+                log_path=logs_dir / f"check_assets_{name}_post.log",
+            )
+            require(rc == 0, f"check_assets.py post-build failed on {name} (rc={rc}):\n{chk_out}")
+        print("  [4/10] Built all 3 external projects & verified strict package isolation", flush=True)
+
+        # 5. Dual-backend headless load of all 3 projects via standalone Engine SDK CascadedEditor.exe.
+        for name, _, _ in specs:
+            pdir = proj_dirs[name]
+            for backend in ("vulkan", "d3d12"):
+                rc, out = run_logged(
+                    [str(editor_exe), "--project", str(pdir), "--backend", backend, "--headless", "10"],
+                    cwd=projects_root,
+                    env=clean_env(),
+                    log_path=logs_dir / f"editor_{name}_{backend}.log",
+                    timeout=120,
+                )
+                require(rc == 0, f"External SDK Editor {name}/{backend} failed (rc={rc}):\n{out[-2000:]}")
+                require("boundFrames=10" in out, f"External SDK Editor {name}/{backend} missing boundFrames=10:\n{out[-1500:]}")
+        print("  [5/10] External SDK CascadedEditor.exe dual-backend headless load passed (6/6)", flush=True)
+
+        # 6. Live .cs + .slang hot-reload on external ThreeDApp via standalone SDK CascadedEditor.exe.
+        threed_dir = proj_dirs["ThreeDApp"]
+        reload_readings = logs_dir / "hot_reload_readings.txt"
+        reload_log = logs_dir / "hot_reload_editor.log"
+        with reload_log.open("wb") as log_fh:
+            reload_proc = subprocess.Popen(
+                [str(editor_exe), "--project", str(threed_dir), "--backend", "vulkan", "--headless", "6000"],
+                cwd=projects_root,
+                env=clean_env({
+                    "CASCADED_EDITOR_READINGS_FILE": str(reload_readings),
+                    "CASCADED_EDITOR_FRAME_DIAGNOSTICS": "1",
+                }),
+                stdout=log_fh,
+                stderr=subprocess.STDOUT,
+            )
+            base_readings: dict[str, str] = {}
+            deadline = time.monotonic() + 45.0
+            while time.monotonic() < deadline:
+                if reload_proc.poll() is not None:
+                    break
+                cur = parse_readings(reload_readings)
+                if cur.get("shader_assembly") and cur.get("shader_assembly") != "00000000-0000-0000-0000-000000000000":
+                    base_readings = cur
+                    break
+                time.sleep(0.2)
+            require(
+                bool(base_readings),
+                f"Hot-reload baseline never became ready:\n{reload_log.read_text(encoding='utf-8', errors='replace')[-2000:]}",
+            )
+            base_active = int(base_readings.get("shader_active", "0") or "0")
+            base_asm = base_readings.get("shader_assembly", "")
+
+            # Edit both .slang and .cs in the external 3D project on disk.
+            slang_file = threed_dir / "CAResources" / "Shaders" / "BasicLit.slang"
+            slang_src = slang_file.read_text(encoding="utf-8")
+            slang_file.write_text(
+                slang_src.replace("float3(0.80, 0.76, 0.70)", "float3(0.86, 0.78, 0.68)"),
+                encoding="utf-8",
+            )
+            cs_file = threed_dir / "CAResources" / "Game" / "GameProject.cs"
+            cs_src = cs_file.read_text(encoding="utf-8")
+            cs_file.write_text(
+                cs_src.replace("public void OnEngineReady() { }", "public void OnEngineReady() { /* hot-reloaded */ }"),
+                encoding="utf-8",
+            )
+
+            reloaded = False
+            after_readings: dict[str, str] = {}
+            deadline = time.monotonic() + 90.0
+            while time.monotonic() < deadline:
+                if reload_proc.poll() is not None:
+                    break
+                cur = parse_readings(reload_readings)
+                cur_active = int(cur.get("shader_active", "0") or "0")
+                cur_asm = cur.get("shader_assembly", "")
+                if cur_active > base_active and cur_asm and cur_asm != base_asm:
+                    reloaded = True
+                    after_readings = cur
+                    break
+                time.sleep(0.25)
+            if reload_proc.poll() is None:
+                close_pid_windows(reload_proc.pid)
+                try:
+                    reload_proc.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    reload_proc.kill()
+                    reload_proc.wait(timeout=5)
+        reload_text = reload_log.read_text(encoding="utf-8", errors="replace")
+        require(
+            reloaded,
+            f"External ThreeDApp live .cs+.slang hot-reload failed. base={base_readings} last={parse_readings(reload_readings)}\n"
+            f"log:\n{reload_text[-2500:]}",
+        )
+        require(reload_proc.returncode == 0, f"Hot-reload editor exited rc={reload_proc.returncode}:\n{reload_text[-2000:]}")
+        print(
+            f"  [6/10] External ThreeDApp live .cs+.slang hot-reload passed "
+            f"(shader_active {base_active}->{after_readings.get('shader_active')}, assembly changed)",
+            flush=True,
+        )
+
+        # 7. Export TwoDApp & ThreeDApp via standalone SDK export_standalone.py and run zero-arg CascadedPlayer.exe!
+        exports_root = work_root / "Exports"
+        shots_root = work_root / "Shots"
+        shots_root.mkdir(parents=True, exist_ok=True)
+        for name, expected_pkg_dlls in (("TwoDApp", set()), ("ThreeDApp", {"cascaded.math3d.dll"})):
+            pdir = proj_dirs[name]
+            exp_dir = exports_root / name
+            rc, out = run_logged(
+                [
+                    sys.executable, "-B", str(export_cli),
+                    "--project", str(pdir),
+                    "--output", str(exp_dir),
+                    "--backend", "all",
+                    "--engine-sdk", str(sdk_dir),
+                ],
+                cwd=projects_root,
+                env=clean_env(),
+                log_path=logs_dir / f"export_{name}.log",
+                timeout=180,
+            )
+            require(rc == 0, f"export_standalone.py {name} failed (rc={rc}):\n{out}")
+            game_dir = exp_dir / "Game"
+            exported_pkgs = {
+                p.name.lower()
+                for p in game_dir.iterdir()
+                if p.is_file() and p.name.lower().startswith("cascaded.") and p.suffix.lower() == ".dll"
+            }
+            require(
+                exported_pkgs == expected_pkg_dlls,
+                f"Export {name} package leak/mismatch: got={sorted(exported_pkgs)} expected={sorted(expected_pkg_dlls)}",
+            )
+            require(not (game_dir / "Cascaded.AssetGenerator.dll").exists(), f"Export {name}: Analyzer DLL leaked")
+
+            player_exe = exp_dir / "CascadedPlayer.exe"
+            require(player_exe.is_file(), f"Export {name}: missing CascadedPlayer.exe")
+            for backend in ("vulkan", "d3d12"):
+                shot = shots_root / f"{name}_{backend}.png"
+                rc, pout = run_logged(
+                    [str(player_exe), "--backend", backend, "--headless", "5", "--screenshot", str(shot)],
+                    cwd=exp_dir,
+                    env=clean_env(),
+                    log_path=logs_dir / f"player_{name}_{backend}.log",
+                    timeout=120,
+                )
+                require(rc == 0, f"Standalone Player {name}/{backend} failed (rc={rc}):\n{pout[-2000:]}")
+                check_png_non_blank(shot, f"{name}/{backend}")
+        print("  [7/10] External SDK standalone export & dual-backend CascadedPlayer.exe render verified (4/4)", flush=True)
+
+        # 8. Negative test cases.
+        neg_root = work_root / "Negative"
+        neg_root.mkdir(parents=True, exist_ok=True)
+
+        # 8a. Non-empty directory refused without --force (existing sentinel preserved).
+        non_empty = neg_root / "NonEmpty"
+        non_empty.mkdir()
+        sentinel = non_empty / "keep.txt"
+        sentinel.write_text("do-not-delete", encoding="utf-8")
+        rc, out = run_logged(
+            [sys.executable, "-B", str(proj_cli), "new", str(non_empty), "--name", "BlockedApp", "--template", "empty"],
+            cwd=neg_root,
+            env=clean_env(),
+            log_path=logs_dir / "neg_nonempty.log",
+        )
+        require(rc != 0, "Expected non-zero exit when target dir is non-empty")
+        require(sentinel.read_text(encoding="utf-8") == "do-not-delete", "Existing file in non-empty dir was damaged")
+
+        # 8b. Illegal project name refused.
+        rc, _ = run_logged(
+            [sys.executable, "-B", str(proj_cli), "new", str(neg_root / "BadName"), "--name", "Bad/Name", "--template", "empty"],
+            cwd=neg_root,
+            env=clean_env(),
+            log_path=logs_dir / "neg_badname.log",
+        )
+        require(rc != 0, "Expected non-zero exit for illegal project name")
+
+        # 8c. Unknown package refused by CLI.
+        rc, _ = run_logged(
+            [sys.executable, "-B", str(proj_cli), "new", str(neg_root / "BadPkg"), "--name", "BadPkg", "--template", "3d", "--packages", "BogusPkg"],
+            cwd=neg_root,
+            env=clean_env(),
+            log_path=logs_dir / "neg_badpkg_cli.log",
+        )
+        require(rc != 0, "Expected non-zero exit for unknown CLI package")
+
+        # 8d. Target inside Engine SDK refused.
+        rc, _ = run_logged(
+            [sys.executable, "-B", str(proj_cli), "new", str(sdk_dir / "InsideSdk"), "--name", "InsideSdk", "--template", "empty"],
+            cwd=neg_root,
+            env=clean_env(),
+            log_path=logs_dir / "neg_inside_sdk.log",
+        )
+        require(rc != 0, "Expected non-zero exit when creating project inside Engine SDK")
+
+        # 8e. Missing CascadedEngineSdk produces explicit CASCADED001 error from dotnet build.
+        rc, out = run_logged(
+            ["dotnet", "build", str(proj_dirs["EmptyApp"] / "Scripting" / "Game" / "Cascaded.Game.csproj"),
+             "--nologo", "--disable-build-servers", "-p:NuGetAudit=false"],
+            cwd=neg_root,
+            env=clean_env(),
+            log_path=logs_dir / "neg_missing_sdk.log",
+        )
+        require(rc != 0 and "CASCADED001" in out, f"Expected CASCADED001 error when CascadedEngineSdk missing:\n{out}")
+
+        # 8f. Unknown package in MSBuild produces explicit CASCADED003 error.
+        rc, out = run_logged(
+            ["dotnet", "build", str(proj_dirs["EmptyApp"] / "Scripting" / "Game" / "Cascaded.Game.csproj"),
+             "--nologo", "--disable-build-servers", "-p:NuGetAudit=false",
+             f"-p:CascadedEngineSdk={sdk_dir}", "-p:CascadedPackages=BogusPkg"],
+            cwd=neg_root,
+            env=clean_env(),
+            log_path=logs_dir / "neg_unknown_pkg_msbuild.log",
+        )
+        require(rc != 0 and "CASCADED003" in out, f"Expected CASCADED003 error for unknown MSBuild package:\n{out}")
+
+        # 8g. Malformed EditorProject.json refused by CascadedEditor.exe.
+        bad_json_proj = neg_root / "MalformedJson"
+        (bad_json_proj / "CAResources").mkdir(parents=True)
+        (bad_json_proj / "EditorProject.json").write_text("{ not valid json", encoding="utf-8")
+        rc, out = run_logged(
+            [str(editor_exe), "--project", str(bad_json_proj), "--headless", "2"],
+            cwd=neg_root,
+            env=clean_env(),
+            log_path=logs_dir / "neg_bad_json.log",
+        )
+        require(rc != 0, f"Expected non-zero exit for malformed EditorProject.json:\n{out}")
+
+        # 8h. v2 EditorProject.json with escaping gameAssembly refused by CascadedEditor.exe.
+        escape_proj = neg_root / "EscapeV2"
+        (escape_proj / "CAResources").mkdir(parents=True)
+        (escape_proj / "EditorProject.json").write_text(
+            json.dumps({"schemaVersion": 2, "name": "EscapeV2", "gameAssembly": "../../escape.dll"}),
+            encoding="utf-8",
+        )
+        rc, out = run_logged(
+            [str(editor_exe), "--project", str(escape_proj), "--headless", "2"],
+            cwd=neg_root,
+            env=clean_env(),
+            log_path=logs_dir / "neg_escape_v2.log",
+        )
+        require(rc != 0, f"Expected non-zero exit for v2 escaping gameAssembly:\n{out}")
+        print("  [8/10] All 8 negative test cases rejected cleanly", flush=True)
+
+        # 9. Strict read-only zero-write invariant on Engine SDK directory.
+        sdk_after = snapshot_directory(sdk_dir)
+        added = sorted(set(sdk_after) - set(sdk_before))
+        removed = sorted(set(sdk_before) - set(sdk_after))
+        modified = sorted(k for k in sdk_before if k in sdk_after and sdk_before[k] != sdk_after[k])
+        require(
+            not added and not removed and not modified,
+            f"Read-only Engine SDK was modified during test! added={added[:10]} removed={removed[:10]} modified={modified[:10]}",
+        )
+        print("  [9/10] Read-only Engine SDK zero-write snapshot invariant verified (0 files added/removed/modified)", flush=True)
+
+        print("  [10/10] PASS check_external_project (all external SDK, template, hot-reload, export, negative & read-only checks passed)", flush=True)
+        return 0
+    finally:
+        if not args.keep_temp:
+            shutil.rmtree(work_root, ignore_errors=True)
+        else:
+            print(f"[check_external_project] Kept workspace: {work_root}", flush=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

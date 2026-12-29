@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 2,
+  "name": "{{PROJECT_NAME}}",
+  "engineVersion": "0.1.0",
+  "defaultScene": "Scenes/Main.scene",
+  "gameAssembly": ".cascaded/build/GameScripts.dll",
+  "packages": {{PACKAGES_JSON}}
+}

@@ -169,37 +169,227 @@ std::string EnvTextA(char const* name)
 	return std::string(buf, n);
 }
 
-// Minimal JSON string field extractor for project-local EditorProject.json.
-std::string ExtractJsonStringField(std::string const& text, std::string const& key)
+// Strict recursive-descent JSON parser for EditorProject.json (v1 & v2).
+struct StrictJsonParser
 {
-	std::string needle = "\"" + key + "\"";
-	size_t pos = text.find(needle);
-	if (pos == std::string::npos) return {};
-	pos = text.find(':', pos + needle.size());
-	if (pos == std::string::npos) return {};
-	++pos;
-	while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t' || text[pos] == '\r' || text[pos] == '\n'))
-		++pos;
-	if (pos >= text.size() || text[pos] != '"') return {};
-	std::string value;
-	for (size_t i = pos + 1; i < text.size(); ++i)
+	std::string const& s;
+	size_t pos = 0;
+
+	void SkipWs()
 	{
-		char c = text[i];
-		if (c == '\\' && i + 1 < text.size())
+		while (pos < s.size() && (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\r' || s[pos] == '\n'))
+			++pos;
+	}
+
+	bool Consume(char ch)
+	{
+		SkipWs();
+		if (pos < s.size() && s[pos] == ch)
 		{
-			value.push_back(text[++i]);
+			++pos;
+			return true;
 		}
-		else if (c == '"')
+		return false;
+	}
+
+	bool ParseHex4(uint32_t& out)
+	{
+		if (pos + 4 > s.size()) return false;
+		out = 0;
+		for (int i = 0; i < 4; ++i)
 		{
-			return value;
+			char c = s[pos++];
+			out <<= 4;
+			if (c >= '0' && c <= '9') out |= static_cast<uint32_t>(c - '0');
+			else if (c >= 'a' && c <= 'f') out |= static_cast<uint32_t>(10 + (c - 'a'));
+			else if (c >= 'A' && c <= 'F') out |= static_cast<uint32_t>(10 + (c - 'A'));
+			else return false;
+		}
+		return true;
+	}
+
+	static void AppendUtf8(std::string& dst, uint32_t cp)
+	{
+		if (cp <= 0x7Fu)
+		{
+			dst.push_back(static_cast<char>(cp));
+		}
+		else if (cp <= 0x7FFu)
+		{
+			dst.push_back(static_cast<char>(0xC0u | ((cp >> 6) & 0x1Fu)));
+			dst.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+		}
+		else if (cp <= 0xFFFFu)
+		{
+			dst.push_back(static_cast<char>(0xE0u | ((cp >> 12) & 0x0Fu)));
+			dst.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+			dst.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
 		}
 		else
 		{
-			value.push_back(c);
+			dst.push_back(static_cast<char>(0xF0u | ((cp >> 18) & 0x07u)));
+			dst.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
+			dst.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+			dst.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
 		}
 	}
-	return {};
-}
+
+	bool ParseString(std::string& out)
+	{
+		SkipWs();
+		if (pos >= s.size() || s[pos] != '"') return false;
+		++pos;
+		out.clear();
+		while (pos < s.size())
+		{
+			unsigned char c = static_cast<unsigned char>(s[pos++]);
+			if (c == '"') return true;
+			if (c < 0x20u) return false;
+			if (c == '\\')
+			{
+				if (pos >= s.size()) return false;
+				char esc = s[pos++];
+				switch (esc)
+				{
+					case '"': out.push_back('"'); break;
+					case '\\': out.push_back('\\'); break;
+					case '/': out.push_back('/'); break;
+					case 'b': out.push_back('\b'); break;
+					case 'f': out.push_back('\f'); break;
+					case 'n': out.push_back('\n'); break;
+					case 'r': out.push_back('\r'); break;
+					case 't': out.push_back('\t'); break;
+					case 'u':
+					{
+						uint32_t cp = 0;
+						if (!ParseHex4(cp)) return false;
+						if (cp >= 0xD800u && cp <= 0xDBFFu)
+						{
+							if (pos + 2 > s.size() || s[pos] != '\\' || s[pos + 1] != 'u') return false;
+							pos += 2;
+							uint32_t low = 0;
+							if (!ParseHex4(low) || low < 0xDC00u || low > 0xDFFFu) return false;
+							cp = 0x10000u + (((cp - 0xD800u) << 10) | (low - 0xDC00u));
+						}
+						else if (cp >= 0xDC00u && cp <= 0xDFFFu)
+						{
+							return false;
+						}
+						AppendUtf8(out, cp);
+						break;
+					}
+					default: return false;
+				}
+			}
+			else
+			{
+				out.push_back(static_cast<char>(c));
+			}
+		}
+		return false;
+	}
+
+	bool ParseInt(int& out)
+	{
+		SkipWs();
+		if (pos >= s.size()) return false;
+		size_t start = pos;
+		if (s[pos] == '-') ++pos;
+		if (pos >= s.size() || s[pos] < '0' || s[pos] > '9') return false;
+		if (s[pos] == '0')
+		{
+			++pos;
+			if (pos < s.size() && s[pos] >= '0' && s[pos] <= '9') return false;
+		}
+		else
+		{
+			while (pos < s.size() && s[pos] >= '0' && s[pos] <= '9') ++pos;
+		}
+		if (pos < s.size() && (s[pos] == '.' || s[pos] == 'e' || s[pos] == 'E')) return false;
+		std::string numStr = s.substr(start, pos - start);
+		char* end = nullptr;
+		long val = std::strtol(numStr.c_str(), &end, 10);
+		if (!end || *end != '\0') return false;
+		out = static_cast<int>(val);
+		return true;
+	}
+
+	bool ParseStringArray(std::vector<std::string>& out)
+	{
+		out.clear();
+		if (!Consume('[')) return false;
+		if (Consume(']')) return true;
+		while (true)
+		{
+			std::string item;
+			if (!ParseString(item)) return false;
+			out.push_back(std::move(item));
+			if (Consume(']')) return true;
+			if (!Consume(',')) return false;
+		}
+	}
+
+	bool SkipValue(int depth = 0)
+	{
+		if (depth > 32) return false;
+		SkipWs();
+		if (pos >= s.size()) return false;
+		char c = s[pos];
+		if (c == '"')
+		{
+			std::string dummy;
+			return ParseString(dummy);
+		}
+		if (c == '{')
+		{
+			++pos;
+			if (Consume('}')) return true;
+			while (true)
+			{
+				std::string k;
+				if (!ParseString(k) || !Consume(':') || !SkipValue(depth + 1)) return false;
+				if (Consume('}')) return true;
+				if (!Consume(',')) return false;
+			}
+		}
+		if (c == '[')
+		{
+			++pos;
+			if (Consume(']')) return true;
+			while (true)
+			{
+				if (!SkipValue(depth + 1)) return false;
+				if (Consume(']')) return true;
+				if (!Consume(',')) return false;
+			}
+		}
+		if (s.compare(pos, 4, "true") == 0) { pos += 4; return true; }
+		if (s.compare(pos, 5, "false") == 0) { pos += 5; return true; }
+		if (s.compare(pos, 4, "null") == 0) { pos += 4; return true; }
+		if (c == '-' || (c >= '0' && c <= '9'))
+		{
+			if (s[pos] == '-') ++pos;
+			if (pos >= s.size() || s[pos] < '0' || s[pos] > '9') return false;
+			if (s[pos] == '0') ++pos;
+			else while (pos < s.size() && s[pos] >= '0' && s[pos] <= '9') ++pos;
+			if (pos < s.size() && s[pos] == '.')
+			{
+				++pos;
+				if (pos >= s.size() || s[pos] < '0' || s[pos] > '9') return false;
+				while (pos < s.size() && s[pos] >= '0' && s[pos] <= '9') ++pos;
+			}
+			if (pos < s.size() && (s[pos] == 'e' || s[pos] == 'E'))
+			{
+				++pos;
+				if (pos < s.size() && (s[pos] == '+' || s[pos] == '-')) ++pos;
+				if (pos >= s.size() || s[pos] < '0' || s[pos] > '9') return false;
+				while (pos < s.size() && s[pos] >= '0' && s[pos] <= '9') ++pos;
+			}
+			return true;
+		}
+		return false;
+	}
+};
 
 struct HeadlessTempGuard
 {
@@ -227,23 +417,158 @@ fs::path ResolveNormalizedPath(fs::path const& raw, std::error_code& ec)
 	return norm;
 }
 
+bool IsPathStrictlyInside(fs::path const& baseDir, fs::path const& candidate)
+{
+	std::error_code ec;
+	fs::path baseNorm = ResolveNormalizedPath(baseDir, ec);
+	if (ec) return false;
+	fs::path candNorm = ResolveNormalizedPath(candidate, ec);
+	if (ec) return false;
+	fs::path rel = fs::relative(candNorm, baseNorm, ec);
+	if (ec || rel.empty()) return candNorm == baseNorm;
+	for (auto const& part : rel)
+	{
+		if (part == "..") return false;
+	}
+	return !rel.is_absolute();
+}
+
 struct ProjectManifest
 {
+	int schemaVersion = 1;
+	std::string name;
+	std::string engineVersion;
 	std::string defaultScene;
 	std::string gameAssembly;
+	std::vector<std::string> packages;
 };
 
-ProjectManifest LoadProjectManifest(fs::path const& projectRoot)
+bool LoadProjectManifest(fs::path const& projectRoot, ProjectManifest& out, std::string& error)
 {
-	ProjectManifest out;
+	out = {};
 	fs::path manifestPath = projectRoot / "EditorProject.json";
-	if (!fs::is_regular_file(manifestPath)) return out;
+	if (!fs::is_regular_file(manifestPath)) return true;
 	std::ifstream in(manifestPath, std::ios::binary);
-	if (!in) return out;
+	if (!in)
+	{
+		error = "Failed to open EditorProject.json: " + manifestPath.string();
+		return false;
+	}
 	std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-	out.defaultScene = ExtractJsonStringField(text, "defaultScene");
-	out.gameAssembly = ExtractJsonStringField(text, "gameAssembly");
-	return out;
+	if (text.size() >= 3 &&
+		static_cast<unsigned char>(text[0]) == 0xEF &&
+		static_cast<unsigned char>(text[1]) == 0xBB &&
+		static_cast<unsigned char>(text[2]) == 0xBF)
+	{
+		text.erase(0, 3);
+	}
+
+	StrictJsonParser parser{ text, 0 };
+	if (!parser.Consume('{'))
+	{
+		error = "Malformed EditorProject.json: root must be a JSON object";
+		return false;
+	}
+	if (!parser.Consume('}'))
+	{
+		while (true)
+		{
+			std::string key;
+			if (!parser.ParseString(key) || !parser.Consume(':'))
+			{
+				error = "Malformed EditorProject.json: expected key/value pair";
+				return false;
+			}
+			if (key == "schemaVersion")
+			{
+				if (!parser.ParseInt(out.schemaVersion) || out.schemaVersion < 1 || out.schemaVersion > 2)
+				{
+					error = "Malformed EditorProject.json: unsupported schemaVersion (expected 1 or 2)";
+					return false;
+				}
+			}
+			else if (key == "name")
+			{
+				if (!parser.ParseString(out.name))
+				{
+					error = "Malformed EditorProject.json: 'name' must be a string";
+					return false;
+				}
+			}
+			else if (key == "engineVersion")
+			{
+				if (!parser.ParseString(out.engineVersion))
+				{
+					error = "Malformed EditorProject.json: 'engineVersion' must be a string";
+					return false;
+				}
+			}
+			else if (key == "defaultScene")
+			{
+				if (!parser.ParseString(out.defaultScene))
+				{
+					error = "Malformed EditorProject.json: 'defaultScene' must be a string";
+					return false;
+				}
+			}
+			else if (key == "gameAssembly")
+			{
+				if (!parser.ParseString(out.gameAssembly))
+				{
+					error = "Malformed EditorProject.json: 'gameAssembly' must be a string";
+					return false;
+				}
+			}
+			else if (key == "packages")
+			{
+				if (!parser.ParseStringArray(out.packages))
+				{
+					error = "Malformed EditorProject.json: 'packages' must be an array of strings";
+					return false;
+				}
+			}
+			else
+			{
+				if (!parser.SkipValue())
+				{
+					error = "Malformed EditorProject.json: invalid JSON value for key '" + key + "'";
+					return false;
+				}
+			}
+			if (parser.Consume('}')) break;
+			if (!parser.Consume(','))
+			{
+				error = "Malformed EditorProject.json: expected ',' or '}'";
+				return false;
+			}
+		}
+	}
+	parser.SkipWs();
+	if (parser.pos != text.size())
+	{
+		error = "Malformed EditorProject.json: unexpected trailing content";
+		return false;
+	}
+
+	if (!out.defaultScene.empty())
+	{
+		fs::path sceneRel(out.defaultScene);
+		if (sceneRel.is_absolute() || !IsPathStrictlyInside(projectRoot, projectRoot / "CAAssets" / sceneRel))
+		{
+			error = "Invalid EditorProject.json: defaultScene escapes project root ('" + out.defaultScene + "')";
+			return false;
+		}
+	}
+	if (out.schemaVersion >= 2 && !out.gameAssembly.empty())
+	{
+		fs::path asmRel(out.gameAssembly);
+		if (asmRel.is_absolute() || !IsPathStrictlyInside(projectRoot, projectRoot / asmRel))
+		{
+			error = "Invalid EditorProject.json (v2): gameAssembly must stay inside project root ('" + out.gameAssembly + "')";
+			return false;
+		}
+	}
+	return true;
 }
 
 std::string FileSha256(fs::path const& path)
@@ -295,18 +620,49 @@ fs::path ResolveExecutableDir()
 	return fs::path(exe).parent_path();
 }
 
-fs::path FindEditorConfigsDir(fs::path const& exeDir)
+fs::path ResolveEngineSdkDir(fs::path const& exeDir)
 {
+	std::error_code ec;
+	auto isSdkRoot = [&](fs::path const& dir) -> bool {
+		return !dir.empty() && fs::is_regular_file(dir / "sdk" / "msbuild" / "Cascaded.Game.props", ec);
+	};
+	if (auto envSdk = EnvTextA("CASCADED_ENGINE_SDK"); !envSdk.empty())
+	{
+		fs::path cand = ResolveNormalizedPath(fs::path(envSdk), ec);
+		if (!ec && isSdkRoot(cand)) return cand;
+	}
+	if (exeDir.has_parent_path())
+	{
+		fs::path parent = exeDir.parent_path();
+		if (isSdkRoot(parent)) return parent;
+	}
+	fs::path cur = exeDir;
+	for (int i = 0; i < 6; ++i)
+	{
+		if (isSdkRoot(cur)) return cur;
+		if (!cur.has_parent_path() || cur == cur.parent_path()) break;
+		cur = cur.parent_path();
+	}
+	return {};
+}
+
+fs::path FindEditorConfigsDir(fs::path const& exeDir, fs::path const& sdkRoot)
+{
+	std::error_code ec;
+	if (fs::is_directory(exeDir / "EditorConfigs", ec))
+		return exeDir / "EditorConfigs";
+	if (!sdkRoot.empty() && fs::is_directory(sdkRoot / "bin" / "EditorConfigs", ec))
+		return sdkRoot / "bin" / "EditorConfigs";
 	fs::path p = exeDir;
 	for (int i = 0; i < 6; ++i)
 	{
-		if (fs::is_directory(p / "EditorConfigs"))
+		if (fs::is_directory(p / "EditorConfigs", ec))
 			return p / "EditorConfigs";
-		if (!p.has_parent_path()) break;
+		if (!p.has_parent_path() || p == p.parent_path()) break;
 		p = p.parent_path();
 	}
-	if (fs::is_directory("EditorConfigs"))
-		return fs::absolute("EditorConfigs");
+	if (fs::is_directory("EditorConfigs", ec))
+		return fs::absolute("EditorConfigs", ec);
 	return exeDir / "EditorConfigs";
 }
 
@@ -449,8 +805,43 @@ int main(int argc, char** argv)
 	}
 
 	fs::path const exeDir = ResolveExecutableDir();
-	fs::path const editorConfigDir = FindEditorConfigsDir(exeDir);
-	ProjectManifest const manifest = LoadProjectManifest(projectRoot);
+	fs::path const sdkRoot = ResolveEngineSdkDir(exeDir);
+	if (!sdkRoot.empty() && EnvTextA("CASCADED_ENGINE_SDK").empty())
+	{
+		SetEnvironmentVariableW(L"CASCADED_ENGINE_SDK", sdkRoot.c_str());
+	}
+	// When running from an assembled standalone Engine SDK (outside the source repo) without an explicit
+	// CASCADED_TMP_DIR, redirect temp & CEF cache into a short writable user temp folder so the
+	// Engine SDK directory remains strictly read-only, CascadedTemp::Root() never throws, and deep
+	// project paths never trip Windows MAX_PATH during headless shader staging.
+	bool const isStandaloneSdk = !sdkRoot.empty() && fs::is_regular_file(sdkRoot / "sdk-manifest.json", pathEc);
+	if (isStandaloneSdk && EnvTextA("CASCADED_TMP_DIR").empty())
+	{
+		std::error_code tmpEc;
+		fs::path sdkTmp;
+		if (auto localApp = EnvTextA("LOCALAPPDATA"); !localApp.empty())
+		{
+			sdkTmp = fs::path(localApp) / "CascadedEngine" / "tmp";
+		}
+		else
+		{
+			sdkTmp = projectRoot / ".cascaded" / "tmp";
+		}
+		fs::create_directories(sdkTmp, tmpEc);
+		if (!tmpEc)
+		{
+			SetEnvironmentVariableW(L"CASCADED_TMP_DIR", sdkTmp.c_str());
+		}
+	}
+
+	fs::path const editorConfigDir = FindEditorConfigsDir(exeDir, sdkRoot);
+	ProjectManifest manifest;
+	std::string manifestError;
+	if (!LoadProjectManifest(projectRoot, manifest, manifestError))
+	{
+		std::cerr << "Error: " << manifestError << "\n";
+		return 1;
+	}
 	ReloadRelease release = TrySelectReloadRelease(projectRoot, opt.backend);
 
 	std::string initialScene = !opt.sceneKey.empty() ? opt.sceneKey : manifest.defaultScene;
@@ -531,7 +922,7 @@ int main(int argc, char** argv)
 	std::error_code ec;
 	if (opt.headlessFrames > 0)
 	{
-		headlessGuard.dir = cacore::CascadedTemp::Root() / ("editor-launcher-" + std::to_string(GetCurrentProcessId()));
+		headlessGuard.dir = cacore::CascadedTemp::Root() / ("ed-" + std::to_string(GetCurrentProcessId()));
 		assetRoot = headlessGuard.dir / "CAAssets";
 		fs::create_directories(assetRoot, ec);
 		fs::path const srcAssets = projectRoot / "CAAssets";
@@ -581,9 +972,16 @@ int main(int argc, char** argv)
 	SetEnvironmentVariableW(L"CASCADED_EDITOR_PROJECT_ROOT", projectRoot.c_str());
 	SetEnvironmentVariableW(L"CASCADED_MOUNTED_PROJECT_ROOT", projectRoot.c_str());
 	if (!gameAssembly.empty())
+	{
 		SetEnvironmentVariableW(L"CASCADED_GAME_ASSEMBLY", gameAssembly.c_str());
+		SetEnvironmentVariableA("CASCADED_GAME_ASSEMBLY_OPTIONAL", nullptr);
+	}
 	else
+	{
 		SetEnvironmentVariableW(L"CASCADED_GAME_ASSEMBLY", nullptr);
+		bool const hasGameProject = fs::is_regular_file(projectRoot / "Scripting" / "Game" / "Cascaded.Game.csproj", pathEc);
+		SetEnvironmentVariableA("CASCADED_GAME_ASSEMBLY_OPTIONAL", hasGameProject ? "1" : nullptr);
+	}
 
 	if (!initialScene.empty())
 		SetEnvironmentVariableA("CASCADED_EDITOR_INITIAL_SCENE", initialScene.c_str());

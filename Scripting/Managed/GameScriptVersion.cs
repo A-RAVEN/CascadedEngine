@@ -19,6 +19,11 @@ internal sealed class GameScriptVersion
             var engine = typeof(IGameScript).Assembly;
             if (name.Name == engine.GetName().Name) return engine;
             string file = resolver.ResolveAssemblyToPath(name);
+            if (file == null && !string.IsNullOrEmpty(name.Name))
+            {
+                string local = Path.Combine(Path.GetDirectoryName(path) ?? string.Empty, name.Name + ".dll");
+                if (File.Exists(local)) file = local;
+            }
             if (file == null) return null;
             using var stream = File.OpenRead(file);
             return LoadFromStream(stream);

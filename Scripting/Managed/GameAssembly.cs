@@ -222,14 +222,15 @@ namespace Scripting.Managed
             Action<Scene.SceneComponentRegistry, Scene.SceneComponentRegistry> validate = null,
             Func<(Scene.Scene Snapshot, int Generation)> document = null)
         {
-            if (current?.Context.IsCollectible != true)
+            bool coldLoadAllowed = current == null && Editor.EditorService.Enabled && path != null;
+            if (!coldLoadAllowed && current?.Context.IsCollectible != true)
                 throw new InvalidOperationException("当前宿主启动时未启用编辑器脚本加载");
             lock (RenderGate)
             {
                 if (path != null) ReloadCore(path, publish, validate, document);
                 else Scene.SceneRuntime.CommitScriptReload(null, () =>
                 {
-                    if (Scene.SceneRuntime.Active != null || !current.Work.Idle)
+                    if (Scene.SceneRuntime.Active != null || current?.Work.Idle == false)
                         throw new InvalidOperationException("切换项目库时仍有运行中的脚本或场景");
                     publish(() => { });
                 });
@@ -251,19 +252,27 @@ namespace Scripting.Managed
                 using var registration = Assets.GeneratedAssetCodec.Stage(candidate.Codecs);
                 using var creatorStage = Assets.AssetTypeCapabilities.Stage(candidate.Instance);
                 var implementations = candidate.Discover(path);
-                phase = "迁移游戏资源";
-                transaction.Prepare(previous.Codecs, candidate.Codecs);
+                if (previous != null)
+                {
+                    phase = "迁移游戏资源";
+                    transaction.Prepare(previous.Codecs, candidate.Codecs);
+                }
                 phase = "创建脚本实例";
                 candidate.Instantiate(implementations);
-                phase = "校验场景组件";
-                validate?.Invoke(previous.Components, candidate.Components);
-                if (s_readyCalls != 0)
+                if (previous != null)
+                {
+                    phase = "校验场景组件";
+                    validate?.Invoke(previous.Components, candidate.Components);
+                }
+                bool runReady = s_readyCalls != 0 || previous == null;
+                bool runStart = s_startCalls != 0 || previous == null;
+                if (runReady)
                     foreach (var script in candidate.Scripts)
                     {
                         phase = script.GetType().FullName + ".OnEngineReady";
                         candidate.StartScript(script);
                     }
-                if (s_startCalls != 0)
+                if (runStart)
                     foreach (var script in candidate.Scripts)
                     {
                         phase = script.GetType().FullName + ".OnStart";
@@ -277,12 +286,15 @@ namespace Scripting.Managed
                             var (snapshot, generation) = document();
                             if (snapshot != null) preview.PreparePreview(snapshot, generation);
                         }
-                phase = "恢复工程视口状态";
-                candidate.Pipelines.PrepareViews(previous.Pipelines);
+                if (previous != null)
+                {
+                    phase = "恢复工程视口状态";
+                    candidate.Pipelines.PrepareViews(previous.Pipelines);
+                }
                 phase = "提交脚本与资源";
                 Scene.SceneRuntime.CommitScriptReload(candidate.Work, () =>
                 {
-                    if (!previous.Work.Idle)
+                    if (previous != null && !previous.Work.Idle)
                         throw new InvalidOperationException("旧版尚有未结束的脚本任务");
                     publish(() =>
                     {
@@ -290,6 +302,9 @@ namespace Scripting.Managed
                         Assets.GeneratedAssetCodec.Activate(candidate.Codecs);
                         Assets.AssetTypeCapabilities.ActivateStage(candidate.Instance, previous?.Instance ?? 0);
                         current = candidate;
+                        s_loaded = true;
+                        if (runReady && s_readyCalls == 0) s_readyCalls = 1;
+                        if (runStart && s_startCalls == 0) s_startCalls = 1;
                     });
                 });
             }
@@ -306,11 +321,15 @@ namespace Scripting.Managed
                 throw new InvalidOperationException($"{phase}失败：{detail}", ex);
             }
             finally { initializing = null; }
-            Retire(previous);
-            if (previous != null) Assets.AssetTypeCapabilities.ClearForOwner(previous.Instance);
+            if (previous != null)
+            {
+                Retire(previous);
+                Assets.AssetTypeCapabilities.ClearForOwner(previous.Instance);
+            }
             s_assemblyPath = path;
             s_typeCount = current.TypeCount;
             s_engineTypes = current.EngineTypes;
+            s_engineHasUserScript = typeof(GameAssembly).Assembly.GetType("Scripting.Managed.UserScript") != null;
             RefreshReadings();
         }
 

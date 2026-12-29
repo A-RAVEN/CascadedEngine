@@ -56,7 +56,8 @@ internal sealed class GameScriptCompiler : IDisposable
         project = Path.Combine(game, "Cascaded.Game.csproj");
         if (!File.Exists(project)) throw new FileNotFoundException("找不到游戏工程", project);
         string scratch = CascadedTemp.Root;
-        string job = "game-build-" + Guid.NewGuid().ToString("N");
+        // Keep nested shader staging paths well below Windows MAX_PATH (260) even under %LOCALAPPDATA%.
+        string job = "gb-" + Guid.NewGuid().ToString("N")[..8];
         // A repository opened as the project contains the normal temp root.
         // Keep the build tool's external-workspace guarantee in that case.
         if (backends.Length != 0 && (Path.TrimEndingDirectorySeparator(scratch).Equals(root,
@@ -64,9 +65,7 @@ internal sealed class GameScriptCompiler : IDisposable
             StringComparison.OrdinalIgnoreCase)))
         {
             scratch = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "CascadedEngine", "ShaderBuilds");
-            // Leave room for nested native staging paths on Windows.
-            job = Path.GetRandomFileName();
+                "CascadedEngine", "SB");
         }
         work = Path.Combine(scratch, job);
         try
@@ -290,7 +289,7 @@ internal sealed class GameScriptCompiler : IDisposable
             if (stagedContent)
             {
                 status = $"正在编译版本 {version} · Shader {string.Join(", ", backends)}";
-                result.CandidateRoot = Path.Combine(directory, "candidate");
+                result.CandidateRoot = Path.Combine(directory, "cand");
                 string report = Path.Combine(directory, "dependencies.json");
                 var (tool, binary) = ShaderTools();
                 var arguments = new List<string> { "-B", "-X", "utf8", tool, root, "--bin", binary,
@@ -329,6 +328,9 @@ internal sealed class GameScriptCompiler : IDisposable
                 var arguments = new List<string> { "build", project, "-c", configuration, "--nologo", "-v:q", "-clp:NoSummary",
                     "--disable-build-servers", "--no-incremental", "--artifacts-path", Path.Combine(directory, "cache"),
                     "-o", output, "-p:GameHostAssembly=" + engine.Location, "-p:NuGetAudit=false" };
+                string sdkRoot = ResolveEngineSdkRoot();
+                if (!string.IsNullOrEmpty(sdkRoot))
+                    arguments.Add("-p:CascadedEngineSdk=" + sdkRoot);
                 string view = null;
                 if (result.CandidateRoot != null)
                 {
@@ -354,16 +356,70 @@ internal sealed class GameScriptCompiler : IDisposable
         return result;
     }
 
+    internal static string ResolveEngineSdkRoot()
+    {
+        static bool IsSdk(string dir) =>
+            !string.IsNullOrEmpty(dir) &&
+            File.Exists(Path.Combine(dir, "sdk", "msbuild", "Cascaded.Game.props"));
+
+        string envSdk = Environment.GetEnvironmentVariable("CASCADED_ENGINE_SDK");
+        if (!string.IsNullOrWhiteSpace(envSdk))
+        {
+            string full = Path.GetFullPath(envSdk.Trim());
+            if (IsSdk(full)) return full;
+        }
+        string assemblyDir = Path.GetDirectoryName(typeof(IGameScript).Assembly.Location);
+        if (!string.IsNullOrEmpty(assemblyDir))
+        {
+            for (var dir = new DirectoryInfo(assemblyDir); dir != null; dir = dir.Parent)
+            {
+                if (IsSdk(dir.FullName)) return dir.FullName;
+            }
+        }
+        string procDir = !string.IsNullOrEmpty(Environment.ProcessPath)
+            ? Path.GetDirectoryName(Environment.ProcessPath)
+            : null;
+        if (!string.IsNullOrEmpty(procDir))
+        {
+            for (var dir = new DirectoryInfo(procDir); dir != null; dir = dir.Parent)
+            {
+                if (IsSdk(dir.FullName)) return dir.FullName;
+            }
+        }
+        return null;
+    }
+
     private static (string Tool, string Binary) ShaderTools()
     {
-        string binary = Path.GetDirectoryName(typeof(IGameScript).Assembly.Location);
+        string binary = Path.GetDirectoryName(typeof(IGameScript).Assembly.Location) ?? string.Empty;
+        string sdkRoot = ResolveEngineSdkRoot();
+        if (!string.IsNullOrEmpty(sdkRoot))
+        {
+            foreach (string folder in new[] { "tools", "Tools" })
+            {
+                string sdkTool = Path.Combine(sdkRoot, folder, "build_project_shaders.py");
+                if (!File.Exists(sdkTool)) continue;
+                string sdkBin = Path.Combine(sdkRoot, "bin");
+                if (File.Exists(Path.Combine(sdkBin, "ShaderLibraryCompiler.exe")))
+                    return (sdkTool, sdkBin);
+                if (File.Exists(Path.Combine(binary, "ShaderLibraryCompiler.exe")))
+                    return (sdkTool, binary);
+                string fallbackBin = Path.Combine(sdkRoot, "out", "build", "x64-relWithDebugInfo", "bin");
+                if (File.Exists(Path.Combine(fallbackBin, "ShaderLibraryCompiler.exe")))
+                    return (sdkTool, fallbackBin);
+                return (sdkTool, binary);
+            }
+        }
         for (var directory = new DirectoryInfo(binary); directory != null; directory = directory.Parent)
         {
-            string tool = Path.Combine(directory.FullName, "Tools", "build_project_shaders.py");
-            if (!File.Exists(tool)) continue;
-            if (!File.Exists(Path.Combine(binary, "ShaderLibraryCompiler.exe")))
-                binary = Path.Combine(directory.FullName, "out", "build", "x64-relWithDebugInfo", "bin");
-            return (tool, binary);
+            foreach (string folder in new[] { "Tools", "tools" })
+            {
+                string tool = Path.Combine(directory.FullName, folder, "build_project_shaders.py");
+                if (!File.Exists(tool)) continue;
+                if (!File.Exists(Path.Combine(binary, "ShaderLibraryCompiler.exe")))
+                    binary = Path.Combine(directory.FullName, "out", "build", "x64-relWithDebugInfo", "bin");
+                return (tool, binary);
+            }
         }
         throw new FileNotFoundException("Tools/build_project_shaders.py");
     }

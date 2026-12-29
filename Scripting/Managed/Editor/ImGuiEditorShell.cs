@@ -709,11 +709,17 @@ namespace Scripting.Managed.Editor
             string outputDir = string.IsNullOrWhiteSpace(outputDirOverride)
                 ? Path.Combine(normalizedProject, "Export", projectName)
                 : Path.GetFullPath(outputDirOverride);
-            string exeDir = AppContext.BaseDirectory;
-            string repoRoot = FindRepoRootForExport(exeDir) ?? FindRepoRootForExport(normalizedProject);
-            if (string.IsNullOrWhiteSpace(repoRoot))
+            string assemblyDir = Path.GetDirectoryName(typeof(ImGuiEditorShell).Assembly.Location) ?? string.Empty;
+            string processDir = !string.IsNullOrEmpty(Environment.ProcessPath)
+                ? Path.GetDirectoryName(Environment.ProcessPath) ?? string.Empty
+                : string.Empty;
+            string exeDir = !string.IsNullOrEmpty(processDir) ? processDir : assemblyDir;
+
+            string sdkRoot = GameScriptCompiler.ResolveEngineSdkRoot();
+            string scriptPath = FindExportScript(sdkRoot, exeDir, assemblyDir, normalizedProject, out string workingDir);
+            if (string.IsNullOrWhiteSpace(scriptPath))
             {
-                string err = "[导出失败] 未找到 Tools/export_standalone.py";
+                string err = "[导出失败] 未找到 tools/export_standalone.py";
                 s_exportStatus = err;
                 if (emitStartLog) Host.LogFromEditor(err);
                 else s_pendingExportLogs.Enqueue(err);
@@ -721,10 +727,9 @@ namespace Scripting.Managed.Editor
                 return System.Threading.Tasks.Task.FromResult((false, err));
             }
 
-            string scriptPath = Path.Combine(repoRoot, "Tools", "export_standalone.py");
             string buildDir = !string.IsNullOrWhiteSpace(buildDirOverride)
                 ? Path.GetFullPath(buildDirOverride)
-                : Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(exeDir));
+                : (!string.IsNullOrEmpty(exeDir) ? Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(exeDir)) : null);
             string startMsg = $"[导出独立游戏] 正在导出至 {outputDir} ...";
             s_exportStatus = startMsg;
             if (emitStartLog) Host.LogFromEditor(startMsg);
@@ -742,7 +747,7 @@ namespace Scripting.Managed.Editor
                         RedirectStandardOutput = true,
                         RedirectStandardError = true,
                         CreateNoWindow = true,
-                        WorkingDirectory = repoRoot,
+                        WorkingDirectory = workingDir,
                     };
                     psi.ArgumentList.Add("-B");
                     psi.ArgumentList.Add(scriptPath);
@@ -752,6 +757,11 @@ namespace Scripting.Managed.Editor
                     psi.ArgumentList.Add(outputDir);
                     psi.ArgumentList.Add("--backend");
                     psi.ArgumentList.Add(string.IsNullOrWhiteSpace(backend) ? "all" : backend);
+                    if (!string.IsNullOrWhiteSpace(sdkRoot))
+                    {
+                        psi.ArgumentList.Add("--engine-sdk");
+                        psi.ArgumentList.Add(sdkRoot);
+                    }
                     if (!string.IsNullOrWhiteSpace(buildDir) && File.Exists(Path.Combine(buildDir, "bin", "CascadedPlayer.exe")))
                     {
                         psi.ArgumentList.Add("--build-dir");
@@ -792,16 +802,40 @@ namespace Scripting.Managed.Editor
             });
         }
 
-        private static string FindRepoRootForExport(string startDir)
+        private static string FindExportScript(
+            string sdkRoot,
+            string exeDir,
+            string assemblyDir,
+            string projectRoot,
+            out string workingDir)
         {
-            if (string.IsNullOrWhiteSpace(startDir)) return null;
-            string cur = Path.GetFullPath(startDir);
-            for (int i = 0; i < 8 && !string.IsNullOrEmpty(cur); ++i)
+            static string CheckDir(string dir, out string root)
             {
-                if (File.Exists(Path.Combine(cur, "Tools", "export_standalone.py")))
-                    return cur;
-                cur = Path.GetDirectoryName(cur);
+                root = dir;
+                if (string.IsNullOrWhiteSpace(dir)) return null;
+                foreach (string folder in new[] { "tools", "Tools" })
+                {
+                    string cand = Path.Combine(dir, folder, "export_standalone.py");
+                    if (File.Exists(cand)) return cand;
+                }
+                return null;
             }
+
+            if (CheckDir(sdkRoot, out workingDir) is { } fromSdk)
+                return fromSdk;
+
+            foreach (string seed in new[] { exeDir, assemblyDir, projectRoot })
+            {
+                if (string.IsNullOrWhiteSpace(seed)) continue;
+                string cur = Path.GetFullPath(seed);
+                for (int i = 0; i < 8 && !string.IsNullOrEmpty(cur); ++i)
+                {
+                    if (CheckDir(cur, out workingDir) is { } found)
+                        return found;
+                    cur = Path.GetDirectoryName(cur);
+                }
+            }
+            workingDir = projectRoot;
             return null;
         }
 

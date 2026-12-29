@@ -50,8 +50,25 @@ namespace cef_webview
 		const std::wstring cefDir = GetBinCefDir();
 		const std::wstring resourcesDir = cefDir;
 		const std::wstring localesDir = JoinPath(cefDir, L"locales");
-		const std::wstring cacheDir = JoinPath(cefDir, L"cache");
-		const std::wstring logFile = JoinPath(cefDir, L"cef.log");
+		std::wstring cacheDir;
+		std::wstring logFile;
+		const std::string envCache = EnvText("CASCADED_CEF_CACHE_DIR");
+		const std::string envTmp = EnvText("CASCADED_TMP_DIR");
+		if (!envCache.empty())
+		{
+			cacheDir = Utf8ToWide(envCache);
+			logFile = JoinPath(cacheDir, L"cef.log");
+		}
+		else if (!envTmp.empty())
+		{
+			cacheDir = JoinPath(Utf8ToWide(envTmp), L"cef-cache");
+			logFile = JoinPath(cacheDir, L"cef.log");
+		}
+		else
+		{
+			cacheDir = JoinPath(cefDir, L"cache");
+			logFile = JoinPath(cefDir, L"cef.log");
+		}
 		if (!EnsureDirectory(cacheDir))
 		{
 			error = "E_CEF_CACHE_DIR：无法创建 CEF 缓存目录：" + WideToUtf8(cacheDir);

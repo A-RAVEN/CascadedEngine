@@ -1,0 +1,8 @@
+{
+  "formatVersion": 5,
+  "assetGuid": "{{SCENE_GUID}}",
+  "scene": {
+    "name": "{{PROJECT_NAME}}",
+    "entities": []
+  }
+}

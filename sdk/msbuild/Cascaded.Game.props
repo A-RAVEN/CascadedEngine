@@ -1,0 +1,15 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework Condition="'$(TargetFramework)' == ''">net8.0</TargetFramework>
+    <AssemblyName>GameScripts</AssemblyName>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable Condition="'$(Nullable)' == ''">disable</Nullable>
+    <CascadedProjectRoot Condition="'$(CascadedProjectRoot)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\..'))</CascadedProjectRoot>
+    <GameContentRoot Condition="'$(GameContentRoot)' == ''">$(CascadedProjectRoot)\CAResources</GameContentRoot>
+    <AppendTargetFrameworkToOutputPath Condition="'$(AppendTargetFrameworkToOutputPath)' == ''">false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath Condition="'$(AppendRuntimeIdentifierToOutputPath)' == ''">false</AppendRuntimeIdentifierToOutputPath>
+    <!-- Only default OutputPath to project-local .cascaded/build/ when caller did not pass OutputPath, OutDir, or ArtifactsPath. Never set BaseOutputPath. -->
+    <OutputPath Condition="'$(OutputPath)' == '' and '$(OutDir)' == '' and '$(ArtifactsPath)' == '' and '$(UseArtifactsOutput)' != 'true'">$(CascadedProjectRoot)\.cascaded\build\</OutputPath>
+  </PropertyGroup>
+</Project>

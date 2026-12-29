@@ -936,3 +936,12 @@ python -O Tools/check_editor_launcher.py --exe out/build/x64-debug/bin/CascadedE
 # 2) 真实桌面交互门禁（需在已解锁桌面执行；锁屏返回退出码 3 = ENVIRONMENT_BLOCKED）
 python -O Tools/check_editor_launcher.py --interactive --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe --backends vulkan d3d12
 ```
+
+### 外部独立工程与只读 Engine SDK 端到端验收（`PROJ-01`）
+
+`Tools/stage_engine_sdk.py` 可组装脱离源码仓库的只读自包含 Engine SDK（`sdk-manifest.json`、`bin/`、`tools/`、`sdk/{msbuild,managed,packages}/`、`templates/{empty,2d,3d}/`），`Tools/cascaded_project.py` 提供 `new` / `build` / `info` 子命令。在仓库外 `%TEMP%` 完整验证组装、新建、包隔离构建、未预编冷加载、双后端编辑器加载、`.cs`/`.slang` 实时热重载、独立导出与 `CascadedPlayer.exe` 双后端非空白渲染、8 项负向输入保护及只读 SDK 零写入快照断言：
+
+```powershell
+python -O -B Tools/check_external_project.py --build-dir out/build/x64-relWithDebugInfo
+python -O -B Tools/check_external_project.py --build-dir out/build/x64-debug
+```

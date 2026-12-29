@@ -1,0 +1,10 @@
+.cascaded/
+Export/
+**/obj/
+**/bin/
+CAAssets/**/*.shLib
+CAAssets/**/*.aud
+CAAssets/**/*.tex
+CAAssets/**/*.mesh
+CAAssets/**/*.res
+CAAssets.shader-manifests/

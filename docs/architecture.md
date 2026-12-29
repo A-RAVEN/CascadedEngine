@@ -59,6 +59,8 @@ CascadedEngine 是一个多后端渲染引擎，采用可插拔的图形后端�
 | Packages/Jolt | 可选原生+C#包 | 通用 | 原型 | Jolt 物理世界与刚体模拟，原生模块经 C ABI 复用引擎 worker |
 | Samples/Ecs/Movement | 示例玩法包 | 通用 | 原型 | 移动系统、按 UUID 关联的场景副本、场景任务分块对照。由示例工程组合，宿主不引用此包 |
 | Scripting/Game | 库 | 通用 | 已启用 | 游戏 C# 程序集（GameScripts，编 CAResources 用户 .cs） |
+| sdk/msbuild | MSBuild SDK | 通用 | 已启用 | 外部独立游戏工程统一 MSBuild 规则（`Cascaded.Game.{props,targets}`），按 `<CascadedPackages>` 解析只读 Engine SDK 托管与原生可选包 |
+| Templates | 工程模板 | 通用 | 已启用 | `Empty`、`2D`、`3D` 三套外部独立工程模板（配合 `Tools/stage_engine_sdk.py` 与 `Tools/cascaded_project.py` 使用） |
 | EditorWeb | 前端 | 通用 | 已启用 | 编辑器网页前端（纯 TS+Vite）。详见 [`EditorWeb/README.md`](../EditorWeb/README.md) |
 | CefWebView | 库 | 通用 | 已启用 | CEF 实时网页面板宿主（CEF 158.0.6 加速离屏 + 后端 pooled 纹理 + CEF 原生鼠标输入）；`ICefPanel` / `ICefPanelCallback` 绑定门面。运行时落 `<bin>/cef`（排除 `vulkan-1.dll` / `d3dcompiler_47.dll`），libcef delay-load |
 

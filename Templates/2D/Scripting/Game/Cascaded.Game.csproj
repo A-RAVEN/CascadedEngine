@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <CascadedPackages>{{PACKAGES_MSBUILD}}</CascadedPackages>
+    <CascadedEngineSdk Condition="'$(CascadedEngineSdk)' == ''">$(CASCADED_ENGINE_SDK)</CascadedEngineSdk>
+  </PropertyGroup>
+  <Import Project="$(CascadedEngineSdk)\sdk\msbuild\Cascaded.Game.props"
+          Condition="'$(CascadedEngineSdk)' != '' and Exists('$(CascadedEngineSdk)\sdk\msbuild\Cascaded.Game.props')" />
+  <Import Project="$(CascadedEngineSdk)\sdk\msbuild\Cascaded.Game.targets"
+          Condition="'$(CascadedEngineSdk)' != '' and Exists('$(CascadedEngineSdk)\sdk\msbuild\Cascaded.Game.targets')" />
+  <Target Name="CheckCascadedEngineSdk" BeforeTargets="PrepareForBuild;ResolveAssemblyReferences;CoreCompile"
+          Condition="'$(CascadedEngineSdk)' == '' or !Exists('$(CascadedEngineSdk)\sdk\msbuild\Cascaded.Game.targets')">
+    <Error Code="CASCADED001"
+           Text="CascadedEngine SDK not found ('$(CascadedEngineSdk)'). Set CASCADED_ENGINE_SDK, pass -p:CascadedEngineSdk=&lt;sdkDir&gt;, or build via CascadedEditor / cascaded_project.py." />
+  </Target>
+</Project>

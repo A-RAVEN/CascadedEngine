@@ -4,7 +4,7 @@
 > 进度以 `openspec/changes/<change>/tasks.md` 为准，日常欠账见 `docs/backlog.md`。
 > 影响既有验收结论的全仓审计发现按编号列在本页，便于追溯到整改 change。
 
-**最后更新**：2026-12-28
+**最后更新**：2026-12-30
 **维护规则**：见 `CLAUDE.md` 的「文档维护」一节
 
 ---
@@ -688,7 +688,7 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
-| PROJ-01 | [`decouple-external-project-and-engine-sdk`](../openspec/changes/decouple-external-project-and-engine-sdk/proposal.md) | ASSET-05a、PKG-01 | 在仓库外 `%TEMP%` 组装独立只读 Engine SDK 并用 `empty`/`2d`/`3d` 模板在另一独立目录新建外部工程：MSBuild 按 `<CascadedPackages>` 自动解析预编译可选包（2D 零泄漏）、工程本地 `.cascaded/build/` 产出、外部 SDK `CascadedEditor.exe` 双后端打开与 `.cs`/`.slang` 热编译生效、外部 SDK 导出独立 `CascadedPlayer.exe` 双后端运行读回非空白像素，且既有 `Samples/` 零回归。 |
+| PROJ-01 | [`decouple-external-project-and-engine-sdk`](../openspec/changes/archive/2026-12-30-decouple-external-project-and-engine-sdk/evidence/verification.md) | 已归档 2026-12-30 | 只读自包含 Engine SDK（`sdk/msbuild/Cascaded.Game.{props,targets}`、`Tools/stage_engine_sdk.py`）、三套开箱即用外部工程模板（`Templates/{Empty,2D,3D}`）与 UI/CLI 共用脚手架（`Tools/cascaded_project.py`）、`EditorProject.json` v2 严格解析与路径越界防护、外部未预编工程冷加载与实时 `.cs`/`.slang` 热重载、`CefHost`/`export_standalone` 只读 SDK 零写入保护，以及双配置 `Tools/check_external_project.py` 10/10 与全量双门禁绿过。 |
 | PROJ-02 | [`add-editor-project-manager`](../openspec/changes/add-editor-project-manager/proposal.md) | PROJ-01 | 无参双击启动 `CascadedEditor.exe` 进入内置 ImGui 工程管理器（零 CEF 子进程、零 `IImGui` 指纹变化、中文字形零 `?`），通过 `Tools/check_project_manager.py` 双门禁验收：双后端 `--project-manager --headless` 静默通过、最近工程持久化与失效/损坏恢复、真桌面 `SendInput` 新建外部 3D 工程并干净进程移交进入编辑器主窗、编辑器内 `文件 → 工程管理器...` 切换与锁屏 `ENVIRONMENT_BLOCKED`（退出码 `3`）。 |
 
 #### 后续候选 change

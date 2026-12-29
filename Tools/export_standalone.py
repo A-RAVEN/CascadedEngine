@@ -239,7 +239,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--project", required=True, help="Project directory (e.g. Samples/PhysicsSandbox3D)")
     parser.add_argument("--output", required=True, help="Target export directory (will be created/cleaned)")
     parser.add_argument("--config", choices=["RelWithDebInfo", "Debug"], default="RelWithDebInfo")
-    parser.add_argument("--build-dir", default=None, help="Override engine build dir (defaults to out/build/<preset>)")
+    parser.add_argument("--engine-sdk", default=None, help="Engine SDK root directory (defaults to CASCADED_ENGINE_SDK or script parent)")
+    parser.add_argument("--build-dir", default=None, help="Override engine build dir (defaults to Engine SDK or out/build/<preset>)")
     parser.add_argument("--backend", choices=["vulkan", "d3d12", "all"], default="vulkan")
     parser.add_argument("--default-backend", choices=["vulkan", "d3d12"], default=None)
     parser.add_argument("--scene", default=None, help="Override defaultScene relative to CAAssets/")
@@ -247,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--name", default=None, help="Override projectName in PlayerManifest.json")
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
-    parser.add_argument("--build-project", action="store_true", help="Run project build.py if present before exporting")
+    parser.add_argument("--build-project", action="store_true", help="Build project scripts/shaders before exporting")
     args = parser.parse_args(argv)
 
     project_root = Path(args.project).resolve()
@@ -255,19 +256,51 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: Project directory not found: {project_root}", file=sys.stderr)
         return 1
 
+    tools_dir = Path(__file__).resolve().parent
+    sdk_root: Path | None = None
+    for cand_raw in (
+        args.engine_sdk,
+        os.environ.get("CASCADED_ENGINE_SDK"),
+        str(tools_dir.parent),
+    ):
+        if not cand_raw:
+            continue
+        cand = Path(cand_raw).resolve()
+        if (cand / "sdk" / "msbuild" / "Cascaded.Game.props").is_file():
+            sdk_root = cand
+            break
+
     preset = "x64-relWithDebugInfo" if args.config == "RelWithDebInfo" else "x64-debug"
-    build_dir = Path(args.build_dir).resolve() if args.build_dir else (REPO_ROOT / "out" / "build" / preset)
+    if args.build_dir:
+        build_dir = Path(args.build_dir).resolve()
+    elif sdk_root is not None and (sdk_root / "bin" / "CascadedPlayer.exe").is_file():
+        build_dir = sdk_root
+    else:
+        build_dir = REPO_ROOT / "out" / "build" / preset
     bin_dir = build_dir / "bin"
     player_exe = bin_dir / "CascadedPlayer.exe"
     if not player_exe.is_file():
-        print(f"ERROR: CascadedPlayer.exe not found at {player_exe}. Build engine first via build.py.", file=sys.stderr)
+        print(f"ERROR: CascadedPlayer.exe not found at {player_exe}. Build engine or pass --engine-sdk / --build-dir.", file=sys.stderr)
         return 1
 
-    if args.build_project and (project_root / "build.py").is_file():
-        rc = subprocess.run([sys.executable, str(project_root / "build.py"), "--build-dir", str(build_dir)], cwd=REPO_ROOT).returncode
-        if rc != 0:
-            print(f"ERROR: Project build.py failed with rc={rc}", file=sys.stderr)
-            return rc
+    if args.build_project:
+        if (project_root / "build.py").is_file():
+            rc = subprocess.run([sys.executable, str(project_root / "build.py"), "--build-dir", str(build_dir)], cwd=REPO_ROOT).returncode
+            if rc != 0:
+                print(f"ERROR: Project build.py failed with rc={rc}", file=sys.stderr)
+                return rc
+        elif (project_root / "Scripting" / "Game" / "Cascaded.Game.csproj").is_file():
+            proj_tool = tools_dir / "cascaded_project.py"
+            if not proj_tool.is_file():
+                print(f"ERROR: cascaded_project.py not found beside export_standalone.py ({proj_tool})", file=sys.stderr)
+                return 1
+            build_cmd = [sys.executable, "-B", str(proj_tool), "build", str(project_root), "--backend", args.backend]
+            if sdk_root is not None:
+                build_cmd.extend(["--engine-sdk", str(sdk_root)])
+            rc = subprocess.run(build_cmd, cwd=project_root).returncode
+            if rc != 0:
+                print(f"ERROR: cascaded_project.py build failed with rc={rc}", file=sys.stderr)
+                return rc
 
     manifest: dict = {}
     ed_manifest = project_root / "EditorProject.json"
@@ -275,11 +308,11 @@ def main(argv: list[str] | None = None) -> int:
         manifest = json.loads(ed_manifest.read_text(encoding="utf-8-sig"))
 
     # Run static boundary check before exporting (zero source files allowed in CAAssets/).
-    check_assets = REPO_ROOT / "Tools" / "check_assets.py"
+    check_assets = tools_dir / "check_assets.py"
     if check_assets.is_file():
         chk = subprocess.run(
             [sys.executable, "-B", str(check_assets), "--project", str(project_root)],
-            cwd=REPO_ROOT,
+            cwd=project_root,
             capture_output=True,
             text=True,
         )
@@ -366,7 +399,8 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"ERROR: Missing precompiled {lib_name} and ShaderLibraryCompiler.exe unavailable.", file=sys.stderr)
                     return 1
                 host_backend = "Vulkan" if b == "vulkan" else "D3D12"
-                cache_dir = build_dir / "shader-cache"
+                cache_dir = project_root / ".cascaded" / "shader-cache"
+                cache_dir.mkdir(parents=True, exist_ok=True)
                 rc = subprocess.run(
                     [str(slc), "--host", host_backend, str(project_root / "CAResources"), str(src_assets), str(cache_dir)],
                     cwd=bin_dir,
@@ -434,12 +468,12 @@ def main(argv: list[str] | None = None) -> int:
             continue
         if any(bad in low for bad in FORBIDDEN_NAME_SUBSTRINGS):
             continue
-        # Skip Scripting.Managed.* copies that dotnet output may place beside GameScripts.dll; host loads root Scripting.Managed.dll.
-        if low.startswith("scripting.managed."):
+        # Skip Scripting.Managed.* and Roslyn analyzer DLLs; host loads root Scripting.Managed.dll.
+        if low.startswith("scripting.managed.") or low.startswith("cascaded.assetgenerator."):
             continue
         if ext in {".dll", ".json"}:
             shutil.copy2(item, game_out / item.name)
-            if low.startswith("cascaded.") and low.endswith(".dll") and low != "cascaded.assetgenerator.dll":
+            if low.startswith("cascaded.") and low.endswith(".dll"):
                 optional_packages.append(item.name)
 
     # 3. Copy CAAssets/ + sibling CAAssets.shader-manifests/ verbatim (ZERO CAResources contact!).

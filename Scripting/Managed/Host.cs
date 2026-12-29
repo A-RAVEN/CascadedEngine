@@ -178,7 +178,12 @@ namespace Scripting.Managed
                 // unified-content-resource-model 1.2（design D1 / D7）：ABI / 布局自检通过之后按**绝对 exe
                 // 目录路径**加载游戏程序集（GameScripts.dll）。缺它必须显式失败：错误码 6 + 日志点名文件，
                 // MUST NOT 静默按「引擎照跑、没有游戏层」继续（同缺 Scripting.Managed 的口径）。
-                if (!GameAssembly.Load(out string gameAssemblyError))
+                bool optionalGameAssembly = Environment.GetEnvironmentVariable("CASCADED_GAME_ASSEMBLY_OPTIONAL") == "1";
+                if (optionalGameAssembly)
+                {
+                    LogLine("[游戏] 延迟加载游戏程序集（CASCADED_GAME_ASSEMBLY_OPTIONAL=1）：等待编辑器首次编译激活");
+                }
+                else if (!GameAssembly.Load(out string gameAssemblyError))
                 {
                     s_lastError = gameAssemblyError;
                     LogLine("[游戏] " + gameAssemblyError);

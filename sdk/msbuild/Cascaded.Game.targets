@@ -1,0 +1,109 @@
+<Project>
+  <PropertyGroup>
+    <CascadedEngineSdk Condition="'$(CascadedEngineSdk)' == ''">$(CASCADED_ENGINE_SDK)</CascadedEngineSdk>
+    <_CascadedSdkRoot Condition="'$(CascadedEngineSdk)' != ''">$([MSBuild]::NormalizeDirectory('$(CascadedEngineSdk)'))</_CascadedSdkRoot>
+    <_CascadedHostAssembly Condition="'$(GameHostAssembly)' != ''">$(GameHostAssembly)</_CascadedHostAssembly>
+    <_CascadedHostAssembly Condition="'$(_CascadedHostAssembly)' == '' and '$(_CascadedSdkRoot)' != ''">$(_CascadedSdkRoot)sdk\managed\Scripting.Managed.dll</_CascadedHostAssembly>
+    <_CascadedAssetGenerator Condition="'$(_CascadedSdkRoot)' != ''">$(_CascadedSdkRoot)sdk\managed\Cascaded.AssetGenerator.dll</_CascadedAssetGenerator>
+
+    <_CascadedPkgNorm>;$(CascadedPackages.Replace(' ', '').Replace(',', ';'));</_CascadedPkgNorm>
+    <_CascadedUseJolt Condition="$(_CascadedPkgNorm.IndexOf(';Jolt;', System.StringComparison.OrdinalIgnoreCase)) &gt;= 0">true</_CascadedUseJolt>
+    <!-- Jolt depends transitively on Math3D -->
+    <_CascadedUseMath3D Condition="$(_CascadedPkgNorm.IndexOf(';Math3D;', System.StringComparison.OrdinalIgnoreCase)) &gt;= 0 or '$(_CascadedUseJolt)' == 'true'">true</_CascadedUseMath3D>
+    <_CascadedUseAudio Condition="$(_CascadedPkgNorm.IndexOf(';Audio;', System.StringComparison.OrdinalIgnoreCase)) &gt;= 0">true</_CascadedUseAudio>
+    <_CascadedUseRuntimeUI Condition="$(_CascadedPkgNorm.IndexOf(';RuntimeUI;', System.StringComparison.OrdinalIgnoreCase)) &gt;= 0">true</_CascadedUseRuntimeUI>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="$(GameContentRoot)\**\*.cs"
+             Exclude="$(GameContentRoot)\**\obj\**;$(GameContentRoot)\**\bin\**"
+             Condition="Exists('$(GameContentRoot)')" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(_CascadedHostAssembly)' != '' and Exists('$(_CascadedHostAssembly)')">
+    <Reference Include="Scripting.Managed">
+      <HintPath>$(_CascadedHostAssembly)</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(_CascadedAssetGenerator)' != '' and Exists('$(_CascadedAssetGenerator)')">
+    <Analyzer Include="$(_CascadedAssetGenerator)" />
+  </ItemGroup>
+
+  <!-- Optional Engine Packages -->
+  <ItemGroup Condition="'$(_CascadedUseMath3D)' == 'true' and '$(_CascadedSdkRoot)' != ''">
+    <Reference Include="Cascaded.Math3D">
+      <HintPath>$(_CascadedSdkRoot)sdk\packages\Math3D\Cascaded.Math3D.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(_CascadedUseJolt)' == 'true' and '$(_CascadedSdkRoot)' != ''">
+    <Reference Include="Cascaded.Jolt">
+      <HintPath>$(_CascadedSdkRoot)sdk\packages\Jolt\Cascaded.Jolt.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <None Include="$(_CascadedSdkRoot)sdk\packages\Jolt\CascadedJoltNative.dll"
+          Link="CascadedJoltNative.dll"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(_CascadedUseAudio)' == 'true' and '$(_CascadedSdkRoot)' != ''">
+    <Reference Include="Cascaded.Audio">
+      <HintPath>$(_CascadedSdkRoot)sdk\packages\Audio\Cascaded.Audio.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <None Include="$(_CascadedSdkRoot)sdk\packages\Audio\CascadedAudioNative.dll"
+          Link="CascadedAudioNative.dll"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(_CascadedUseRuntimeUI)' == 'true' and '$(_CascadedSdkRoot)' != ''">
+    <Reference Include="Cascaded.RuntimeUI">
+      <HintPath>$(_CascadedSdkRoot)sdk\packages\RuntimeUI\Cascaded.RuntimeUI.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <None Include="$(_CascadedSdkRoot)sdk\packages\RuntimeUI\CascadedRuntimeUiNative.dll"
+          Link="CascadedRuntimeUiNative.dll"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="ValidateCascadedEngineSdk" BeforeTargets="PrepareForBuild;ResolveAssemblyReferences;CoreCompile">
+    <Error Code="CASCADED001"
+           Condition="'$(_CascadedSdkRoot)' == '' or !Exists('$(_CascadedSdkRoot)sdk\msbuild\Cascaded.Game.targets')"
+           Text="CascadedEngine SDK not found ('$(CascadedEngineSdk)'). Set CASCADED_ENGINE_SDK, pass -p:CascadedEngineSdk=&lt;sdkDir&gt;, or build via CascadedEditor / cascaded_project.py." />
+    <Error Code="CASCADED002"
+           Condition="!Exists('$(_CascadedHostAssembly)')"
+           Text="CascadedEngine host assembly Scripting.Managed.dll not found at '$(_CascadedHostAssembly)'." />
+    <Error Code="CASCADED002"
+           Condition="!Exists('$(_CascadedAssetGenerator)')"
+           Text="CascadedEngine asset generator analyzer not found at '$(_CascadedAssetGenerator)'." />
+
+    <ItemGroup>
+      <_CascadedRequestedPkg Include="$(CascadedPackages.Replace(' ', '').Replace(',', ';'))" />
+      <_CascadedUnknownPkg Include="@(_CascadedRequestedPkg)"
+                           Condition="'%(Identity)' != '' and '%(Identity)' != 'Math3D' and '%(Identity)' != 'Jolt' and '%(Identity)' != 'Audio' and '%(Identity)' != 'RuntimeUI'" />
+    </ItemGroup>
+
+    <Error Code="CASCADED003"
+           Condition="'@(_CascadedUnknownPkg)' != ''"
+           Text="Unknown CascadedEngine package(s): @(_CascadedUnknownPkg). Supported packages: Math3D, Jolt, Audio, RuntimeUI." />
+
+    <Error Code="CASCADED004"
+           Condition="'$(_CascadedUseMath3D)' == 'true' and !Exists('$(_CascadedSdkRoot)sdk\packages\Math3D\Cascaded.Math3D.dll')"
+           Text="Missing SDK package binary: $(_CascadedSdkRoot)sdk\packages\Math3D\Cascaded.Math3D.dll" />
+    <Error Code="CASCADED004"
+           Condition="'$(_CascadedUseJolt)' == 'true' and (!Exists('$(_CascadedSdkRoot)sdk\packages\Jolt\Cascaded.Jolt.dll') or !Exists('$(_CascadedSdkRoot)sdk\packages\Jolt\CascadedJoltNative.dll'))"
+           Text="Missing SDK package binary under $(_CascadedSdkRoot)sdk\packages\Jolt\" />
+    <Error Code="CASCADED004"
+           Condition="'$(_CascadedUseAudio)' == 'true' and (!Exists('$(_CascadedSdkRoot)sdk\packages\Audio\Cascaded.Audio.dll') or !Exists('$(_CascadedSdkRoot)sdk\packages\Audio\CascadedAudioNative.dll'))"
+           Text="Missing SDK package binary under $(_CascadedSdkRoot)sdk\packages\Audio\" />
+    <Error Code="CASCADED004"
+           Condition="'$(_CascadedUseRuntimeUI)' == 'true' and (!Exists('$(_CascadedSdkRoot)sdk\packages\RuntimeUI\Cascaded.RuntimeUI.dll') or !Exists('$(_CascadedSdkRoot)sdk\packages\RuntimeUI\CascadedRuntimeUiNative.dll'))"
+           Text="Missing SDK package binary under $(_CascadedSdkRoot)sdk\packages\RuntimeUI\" />
+  </Target>
+</Project>
