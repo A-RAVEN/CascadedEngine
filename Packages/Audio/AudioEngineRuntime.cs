@@ -1,0 +1,459 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Numerics;
+using System.Text.Json;
+using Scripting.Managed.Assets;
+
+namespace Cascaded.Audio;
+
+public readonly record struct AudioPlayOptions(
+    AudioBus Bus = AudioBus.Sfx,
+    float Gain = 1.0f,
+    float Pitch = 1.0f,
+    int Priority = 10,
+    bool Loop = false,
+    bool Spatial = false,
+    bool AllowVirtualize = true,
+    Vector3 Position = default,
+    float MinDistance = 1.5f,
+    float MaxDistance = 35.0f,
+    AudioAttenuation Attenuation = AudioAttenuation.Inverse,
+    float Occlusion = 0.0f,
+    float ReverbSend = 0.0f);
+
+/// <summary>
+/// 托管音效引擎运行时：封装 CascadedAudioNative 安全句柄、无声卡/无头静默回退、
+/// SoundCue 冷却/变体随机/并发上限策略，以及离线确定性渲染接口。
+/// </summary>
+public sealed class AudioEngineRuntime : IDisposable
+{
+    private sealed class CueTracking
+    {
+        public double LastPlayTime = double.NegativeInfinity;
+        public int LastClipIndex = -1;
+        public readonly List<uint> RecentVoices = new();
+    }
+
+    private readonly object gate = new();
+    private readonly Dictionary<string, uint> loadedClips = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, CueTracking> cueTrackers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Random rng;
+    private nint handle;
+    private double clockSeconds;
+    private volatile bool disposed;
+
+    public uint SampleRate { get; }
+    public AudioDeviceMode ActualDeviceMode { get; }
+    public bool IsDisposed => disposed;
+
+    public static bool ShouldUseSilentMode()
+    {
+        static bool EnvOn(string name)
+        {
+            string v = Environment.GetEnvironmentVariable(name);
+            return !string.IsNullOrEmpty(v) && v != "0" && !v.Equals("false", StringComparison.OrdinalIgnoreCase);
+        }
+        return EnvOn("CASCADED_AUDIO_NULL")
+            || EnvOn("CASCADED_EDITOR_AGENT")
+            || EnvOn("CASCADED_EDITOR_HEADLESS");
+    }
+
+    public AudioEngineRuntime(
+        AudioDeviceMode requestedMode = AudioDeviceMode.Real,
+        uint sampleRate = 48000,
+        uint maxVoices = 64,
+        uint maxVirtualVoices = 64,
+        float rampMs = 8.0f,
+        int? randomSeed = null)
+    {
+        AudioDeviceMode effectiveMode = requestedMode == AudioDeviceMode.Real && ShouldUseSilentMode()
+            ? AudioDeviceMode.Null
+            : requestedMode;
+
+        var cfg = new NativeAudioConfig
+        {
+            SampleRate = sampleRate,
+            MaxVoices = maxVoices,
+            MaxVirtualVoices = maxVirtualVoices,
+            DeviceMode = (int)effectiveMode,
+            RampMs = rampMs
+        };
+        handle = AudioNative.ca_audio_engine_create(in cfg);
+        if (handle == 0)
+            throw new InvalidOperationException("Failed to initialize CascadedAudioNative engine.");
+
+        SampleRate = sampleRate;
+        AudioNative.ca_audio_get_stats(handle, out var st);
+        ActualDeviceMode = (AudioDeviceMode)st.ActualDeviceMode;
+        rng = randomSeed.HasValue ? new Random(randomSeed.Value) : new Random();
+    }
+
+    private void CheckOpen() => ObjectDisposedException.ThrowIf(disposed || handle == 0, this);
+
+    public void AdvanceClock(double deltaSeconds)
+    {
+        if (deltaSeconds > 0 && double.IsFinite(deltaSeconds))
+        {
+            lock (gate) clockSeconds += deltaSeconds;
+        }
+    }
+
+    public unsafe uint LoadClipFromCaau(string caauFullPath)
+    {
+        if (string.IsNullOrWhiteSpace(caauFullPath))
+            throw new ArgumentException("CAAU path cannot be empty.", nameof(caauFullPath));
+        string canonical = Path.GetFullPath(caauFullPath);
+        lock (gate)
+        {
+            CheckOpen();
+            if (loadedClips.TryGetValue(canonical, out uint cached)) return cached;
+            Span<byte> err = stackalloc byte[512];
+            int rc;
+            uint clipId;
+            fixed (byte* errPtr = err)
+            {
+                rc = AudioNative.ca_audio_load_clip_caau(handle, canonical, out clipId, errPtr, err.Length);
+            }
+            if (rc != 0 || clipId == 0)
+                throw new InvalidDataException($"加载 CAAU 音频失败：{canonical}（{AudioNative.ReadErrorString(err)}）");
+            loadedClips[canonical] = clipId;
+            return clipId;
+        }
+    }
+
+    public uint LoadOrImportClip(string contentRoot, string productRoot, string sourceKeyOrGuid, AssetIdentityIndex index = null)
+    {
+        if (string.IsNullOrWhiteSpace(sourceKeyOrGuid))
+            throw new ArgumentException("Audio source key cannot be empty.", nameof(sourceKeyOrGuid));
+
+        string resolvedRel = ResolveAssetPath(contentRoot, sourceKeyOrGuid, null, index);
+        string mirrorAud = AudioSourceImporter.EnsureImported(contentRoot, productRoot, resolvedRel);
+        string audFull = AudioSourceImporter.SafeContentPath(productRoot, mirrorAud);
+        return LoadClipFromCaau(audFull);
+    }
+
+    public unsafe uint LoadClipPcm(ReadOnlySpan<float> interleavedPcm, uint sampleRate, ushort channels, ulong loopStart = 0, ulong loopEnd = 0)
+    {
+        if (interleavedPcm.IsEmpty || (channels != 1 && channels != 2))
+            throw new ArgumentException("Invalid PCM buffer or channel count.");
+        ulong frames = (ulong)(interleavedPcm.Length / channels);
+        lock (gate)
+        {
+            CheckOpen();
+            fixed (float* ptr = interleavedPcm)
+            {
+                int rc = AudioNative.ca_audio_load_clip_pcm(handle, ptr, frames, sampleRate, channels, loopStart, loopEnd, out uint clipId);
+                if (rc != 0 || clipId == 0)
+                    throw new InvalidOperationException($"Failed loading PCM clip (rc={rc}).");
+                return clipId;
+            }
+        }
+    }
+
+    public uint PlayClip(uint clipId, in AudioPlayOptions options)
+    {
+        lock (gate)
+        {
+            CheckOpen();
+            var p = new NativePlayParams
+            {
+                ClipId = clipId,
+                Bus = (int)options.Bus,
+                Gain = options.Gain,
+                Pitch = options.Pitch,
+                Priority = options.Priority,
+                Loop = options.Loop ? 1 : 0,
+                Spatial = options.Spatial ? 1 : 0,
+                AllowVirtualize = options.AllowVirtualize ? 1 : 0,
+                PosX = options.Position.X,
+                PosY = options.Position.Y,
+                PosZ = options.Position.Z,
+                MinDistance = options.MinDistance,
+                MaxDistance = options.MaxDistance,
+                Attenuation = (int)options.Attenuation,
+                Occlusion = options.Occlusion,
+                ReverbSend = options.ReverbSend
+            };
+            return AudioNative.ca_audio_play(handle, in p);
+        }
+    }
+
+    /// <summary>
+    /// 按 SoundCueAsset 规则触发播放：执行冷却拦截、最大并发实例数拦截、变体随机（避免连续重复）与音高/音量抖动。
+    /// 被冷却或并发上限拦截时返回 0。
+    /// </summary>
+    public uint PlayCue(
+        string cueKey,
+        SoundCueAsset cue,
+        string contentRoot,
+        string productRoot,
+        Vector3 position = default,
+        float volumeScale = 1.0f,
+        float pitchScale = 1.0f,
+        bool? loopOverride = null,
+        bool? spatialOverride = null,
+        AssetIdentityIndex index = null)
+    {
+        ArgumentNullException.ThrowIfNull(cue);
+        if (cue.Clips == null || cue.Clips.Length == 0) return 0;
+
+        string trackKey = string.IsNullOrWhiteSpace(cueKey) ? cue.Clips[0] : cueKey;
+        string chosenClipRel;
+        float finalGain;
+        float finalPitch;
+
+        lock (gate)
+        {
+            CheckOpen();
+            if (!cueTrackers.TryGetValue(trackKey, out var tracker))
+                cueTrackers[trackKey] = tracker = new CueTracking();
+
+            // Cooldown check
+            if (cue.CooldownSeconds > 0f && (clockSeconds - tracker.LastPlayTime) < cue.CooldownSeconds)
+                return 0;
+
+            // Prune finished voices from tracker before checking MaxInstances
+            int activeForCue = 0;
+            for (int i = tracker.RecentVoices.Count - 1; i >= 0; --i)
+            {
+                if (AudioNative.ca_audio_get_voice_cursor(handle, tracker.RecentVoices[i], out _, out _) != 0)
+                    ++activeForCue;
+                else
+                    tracker.RecentVoices.RemoveAt(i);
+            }
+            // Also count voices queued in the current frame before the next render block flushes snapshots
+            if (cue.MaxInstances > 0 && Math.Max(activeForCue, tracker.RecentVoices.Count) >= cue.MaxInstances)
+                return 0;
+
+            // Pick variant avoiding immediate repeat when >= 2 clips exist
+            int pick;
+            if (cue.Clips.Length == 1) pick = 0;
+            else
+            {
+                pick = rng.Next(cue.Clips.Length);
+                if (pick == tracker.LastClipIndex) pick = (pick + 1) % cue.Clips.Length;
+            }
+            tracker.LastClipIndex = pick;
+            chosenClipRel = cue.Clips[pick];
+
+            float volRand = cue.VolumeJitter > 0f ? (float)(rng.NextDouble() * 2.0 - 1.0) * cue.VolumeJitter : 0f;
+            float pitchRand = cue.PitchJitter > 0f ? (float)(rng.NextDouble() * 2.0 - 1.0) * cue.PitchJitter : 0f;
+            finalGain = Math.Max(0f, (cue.Volume + volRand) * volumeScale);
+            finalPitch = Math.Clamp((cue.Pitch + pitchRand) * pitchScale, 0.1f, 4.0f);
+            tracker.LastPlayTime = clockSeconds;
+        }
+
+        uint clipId = LoadOrImportClip(contentRoot, productRoot, chosenClipRel, index);
+        var opts = new AudioPlayOptions(
+            Bus: cue.Bus,
+            Gain: finalGain,
+            Pitch: finalPitch,
+            Priority: cue.Priority,
+            Loop: loopOverride ?? cue.Loop,
+            Spatial: spatialOverride ?? cue.Spatial,
+            AllowVirtualize: cue.AllowVirtualize,
+            Position: position,
+            MinDistance: cue.MinDistance,
+            MaxDistance: cue.MaxDistance,
+            Attenuation: cue.Attenuation,
+            Occlusion: 0f,
+            ReverbSend: cue.ReverbSend);
+
+        uint vh = PlayClip(clipId, in opts);
+        if (vh != 0)
+        {
+            lock (gate)
+            {
+                if (cueTrackers.TryGetValue(trackKey, out var tracker))
+                    tracker.RecentVoices.Add(vh);
+            }
+        }
+        return vh;
+    }
+
+    public static SoundCueAsset LoadCueFile(string contentRoot, string cuePath, string cueGuid = null, AssetIdentityIndex index = null)
+    {
+        string resolved = ResolveAssetPath(contentRoot, cuePath, cueGuid, index);
+        string full = AudioSourceImporter.SafeContentPath(contentRoot, resolved);
+        if (!File.Exists(full))
+            throw new FileNotFoundException($"找不到 SoundCue 资产：{resolved}", full);
+        byte[] bytes = File.ReadAllBytes(full);
+        return (SoundCueAsset)GeneratedAssetCodec.Decode(bytes, full);
+    }
+
+    internal static string ResolveAssetPath(string contentRoot, string path, string guid, AssetIdentityIndex index)
+    {
+        if (!string.IsNullOrWhiteSpace(guid) || (index != null && !string.IsNullOrWhiteSpace(path)))
+        {
+            index ??= AssetIdentityIndex.Build(contentRoot);
+            var res = index.Resolve(guid, path);
+            if (res.Kind == AssetReferenceResolutionKind.Conflict)
+                throw new InvalidOperationException(res.Diagnostic);
+            if ((res.Kind == AssetReferenceResolutionKind.ResolvedByGuid || res.Kind == AssetReferenceResolutionKind.ResolvedByPathFallback) &&
+                !string.IsNullOrWhiteSpace(res.ResolvedPath))
+                return res.ResolvedPath;
+        }
+        // Also support inline dual-write JSON string if a caller passed a JSON object string
+        if (!string.IsNullOrWhiteSpace(path) && path.TrimStart().StartsWith('{'))
+        {
+            using var doc = JsonDocument.Parse(path);
+            string g = doc.RootElement.TryGetProperty("guid", out var ge) ? ge.GetString() : null;
+            string p = doc.RootElement.TryGetProperty("path", out var pe) ? pe.GetString() : null;
+            return ResolveAssetPath(contentRoot, p, g, index ?? AssetIdentityIndex.Build(contentRoot));
+        }
+        return path;
+    }
+
+    public void StopVoice(uint voiceHandle)
+    {
+        lock (gate) { if (!disposed && handle != 0) AudioNative.ca_audio_stop_voice(handle, voiceHandle); }
+    }
+
+    public void StopAll()
+    {
+        lock (gate)
+        {
+            if (disposed || handle == 0) return;
+            AudioNative.ca_audio_stop_all(handle);
+            foreach (var t in cueTrackers.Values) t.RecentVoices.Clear();
+        }
+    }
+
+    public void SetPaused(bool paused)
+    {
+        lock (gate) { if (!disposed && handle != 0) AudioNative.ca_audio_set_paused(handle, paused ? 1 : 0); }
+    }
+
+    public void SetListener(Vector3 position, Vector3 forward, Vector3 up)
+    {
+        lock (gate)
+        {
+            if (disposed || handle == 0) return;
+            var l = new NativeListener
+            {
+                PosX = position.X, PosY = position.Y, PosZ = position.Z,
+                FwdX = forward.X, FwdY = forward.Y, FwdZ = forward.Z,
+                UpX = up.X, UpY = up.Y, UpZ = up.Z
+            };
+            AudioNative.ca_audio_set_listener(handle, in l);
+        }
+    }
+
+    public void SetVoiceTransform(uint voiceHandle, Vector3 position, float occlusion = 0f)
+    {
+        lock (gate)
+        {
+            if (disposed || handle == 0) return;
+            AudioNative.ca_audio_set_voice_transform(handle, voiceHandle, position.X, position.Y, position.Z, occlusion);
+        }
+    }
+
+    public void SetVoiceGainPitch(uint voiceHandle, float gain, float pitch)
+    {
+        lock (gate)
+        {
+            if (disposed || handle == 0) return;
+            AudioNative.ca_audio_set_voice_gain_pitch(handle, voiceHandle, gain, pitch);
+        }
+    }
+
+    public void SetBusParams(
+        AudioBus bus,
+        float gain = 1.0f,
+        bool mute = false,
+        bool solo = false,
+        AudioFilterType filterType = AudioFilterType.None,
+        float filterCutoffHz = 20000.0f,
+        float reverbSend = 0.0f)
+    {
+        lock (gate)
+        {
+            if (disposed || handle == 0) return;
+            AudioNative.ca_audio_set_bus_params(handle, (int)bus, gain, mute ? 1 : 0, solo ? 1 : 0, (int)filterType, filterCutoffHz, reverbSend);
+        }
+    }
+
+    public void SetDucking(bool enabled, float threshold = 0.05f, float duckGain = 0.35f, float attackMs = 20f, float releaseMs = 250f)
+    {
+        lock (gate)
+        {
+            if (disposed || handle == 0) return;
+            AudioNative.ca_audio_set_ducking(handle, enabled ? 1 : 0, threshold, duckGain, attackMs, releaseMs);
+        }
+    }
+
+    public void ApplySnapshot(AudioMixerSnapshotAsset snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        var filter = snapshot.MasterLowPassHz < 19500f ? AudioFilterType.LowPass : AudioFilterType.None;
+        SetBusParams(AudioBus.Master, snapshot.MasterGain, false, false, filter, snapshot.MasterLowPassHz, 0f);
+        SetBusParams(AudioBus.Bgm, snapshot.BgmGain);
+        SetBusParams(AudioBus.Sfx, snapshot.SfxGain);
+        SetBusParams(AudioBus.Ui, snapshot.UiGain);
+        SetBusParams(AudioBus.Voice, snapshot.VoiceGain);
+        SetDucking(snapshot.DuckingEnabled);
+    }
+
+    public void PumpStreams()
+    {
+        lock (gate) { if (!disposed && handle != 0) AudioNative.ca_audio_pump_streams(handle); }
+    }
+
+    public unsafe void RenderOffline(Span<float> outInterleavedStereo)
+    {
+        if (outInterleavedStereo.Length < 2 || (outInterleavedStereo.Length & 1) != 0)
+            throw new ArgumentException("Output buffer must hold an even number of stereo float samples.");
+        uint frames = (uint)(outInterleavedStereo.Length / 2);
+        lock (gate)
+        {
+            CheckOpen();
+            fixed (float* ptr = outInterleavedStereo)
+            {
+                int rc = AudioNative.ca_audio_render_offline(handle, ptr, frames);
+                if (rc != 0)
+                    throw new InvalidOperationException($"RenderOffline failed (rc={rc}; only allowed in Offline/Null mode).");
+            }
+            clockSeconds += (double)frames / SampleRate;
+        }
+    }
+
+    public AudioEngineStats GetStats()
+    {
+        lock (gate)
+        {
+            if (disposed || handle == 0) return default;
+            AudioNative.ca_audio_get_stats(handle, out var st);
+            return st;
+        }
+    }
+
+    public bool TryGetVoiceCursor(uint voiceHandle, out double cursorFrames, out bool isVirtual)
+    {
+        cursorFrames = 0;
+        isVirtual = false;
+        lock (gate)
+        {
+            if (disposed || handle == 0) return false;
+            if (AudioNative.ca_audio_get_voice_cursor(handle, voiceHandle, out cursorFrames, out int virt) != 0)
+            {
+                isVirtual = virt != 0;
+                return true;
+            }
+            return false;
+        }
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        lock (gate)
+        {
+            if (handle == 0) return;
+            AudioNative.ca_audio_engine_destroy(handle);
+            handle = 0;
+            loadedClips.Clear();
+            cueTrackers.Clear();
+        }
+    }
+}

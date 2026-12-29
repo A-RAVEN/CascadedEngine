@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <AudioNativeDir Condition="'$(AudioNativeDir)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\..\out\audio\Release\CascadedAudioNative.dll')">$(MSBuildThisFileDirectory)..\..\..\out\audio\Release</AudioNativeDir>
+    <AudioNativeDir Condition="'$(AudioNativeDir)' == ''">$(MSBuildThisFileDirectory)..\..\..\out\audio</AudioNativeDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\Packages\Audio\Cascaded.Audio.csproj" />
+    <ProjectReference Include="..\..\..\Scripting\Managed\Scripting.Managed.csproj" />
+  </ItemGroup>
+</Project>

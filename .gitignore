@@ -40,6 +40,8 @@ vc140.pdb
 /Packages/**/obj/
 /Test/Jolt/**/bin/
 /Test/Jolt/**/obj/
+/Test/Audio/**/bin/
+/Test/Audio/**/obj/
 /Test/Math3DTests/bin/
 /Test/Math3DTests/obj/
 /Test/PhysicsSandboxTests/bin/

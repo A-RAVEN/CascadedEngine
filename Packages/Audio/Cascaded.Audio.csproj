@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AudioNativeDir Condition="'$(AudioNativeDir)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\out\audio\Release\CascadedAudioNative.dll')">$(MSBuildThisFileDirectory)..\..\out\audio\Release</AudioNativeDir>
+    <AudioNativeDir Condition="'$(AudioNativeDir)' == ''">$(MSBuildThisFileDirectory)..\..\out\audio</AudioNativeDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Scripting/Managed/Scripting.Managed.csproj" Condition="'$(GameHostAssembly)' == ''" />
+    <Reference Include="Scripting.Managed" HintPath="$(GameHostAssembly)" Private="false" Condition="'$(GameHostAssembly)' != ''" />
+    <ProjectReference Include="../../Scripting/AssetGenerator/Cascaded.AssetGenerator.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <None Include="$(AudioNativeDir)/CascadedAudioNative.dll" Link="CascadedAudioNative.dll"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+          Pack="true" PackagePath="runtimes/win-x64/native/" />
+  </ItemGroup>
+  <Target Name="CheckAudioNativeLibrary" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('$(AudioNativeDir)/CascadedAudioNative.dll')" Text="Build Packages/Audio with CMake first or set AudioNativeDir." />
+  </Target>
+</Project>

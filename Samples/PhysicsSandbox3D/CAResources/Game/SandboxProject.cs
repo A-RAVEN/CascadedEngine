@@ -1,6 +1,8 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Numerics;
+using Cascaded.Audio;
 using Cascaded.Jolt;
 using Scripting.Managed;
 using Scripting.Managed.Scene;
@@ -13,7 +15,10 @@ public sealed class SandboxProject : IGameScript, IWorkerConsumer, IProjectRende
     private JoltRuntime runtime;
     private PlayLifetime activePlay;
     private JoltSceneWorld playWorld;
+    private AudioSceneWorld audioWorld;
     private CharacterController3D character;
+    private bool wasGrounded = true;
+    private float footstepTimer;
     private readonly ThirdPersonCamera3D playCamera = new();
     private readonly object playLock = new();
 
@@ -27,6 +32,7 @@ public sealed class SandboxProject : IGameScript, IWorkerConsumer, IProjectRende
     public void RegisterSceneComponents(SceneComponentRegistry registry)
     {
         JoltSceneComponents.Register(registry);
+        AudioSceneComponents.Register(registry);
         if (registry.Find(TransformParent.ComponentId) == null)
             global::Cascaded.Generated.GameScripts.SceneComponents.Register(registry);
     }
@@ -75,9 +81,27 @@ public sealed class SandboxProject : IGameScript, IWorkerConsumer, IProjectRende
                 {
                     character = CharacterController3D.Attach(playWorld, playerEntity, registry: registry);
                     playCamera.Reset(character.State.Position);
+                    wasGrounded = character.State.IsGrounded;
+                    footstepTimer = 0f;
+                }
+
+                // Initialize optional Packages/Audio session (auto-silent in headless/agent tests).
+                try
+                {
+                    string contentRoot = scene.ContentRoot;
+                    string productRoot = !string.IsNullOrWhiteSpace(contentRoot)
+                        ? Path.Combine(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(contentRoot)) ?? contentRoot, "CAAssets")
+                        : null;
+                    var audioRt = new AudioEngineRuntime(AudioDeviceMode.Real);
+                    audioWorld = new AudioSceneWorld(audioRt, scene, registry, contentRoot, productRoot, ownsRuntime: true);
+                }
+                catch (Exception)
+                {
+                    audioWorld = null;
                 }
 
                 var sessionWorld = playWorld;
+                var sessionAudio = audioWorld;
                 var sessionPlay = activePlay;
                 var cleanup = new SessionCleanup(() =>
                 {
@@ -88,8 +112,10 @@ public sealed class SandboxProject : IGameScript, IWorkerConsumer, IProjectRende
                             activePlay = null;
                             character = null;
                             playWorld = null;
+                            audioWorld = null;
                         }
                     }
+                    sessionAudio?.Dispose();
                     sessionWorld.Dispose();
                 });
                 if (!sessionPlay.TryRegister(cleanup))
@@ -117,8 +143,53 @@ public sealed class SandboxProject : IGameScript, IWorkerConsumer, IProjectRende
             }
 
             if (character != null)
+            {
                 playCamera.Update(character.State.Position, playWorld, (float)update.DeltaSeconds);
+                if (audioWorld != null && !(update.Simulation?.Paused ?? false))
+                {
+                    var st = character.State;
+                    float horizSpeed = MathF.Sqrt(st.Velocity.X * st.Velocity.X + st.Velocity.Z * st.Velocity.Z);
+                    if (wasGrounded && !st.IsGrounded && st.Velocity.Y > 1.5f)
+                    {
+                        TryPlayCue("Audio/Jump.cue", st.Position);
+                    }
+                    else if (!wasGrounded && st.IsGrounded)
+                    {
+                        TryPlayCue("Audio/BoxImpact.cue", st.Position, 0.7f);
+                    }
+                    if (st.IsGrounded && horizSpeed > 1.2f)
+                    {
+                        footstepTimer += (float)update.DeltaSeconds;
+                        if (footstepTimer >= 0.34f)
+                        {
+                            footstepTimer = 0f;
+                            TryPlayCue("Audio/Footstep.cue", st.Position);
+                        }
+                    }
+                    else
+                    {
+                        footstepTimer = 0.28f;
+                    }
+                    wasGrounded = st.IsGrounded;
+                }
+            }
+
+            if (audioWorld != null)
+            {
+                var fwd = playCamera.LookTarget - playCamera.EyePosition;
+                audioWorld.Update(
+                    update.DeltaSeconds,
+                    paused: update.Simulation?.Paused ?? false,
+                    listenerOverridePos: playCamera.EyePosition,
+                    listenerOverrideForward: fwd);
+            }
         }
+    }
+
+    private void TryPlayCue(string cuePath, Vector3 position, float volumeScale = 1f)
+    {
+        try { audioWorld?.PlayCueAt(cuePath, position, volumeScale); }
+        catch (Exception) { }
     }
 
     private void CleanupPlaySession()
@@ -130,6 +201,11 @@ public sealed class SandboxProject : IGameScript, IWorkerConsumer, IProjectRende
     {
         activePlay = null;
         character = null;
+        if (audioWorld != null)
+        {
+            audioWorld.Dispose();
+            audioWorld = null;
+        }
         if (playWorld != null)
         {
             playWorld.Dispose();

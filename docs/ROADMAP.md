@@ -651,14 +651,14 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | 3D-08 | [`track-stable-asset-references`](../openspec/changes/archive/2026-12-28-track-stable-asset-references/evidence/verification.md) | 已归档 2026-12-28 | Godot 4 混合资源身份（自有文件头 `assetGuid` + 外部旁路 `.meta` + 目录零 `.meta`）、`AssetIdentityIndex` 冲突/孤儿诊断、`AssetRef<T>` 与 `SceneCodec` v5 双写 `{ guid, path }` 引用及旧版纯路径兼容、受控跨目录 `move` / 副本重签 `DuplicateEntry` 与 `.meta` 自动联动（资产浏览器隐藏 `.meta` 并在右键支持移动到目录），以及只读静态校验脚本 `Tools/check_assets.py`（双配置构建、全量测试与静默门禁全绿）。 |
 | 3D-09 | [`instantiate-nested-scenes`](../openspec/changes/archive/2026-12-28-instantiate-nested-scenes/evidence/verification.md) | 已归档 2026-12-28 | 统一 `.scene` 实体集合复用（零 `.prefab` 双轨格式）：单/多实体子 `.scene` 多次实例化、通用内部实体引用重映射（如 `transform.parent` 不串台）、多层递归嵌套与循环引用强拦截、`SceneCodec` v5 `SceneInstanceLink` 覆盖清单与同步/提取/回写/还原/解包（含源 `.scene` 改名移动不断链与缺源保护），以及资产浏览器「实例化到当前场景」/Inspector 集成与试玩隔离（双配置静默门禁与双后端真桌面 `--interactive` 门禁及高清截图目检全绿）。 |
 
-#### 已立项待执行（可选音效引擎包）
+#### 已归档（可选音效引擎包）
 
 > **架构裁定（2026-12-29）**：
 > - **可选包隔离 + 自研混音核 + 双载荷 `CAAU`（`.aud`）产物（`AUD-01`）**：参照 `Packages/Jolt` 落地为独立可选包 `Packages/Audio`（零侵入默认构建与无音频/2D 工程）；底层仅用裁剪版 `miniaudio`（`MA_NO_ENGINE` / `MA_NO_NODE_GRAPH`）处理跨平台设备回调与解码，核心无锁混音/Voice 池/虚声道/总线树/DSP/3D 空间化 100% 自研 C++20 并支持无声卡离线确定性渲染验收；参照 `CATX`/`.tex` 与 `CAMH`/`.mesh` 建立 `CAAU`（`.aud`）二进制音频产物（统一头 + 短音效预解码 PCM / 长音频压缩流双载荷），导入参数可选挂入 `3D-08` 旁路 `.meta`。
 
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
-| AUD-01 | [`add-optional-audio-engine-package`](../openspec/changes/add-optional-audio-engine-package/proposal.md) | 3D-08、3D-09（引擎默认构建零依赖） | 独立可选包 `Packages/Audio`（`CascadedAudioNative.dll` + `Cascaded.Audio.dll`）、双载荷 `CAAU`（`.aud`）音频导入器（短音效预解码 PCM + 长音频压缩流 + `.meta` 导入配置）、自研 C++20 无锁实时混音核（SPSC 命令队列、64 槽 Voice 池/优先级抢占/虚声道、防爆音 Ramp、`Master`←`BGM`/`SFX`/`UI`/`Voice`+`Reverb` 总线树、Biquad/Freeverb/Ducking/Limiter、3D 空间化与离线确定性渲染）、C# `SoundCue`/`audio.listener`/`audio.source`/`AudioSceneWorld` 试玩隔离与 `Samples/PhysicsSandbox3D` 程序化无版权音效实装。 |
+| AUD-01 | [`add-optional-audio-engine-package`](../openspec/changes/archive/2026-12-29-add-optional-audio-engine-package/evidence/verification.md) | 已归档 2026-12-29 | 独立可选包 `Packages/Audio`（`CascadedAudioNative.dll` + `Cascaded.Audio.dll`，默认引擎构建零音频耦合）、双载荷 `CAAU`（`.aud`）音频导入器（短音效预解码 PCM + 长音频压缩流 + `.meta` 导入配置）、自研 C++20 无锁实时混音核（SPSC 命令队列、64 槽 Voice 池/优先级抢占/虚声道、线程局部 `operator new` 实证零堆分配、防爆音 Ramp、`Master`←`BGM`/`SFX`/`UI`/`Voice`+`Reverb` 总线树、Biquad/Freeverb/Ducking/Limiter、3D 空间化与离线确定性渲染）、C# `SoundCueAsset`/`AudioMixerSnapshotAsset`/`audio.listener`/`audio.source`/`AudioSceneWorld` 试玩隔离与 `Samples/PhysicsSandbox3D` 程序化无版权音效实装（离线音频单测、托管测试、双配置静默门禁与双后端真桌面 `--interactive` 门禁全绿）。 |
 
 #### 后续候选 change
 
