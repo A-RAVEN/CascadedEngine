@@ -43,20 +43,24 @@ struct EditorOptions
 	std::string backend = "vulkan";
 	int width = 1440;
 	int height = 900;
+	bool widthSpecified = false;
+	bool heightSpecified = false;
 	int headlessFrames = 0;
+	bool projectManager = false;
 	bool help = false;
 };
 
 void PrintUsage(std::ostream& out)
 {
-	out << "Usage: CascadedEditor --project <dir> [options]\n"
+	out << "Usage: CascadedEditor [--project <dir> | --project-manager] [options]\n"
 		<< "Options:\n"
-		<< "  --project <dir>         Required. Project root directory containing CAResources/\n"
-		<< "  --scene <relPath>       Optional. Scene path relative to <project>/CAResources/ (overrides EditorProject.json)\n"
+		<< "  --project <dir>         Open a project root directory containing CAResources/\n"
+		<< "  --project-manager       Open the built-in ImGui Project Manager (default when no --project and no --headless)\n"
+		<< "  --scene <relPath>       Optional. Scene path relative to <project>/CAAssets/ (overrides EditorProject.json)\n"
 		<< "  --assembly <dllPath>    Optional. Explicit GameScripts.dll path\n"
 		<< "  --backend <name>        Graphics backend: vulkan (default) or d3d12\n"
-		<< "  --width <px>            Window width in [320, 7680] (default: 1440)\n"
-		<< "  --height <px>           Window height in [240, 4320] (default: 900)\n"
+		<< "  --width <px>            Window width in [320, 7680] (default: 1440, or 960 in Project Manager)\n"
+		<< "  --height <px>           Window height in [240, 4320] (default: 900, or 640 in Project Manager)\n"
 		<< "  --headless <frames>     Run N frames with hidden window and exit cleanly (for CI/smoke)\n"
 		<< "  --help                  Print this help message and exit\n";
 }
@@ -90,6 +94,10 @@ bool ParseArgs(int argc, char** argv, EditorOptions& opt, std::string& error)
 			opt.help = true;
 			return true;
 		}
+		else if (arg == "--project-manager")
+		{
+			opt.projectManager = true;
+		}
 		else if (arg == "--project")
 		{
 			auto* v = needValue("--project");
@@ -122,6 +130,7 @@ bool ParseArgs(int argc, char** argv, EditorOptions& opt, std::string& error)
 				error = "Invalid --width value (expected integer in [320, 7680])";
 				return false;
 			}
+			opt.widthSpecified = true;
 		}
 		else if (arg == "--height")
 		{
@@ -131,6 +140,7 @@ bool ParseArgs(int argc, char** argv, EditorOptions& opt, std::string& error)
 				error = "Invalid --height value (expected integer in [240, 4320])";
 				return false;
 			}
+			opt.heightSpecified = true;
 		}
 		else if (arg == "--headless")
 		{
@@ -148,10 +158,27 @@ bool ParseArgs(int argc, char** argv, EditorOptions& opt, std::string& error)
 		}
 	}
 
+	if (opt.projectManager && !opt.projectPath.empty())
+	{
+		error = "Cannot combine --project-manager with --project <dir>";
+		return false;
+	}
 	if (opt.projectPath.empty())
 	{
-		error = "Missing required argument: --project <dir>";
-		return false;
+		if (!opt.projectManager)
+		{
+			if (opt.headlessFrames > 0)
+			{
+				error = "Missing required argument: --project <dir> (or --project-manager) in --headless mode";
+				return false;
+			}
+			opt.projectManager = true;
+		}
+	}
+	if (opt.projectManager)
+	{
+		if (!opt.widthSpecified) opt.width = 960;
+		if (!opt.heightSpecified) opt.height = 640;
 	}
 	if (opt.backend != "vulkan" && opt.backend != "d3d12")
 	{
@@ -795,21 +822,27 @@ int main(int argc, char** argv)
 	}
 
 	std::error_code pathEc;
-	fs::path const projectRoot = ResolveNormalizedPath(fs::path(opt.projectPath), pathEc);
-	fs::path const resourceRoot = projectRoot / "CAResources";
-	if (pathEc || projectRoot.empty() || !fs::is_directory(projectRoot, pathEc) || !fs::is_directory(resourceRoot, pathEc))
-	{
-		std::cerr << "Error: Invalid --project directory '" << opt.projectPath
-				  << "' (must exist and contain CAResources/).\n";
-		return 1;
-	}
-
 	fs::path const exeDir = ResolveExecutableDir();
 	fs::path const sdkRoot = ResolveEngineSdkDir(exeDir);
 	if (!sdkRoot.empty() && EnvTextA("CASCADED_ENGINE_SDK").empty())
 	{
 		SetEnvironmentVariableW(L"CASCADED_ENGINE_SDK", sdkRoot.c_str());
 	}
+
+	fs::path projectRoot;
+	fs::path resourceRoot;
+	if (!opt.projectManager)
+	{
+		projectRoot = ResolveNormalizedPath(fs::path(opt.projectPath), pathEc);
+		resourceRoot = projectRoot / "CAResources";
+		if (pathEc || projectRoot.empty() || !fs::is_directory(projectRoot, pathEc) || !fs::is_directory(resourceRoot, pathEc))
+		{
+			std::cerr << "Error: Invalid --project directory '" << opt.projectPath
+					  << "' (must exist and contain CAResources/).\n";
+			return 1;
+		}
+	}
+
 	// When running from an assembled standalone Engine SDK (outside the source repo) without an explicit
 	// CASCADED_TMP_DIR, redirect temp & CEF cache into a short writable user temp folder so the
 	// Engine SDK directory remains strictly read-only, CascadedTemp::Root() never throws, and deep
@@ -823,170 +856,192 @@ int main(int argc, char** argv)
 		{
 			sdkTmp = fs::path(localApp) / "CascadedEngine" / "tmp";
 		}
-		else
+		else if (!projectRoot.empty())
 		{
 			sdkTmp = projectRoot / ".cascaded" / "tmp";
 		}
-		fs::create_directories(sdkTmp, tmpEc);
-		if (!tmpEc)
+		if (!sdkTmp.empty())
 		{
-			SetEnvironmentVariableW(L"CASCADED_TMP_DIR", sdkTmp.c_str());
+			fs::create_directories(sdkTmp, tmpEc);
+			if (!tmpEc)
+			{
+				SetEnvironmentVariableW(L"CASCADED_TMP_DIR", sdkTmp.c_str());
+			}
 		}
 	}
 
 	fs::path const editorConfigDir = FindEditorConfigsDir(exeDir, sdkRoot);
 	ProjectManifest manifest;
-	std::string manifestError;
-	if (!LoadProjectManifest(projectRoot, manifest, manifestError))
-	{
-		std::cerr << "Error: " << manifestError << "\n";
-		return 1;
-	}
-	ReloadRelease release = TrySelectReloadRelease(projectRoot, opt.backend);
-
-	std::string initialScene = !opt.sceneKey.empty() ? opt.sceneKey : manifest.defaultScene;
-
-	fs::path manifestAssembly;
-	if (!manifest.gameAssembly.empty())
-	{
-		std::error_code candEc;
-		fs::path candidate = ResolveNormalizedPath(projectRoot / manifest.gameAssembly, candEc);
-		if (!candEc && !candidate.empty() && fs::is_regular_file(candidate, candEc))
-			manifestAssembly = candidate;
-	}
-
-	// Resolve project GameScripts.dll in deterministic priority order.
-	// Whenever a caller override or newer manifest assembly overrides a cached ReloadRelease,
-	// invalidate BOTH release.assembly AND release.library atomically to prevent DLL/shLib split-brain.
+	ReloadRelease release;
+	std::string initialScene;
 	fs::path gameAssembly;
-	if (!opt.assemblyPath.empty())
+	HeadlessTempGuard headlessGuard;
+	fs::path assetRoot;
+
+	if (!opt.projectManager)
 	{
-		std::error_code asmEc;
-		gameAssembly = ResolveNormalizedPath(fs::path(opt.assemblyPath), asmEc);
-		if (asmEc || gameAssembly.empty() || !fs::is_regular_file(gameAssembly, asmEc))
+		std::string manifestError;
+		if (!LoadProjectManifest(projectRoot, manifest, manifestError))
 		{
-			std::cerr << "Error: --assembly file not found: " << opt.assemblyPath << "\n";
+			std::cerr << "Error: " << manifestError << "\n";
 			return 1;
 		}
-		if (!PathsEquivalentSafe(gameAssembly, release.assembly))
-			release = {};
-	}
-	else if (auto envAsm = EnvTextA("CASCADED_GAME_ASSEMBLY"); !envAsm.empty() && fs::is_regular_file(envAsm, pathEc))
-	{
-		gameAssembly = fs::path(envAsm);
-		if (!PathsEquivalentSafe(gameAssembly, release.assembly))
-			release = {};
-	}
-	else if (!release.assembly.empty())
-	{
-		bool manifestNewer = false;
-		if (!manifestAssembly.empty())
+		release = TrySelectReloadRelease(projectRoot, opt.backend);
+		initialScene = !opt.sceneKey.empty() ? opt.sceneKey : manifest.defaultScene;
+
+		fs::path manifestAssembly;
+		if (!manifest.gameAssembly.empty())
 		{
-			std::error_code mEc, rEc;
-			auto const mTime = fs::last_write_time(manifestAssembly, mEc);
-			auto const rTime = fs::last_write_time(release.assembly, rEc);
-			if (!mEc && !rEc && mTime > rTime)
-				manifestNewer = true;
+			std::error_code candEc;
+			fs::path candidate = ResolveNormalizedPath(projectRoot / manifest.gameAssembly, candEc);
+			if (!candEc && !candidate.empty() && fs::is_regular_file(candidate, candEc))
+				manifestAssembly = candidate;
 		}
-		if (manifestNewer)
+
+		// Resolve project GameScripts.dll in deterministic priority order.
+		// Whenever a caller override or newer manifest assembly overrides a cached ReloadRelease,
+		// invalidate BOTH release.assembly AND release.library atomically to prevent DLL/shLib split-brain.
+		if (!opt.assemblyPath.empty())
+		{
+			std::error_code asmEc;
+			gameAssembly = ResolveNormalizedPath(fs::path(opt.assemblyPath), asmEc);
+			if (asmEc || gameAssembly.empty() || !fs::is_regular_file(gameAssembly, asmEc))
+			{
+				std::cerr << "Error: --assembly file not found: " << opt.assemblyPath << "\n";
+				return 1;
+			}
+			if (!PathsEquivalentSafe(gameAssembly, release.assembly))
+				release = {};
+		}
+		else if (auto envAsm = EnvTextA("CASCADED_GAME_ASSEMBLY"); !envAsm.empty() && fs::is_regular_file(envAsm, pathEc))
+		{
+			gameAssembly = fs::path(envAsm);
+			if (!PathsEquivalentSafe(gameAssembly, release.assembly))
+				release = {};
+		}
+		else if (!release.assembly.empty())
+		{
+			bool manifestNewer = false;
+			if (!manifestAssembly.empty())
+			{
+				std::error_code mEc, rEc;
+				auto const mTime = fs::last_write_time(manifestAssembly, mEc);
+				auto const rTime = fs::last_write_time(release.assembly, rEc);
+				if (!mEc && !rEc && mTime > rTime)
+					manifestNewer = true;
+			}
+			if (manifestNewer)
+			{
+				gameAssembly = manifestAssembly;
+				release = {};
+			}
+			else
+			{
+				gameAssembly = release.assembly;
+			}
+		}
+		else if (!manifestAssembly.empty())
 		{
 			gameAssembly = manifestAssembly;
-			release = {};
+		}
+		else if (!manifest.gameAssembly.empty())
+		{
+			std::cerr << "Warning: EditorProject.json gameAssembly not found (" << (projectRoot / manifest.gameAssembly).string()
+					  << "); starting editor without prebuilt game assembly.\n";
+		}
+		if (gameAssembly.empty())
+		{
+			fs::path fixtureCandidate = exeDir.parent_path() / "render-fixtures" / projectRoot.filename() / "GameScripts.dll";
+			if (fs::is_regular_file(fixtureCandidate, pathEc))
+				gameAssembly = fixtureCandidate;
+		}
+
+		// Headless runs place CAAssets and its sibling CAAssets.shader-manifests under one RAII temp folder.
+		// Mirror persistent non-.shLib runtime assets from projectRoot/CAAssets (e.g. .scene, .cue, .aud, .rml, .rcss)
+		// so headless smoke tests can open the real project scene & assets without dirtying the workspace CAAssets/.
+		std::error_code ec;
+		if (opt.headlessFrames > 0)
+		{
+			headlessGuard.dir = cacore::CascadedTemp::Root() / ("ed-" + std::to_string(GetCurrentProcessId()));
+			assetRoot = headlessGuard.dir / "CAAssets";
+			fs::create_directories(assetRoot, ec);
+			fs::path const srcAssets = projectRoot / "CAAssets";
+			if (fs::is_directory(srcAssets, ec))
+			{
+				std::error_code iterEc;
+				for (fs::recursive_directory_iterator it(srcAssets, fs::directory_options::skip_permission_denied, iterEc), end;
+					 it != end; it.increment(iterEc))
+				{
+					if (iterEc) break;
+					fs::path const entryPath = it->path();
+					if (it->is_symlink(iterEc)) continue;
+					fs::path const rel = fs::relative(entryPath, srcAssets, iterEc);
+					if (iterEc || rel.empty()) continue;
+					if (it->is_directory(iterEc))
+					{
+						fs::create_directories(assetRoot / rel, iterEc);
+						continue;
+					}
+					if (!it->is_regular_file(iterEc)) continue;
+					std::string ext = entryPath.extension().string();
+					std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+					if (ext == ".shlib") continue; // Recompiled cleanly into isolated temp folder with fresh manifest.
+					fs::path const dstFile = assetRoot / rel;
+					fs::create_directories(dstFile.parent_path(), iterEc);
+					fs::copy_file(entryPath, dstFile, fs::copy_options::overwrite_existing, iterEc);
+				}
+			}
 		}
 		else
 		{
-			gameAssembly = release.assembly;
+			assetRoot = projectRoot / "CAAssets";
+			fs::create_directories(assetRoot, ec);
 		}
-	}
-	else if (!manifestAssembly.empty())
-	{
-		gameAssembly = manifestAssembly;
-	}
-	else if (!manifest.gameAssembly.empty())
-	{
-		std::cerr << "Warning: EditorProject.json gameAssembly not found (" << (projectRoot / manifest.gameAssembly).string()
-				  << "); starting editor without prebuilt game assembly.\n";
-	}
-	if (gameAssembly.empty())
-	{
-		fs::path fixtureCandidate = exeDir.parent_path() / "render-fixtures" / projectRoot.filename() / "GameScripts.dll";
-		if (fs::is_regular_file(fixtureCandidate, pathEc))
-			gameAssembly = fixtureCandidate;
-	}
-
-	// Headless runs place CAAssets and its sibling CAAssets.shader-manifests under one RAII temp folder.
-	// Mirror persistent non-.shLib runtime assets from projectRoot/CAAssets (e.g. .scene, .cue, .aud, .rml, .rcss)
-	// so headless smoke tests can open the real project scene & assets without dirtying the workspace CAAssets/.
-	HeadlessTempGuard headlessGuard;
-	fs::path assetRoot;
-	std::error_code ec;
-	if (opt.headlessFrames > 0)
-	{
-		headlessGuard.dir = cacore::CascadedTemp::Root() / ("ed-" + std::to_string(GetCurrentProcessId()));
-		assetRoot = headlessGuard.dir / "CAAssets";
-		fs::create_directories(assetRoot, ec);
-		fs::path const srcAssets = projectRoot / "CAAssets";
-		if (fs::is_directory(srcAssets, ec))
-		{
-			std::error_code iterEc;
-			for (fs::recursive_directory_iterator it(srcAssets, fs::directory_options::skip_permission_denied, iterEc), end;
-				 it != end; it.increment(iterEc))
-			{
-				if (iterEc) break;
-				fs::path const entryPath = it->path();
-				if (it->is_symlink(iterEc)) continue;
-				fs::path const rel = fs::relative(entryPath, srcAssets, iterEc);
-				if (iterEc || rel.empty()) continue;
-				if (it->is_directory(iterEc))
-				{
-					fs::create_directories(assetRoot / rel, iterEc);
-					continue;
-				}
-				if (!it->is_regular_file(iterEc)) continue;
-				std::string ext = entryPath.extension().string();
-				std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-				if (ext == ".shlib") continue; // Recompiled cleanly into isolated temp folder with fresh manifest.
-				fs::path const dstFile = assetRoot / rel;
-				fs::create_directories(dstFile.parent_path(), iterEc);
-				fs::copy_file(entryPath, dstFile, fs::copy_options::overwrite_existing, iterEc);
-			}
-		}
-	}
-	else
-	{
-		assetRoot = projectRoot / "CAAssets";
-		fs::create_directories(assetRoot, ec);
 	}
 
 	// Configure editor environment before CSharpHost boots.
 	SetEnvironmentVariableA("CASCADED_EDITOR", "1");
 	SetEnvironmentVariableA("CASCADED_EDITOR_UI", "imgui");
+	SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_MANAGER", opt.projectManager ? "1" : nullptr);
+	SetEnvironmentVariableA("CASCADED_EDITOR_BACKEND", opt.backend.c_str());
 	SetEnvironmentVariableA("CASCADED_EDITOR_HEADLESS", opt.headlessFrames > 0 ? "1" : nullptr);
 	SetEnvironmentVariableA("CASCADED_IMGUI_DOCKING_FRAME", "1");
 	SetEnvironmentVariableA("CASCADED_IMGUI_CJK_FONT", "1");
-	SetEnvironmentVariableA("CASCADED_EDITOR_SOURCE_DISPLAY", "on");
+	SetEnvironmentVariableA("CASCADED_EDITOR_SOURCE_DISPLAY", opt.projectManager ? "off" : "on");
 	SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
+	SetEnvironmentVariableA("CASCADED_EDITOR_EXIT_REQUEST", nullptr);
 	SetEnvironmentVariableA("CASCADED_EDITOR_UI_HANDLE", nullptr);
 	SetEnvironmentVariableA("CASCADED_PROJECT_SHADER_STATUS", nullptr);
 	SetEnvironmentVariableW(L"CASCADED_REJECTED_PROJECT_SHADER_PATH", nullptr);
-	SetEnvironmentVariableW(L"CASCADED_EDITOR_PROJECT_ROOT", projectRoot.c_str());
-	SetEnvironmentVariableW(L"CASCADED_MOUNTED_PROJECT_ROOT", projectRoot.c_str());
-	if (!gameAssembly.empty())
+	if (opt.projectManager)
 	{
-		SetEnvironmentVariableW(L"CASCADED_GAME_ASSEMBLY", gameAssembly.c_str());
-		SetEnvironmentVariableA("CASCADED_GAME_ASSEMBLY_OPTIONAL", nullptr);
-	}
-	else
-	{
+		SetEnvironmentVariableW(L"CASCADED_EDITOR_PROJECT_ROOT", nullptr);
+		SetEnvironmentVariableW(L"CASCADED_MOUNTED_PROJECT_ROOT", nullptr);
 		SetEnvironmentVariableW(L"CASCADED_GAME_ASSEMBLY", nullptr);
-		bool const hasGameProject = fs::is_regular_file(projectRoot / "Scripting" / "Game" / "Cascaded.Game.csproj", pathEc);
-		SetEnvironmentVariableA("CASCADED_GAME_ASSEMBLY_OPTIONAL", hasGameProject ? "1" : nullptr);
-	}
-
-	if (!initialScene.empty())
-		SetEnvironmentVariableA("CASCADED_EDITOR_INITIAL_SCENE", initialScene.c_str());
-	else
+		SetEnvironmentVariableA("CASCADED_GAME_ASSEMBLY_OPTIONAL", nullptr);
 		SetEnvironmentVariableA("CASCADED_EDITOR_INITIAL_SCENE", nullptr);
+	}
+	else
+	{
+		SetEnvironmentVariableW(L"CASCADED_EDITOR_PROJECT_ROOT", projectRoot.c_str());
+		SetEnvironmentVariableW(L"CASCADED_MOUNTED_PROJECT_ROOT", projectRoot.c_str());
+		if (!gameAssembly.empty())
+		{
+			SetEnvironmentVariableW(L"CASCADED_GAME_ASSEMBLY", gameAssembly.c_str());
+			SetEnvironmentVariableA("CASCADED_GAME_ASSEMBLY_OPTIONAL", nullptr);
+		}
+		else
+		{
+			SetEnvironmentVariableW(L"CASCADED_GAME_ASSEMBLY", nullptr);
+			bool const hasGameProject = fs::is_regular_file(projectRoot / "Scripting" / "Game" / "Cascaded.Game.csproj", pathEc);
+			SetEnvironmentVariableA("CASCADED_GAME_ASSEMBLY_OPTIONAL", hasGameProject ? "1" : nullptr);
+		}
+
+		if (!initialScene.empty())
+			SetEnvironmentVariableA("CASCADED_EDITOR_INITIAL_SCENE", initialScene.c_str());
+		else
+			SetEnvironmentVariableA("CASCADED_EDITOR_INITIAL_SCENE", nullptr);
+	}
 
 	// Enable VSync by default in visible interactive mode (unless explicitly overridden).
 	if (opt.headlessFrames == 0 && EnvTextA("CASCADED_VSYNC").empty() && EnvTextA("CASCADED_DISABLE_VSYNC") != "1")
@@ -1001,11 +1056,20 @@ int main(int argc, char** argv)
 		SetEnvironmentVariableA("CASCADED_EDITOR_PORT", std::to_string(defaultPort).c_str());
 	}
 
-	std::cout << "[CascadedEditor] project=" << projectRoot.string()
-			  << " backend=" << opt.backend
-			  << " assembly=" << (gameAssembly.empty() ? "(none)" : gameAssembly.string())
-			  << " scene=" << (initialScene.empty() ? "(none)" : initialScene)
-			  << " headless=" << opt.headlessFrames << std::endl;
+	if (opt.projectManager)
+	{
+		std::cout << "[CascadedEditor] mode=project-manager backend=" << opt.backend
+				  << " size=" << opt.width << "x" << opt.height
+				  << " headless=" << opt.headlessFrames << std::endl;
+	}
+	else
+	{
+		std::cout << "[CascadedEditor] project=" << projectRoot.string()
+				  << " backend=" << opt.backend
+				  << " assembly=" << (gameAssembly.empty() ? "(none)" : gameAssembly.string())
+				  << " scene=" << (initialScene.empty() ? "(none)" : initialScene)
+				  << " headless=" << opt.headlessFrames << std::endl;
+	}
 
 	int exitCode = 0;
 	{
@@ -1027,7 +1091,10 @@ int main(int argc, char** argv)
 		CA_ADD_MODULE(pModuleManager, CAGeneralReourceSystem);
 		CA_ADD_MODULE(pModuleManager, IMGUIContext);
 		CA_ADD_MODULE(pModuleManager, CSharpHost);
-		CA_ADD_MODULE(pModuleManager, CefWebView);
+		if (!opt.projectManager)
+		{
+			CA_ADD_MODULE(pModuleManager, CefWebView);
+		}
 
 		pModuleManager->LinkModules();
 
@@ -1047,7 +1114,10 @@ int main(int argc, char** argv)
 			return 1;
 		}
 
-		pResources->SetResourceRootPath(assetRoot.generic_string());
+		if (!opt.projectManager)
+		{
+			pResources->SetResourceRootPath(assetRoot.generic_string());
+		}
 
 		auto* mounts = dynamic_cast<graphics_backend::IShaderLibraryMounts*>(pBackend);
 		if (!mounts)
@@ -1067,30 +1137,35 @@ int main(int argc, char** argv)
 		ShaderInfo uiShader;
 		uiShader.path = "Editor::Shaders/Imgui";
 
-		// Scan & mount optional project shaders (2D, 3D, or empty projects all work cleanly).
-		if (release.library.empty())
-			pImporter->ScanSourceDirectory(resourceRoot.generic_string());
-		fs::path const projectShaderLib = release.library.empty() ? (assetRoot / libFilename) : release.library;
-		std::string shaderDiag = mounts->ProjectImportError();
-		if (fs::is_regular_file(projectShaderLib) || fs::is_regular_file(graphics_backend::ShaderManifestPath(projectShaderLib)) || !shaderDiag.empty())
+		// Scan & mount optional project shaders (skipped in Project Manager mode).
+		if (!opt.projectManager)
 		{
-			auto projectMount = mounts->MountShaderLibrary("Project", projectShaderLib, graphics_backend::ShaderManifestPath(projectShaderLib));
-			if (!projectMount)
+			if (release.library.empty())
+				pImporter->ScanSourceDirectory(resourceRoot.generic_string());
+			fs::path const projectShaderLib = release.library.empty() ? (assetRoot / libFilename) : release.library;
+			std::string shaderDiag = mounts->ProjectImportError();
+			if (fs::is_regular_file(projectShaderLib) || fs::is_regular_file(graphics_backend::ShaderManifestPath(projectShaderLib)) || !shaderDiag.empty())
 			{
-				shaderDiag += "\n" + projectMount.error;
-				std::cerr << "[CascadedEditor] Project shader mount warning: " << shaderDiag << "\n";
-				SetEnvironmentVariableW(L"CASCADED_REJECTED_PROJECT_SHADER_PATH", projectShaderLib.c_str());
+				auto projectMount = mounts->MountShaderLibrary("Project", projectShaderLib, graphics_backend::ShaderManifestPath(projectShaderLib));
+				if (!projectMount)
+				{
+					shaderDiag += "\n" + projectMount.error;
+					std::cerr << "[CascadedEditor] Project shader mount warning: " << shaderDiag << "\n";
+					SetEnvironmentVariableW(L"CASCADED_REJECTED_PROJECT_SHADER_PATH", projectShaderLib.c_str());
+				}
+				else
+				{
+					SetEnvironmentVariableW(L"CASCADED_REJECTED_PROJECT_SHADER_PATH", nullptr);
+				}
+				if (!shaderDiag.empty())
+					SetEnvironmentVariableA("CASCADED_PROJECT_SHADER_STATUS", shaderDiag.c_str());
 			}
-			else
-			{
-				SetEnvironmentVariableW(L"CASCADED_REJECTED_PROJECT_SHADER_PATH", nullptr);
-			}
-			if (!shaderDiag.empty())
-				SetEnvironmentVariableA("CASCADED_PROJECT_SHADER_STATUS", shaderDiag.c_str());
 		}
 
 		bool const showWindow = (opt.headlessFrames == 0);
-		std::string const title = "CascadedEditor - " + projectRoot.filename().string() + " [" + opt.backend + "]";
+		std::string const title = opt.projectManager
+			? ("CascadedEditor - Project Manager [" + opt.backend + "]")
+			: ("CascadedEditor - " + projectRoot.filename().string() + " [" + opt.backend + "]");
 		auto weakWin = pWindowSystem->NewWindow(opt.width, opt.height, title, showWindow, showWindow);
 		auto window = weakWin.lock();
 		if (!window)
@@ -1198,6 +1273,10 @@ int main(int argc, char** argv)
 			{
 				std::cerr << "Error: Managed host Tick failed: " << pScriptHost->LastError() << "\n";
 				exitCode = 1;
+				break;
+			}
+			if (EnvTextA("CASCADED_EDITOR_EXIT_REQUEST") == "1" || window->WindowShouldClose())
+			{
 				break;
 			}
 

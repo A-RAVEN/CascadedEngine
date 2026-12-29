@@ -494,68 +494,86 @@ namespace imgui_display
 		ImGui::PopStyleVar(3);
 		ImGuiID const dockspaceId = ImGui::GetID(kDockSpaceName);
 		m_DockSpaceId = dockspaceId;
+		bool const projectManagerMode = ReadEnvFlag("CASCADED_EDITOR_PROJECT_MANAGER");
 		if (!m_DockLayoutBuilt)
 		{
-			// 默认布局（editor-unity-layout design D1，DockBuilder 全在 C++）：Unity 风格 ——
-			// 左 25% Hierarchy 通高 → 余量拆右 1/3（= 根宽 25%）Inspector 通高 → 中央拆底 55%
-			// 单节点（资产浏览器与 Console 同节点页签）→ 中央余量照旧右侧拆一半给 SceneView2（5.2）。
-			// 注意 SplitNode 的比例相对**被拆节点**：直接对余量写 0.25 只得根宽 18.75%，所以右栏写 1/3。
-			// DockBuilder 必须在被 dock 的窗口首次 Begin 之前跑；首帧建完节点后不再重建（本批不做布局持久化）。
 			ImGui::DockBuilderRemoveNode(dockspaceId);
 			ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
 			ImGui::DockBuilderSetNodeSize(dockspaceId, viewport->WorkSize);
-			ImGuiID center = dockspaceId;
-			ImGuiID const left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.25f, nullptr, &center);
-			// 右栏：余量的 1/3（= 根宽 0.25，与左栏对称；对称性由测试的左右栏等宽 ±1px 值断言守住）。
-			ImGuiID rightColumn = 0;
-			ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 1.0f / 3.0f, &rightColumn, &center);
-			// 底部单节点：相对中央列 55%（沿用既有值）。资产浏览器与 Console 都 dock 进它 —— 同节点页签。
-			ImGuiID bottom = 0;
-			ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.55f, &bottom, &center);
-			// 5.2 双 SceneView：中央节点再向右拆一半给 SceneView2。选拆分而不是同节点页签，因为页签
-			// 只有选中页窗真的渲染（另一个 `DockTabIsVisible=false`、内容被跳过），两窗各自捕获中心
-			// 当帧色就不可行；拆成左右两个子节点后两窗同屏可见、各自独立采样。
-			// 中央节点保留 CentralNode 标记（拆分时归"留在原位"的那个子节点），所以没画 SceneView2
-			// 时右侧空节点自动隐藏、中央节点照旧占满剩余区域（3.1 的默认布局读数不受影响）。
-			ImGuiID sceneView2Right = 0;
-			// 注意：返回值是"位于 split 方向"的节点（= out_id_at_dir），不能赋回 center；留在原位的
-			// 那个子节点（out_id_at_opposite_dir）才是新的中央节点。
-			ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.5f, &sceneView2Right, &center);
-			ImGui::DockBuilderDockWindow(kHierarchyWindow, left);
-			ImGui::DockBuilderDockWindow(kInspectorWindow, rightColumn);
-			ImGui::DockBuilderDockWindow(kSceneViewWindow, center);
-			ImGui::DockBuilderDockWindow(kGameViewWindow, center);
-			ImGui::DockBuilderDockWindow(kSceneView2Window, sceneView2Right);
-			ImGui::DockBuilderDockWindow(kConsoleWindow, bottom);
-			ImGui::DockBuilderDockWindow(kAssetBrowserWindow, bottom);
-			// 默认选中中央节点的 SceneView 页签（ED-04 design D1）：显式写入中央节点 SelectedTabId，
-			// 不依赖 BeginOrder 兜底，确保启动默认聚焦 SceneView 而 Game 同节点页签初始隐藏（零冗余渲染）。
-			ImGuiID const sceneTabId = ImHashStr("#TAB", 0, ImHashStr(kSceneViewWindow));
-			if (ImGuiDockNode* centerNode = ImGui::DockBuilderGetNode(center); centerNode != nullptr)
+			if (projectManagerMode)
 			{
-				centerNode->SelectedTabId = sceneTabId;
+				// Project Manager mode (PROJ-02): single full-viewport host node without the 5-panel editor layout.
+				if (ImGuiDockNode* rootNode = ImGui::DockBuilderGetNode(dockspaceId); rootNode != nullptr)
+				{
+					rootNode->LocalFlags |= ImGuiDockNodeFlags_NoTabBar | ImGuiDockNodeFlags_NoUndocking | ImGuiDockNodeFlags_NoSplit;
+				}
+				ImGui::DockBuilderDockWindow("Cascaded Project Manager", dockspaceId);
+				ImGui::DockBuilderFinish(dockspaceId);
+				m_DockCenterNodeId = dockspaceId;
+				m_DockSceneView2NodeId = 0;
+				m_DockLayoutBuilt = true;
+				CA_LOG("IMGUIContext：工程管理器单节点布局已建（全视口宿主 Cascaded Project Manager）");
 			}
-			// 默认选中资产页签（design D1 / 对抗验证验收-003）：imgui 1.91.6 没有
-			// `DockBuilderSetNodeSelectedTab`；不显式设置时，页签选中由按 BeginOrder 排序后的自动选择决定
-			// （实测 1.91.6 的 AutoSelectNewTabs 选中按 BeginOrder 排第一的页签，见本 change 红态②证据：
-			// 删掉设置后默认页签会随画窗顺序变）。这里在 `DockBuilderFinish` 之前把底部
-			// 节点的 `ImGuiDockNode::SelectedTabId`（imgui_internal.h:1908）显式写成资产窗的页签 ID：
-			// 页签 ID = `window->GetID("#TAB")`（imgui_internal.h:2690）= `ImHashStr("#TAB", 0, 窗口 ID)`，
-			// 窗口 ID 在窗口尚未 Begin 时也可按名字算出。不许依赖 BeginOrder 兜底。
-			ImGuiID const assetTabId = ImHashStr("#TAB", 0, ImHashStr(kAssetBrowserWindow));
-			if (ImGuiDockNode* bottomNode = ImGui::DockBuilderGetNode(bottom); bottomNode != nullptr)
+			else
 			{
-				bottomNode->SelectedTabId = assetTabId;
+				// 默认布局（editor-unity-layout design D1，DockBuilder 全在 C++）：Unity 风格 ——
+				// 左 25% Hierarchy 通高 → 余量拆右 1/3（= 根宽 25%）Inspector 通高 → 中央拆底 55%
+				// 单节点（资产浏览器与 Console 同节点页签）→ 中央余量照旧右侧拆一半给 SceneView2（5.2）。
+				// 注意 SplitNode 的比例相对**被拆节点**：直接对余量写 0.25 只得根宽 18.75%，所以右栏写 1/3。
+				// DockBuilder 必须在被 dock 的窗口首次 Begin 之前跑；首帧建完节点后不再重建（本批不做布局持久化）。
+				ImGuiID center = dockspaceId;
+				ImGuiID const left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.25f, nullptr, &center);
+				// 右栏：余量的 1/3（= 根宽 0.25，与左栏对称；对称性由测试的左右栏等宽 ±1px 值断言守住）。
+				ImGuiID rightColumn = 0;
+				ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 1.0f / 3.0f, &rightColumn, &center);
+				// 底部单节点：相对中央列 55%（沿用既有值）。资产浏览器与 Console 都 dock 进它 —— 同节点页签。
+				ImGuiID bottom = 0;
+				ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.55f, &bottom, &center);
+				// 5.2 双 SceneView：中央节点再向右拆一半给 SceneView2。选拆分而不是同节点页签，因为页签
+				// 只有选中页窗真的渲染（另一个 `DockTabIsVisible=false`、内容被跳过），两窗各自捕获中心
+				// 当帧色就不可行；拆成左右两个子节点后两窗同屏可见、各自独立采样。
+				// 中央节点保留 CentralNode 标记（拆分时归"留在原位"的那个子节点），所以没画 SceneView2
+				// 时右侧空节点自动隐藏、中央节点照旧占满剩余区域（3.1 的默认布局读数不受影响）。
+				ImGuiID sceneView2Right = 0;
+				// 注意：返回值是"位于 split 方向"的节点（= out_id_at_dir），不能赋回 center；留在原位的
+				// 那个子节点（out_id_at_opposite_dir）才是新的中央节点。
+				ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.5f, &sceneView2Right, &center);
+				ImGui::DockBuilderDockWindow(kHierarchyWindow, left);
+				ImGui::DockBuilderDockWindow(kInspectorWindow, rightColumn);
+				ImGui::DockBuilderDockWindow(kSceneViewWindow, center);
+				ImGui::DockBuilderDockWindow(kGameViewWindow, center);
+				ImGui::DockBuilderDockWindow(kSceneView2Window, sceneView2Right);
+				ImGui::DockBuilderDockWindow(kConsoleWindow, bottom);
+				ImGui::DockBuilderDockWindow(kAssetBrowserWindow, bottom);
+				// 默认选中中央节点的 SceneView 页签（ED-04 design D1）：显式写入中央节点 SelectedTabId，
+				// 不依赖 BeginOrder 兜底，确保启动默认聚焦 SceneView 而 Game 同节点页签初始隐藏（零冗余渲染）。
+				ImGuiID const sceneTabId = ImHashStr("#TAB", 0, ImHashStr(kSceneViewWindow));
+				if (ImGuiDockNode* centerNode = ImGui::DockBuilderGetNode(center); centerNode != nullptr)
+				{
+					centerNode->SelectedTabId = sceneTabId;
+				}
+				// 默认选中资产页签（design D1 / 对抗验证验收-003）：imgui 1.91.6 没有
+				// `DockBuilderSetNodeSelectedTab`；不显式设置时，页签选中由按 BeginOrder 排序后的自动选择决定
+				// （实测 1.91.6 的 AutoSelectNewTabs 选中按 BeginOrder 排第一的页签，见本 change 红态②证据：
+				// 删掉设置后默认页签会随画窗顺序变）。这里在 `DockBuilderFinish` 之前把底部
+				// 节点的 `ImGuiDockNode::SelectedTabId`（imgui_internal.h:1908）显式写成资产窗的页签 ID：
+				// 页签 ID = `window->GetID("#TAB")`（imgui_internal.h:2690）= `ImHashStr("#TAB", 0, 窗口 ID)`，
+				// 窗口 ID 在窗口尚未 Begin 时也可按名字算出。不许依赖 BeginOrder 兜底。
+				ImGuiID const assetTabId = ImHashStr("#TAB", 0, ImHashStr(kAssetBrowserWindow));
+				if (ImGuiDockNode* bottomNode = ImGui::DockBuilderGetNode(bottom); bottomNode != nullptr)
+				{
+					bottomNode->SelectedTabId = assetTabId;
+				}
+				ImGui::DockBuilderFinish(dockspaceId);
+				m_DockCenterNodeId = center;
+				m_DockSceneView2NodeId = sceneView2Right;
+				m_DockLayoutBuilt = true;
+				CA_LOG("IMGUIContext：默认 docking 布局已建（Unity 风格：左 Hierarchy、右 Inspector、中央 SceneView / "
+					"SceneView2、底部资产浏览器与 Console 同节点页签且默认选中资产页签；中央节点 {}、SceneView2 右侧节点 {}、"
+					"底部页签节点 {}、资产页签 ID {}）",
+					static_cast<unsigned int>(center), static_cast<unsigned int>(sceneView2Right),
+					static_cast<unsigned int>(bottom), static_cast<unsigned int>(assetTabId));
 			}
-			ImGui::DockBuilderFinish(dockspaceId);
-			m_DockCenterNodeId = center;
-			m_DockSceneView2NodeId = sceneView2Right;
-			m_DockLayoutBuilt = true;
-			CA_LOG("IMGUIContext：默认 docking 布局已建（Unity 风格：左 Hierarchy、右 Inspector、中央 SceneView / "
-				"SceneView2、底部资产浏览器与 Console 同节点页签且默认选中资产页签；中央节点 {}、SceneView2 右侧节点 {}、"
-				"底部页签节点 {}、资产页签 ID {}）",
-				static_cast<unsigned int>(center), static_cast<unsigned int>(sceneView2Right),
-				static_cast<unsigned int>(bottom), static_cast<unsigned int>(assetTabId));
 		}
 		ImGui::DockSpace(dockspaceId, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_None);
 		ImGui::End();
@@ -1463,13 +1481,20 @@ namespace imgui_display
 				// 渲成「资产?览器」（4.2 核对记录），补 5 个码点即可，不整块换成 ChineseFull（那会撑爆图集）。
 				// 范围数组用 static 保存：`AddFontFromFileTTF` 只存指针，图集 Build 在本函数末尾才读它。
 				static ImVector<ImWchar> s_cjkGlyphRanges;
+				static char const* const kEditorUiExtraGlyphs =
+					"资产浏览器层级列表选择对象视口等待场景就绪日志未接入"
+					"工程管理器最近新建模板切换导出删除刷新路径覆盖音效物理"
+					"夹误称父目勾功返回退页签搜索过滤清理失效记录已有拉起"
+					"创建打开取消保存放弃改动确认警告错态进行中完成功失"
+					"任会其再务名否命安定所脚至话"
+					"一不与中为也于产以件位作例保修值做停先入全关兼内册写冲击函切初到前加动包匹单占双取口句另只可号后含启器围图在场型壳复外失始字存实容寸对少就尺尾局层嵌工已布常并底建开异弃式引当录径待必恢戏或打找择按换撤擎收改放数文新旋无是景暂有期未本板柄染根格模止正步没法注浏消添渲游源版独玩理用留登的相确移程空突窗立端符等管类糖纹线组结继绪续编缩缺网置能自节范菜行表视览认记试请读象败资路转辑输过运选通部配重销闭间限除面顶项须默预"
+					"·—…（）【】《》：；，。？！、";
 				ImFontGlyphRangesBuilder glyphBuilder;
 				glyphBuilder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
-				glyphBuilder.AddText("资产浏览器层级列表选择对象视口等待场景就绪日志未接入"
-					"一不与中为也于产以件位作例保修值做停先入全关兼内册写冲击函切初到前加动包匹单占双取口句另只可号后含启器围图在场型壳复外失始字存实容寸对少就尺尾局层嵌工已布常并底建开异弃式引当录径待必恢戏或打找择按换撤擎收改放数文新旋无是景暂有期未本板柄染根格模止正步没法注浏消添渲游源版独玩理用留登的相确移程空突窗立端符等管类糖纹线组结继绪续编缩缺网置能自节范菜行表视览认记试请读象败资路转辑输过运选通部配重销闭间限除面顶项须默预");
+				glyphBuilder.AddText(kEditorUiExtraGlyphs);
 				glyphBuilder.BuildRanges(&s_cjkGlyphRanges);
 				io.Fonts->AddFontFromFileTTF(cjkFontPath.c_str(), fontSize, &cjkConfig, s_cjkGlyphRanges.Data);
-				CA_LOG("IMGUIContext：测试中文字体已并入字形图集（{}；范围=常用简体 + 窗标题「资产浏览器」）",
+				CA_LOG("IMGUIContext：中文字体已并入字形图集（{}；范围=常用简体 + kEditorUiExtraGlyphs）",
 				       cjkFontPath);
 			}
 		}

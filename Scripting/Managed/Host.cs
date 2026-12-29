@@ -178,10 +178,13 @@ namespace Scripting.Managed
                 // unified-content-resource-model 1.2（design D1 / D7）：ABI / 布局自检通过之后按**绝对 exe
                 // 目录路径**加载游戏程序集（GameScripts.dll）。缺它必须显式失败：错误码 6 + 日志点名文件，
                 // MUST NOT 静默按「引擎照跑、没有游戏层」继续（同缺 Scripting.Managed 的口径）。
-                bool optionalGameAssembly = Environment.GetEnvironmentVariable("CASCADED_GAME_ASSEMBLY_OPTIONAL") == "1";
-                if (optionalGameAssembly)
+                bool skipGameAssembly = ProjectManagerEnabled ||
+                    Environment.GetEnvironmentVariable("CASCADED_GAME_ASSEMBLY_OPTIONAL") == "1";
+                if (skipGameAssembly)
                 {
-                    LogLine("[游戏] 延迟加载游戏程序集（CASCADED_GAME_ASSEMBLY_OPTIONAL=1）：等待编辑器首次编译激活");
+                    LogLine(ProjectManagerEnabled
+                        ? "[游戏] 工程管理器模式（CASCADED_EDITOR_PROJECT_MANAGER=1）：跳过游戏程序集加载"
+                        : "[游戏] 延迟加载游戏程序集（CASCADED_GAME_ASSEMBLY_OPTIONAL=1）：等待编辑器首次编译激活");
                 }
                 else if (!GameAssembly.Load(out string gameAssemblyError))
                 {
@@ -387,6 +390,7 @@ namespace Scripting.Managed
                 // 引擎窗口/后端表面之前。EditorService.Shutdown 已经调过它一次（幂等），这里兜住
                 // 「壳被单独启动、服务已先关」的路径。
                 Editor.ImGuiEditorShell.Shutdown();
+                Editor.ProjectManagerShell.Shutdown();
                 // 关闭顺序（csharp-render-texture-sampling 任务 3.1）：参数结构 → 纹理 → 图 → 离屏目标
                 // → 后端表面。纹理排在参数结构之后：结构持纹理引用，先放持有者。
                 // A failed native return is quarantined by its session. Still
@@ -554,6 +558,24 @@ namespace Scripting.Managed
                 // `WebViewPanelHost`；门控 `CASCADED_IMGUI_ASSET_BROWSER` = 读数文件路径，不设时零行为）。
                 // 它自己在 OnFrame 里 `SceneView("资产浏览器", 1, tex)` 单调用把 assets.html 画进 dock 窗。
                 AssetBrowserProbe.Tick(s_api);
+                bool projectManager = ProjectManagerEnabled;
+                if (projectManager)
+                {
+                    if (s_system != null)
+                    {
+                        Editor.EditorService.Tick(s_system, s_renderBackend, s_renderTablesBound);
+                    }
+                    if (!offscreen && s_system != null && !s_engineWindowClosed && s_window != null)
+                    {
+                        s_engineWindowClosed = s_window.WindowShouldClose();
+                        if (s_engineWindowClosed)
+                        {
+                            s_window.Dispose();
+                            s_window = null;
+                        }
+                    }
+                    return s_tickCount;
+                }
                 // unified-content-resource-model 1.2：游戏层的每帧钩子。`EnsureBound` 里已经调过
                 // OnEngineReady / OnStart；这里只在引擎就绪之后才把 dt 转给游戏（不会让游戏看到半绑定态）。
                 long gameStartTs = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -754,6 +776,9 @@ namespace Scripting.Managed
 
         private static bool StandalonePlayerEnabled =>
             Environment.GetEnvironmentVariable("CASCADED_STANDALONE_PLAYER") == "1";
+
+        internal static bool ProjectManagerEnabled =>
+            Environment.GetEnvironmentVariable("CASCADED_EDITOR_PROJECT_MANAGER") == "1";
 
         private static void LoadStandaloneInitialScene()
         {

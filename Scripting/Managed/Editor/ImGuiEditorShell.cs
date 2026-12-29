@@ -280,6 +280,8 @@ namespace Scripting.Managed.Editor
         private static ItemRect? s_menuWindowRect;
         private static ItemRect? s_menuSaveRect;
         private static ItemRect? s_menuCloseRect;
+        private static ItemRect? s_menuProjectManagerRect;
+        private static bool s_confirmProjectManager;
         private static ItemRect? s_menuWindowConsoleRect;
         private static ItemRect? s_menuWindowResetRect;
         private static ItemRect? s_toolbarPlayRect;
@@ -454,6 +456,7 @@ namespace Scripting.Managed.Editor
                 ["menu_window_rect"] = s_menuWindowRect is { } mwr ? ItemRectText(mwr) : "-",
                 ["menu_save_rect"] = s_menuSaveRect is { } msr ? ItemRectText(msr) : "-",
                 ["menu_close_rect"] = s_menuCloseRect is { } mcr ? ItemRectText(mcr) : "-",
+                ["menu_project_manager_rect"] = s_menuProjectManagerRect is { } mpm ? ItemRectText(mpm) : "-",
                 ["menu_window_console_rect"] = s_menuWindowConsoleRect is { } mwc ? ItemRectText(mwc) : "-",
                 ["menu_window_reset_rect"] = s_menuWindowResetRect is { } mwrst ? ItemRectText(mwrst) : "-",
                 ["confirm_save_rect"] = confirmSaveRect,
@@ -845,6 +848,7 @@ namespace Scripting.Managed.Editor
             s_menuWindowRect = null;
             s_menuSaveRect = null;
             s_menuCloseRect = null;
+            s_menuProjectManagerRect = null;
             s_menuWindowConsoleRect = null;
             s_menuWindowResetRect = null;
             bool fileMenuOpenThisFrame = false;
@@ -903,6 +907,16 @@ namespace Scripting.Managed.Editor
                     string exportLabel = exporting ? "导出独立游戏 (进行中...)" : "导出独立游戏";
                     if (s_imgui.MenuItem(exportLabel, false, !locked && !exporting && !string.IsNullOrWhiteSpace(contentRoot)))
                         StartStandaloneExportAsync();
+                    s_imgui.Separator();
+                    bool clickPm = s_imgui.MenuItem("工程管理器...", false, !locked && !exporting);
+                    s_menuProjectManagerRect = s_imgui.LastItemRect();
+                    if (clickPm)
+                    {
+                        if (Document.Dirty)
+                            s_confirmProjectManager = true;
+                        else
+                            SwitchToProjectManager();
+                    }
                 }
                 s_imgui.EndMenu();
             }
@@ -955,6 +969,46 @@ namespace Scripting.Managed.Editor
                 s_imgui.EndMenu();
             }
             s_imgui.EndMainMenuBar();
+        }
+
+        private static void SwitchToProjectManager()
+        {
+            if (ProjectManagerStore.LaunchProjectManager(ProjectManagerShell.CurrentBackend, out int childPid, out string err))
+            {
+                Host.LogFromEditor($"[ImGui 壳] 已拉起工程管理器进程（PID {childPid}），正在退出当前编辑器会话");
+                Environment.SetEnvironmentVariable("CASCADED_EDITOR_EXIT_REQUEST", "1");
+            }
+            else
+            {
+                Host.LogFromEditor("[ImGui 壳] 打开工程管理器失败：" + err);
+            }
+        }
+
+        private static void DrawProjectManagerConfirmIfNeeded(string contentRoot)
+        {
+            if (!s_confirmProjectManager || s_imgui == null) return;
+            if (s_imgui.Begin("切换工程管理器确认##ConfirmSwitchPM", 0))
+            {
+                s_imgui.TextWrapped("当前场景有未保存改动，是否保存后再切换到工程管理器？");
+                if (s_imgui.Button("保存并切换##PMConfirmSave"))
+                {
+                    lock (Document) Document.RequestSave(contentRoot);
+                    s_confirmProjectManager = false;
+                    SwitchToProjectManager();
+                }
+                s_imgui.SameLine();
+                if (s_imgui.Button("放弃改动并切换##PMConfirmDiscard"))
+                {
+                    s_confirmProjectManager = false;
+                    SwitchToProjectManager();
+                }
+                s_imgui.SameLine();
+                if (s_imgui.Button("取消##PMConfirmCancel"))
+                {
+                    s_confirmProjectManager = false;
+                }
+            }
+            s_imgui.End();
         }
 
         private static void DrawToolbar()
@@ -1023,6 +1077,7 @@ namespace Scripting.Managed.Editor
             string defaultScene = Environment.GetEnvironmentVariable("CASCADED_EDITOR_INITIAL_SCENE");
             DrawMainMenuBar(contentRoot);
             DrawToolbar();
+            DrawProjectManagerConfirmIfNeeded(contentRoot);
             if (s_focusGameFrames > 0)
             {
                 s_imgui.FocusWindow(GameViewWindow);

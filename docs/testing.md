@@ -945,3 +945,16 @@ python -O Tools/check_editor_launcher.py --interactive --exe out/build/x64-relWi
 python -O -B Tools/check_external_project.py --build-dir out/build/x64-relWithDebugInfo
 python -O -B Tools/check_external_project.py --build-dir out/build/x64-debug
 ```
+
+### 编辑器内置工程管理器双门禁验收（`PROJ-02`）
+
+`CascadedEditor.exe` 支持单二进制双模式：无参交互启动或 `--project-manager` 进入内置 ImGui 工程管理器（零 CEF 子进程、最近工程持久化至 `%APPDATA%\CascadedEngine\recent_projects.json`，可用 `CASCADED_RECENT_PROJECTS_FILE` 隔离覆盖），打开或新建外部工程后按白名单环境变量隔离干净移交至 `CascadedEditor.exe --project "<dir>"` 并优雅退出原管理器进程；`--headless` 模式缺目标参数继续非零拒绝：
+
+```powershell
+# 1) 静默门禁（CJK 静态覆盖、负向 CLI、双后端 --project-manager --headless 10 零可见窗零 CEF）
+python -O -B Tools/check_project_manager.py --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe
+python -O -B Tools/check_project_manager.py --exe out/build/x64-debug/bin/CascadedEditor.exe
+
+# 2) 真实桌面交互门禁（双后端真前台 SendInput 新建外部 3D 工程并无缝移交进入编辑器；锁屏返回退出码 3）
+python -O -B Tools/check_project_manager.py --interactive --backends vulkan d3d12
+```

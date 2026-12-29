@@ -150,7 +150,10 @@ internal static class Program
         // PKG-01 Req 3 Scenario 3: Editor ImGuiEditorShell async standalone export (positive + negative + document preservation)
         VerifyEditorStandaloneExportAsync();
 
-        Console.WriteLine("PASS: windowless source, two scripts, short press, snapshot retention, target switch, 5-action input, standalone nav, split-root authoring and editor async export");
+        // PROJ-02: ProjectManagerStore persistence, dedup, sort, missing/corrupt recovery, validation & clean handoff env
+        VerifyProjectManagerStoreAndHandoff();
+
+        Console.WriteLine("PASS: windowless source, two scripts, short press, snapshot retention, target switch, 5-action input, standalone nav, split-root authoring, editor async export and project manager store");
     }
 
     private static void VerifySplitRootAssetRouting()
@@ -273,6 +276,93 @@ internal static class Program
             // Scene document completely intact
             Check(doc.Key == keyBefore && doc.Dirty == dirtyBefore && doc.Instance.Entities.Count == entityCountBefore,
                 "Active EditorSceneDocument was altered during standalone export");
+        }
+        finally
+        {
+            if (Directory.Exists(scratch)) Directory.Delete(scratch, recursive: true);
+        }
+    }
+
+    private static void VerifyProjectManagerStoreAndHandoff()
+    {
+        string scratch = Path.Combine(Path.GetTempPath(), "cascaded-pm-store-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(scratch);
+        try
+        {
+            string storeFile = Path.Combine(scratch, "recent_projects.json");
+            string projA = Path.Combine(scratch, "AlphaGame");
+            string projB = Path.Combine(scratch, "BetaGame");
+            Directory.CreateDirectory(Path.Combine(projA, "CAResources"));
+            Directory.CreateDirectory(Path.Combine(projB, "CAResources"));
+            File.WriteAllText(Path.Combine(projA, "EditorProject.json"),
+                "{\"schemaVersion\":2,\"name\":\"Alpha Custom\",\"defaultScene\":\"Scenes/Main.scene\"}");
+
+            // 1. RecordOpened + atomic write + dedup + descending timestamp sort
+            var afterA = Scripting.Managed.Editor.ProjectManagerStore.RecordOpened(projA, storeFile);
+            Check(afterA.Count == 1 && afterA[0].Name == "Alpha Custom" && afterA[0].DefaultScene == "Scenes/Main.scene",
+                "ProjectManagerStore RecordOpened A mismatch");
+            System.Threading.Thread.Sleep(20);
+            var afterB = Scripting.Managed.Editor.ProjectManagerStore.RecordOpened(projB, storeFile);
+            Check(afterB.Count == 2 && afterB[0].Name == "BetaGame" && afterB[1].Name == "Alpha Custom",
+                "ProjectManagerStore descending order mismatch");
+            System.Threading.Thread.Sleep(20);
+            // Re-open A with different casing on Windows -> deduplicates and moves to top
+            string projAAlt = OperatingSystem.IsWindows() ? projA.ToUpperInvariant() : projA;
+            var afterA2 = Scripting.Managed.Editor.ProjectManagerStore.RecordOpened(projAAlt, storeFile);
+            Check(afterA2.Count == 2 && afterA2[0].Name == "Alpha Custom" && afterA2[1].Name == "BetaGame",
+                "ProjectManagerStore case-insensitive dedup/reorder mismatch");
+
+            // 2. Missing directory detection + PruneMissing + Remove
+            Directory.Delete(projB, recursive: true);
+            var (reloaded, warn1) = Scripting.Managed.Editor.ProjectManagerStore.Load(storeFile);
+            Check(string.IsNullOrEmpty(warn1) && reloaded.Count == 2, "ProjectManagerStore reload failed");
+            Check(reloaded[0].ExistsOnDisk && !reloaded[1].ExistsOnDisk, "Missing project ExistsOnDisk detection failed");
+            var pruned = Scripting.Managed.Editor.ProjectManagerStore.PruneMissing(storeFile);
+            Check(pruned.Count == 1 && pruned[0].Name == "Alpha Custom", "PruneMissing failed");
+            var removed = Scripting.Managed.Editor.ProjectManagerStore.Remove(projA, storeFile);
+            Check(removed.Count == 0, "Remove failed");
+
+            // 3. Corrupt JSON safe recovery (no crash, empty list + warning)
+            File.WriteAllText(storeFile, "{ corrupt json !!!");
+            var (corruptEntries, corruptWarn) = Scripting.Managed.Editor.ProjectManagerStore.Load(storeFile);
+            Check(corruptEntries.Count == 0 && !string.IsNullOrEmpty(corruptWarn), "Corrupt JSON recovery failed");
+
+            // 4. Create request validation
+            Check(!Scripting.Managed.Editor.ProjectManagerShell.ValidateCreateRequest("", scratch, out _, out _), "Empty name should fail");
+            Check(!Scripting.Managed.Editor.ProjectManagerShell.ValidateCreateRequest("Bad/Name", scratch, out _, out _), "Illegal name should fail");
+            Check(!Scripting.Managed.Editor.ProjectManagerShell.ValidateCreateRequest("AlphaGame", scratch, out _, out _), "Non-empty target dir should fail");
+            Check(Scripting.Managed.Editor.ProjectManagerShell.ValidateCreateRequest("BrandNewGame", scratch, out string validTarget, out _), "Valid name should pass");
+            Check(validTarget.EndsWith("BrandNewGame", StringComparison.OrdinalIgnoreCase), "Valid target path mismatch");
+
+            // 5. Handoff environment sanitizer strips all session CASCADED_* and keeps whitelist + OS vars
+            var dirtyEnv = new System.Collections.Hashtable
+            {
+                ["PATH"] = "C:\\Windows\\System32",
+                ["CASCADED_ENGINE_SDK"] = "C:\\SDK",
+                ["CASCADED_RECENT_PROJECTS_FILE"] = storeFile,
+                ["CASCADED_TMP_DIR"] = "C:\\Tmp",
+                ["CASCADED_EDITOR_PROJECT_MANAGER"] = "1",
+                ["CASCADED_EDITOR_PORT"] = "18599",
+                ["CASCADED_EDITOR_UI_HANDLE"] = "1",
+                ["CASCADED_EDITOR_STOP"] = "1",
+                ["CASCADED_EDITOR_EXIT_REQUEST"] = "1",
+                ["CASCADED_EDITOR_PROJECT_ROOT"] = projA,
+                ["CASCADED_GAME_ASSEMBLY"] = "GameScripts.dll",
+                ["CASCADED_AGENT_DIR"] = "C:\\Agent",
+            };
+            var clean = Scripting.Managed.Editor.ProjectManagerStore.BuildCleanHandoffEnvironment(dirtyEnv);
+            Check(clean.ContainsKey("PATH") && clean["CASCADED_ENGINE_SDK"] == "C:\\SDK" &&
+                  clean["CASCADED_RECENT_PROJECTS_FILE"] == storeFile && clean["CASCADED_TMP_DIR"] == "C:\\Tmp",
+                  "Handoff env lost whitelisted or OS vars");
+            foreach (string forbidden in new[]
+            {
+                "CASCADED_EDITOR_PROJECT_MANAGER", "CASCADED_EDITOR_PORT", "CASCADED_EDITOR_UI_HANDLE",
+                "CASCADED_EDITOR_STOP", "CASCADED_EDITOR_EXIT_REQUEST", "CASCADED_EDITOR_PROJECT_ROOT",
+                "CASCADED_GAME_ASSEMBLY", "CASCADED_AGENT_DIR",
+            })
+            {
+                Check(!clean.ContainsKey(forbidden), $"Handoff env leaked session var {forbidden}");
+            }
         }
         finally
         {

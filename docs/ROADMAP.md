@@ -689,7 +689,7 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
 | PROJ-01 | [`decouple-external-project-and-engine-sdk`](../openspec/changes/archive/2026-12-30-decouple-external-project-and-engine-sdk/evidence/verification.md) | 已归档 2026-12-30 | 只读自包含 Engine SDK（`sdk/msbuild/Cascaded.Game.{props,targets}`、`Tools/stage_engine_sdk.py`）、三套开箱即用外部工程模板（`Templates/{Empty,2D,3D}`）与 UI/CLI 共用脚手架（`Tools/cascaded_project.py`）、`EditorProject.json` v2 严格解析与路径越界防护、外部未预编工程冷加载与实时 `.cs`/`.slang` 热重载、`CefHost`/`export_standalone` 只读 SDK 零写入保护，以及双配置 `Tools/check_external_project.py` 10/10 与全量双门禁绿过。 |
-| PROJ-02 | [`add-editor-project-manager`](../openspec/changes/add-editor-project-manager/proposal.md) | PROJ-01 | 无参双击启动 `CascadedEditor.exe` 进入内置 ImGui 工程管理器（零 CEF 子进程、零 `IImGui` 指纹变化、中文字形零 `?`），通过 `Tools/check_project_manager.py` 双门禁验收：双后端 `--project-manager --headless` 静默通过、最近工程持久化与失效/损坏恢复、真桌面 `SendInput` 新建外部 3D 工程并干净进程移交进入编辑器主窗、编辑器内 `文件 → 工程管理器...` 切换与锁屏 `ENVIRONMENT_BLOCKED`（退出码 `3`）。 |
+| PROJ-02 | [`add-editor-project-manager`](../openspec/changes/archive/2026-12-30-add-editor-project-manager/evidence/verification.md) | 已归档 2026-12-30 | 单二进制双模式内置 ImGui 工程管理器（无参交互或 `--project-manager` 启动、零 CEF 子进程、零 `IImGui` 指纹变化、中文字形 178/178 覆盖零 `?`、`recent_projects.json` 原子持久化与损坏/失效恢复、后台异步新建与构建外部工程、会话环境变量白名单干净进程移交、编辑器 `文件 → 工程管理器...` 切换入口），并通过双配置 `Tools/check_project_manager.py` 静默 + 双后端真桌面 `--interactive` 双门禁与截图目检。 |
 
 #### 后续候选 change
 

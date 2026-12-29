@@ -311,7 +311,18 @@ namespace Scripting.Managed.Editor
             if (s_state == 1)
             {
                 s_state = 2;
-                if (CreateWindowAllowed)
+                if (ProjectManagerShell.Enabled)
+                {
+                    ProjectManagerShell.Start();
+                    if (!ProjectManagerShell.Active)
+                    {
+                        Disable("工程管理器启动失败：" + ProjectManagerShell.LastError);
+                        return;
+                    }
+                    Host.LogFromEditor("[编辑器] 工程管理器模式（CASCADED_EDITOR_PROJECT_MANAGER=1）：仅启动内置 ImGui 工程管理器（零 CEF/项目脚本耦合）");
+                    EmitReadings();
+                }
+                else if (CreateWindowAllowed)
                 {
                     CreateEditorWindow(backend, renderBound);
                 }
@@ -331,6 +342,13 @@ namespace Scripting.Managed.Editor
                     {
                         Disable("ImGui 壳启动失败：" + ImGuiEditorShell.LastError);
                         return;
+                    }
+                    string openedProject = Environment.GetEnvironmentVariable("CASCADED_EDITOR_PROJECT_ROOT");
+                    if (!string.IsNullOrWhiteSpace(openedProject) &&
+                        Environment.GetEnvironmentVariable("CASCADED_EDITOR_HEADLESS") != "1")
+                    {
+                        try { ProjectManagerStore.RecordOpened(openedProject); }
+                        catch (Exception ex) { Host.LogFromEditor("[工程管理器] 记录最近工程失败：" + ex.Message); }
                     }
                     try
                     {
@@ -373,7 +391,11 @@ namespace Scripting.Managed.Editor
                 }
                 // editor-imgui-shell 3.1：ImGui 壳的每帧推进（捕获间隔配置重读等）。资产面板的推进仍由
                 // `Host.Tick` 里更早那次 `AssetBrowserProbe.Tick` 完成（嵌入模式），不在这里重复泵。
-                if (ImGuiShellEnabled)
+                if (ProjectManagerShell.Enabled)
+                {
+                    ProjectManagerShell.Tick();
+                }
+                else if (ImGuiShellEnabled)
                 {
                     ImGuiEditorShell.Tick();
                 }
@@ -476,7 +498,11 @@ namespace Scripting.Managed.Editor
             // 门控 `CASCADED_EDITOR_SOURCE_DISPLAY` 默认 on；off 时这里什么都不注册（内容根源文件叶子照旧枚举）。
             // unified-content-resource-model D4：注册的 C# 显示资源是**游戏程序集** `GameScripts.dll`。
             // 用 LogServiceMarker：注册事实同时进读数文件，C++ 用例（TestCodeSourceDisplay）不依赖 stdout 重定向。
-            if (EditorSourceDisplay.EnsureRegistered())
+            if (ProjectManagerShell.Enabled)
+            {
+                LogServiceMarker("[编辑器] 工程管理器模式跳过源显示提供者注册");
+            }
+            else if (EditorSourceDisplay.EnsureRegistered())
             {
                 LogServiceMarker("[编辑器] 源显示已注册：(shader-library, " +
                                  EditorSourceDisplay.VulkanShaderLibraryPath + ") / (shader-library, " +
@@ -579,6 +605,7 @@ namespace Scripting.Managed.Editor
             // editor-imgui-shell 3.1 / D7：ImGui 壳的关停落点 —— 资产面板控制器 Close + UDF 残留检查，
             // 场景外部纹理先放；先于引擎窗口与后端表面销毁（Host.Shutdown 也是先调本方法）。
             ImGuiEditorShell.Shutdown();
+            ProjectManagerShell.Shutdown();
             if (s_scene != null)
             {
                 s_scene.Dispose();
@@ -1405,8 +1432,17 @@ namespace Scripting.Managed.Editor
             };
             if (command.Name == "ui-query")
             {
-                pending.Shell = CefPanelHost.AgentShellSnapshot();
-                if (ImGuiEditorShell.Active)
+                pending.Shell = ProjectManagerShell.Active
+                    ? new Dictionary<string, object>(StringComparer.Ordinal)
+                    : CefPanelHost.AgentShellSnapshot();
+                if (ProjectManagerShell.Active)
+                {
+                    foreach (KeyValuePair<string, object> pair in ProjectManagerShell.AgentShellSnapshot())
+                    {
+                        pending.Shell[pair.Key] = pair.Value;
+                    }
+                }
+                else if (ImGuiEditorShell.Active)
                 {
                     foreach (KeyValuePair<string, object> pair in ImGuiEditorShell.AgentShellSnapshot())
                     {

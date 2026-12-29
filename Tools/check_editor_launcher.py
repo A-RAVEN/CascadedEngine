@@ -847,8 +847,8 @@ def run_quiet_mode(exe: Path, repo_root: Path, backends: list[str]) -> int:
     require(rc == 0 and "--project" in out, f"--help failed: rc={rc}, out={out}, err={err}")
     print("[check_editor_launcher] --help=PASS")
 
-    rc, out, err, _ = run_editor(exe, [], repo_root, timeout=15)
-    require(rc != 0 and "--project" in err, f"missing --project should fail: rc={rc}, err={err}")
+    rc, out, err, _ = run_editor(exe, ["--headless", "2"], repo_root, timeout=15)
+    require(rc != 0 and "--project" in err, f"headless missing --project should fail: rc={rc}, err={err}")
     print("[check_editor_launcher] negative_missing_project=PASS")
 
     rc, out, err, _ = run_editor(exe, ["--project", "Samples/DoesNotExistProject"], repo_root, timeout=15)
