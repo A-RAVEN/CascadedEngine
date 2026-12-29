@@ -69,7 +69,8 @@ internal static class Program
         TestSameFrameMaxInstancesAndCooldownRollback();
         TestAudioSceneWorldPartialStartupAndSnapshotPreservation();
         TestDeviceLifecycleAndRepeatedDispose();
-        Console.WriteLine("PASS: AudioPackageTests (CAAU importer & .meta, SoundCue rules, same-frame MaxInstances, partial startup survival, Snapshot preservation, 3D-08 move tracking, 3D-09 sub-scene audio, Play/Pause/Stop isolation)");
+        TestSamplePhysicsSandboxCuesDecodeAndAudible();
+        Console.WriteLine("PASS: AudioPackageTests (CAAU importer & .meta, SoundCue rules, same-frame MaxInstances, partial startup survival, Snapshot preservation, 3D-08 move tracking, 3D-09 sub-scene audio, Play/Pause/Stop isolation, PhysicsSandbox3D real .cue decode & audible level)");
     }
 
     private static void TestImporterAndMetaSettings()
@@ -429,6 +430,43 @@ internal static class Program
             Require(nullRt.ActualDeviceMode == AudioDeviceMode.Null, "NullDevice mode mismatch");
             using var offRt = new AudioEngineRuntime(AudioDeviceMode.Offline);
             Require(offRt.ActualDeviceMode == AudioDeviceMode.Offline, "Offline mode mismatch");
+        }
+    }
+
+    private static void TestSamplePhysicsSandboxCuesDecodeAndAudible()
+    {
+        string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", ".."));
+        string sampleContent = Path.Combine(repoRoot, "Samples", "PhysicsSandbox3D", "CAResources");
+        string audioDir = Path.Combine(sampleContent, "Audio");
+        if (!Directory.Exists(audioDir)) return;
+
+        string tempProducts = TempDir();
+        try
+        {
+            string[] cues = Directory.GetFiles(audioDir, "*.cue", SearchOption.TopDirectoryOnly);
+            Require(cues.Length >= 3, $"Expected >= 3 sample .cue files in {audioDir}, got {cues.Length}");
+
+            using var rt = new AudioEngineRuntime(AudioDeviceMode.Offline);
+            rt.SetListener(new Vector3(0f, 4.3f, 6.8f), Vector3.Normalize(new Vector3(0f, -3.4f, -6.8f)), Vector3.UnitY);
+
+            foreach (string cueFull in cues)
+            {
+                string rel = Path.GetRelativePath(sampleContent, cueFull).Replace('\\', '/');
+                var cue = AudioEngineRuntime.LoadCueFile(sampleContent, rel);
+                uint vh = rt.PlayCue(rel, cue, sampleContent, tempProducts, new Vector3(0f, 1.0f, 0f));
+                Require(vh != 0, $"Sample cue '{rel}' failed to start voice");
+                float[] buf = new float[8192 * 2];
+                rt.RenderOffline(buf);
+                float peak = 0f;
+                for (int i = 0; i < buf.Length; ++i) peak = MathF.Max(peak, MathF.Abs(buf[i]));
+                Require(peak > 0.10f, $"Sample cue '{rel}' too quiet at third-person camera distance (peak={peak:F4})");
+                rt.StopAll();
+                rt.AdvanceClock(1.0);
+            }
+        }
+        finally
+        {
+            Directory.Delete(tempProducts, true);
         }
     }
 }

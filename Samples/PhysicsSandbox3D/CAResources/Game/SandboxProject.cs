@@ -27,6 +27,7 @@ public sealed class SandboxProject : IGameScript, IWorkerConsumer, IProjectRende
     private float bgmVolume = 1.0f;
     private float footstepTimer;
     private readonly ThirdPersonCamera3D playCamera = new();
+    private readonly System.Collections.Generic.HashSet<string> loggedAudioErrors = new(StringComparer.OrdinalIgnoreCase);
     private readonly object playLock = new();
 
     internal ThirdPersonCamera3D ActivePlayCamera
@@ -313,8 +314,15 @@ public sealed class SandboxProject : IGameScript, IWorkerConsumer, IProjectRende
 
     private void TryPlayCue(string cuePath, Vector3 position, float volumeScale = 1f)
     {
-        try { audioWorld?.PlayCueAt(cuePath, position, volumeScale); }
-        catch (Exception) { }
+        try
+        {
+            audioWorld?.PlayCueAt(cuePath, position, volumeScale);
+        }
+        catch (Exception ex)
+        {
+            if (loggedAudioErrors.Add(cuePath ?? string.Empty))
+                Console.Error.WriteLine($"[PhysicsSandbox3D][Audio] PlayCueAt('{cuePath}') failed: {ex.Message}");
+        }
     }
 
     private void CleanupPlaySession()
