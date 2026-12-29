@@ -322,10 +322,12 @@ internal static class Program
             var removed = Scripting.Managed.Editor.ProjectManagerStore.Remove(projA, storeFile);
             Check(removed.Count == 0, "Remove failed");
 
-            // 3. Corrupt JSON safe recovery (no crash, empty list + warning)
+            // 3. Corrupt JSON & invalid store path safe recovery (no crash, empty list + warning)
             File.WriteAllText(storeFile, "{ corrupt json !!!");
             var (corruptEntries, corruptWarn) = Scripting.Managed.Editor.ProjectManagerStore.Load(storeFile);
             Check(corruptEntries.Count == 0 && !string.IsNullOrEmpty(corruptWarn), "Corrupt JSON recovery failed");
+            var (badPathEntries, badPathWarn) = Scripting.Managed.Editor.ProjectManagerStore.Load("bad\0path\\recent.json");
+            Check(badPathEntries.Count == 0 && !string.IsNullOrEmpty(badPathWarn), "Invalid store path recovery failed");
 
             // 4. Create request validation
             Check(!Scripting.Managed.Editor.ProjectManagerShell.ValidateCreateRequest("", scratch, out _, out _), "Empty name should fail");

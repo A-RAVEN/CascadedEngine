@@ -6,6 +6,10 @@ add_executable(${PROJECT_NAME}
     GpuExports.cpp
 )
 
+if(MSVC)
+    target_sources(${PROJECT_NAME} PRIVATE CascadedUtf8.manifest)
+endif()
+
 target_link_libraries(${PROJECT_NAME} PRIVATE
     CACore
     ProfilerRuntime
@@ -19,6 +23,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     IOManager
     IMGUIContext
     ScriptHost
+    shell32
 )
 
 if(CA_WITH_TRACY)

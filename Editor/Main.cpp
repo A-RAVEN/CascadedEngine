@@ -1,4 +1,5 @@
 #include <Windows.h>
+#include <shellapi.h>
 
 #include <CACore/CAModuleManager.h>
 #include <CascadedTemp.h>
@@ -29,6 +30,7 @@
 #include <iostream>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 namespace
@@ -75,18 +77,18 @@ bool ParseIntArg(char const* text, int& outValue)
 	return true;
 }
 
-bool ParseArgs(int argc, char** argv, EditorOptions& opt, std::string& error)
+bool ParseArgs(std::vector<std::string> const& args, EditorOptions& opt, std::string& error)
 {
-	for (int i = 1; i < argc; ++i)
+	for (size_t i = 1; i < args.size(); ++i)
 	{
-		std::string arg = argv[i];
+		std::string const& arg = args[i];
 		auto needValue = [&](char const* flag) -> char const* {
-			if (i + 1 >= argc)
+			if (i + 1 >= args.size())
 			{
 				error = std::string("Missing value for ") + flag;
 				return nullptr;
 			}
-			return argv[++i];
+			return args[++i].c_str();
 		};
 
 		if (arg == "--help" || arg == "-h")
@@ -188,12 +190,81 @@ bool ParseArgs(int argc, char** argv, EditorOptions& opt, std::string& error)
 	return true;
 }
 
+std::wstring Utf8ToWide(std::string const& text)
+{
+	if (text.empty()) return {};
+	int const len = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+	if (len <= 0) return {};
+	std::wstring wide(static_cast<size_t>(len), L'\0');
+	MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), len);
+	return wide;
+}
+
+std::string WideToUtf8(std::wstring const& text)
+{
+	if (text.empty()) return {};
+	int const len = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
+	if (len <= 0) return {};
+	std::string utf8(static_cast<size_t>(len), '\0');
+	WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), utf8.data(), len, nullptr, nullptr);
+	return utf8;
+}
+
+fs::path PathFromUtf8(std::string const& text)
+{
+	return fs::path(Utf8ToWide(text));
+}
+
+std::string PathToUtf8(fs::path const& path)
+{
+	return WideToUtf8(path.wstring());
+}
+
+std::string PathToGenericUtf8(fs::path const& path)
+{
+	return WideToUtf8(path.generic_wstring());
+}
+
+std::wstring EnvTextW(wchar_t const* name)
+{
+	DWORD const required = GetEnvironmentVariableW(name, nullptr, 0);
+	if (required == 0) return {};
+	std::wstring buf(required, L'\0');
+	DWORD const written = GetEnvironmentVariableW(name, buf.data(), required);
+	if (written == 0 || written >= required) return {};
+	buf.resize(written);
+	return buf;
+}
+
+std::string EnvTextUtf8(wchar_t const* name)
+{
+	return WideToUtf8(EnvTextW(name));
+}
+
 std::string EnvTextA(char const* name)
 {
-	char buf[4096]{};
-	DWORD n = GetEnvironmentVariableA(name, buf, static_cast<DWORD>(sizeof(buf)));
-	if (n == 0 || n >= sizeof(buf)) return {};
-	return std::string(buf, n);
+	return EnvTextUtf8(Utf8ToWide(name ? std::string(name) : std::string()).c_str());
+}
+
+std::vector<std::string> ReadCommandLineArgsUtf8(int argc, char** argv)
+{
+	int wargc = 0;
+	if (LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &wargc); wargv != nullptr && wargc > 0)
+	{
+		std::vector<std::string> out;
+		out.reserve(static_cast<size_t>(wargc));
+		for (int i = 0; i < wargc; ++i)
+		{
+			out.push_back(WideToUtf8(wargv[i] ? std::wstring(wargv[i]) : std::wstring()));
+		}
+		LocalFree(wargv);
+		return out;
+	}
+	std::vector<std::string> fallback;
+	fallback.reserve(static_cast<size_t>(argc));
+	for (int i = 0; i < argc; ++i)
+		fallback.emplace_back(argv[i] ? argv[i] : "");
+	return fallback;
 }
 
 // Strict recursive-descent JSON parser for EditorProject.json (v1 & v2).
@@ -290,6 +361,7 @@ struct StrictJsonParser
 					{
 						uint32_t cp = 0;
 						if (!ParseHex4(cp)) return false;
+						if (cp == 0u) return false;
 						if (cp >= 0xD800u && cp <= 0xDBFFu)
 						{
 							if (pos + 2 > s.size() || s[pos] != '\\' || s[pos + 1] != 'u') return false;
@@ -444,15 +516,16 @@ fs::path ResolveNormalizedPath(fs::path const& raw, std::error_code& ec)
 	return norm;
 }
 
-bool IsPathStrictlyInside(fs::path const& baseDir, fs::path const& candidate)
+bool IsPathStrictlyInside(fs::path const& baseDir, fs::path const& candidate, bool allowEqual = false)
 {
 	std::error_code ec;
 	fs::path baseNorm = ResolveNormalizedPath(baseDir, ec);
 	if (ec) return false;
 	fs::path candNorm = ResolveNormalizedPath(candidate, ec);
 	if (ec) return false;
+	if (candNorm == baseNorm) return allowEqual;
 	fs::path rel = fs::relative(candNorm, baseNorm, ec);
-	if (ec || rel.empty()) return candNorm == baseNorm;
+	if (ec || rel.empty() || rel == ".") return false;
 	for (auto const& part : rel)
 	{
 		if (part == "..") return false;
@@ -478,7 +551,7 @@ bool LoadProjectManifest(fs::path const& projectRoot, ProjectManifest& out, std:
 	std::ifstream in(manifestPath, std::ios::binary);
 	if (!in)
 	{
-		error = "Failed to open EditorProject.json: " + manifestPath.string();
+		error = "Failed to open EditorProject.json: " + PathToUtf8(manifestPath);
 		return false;
 	}
 	std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -498,12 +571,18 @@ bool LoadProjectManifest(fs::path const& projectRoot, ProjectManifest& out, std:
 	}
 	if (!parser.Consume('}'))
 	{
+		std::unordered_set<std::string> seenKeys;
 		while (true)
 		{
 			std::string key;
 			if (!parser.ParseString(key) || !parser.Consume(':'))
 			{
 				error = "Malformed EditorProject.json: expected key/value pair";
+				return false;
+			}
+			if (!seenKeys.insert(key).second)
+			{
+				error = "Malformed EditorProject.json: duplicate key '" + key + "'";
 				return false;
 			}
 			if (key == "schemaVersion")
@@ -579,19 +658,20 @@ bool LoadProjectManifest(fs::path const& projectRoot, ProjectManifest& out, std:
 
 	if (!out.defaultScene.empty())
 	{
-		fs::path sceneRel(out.defaultScene);
-		if (sceneRel.is_absolute() || !IsPathStrictlyInside(projectRoot, projectRoot / "CAAssets" / sceneRel))
+		fs::path sceneRel = PathFromUtf8(out.defaultScene);
+		fs::path assetsDir = projectRoot / L"CAAssets";
+		if (sceneRel.empty() || sceneRel.is_absolute() || !IsPathStrictlyInside(assetsDir, assetsDir / sceneRel, false))
 		{
-			error = "Invalid EditorProject.json: defaultScene escapes project root ('" + out.defaultScene + "')";
+			error = "Invalid EditorProject.json: defaultScene must stay strictly inside CAAssets/ ('" + out.defaultScene + "')";
 			return false;
 		}
 	}
 	if (out.schemaVersion >= 2 && !out.gameAssembly.empty())
 	{
-		fs::path asmRel(out.gameAssembly);
-		if (asmRel.is_absolute() || !IsPathStrictlyInside(projectRoot, projectRoot / asmRel))
+		fs::path asmRel = PathFromUtf8(out.gameAssembly);
+		if (asmRel.empty() || asmRel.is_absolute() || !IsPathStrictlyInside(projectRoot, projectRoot / asmRel, false))
 		{
-			error = "Invalid EditorProject.json (v2): gameAssembly must stay inside project root ('" + out.gameAssembly + "')";
+			error = "Invalid EditorProject.json (v2): gameAssembly must stay strictly inside project root ('" + out.gameAssembly + "')";
 			return false;
 		}
 	}
@@ -653,7 +733,7 @@ fs::path ResolveEngineSdkDir(fs::path const& exeDir)
 	auto isSdkRoot = [&](fs::path const& dir) -> bool {
 		return !dir.empty() && fs::is_regular_file(dir / "sdk" / "msbuild" / "Cascaded.Game.props", ec);
 	};
-	if (auto envSdk = EnvTextA("CASCADED_ENGINE_SDK"); !envSdk.empty())
+	if (auto envSdk = EnvTextW(L"CASCADED_ENGINE_SDK"); !envSdk.empty())
 	{
 		fs::path cand = ResolveNormalizedPath(fs::path(envSdk), ec);
 		if (!ec && isSdkRoot(cand)) return cand;
@@ -807,9 +887,10 @@ int main(int argc, char** argv)
 		if (cefExit >= 0) return cefExit;
 	}
 
+	std::vector<std::string> const cliArgs = ReadCommandLineArgsUtf8(argc, argv);
 	EditorOptions opt;
 	std::string parseError;
-	if (!ParseArgs(argc, argv, opt, parseError))
+	if (!ParseArgs(cliArgs, opt, parseError))
 	{
 		std::cerr << "Error: " << parseError << "\n\n";
 		PrintUsage(std::cerr);
@@ -824,7 +905,7 @@ int main(int argc, char** argv)
 	std::error_code pathEc;
 	fs::path const exeDir = ResolveExecutableDir();
 	fs::path const sdkRoot = ResolveEngineSdkDir(exeDir);
-	if (!sdkRoot.empty() && EnvTextA("CASCADED_ENGINE_SDK").empty())
+	if (!sdkRoot.empty() && EnvTextW(L"CASCADED_ENGINE_SDK").empty())
 	{
 		SetEnvironmentVariableW(L"CASCADED_ENGINE_SDK", sdkRoot.c_str());
 	}
@@ -833,8 +914,8 @@ int main(int argc, char** argv)
 	fs::path resourceRoot;
 	if (!opt.projectManager)
 	{
-		projectRoot = ResolveNormalizedPath(fs::path(opt.projectPath), pathEc);
-		resourceRoot = projectRoot / "CAResources";
+		projectRoot = ResolveNormalizedPath(PathFromUtf8(opt.projectPath), pathEc);
+		resourceRoot = projectRoot / L"CAResources";
 		if (pathEc || projectRoot.empty() || !fs::is_directory(projectRoot, pathEc) || !fs::is_directory(resourceRoot, pathEc))
 		{
 			std::cerr << "Error: Invalid --project directory '" << opt.projectPath
@@ -848,17 +929,17 @@ int main(int argc, char** argv)
 	// Engine SDK directory remains strictly read-only, CascadedTemp::Root() never throws, and deep
 	// project paths never trip Windows MAX_PATH during headless shader staging.
 	bool const isStandaloneSdk = !sdkRoot.empty() && fs::is_regular_file(sdkRoot / "sdk-manifest.json", pathEc);
-	if (isStandaloneSdk && EnvTextA("CASCADED_TMP_DIR").empty())
+	if (isStandaloneSdk && EnvTextW(L"CASCADED_TMP_DIR").empty())
 	{
 		std::error_code tmpEc;
 		fs::path sdkTmp;
-		if (auto localApp = EnvTextA("LOCALAPPDATA"); !localApp.empty())
+		if (auto localApp = EnvTextW(L"LOCALAPPDATA"); !localApp.empty())
 		{
-			sdkTmp = fs::path(localApp) / "CascadedEngine" / "tmp";
+			sdkTmp = fs::path(localApp) / L"CascadedEngine" / L"tmp";
 		}
 		else if (!projectRoot.empty())
 		{
-			sdkTmp = projectRoot / ".cascaded" / "tmp";
+			sdkTmp = projectRoot / L".cascaded" / L"tmp";
 		}
 		if (!sdkTmp.empty())
 		{
@@ -888,12 +969,22 @@ int main(int argc, char** argv)
 		}
 		release = TrySelectReloadRelease(projectRoot, opt.backend);
 		initialScene = !opt.sceneKey.empty() ? opt.sceneKey : manifest.defaultScene;
+		if (!initialScene.empty())
+		{
+			fs::path sceneRel = PathFromUtf8(initialScene);
+			fs::path assetsDir = projectRoot / L"CAAssets";
+			if (sceneRel.empty() || sceneRel.is_absolute() || !IsPathStrictlyInside(assetsDir, assetsDir / sceneRel, false))
+			{
+				std::cerr << "Error: Scene path must stay strictly inside CAAssets/ ('" << initialScene << "')\n";
+				return 1;
+			}
+		}
 
 		fs::path manifestAssembly;
 		if (!manifest.gameAssembly.empty())
 		{
 			std::error_code candEc;
-			fs::path candidate = ResolveNormalizedPath(projectRoot / manifest.gameAssembly, candEc);
+			fs::path candidate = ResolveNormalizedPath(projectRoot / PathFromUtf8(manifest.gameAssembly), candEc);
 			if (!candEc && !candidate.empty() && fs::is_regular_file(candidate, candEc))
 				manifestAssembly = candidate;
 		}
@@ -904,7 +995,7 @@ int main(int argc, char** argv)
 		if (!opt.assemblyPath.empty())
 		{
 			std::error_code asmEc;
-			gameAssembly = ResolveNormalizedPath(fs::path(opt.assemblyPath), asmEc);
+			gameAssembly = ResolveNormalizedPath(PathFromUtf8(opt.assemblyPath), asmEc);
 			if (asmEc || gameAssembly.empty() || !fs::is_regular_file(gameAssembly, asmEc))
 			{
 				std::cerr << "Error: --assembly file not found: " << opt.assemblyPath << "\n";
@@ -913,7 +1004,7 @@ int main(int argc, char** argv)
 			if (!PathsEquivalentSafe(gameAssembly, release.assembly))
 				release = {};
 		}
-		else if (auto envAsm = EnvTextA("CASCADED_GAME_ASSEMBLY"); !envAsm.empty() && fs::is_regular_file(envAsm, pathEc))
+		else if (auto envAsm = EnvTextW(L"CASCADED_GAME_ASSEMBLY"); !envAsm.empty() && fs::is_regular_file(fs::path(envAsm), pathEc))
 		{
 			gameAssembly = fs::path(envAsm);
 			if (!PathsEquivalentSafe(gameAssembly, release.assembly))
@@ -946,7 +1037,7 @@ int main(int argc, char** argv)
 		}
 		else if (!manifest.gameAssembly.empty())
 		{
-			std::cerr << "Warning: EditorProject.json gameAssembly not found (" << (projectRoot / manifest.gameAssembly).string()
+			std::cerr << "Warning: EditorProject.json gameAssembly not found (" << PathToUtf8(projectRoot / PathFromUtf8(manifest.gameAssembly))
 					  << "); starting editor without prebuilt game assembly.\n";
 		}
 		if (gameAssembly.empty())
@@ -983,7 +1074,7 @@ int main(int argc, char** argv)
 						continue;
 					}
 					if (!it->is_regular_file(iterEc)) continue;
-					std::string ext = entryPath.extension().string();
+					std::string ext = PathToUtf8(entryPath.extension());
 					std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 					if (ext == ".shlib") continue; // Recompiled cleanly into isolated temp folder with fresh manifest.
 					fs::path const dstFile = assetRoot / rel;
@@ -1038,9 +1129,9 @@ int main(int argc, char** argv)
 		}
 
 		if (!initialScene.empty())
-			SetEnvironmentVariableA("CASCADED_EDITOR_INITIAL_SCENE", initialScene.c_str());
+			SetEnvironmentVariableW(L"CASCADED_EDITOR_INITIAL_SCENE", Utf8ToWide(initialScene).c_str());
 		else
-			SetEnvironmentVariableA("CASCADED_EDITOR_INITIAL_SCENE", nullptr);
+			SetEnvironmentVariableW(L"CASCADED_EDITOR_INITIAL_SCENE", nullptr);
 	}
 
 	// Enable VSync by default in visible interactive mode (unless explicitly overridden).
@@ -1064,9 +1155,9 @@ int main(int argc, char** argv)
 	}
 	else
 	{
-		std::cout << "[CascadedEditor] project=" << projectRoot.string()
+		std::cout << "[CascadedEditor] project=" << PathToUtf8(projectRoot)
 				  << " backend=" << opt.backend
-				  << " assembly=" << (gameAssembly.empty() ? "(none)" : gameAssembly.string())
+				  << " assembly=" << (gameAssembly.empty() ? "(none)" : PathToUtf8(gameAssembly))
 				  << " scene=" << (initialScene.empty() ? "(none)" : initialScene)
 				  << " headless=" << opt.headlessFrames << std::endl;
 	}
@@ -1116,7 +1207,7 @@ int main(int argc, char** argv)
 
 		if (!opt.projectManager)
 		{
-			pResources->SetResourceRootPath(assetRoot.generic_string());
+			pResources->SetResourceRootPath(PathToGenericUtf8(assetRoot));
 		}
 
 		auto* mounts = dynamic_cast<graphics_backend::IShaderLibraryMounts*>(pBackend);
@@ -1131,7 +1222,7 @@ int main(int argc, char** argv)
 		auto uiMount = mounts->MountShaderLibrary("Editor", editorShaderLib, graphics_backend::ShaderManifestPath(editorShaderLib));
 		if (!uiMount)
 		{
-			std::cerr << "Error: Failed to mount EditorShaders (" << editorShaderLib.string() << "): " << uiMount.error << "\n";
+			std::cerr << "Error: Failed to mount EditorShaders (" << PathToUtf8(editorShaderLib) << "): " << uiMount.error << "\n";
 			return 1;
 		}
 		ShaderInfo uiShader;
@@ -1141,7 +1232,7 @@ int main(int argc, char** argv)
 		if (!opt.projectManager)
 		{
 			if (release.library.empty())
-				pImporter->ScanSourceDirectory(resourceRoot.generic_string());
+				pImporter->ScanSourceDirectory(PathToGenericUtf8(resourceRoot));
 			fs::path const projectShaderLib = release.library.empty() ? (assetRoot / libFilename) : release.library;
 			std::string shaderDiag = mounts->ProjectImportError();
 			if (fs::is_regular_file(projectShaderLib) || fs::is_regular_file(graphics_backend::ShaderManifestPath(projectShaderLib)) || !shaderDiag.empty())
@@ -1158,14 +1249,14 @@ int main(int argc, char** argv)
 					SetEnvironmentVariableW(L"CASCADED_REJECTED_PROJECT_SHADER_PATH", nullptr);
 				}
 				if (!shaderDiag.empty())
-					SetEnvironmentVariableA("CASCADED_PROJECT_SHADER_STATUS", shaderDiag.c_str());
+					SetEnvironmentVariableW(L"CASCADED_PROJECT_SHADER_STATUS", Utf8ToWide(shaderDiag).c_str());
 			}
 		}
 
 		bool const showWindow = (opt.headlessFrames == 0);
 		std::string const title = opt.projectManager
 			? ("CascadedEditor - Project Manager [" + opt.backend + "]")
-			: ("CascadedEditor - " + projectRoot.filename().string() + " [" + opt.backend + "]");
+			: ("CascadedEditor - " + PathToUtf8(projectRoot.filename()) + " [" + opt.backend + "]");
 		auto weakWin = pWindowSystem->NewWindow(opt.width, opt.height, title, showWindow, showWindow);
 		auto window = weakWin.lock();
 		if (!window)
@@ -1180,7 +1271,7 @@ int main(int argc, char** argv)
 		{
 			auto scheduler = pThreadManager->NewScheduler();
 			auto initGraph = castl::make_shared<graphics_backend::GPUGraph>();
-			pImGui->Initialize(editorConfigDir.generic_string(), window, initGraph.get(), uiShader);
+			pImGui->Initialize(PathToGenericUtf8(editorConfigDir), window, initGraph.get(), uiShader);
 			pBackend->ExecuteGraph(scheduler.get(), initGraph);
 		}
 		ImGui::GetIO().IniFilename = nullptr;

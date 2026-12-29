@@ -340,15 +340,23 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: Project runtime asset directory CAAssets/ not found: {src_assets}", file=sys.stderr)
         return 1
 
+    resolved_assets = src_assets.resolve()
     default_scene = args.scene if args.scene is not None else str(manifest.get("defaultScene", "") or "")
     if default_scene:
-        scene_file = (src_assets / default_scene).resolve()
-        if not scene_file.is_file():
+        if Path(default_scene).is_absolute():
+            print(f"ERROR: Default scene '{default_scene}' must be a relative path inside CAAssets/", file=sys.stderr)
+            return 1
+        scene_file = (resolved_assets / default_scene.replace("\\", "/")).resolve()
+        try:
+            scene_rel = scene_file.relative_to(resolved_assets)
+        except ValueError:
+            print(f"ERROR: Default scene '{default_scene}' escapes CAAssets/", file=sys.stderr)
+            return 1
+        if str(scene_rel) in ("", ".") or not scene_file.is_file():
             print(f"ERROR: Default scene '{default_scene}' not found under {src_assets}", file=sys.stderr)
             return 1
 
     # Validate every .cue asset's referenced .aud pre-imported products exist under CAAssets/.
-    resolved_assets = src_assets.resolve()
     for cue_file in sorted(src_assets.rglob("*.cue")):
         if not cue_file.is_file():
             continue

@@ -6,6 +6,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <mutex>
 
 namespace cef_webview
@@ -111,26 +112,37 @@ namespace cef_webview
 		{
 			return false;
 		}
-		if (FileExists(path))
+		std::error_code ec;
+		std::filesystem::path dir(path);
+		if (std::filesystem::is_directory(dir, ec))
 		{
 			return true;
 		}
-		if (CreateDirectoryW(path.c_str(), nullptr) != FALSE)
+		std::filesystem::create_directories(dir, ec);
+		return !ec && std::filesystem::is_directory(dir, ec);
+	}
+
+	std::wstring EnvTextW(wchar_t const* name)
+	{
+		const DWORD required = GetEnvironmentVariableW(name, nullptr, 0);
+		if (required == 0)
 		{
-			return true;
+			return {};
 		}
-		return GetLastError() == ERROR_ALREADY_EXISTS;
+		std::wstring buffer(required, L'\0');
+		const DWORD written = GetEnvironmentVariableW(name, buffer.data(), required);
+		if (written == 0 || written >= required)
+		{
+			return {};
+		}
+		buffer.resize(written);
+		return buffer;
 	}
 
 	std::string EnvText(char const* name)
 	{
-		char buffer[512] = {};
-		const DWORD length = GetEnvironmentVariableA(name, buffer, static_cast<DWORD>(std::size(buffer)));
-		if (length == 0 || length >= std::size(buffer))
-		{
-			return {};
-		}
-		return std::string(buffer, length);
+		const std::wstring wide = EnvTextW(Utf8ToWide(name ? std::string(name) : std::string()).c_str());
+		return WideToUtf8(wide);
 	}
 
 	int EnvInt(char const* name, int fallback)

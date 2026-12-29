@@ -88,6 +88,85 @@ def clean_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
+def _extract_csharp_string_literals(text: str) -> list[str]:
+    """Lexer-based C# string literal extractor (handles comments, char literals like '\"', verbatim @\"...\", and $\"...\")."""
+    literals: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        # Line comment //
+        if c == "/" and i + 1 < n and text[i + 1] == "/":
+            nl = text.find("\n", i + 2)
+            i = n if nl < 0 else nl + 1
+            continue
+        # Block comment /* ... */
+        if c == "/" and i + 1 < n and text[i + 1] == "*":
+            end = text.find("*/", i + 2)
+            i = n if end < 0 else end + 2
+            continue
+        # Char literal '...' (must skip so '"' never desyncs string parsing!)
+        if c == "'":
+            i += 1
+            while i < n:
+                if text[i] == "\\":
+                    i += 2
+                    continue
+                if text[i] == "'":
+                    i += 1
+                    break
+                i += 1
+            continue
+        # Verbatim string @"..." or $@"..." or @$"..."
+        is_verbatim = False
+        if c == "@" and i + 1 < n and text[i + 1] == '"':
+            is_verbatim = True
+            i += 2
+        elif (
+            (c == "$" and i + 2 < n and text[i + 1] == "@" and text[i + 2] == '"')
+            or (c == "@" and i + 2 < n and text[i + 1] == "$" and text[i + 2] == '"')
+        ):
+            is_verbatim = True
+            i += 3
+        elif c == "$" and i + 1 < n and text[i + 1] == '"':
+            i += 2
+        elif c == '"':
+            i += 1
+        else:
+            i += 1
+            continue
+
+        buf: list[str] = []
+        if is_verbatim:
+            while i < n:
+                if text[i] == '"':
+                    if i + 1 < n and text[i + 1] == '"':
+                        buf.append('"')
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                buf.append(text[i])
+                i += 1
+        else:
+            while i < n:
+                ch = text[i]
+                if ch == "\\":
+                    if i + 1 < n:
+                        buf.append(text[i + 1])
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                if ch == '"':
+                    i += 1
+                    break
+                buf.append(ch)
+                i += 1
+        literals.append("".join(buf))
+    return literals
+
+
 def verify_cjk_glyph_coverage() -> int:
     cpp_path = REPO_ROOT / "IMGUIContext" / "IMGUIContext.cpp"
     cpp_text = cpp_path.read_text(encoding="utf-8")
@@ -104,18 +183,22 @@ def verify_cjk_glyph_coverage() -> int:
     total_cjk: set[str] = set()
     for src_path in checked_files:
         text = src_path.read_text(encoding="utf-8")
-        # Extract non-comment string literals
-        no_line_comments = re.sub(r"//.*", "", text)
-        for lit in re.findall(r'"((?:[^"\\]|\\.)*)"', no_line_comments):
+        file_cjk: set[str] = set()
+        for lit in _extract_csharp_string_literals(text):
             for ch in lit:
                 if "\u4e00" <= ch <= "\u9fff":
+                    file_cjk.add(ch)
                     total_cjk.add(ch)
                     if ch not in extra_chars:
                         missing.append(ch)
+        require(
+            len(file_cjk) >= 10,
+            f"CJK lexer extracted suspiciously few characters ({len(file_cjk)}) from {src_path.name}",
+        )
     missing_unique = sorted(set(missing))
     require(
         not missing_unique,
-        f"CJK characters used in ProjectManager UI missing from kEditorUiExtraGlyphs: {''.join(missing_unique)}",
+        f"CJK characters used in ProjectManager/Editor UI missing from kEditorUiExtraGlyphs: {''.join(missing_unique)}",
     )
     return len(total_cjk)
 

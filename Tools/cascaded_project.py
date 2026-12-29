@@ -78,6 +78,11 @@ def parse_packages(raw_packages: list[str] | None, template: str) -> list[str]:
                 tokens.append(part)
     result: list[str] = []
     seen: set[str] = set()
+    # Templates with mandatory dependencies (e.g. 3D template uses Cascaded.Math3D) always retain them.
+    for required_pkg in TEMPLATE_DEFAULT_PACKAGES[template]:
+        if required_pkg not in seen:
+            seen.add(required_pkg)
+            result.append(required_pkg)
     for tok in tokens:
         canon = CANONICAL_PACKAGES.get(tok.lower())
         if canon is None:

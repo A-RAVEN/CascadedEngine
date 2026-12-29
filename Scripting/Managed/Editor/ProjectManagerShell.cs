@@ -55,6 +55,9 @@ namespace Scripting.Managed.Editor
         private static int s_handoffPid;
         private static string s_statusText = "就绪";
         private static readonly ConcurrentQueue<Action> s_mainThreadQueue = new();
+        private static readonly object s_procLock = new();
+        private static CancellationTokenSource s_createCts;
+        private static Process s_activeToolProcess;
 
         private static ItemRect? s_recentTabRect;
         private static ItemRect? s_createTabRect;
@@ -74,6 +77,7 @@ namespace Scripting.Managed.Editor
 
         private static bool NativeDialogsAllowed =>
             Environment.GetEnvironmentVariable("CASCADED_EDITOR_HEADLESS") != "1" &&
+            Environment.GetEnvironmentVariable("CASCADED_EDITOR_AGENT") != "1" &&
             Environment.GetEnvironmentVariable("CASCADED_DISABLE_NATIVE_DIALOGS") != "1";
 
         private static string DefaultProjectsDirectory()
@@ -131,10 +135,25 @@ namespace Scripting.Managed.Editor
             if (!s_initialized) return;
             s_active = false;
             s_initialized = false;
+            CancelActiveCreateProcess();
             Environment.SetEnvironmentVariable("CASCADED_EDITOR_UI_HANDLE", null);
             s_imgui = null;
             s_uiImpl = null;
             s_uiHandle = 0;
+        }
+
+        private static void CancelActiveCreateProcess()
+        {
+            lock (s_procLock)
+            {
+                try { s_createCts?.Cancel(); } catch (ObjectDisposedException) { }
+                try
+                {
+                    if (s_activeToolProcess != null && !s_activeToolProcess.HasExited)
+                        s_activeToolProcess.Kill(entireProcessTree: true);
+                }
+                catch (Exception) { }
+            }
         }
 
         private static void ReloadRecentList()
@@ -343,7 +362,14 @@ namespace Scripting.Managed.Editor
             s_template3dRect = s_imgui.LastItemRect();
 
             s_imgui.SeparatorText("可选包");
-            s_pkgMath3D = s_imgui.Checkbox("Math3D（3D 数学与相机）", s_pkgMath3D);
+            bool math3dRequired = s_template == "3d" || s_pkgJolt;
+            if (math3dRequired) s_pkgMath3D = true;
+            s_imgui.BeginDisabled(math3dRequired);
+            bool nextMath3D = s_imgui.Checkbox(
+                math3dRequired ? "Math3D（3D 数学与相机，必选）" : "Math3D（3D 数学与相机）",
+                s_pkgMath3D);
+            s_imgui.EndDisabled();
+            s_pkgMath3D = math3dRequired || nextMath3D;
             s_imgui.SameLine();
             bool nextJolt = s_imgui.Checkbox("Jolt（物理模拟）", s_pkgJolt);
             if (nextJolt && !s_pkgJolt) s_pkgMath3D = true;
@@ -498,17 +524,25 @@ namespace Scripting.Managed.Editor
             string template = s_template;
             string backend = CurrentBackend;
             var pkgs = new List<string>();
-            if (s_pkgMath3D || s_pkgJolt) pkgs.Add("Math3D");
+            if (template == "3d" || s_pkgMath3D || s_pkgJolt) pkgs.Add("Math3D");
             if (s_pkgJolt) pkgs.Add("Jolt");
             if (s_pkgAudio) pkgs.Add("Audio");
             if (s_pkgRuntimeUI) pkgs.Add("RuntimeUI");
 
             s_statusText = $"正在创建工程 {name}（{template}）...";
+            var cts = new CancellationTokenSource();
+            lock (s_procLock)
+            {
+                s_createCts?.Dispose();
+                s_createCts = cts;
+            }
+            CancellationToken ct = cts.Token;
 
             _ = Task.Run(() =>
             {
                 try
                 {
+                    ct.ThrowIfCancellationRequested();
                     var newArgs = new List<string>
                     {
                         "-B", toolPath, "new", targetDir,
@@ -530,7 +564,8 @@ namespace Scripting.Managed.Editor
                         newArgs.Add("--engine-sdk");
                         newArgs.Add(sdkRoot);
                     }
-                    var (newRc, newOut) = RunPythonTool(newArgs, Path.GetDirectoryName(targetDir), sdkRoot);
+                    var (newRc, newOut) = RunPythonTool(newArgs, Path.GetDirectoryName(targetDir), sdkRoot, ct);
+                    if (ct.IsCancellationRequested) return;
                     if (newRc != 0)
                     {
                         s_mainThreadQueue.Enqueue(() => s_statusText = $"创建失败（rc={newRc}）：{newOut}");
@@ -548,7 +583,8 @@ namespace Scripting.Managed.Editor
                         buildArgs.Add("--engine-sdk");
                         buildArgs.Add(sdkRoot);
                     }
-                    var (buildRc, buildOut) = RunPythonTool(buildArgs, targetDir, sdkRoot);
+                    var (buildRc, buildOut) = RunPythonTool(buildArgs, targetDir, sdkRoot, ct);
+                    if (ct.IsCancellationRequested) return;
                     if (buildRc != 0)
                     {
                         s_mainThreadQueue.Enqueue(() => s_statusText = $"构建失败（rc={buildRc}）：{buildOut}");
@@ -556,6 +592,10 @@ namespace Scripting.Managed.Editor
                     }
 
                     s_mainThreadQueue.Enqueue(() => OpenProjectAndExit(targetDir));
+                }
+                catch (OperationCanceledException)
+                {
+                    // Project Manager closed while creation/build was running; child process already terminated.
                 }
                 catch (Exception ex)
                 {
@@ -565,7 +605,7 @@ namespace Scripting.Managed.Editor
                 {
                     Volatile.Write(ref s_creating, 0);
                 }
-            });
+            }, ct);
         }
 
         private static string FindProjectCliScript(string sdkRoot)
@@ -590,8 +630,9 @@ namespace Scripting.Managed.Editor
             return null;
         }
 
-        private static (int ExitCode, string Output) RunPythonTool(List<string> args, string workDir, string sdkRoot)
+        private static (int ExitCode, string Output) RunPythonTool(List<string> args, string workDir, string sdkRoot, CancellationToken ct)
         {
+            ct.ThrowIfCancellationRequested();
             var psi = new ProcessStartInfo
             {
                 FileName = "python",
@@ -608,12 +649,32 @@ namespace Scripting.Managed.Editor
                 psi.Environment["CASCADED_ENGINE_SDK"] = sdkRoot;
 
             using var proc = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 python");
-            var errTask = proc.StandardError.ReadToEndAsync();
-            string stdout = proc.StandardOutput.ReadToEnd();
-            string stderr = errTask.GetAwaiter().GetResult();
-            proc.WaitForExit();
-            string combined = string.IsNullOrWhiteSpace(stderr) ? stdout : (stderr + "\n" + stdout);
-            return (proc.ExitCode, combined.Trim());
+            lock (s_procLock)
+            {
+                s_activeToolProcess = proc;
+                if (ct.IsCancellationRequested)
+                {
+                    try { proc.Kill(entireProcessTree: true); } catch (Exception) { }
+                    ct.ThrowIfCancellationRequested();
+                }
+            }
+            try
+            {
+                var errTask = proc.StandardError.ReadToEndAsync();
+                string stdout = proc.StandardOutput.ReadToEnd();
+                string stderr = errTask.GetAwaiter().GetResult();
+                proc.WaitForExit();
+                string combined = string.IsNullOrWhiteSpace(stderr) ? stdout : (stderr + "\n" + stdout);
+                return (proc.ExitCode, combined.Trim());
+            }
+            finally
+            {
+                lock (s_procLock)
+                {
+                    if (ReferenceEquals(s_activeToolProcess, proc))
+                        s_activeToolProcess = null;
+                }
+            }
         }
 
         private static void RevealInExplorer(string path)
@@ -665,16 +726,16 @@ namespace Scripting.Managed.Editor
 
         private static string RunPowerShellFolderPicker(string title, string initialDir)
         {
-            string safeTitle = (title ?? "选择文件夹").Replace("'", "''");
+            string safeTitle = string.IsNullOrWhiteSpace(title) ? "选择文件夹" : title;
             string safeInit = (!string.IsNullOrWhiteSpace(initialDir) && Directory.Exists(initialDir))
-                ? initialDir.Replace("'", "''")
+                ? initialDir
                 : string.Empty;
-            string script =
+            const string script =
                 "Add-Type -AssemblyName System.Windows.Forms; " +
                 "$d = New-Object System.Windows.Forms.FolderBrowserDialog; " +
-                $"$d.Description = '{safeTitle}'; " +
+                "$d.Description = $env:PM_PICK_TITLE; " +
                 "$d.UseDescriptionForTitle = $true; " +
-                (string.IsNullOrEmpty(safeInit) ? string.Empty : $"$d.SelectedPath = '{safeInit}'; ") +
+                "if ($env:PM_PICK_INIT) { $d.SelectedPath = $env:PM_PICK_INIT }; " +
                 "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }";
 
             var psi = new ProcessStartInfo
@@ -685,6 +746,8 @@ namespace Scripting.Managed.Editor
                 RedirectStandardError = true,
                 CreateNoWindow = true,
             };
+            psi.Environment["PM_PICK_TITLE"] = safeTitle;
+            psi.Environment["PM_PICK_INIT"] = safeInit;
             psi.ArgumentList.Add("-NoProfile");
             psi.ArgumentList.Add("-STA");
             psi.ArgumentList.Add("-Command");

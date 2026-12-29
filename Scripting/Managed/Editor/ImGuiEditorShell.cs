@@ -990,11 +990,32 @@ namespace Scripting.Managed.Editor
             if (s_imgui.Begin("切换工程管理器确认##ConfirmSwitchPM", 0))
             {
                 s_imgui.TextWrapped("当前场景有未保存改动，是否保存后再切换到工程管理器？");
+                string saveErr;
+                lock (Document) saveErr = Document.Error;
+                if (!string.IsNullOrEmpty(saveErr))
+                {
+                    s_imgui.TextWrapped("保存失败：" + saveErr);
+                }
                 if (s_imgui.Button("保存并切换##PMConfirmSave"))
                 {
-                    lock (Document) Document.RequestSave(contentRoot);
-                    s_confirmProjectManager = false;
-                    SwitchToProjectManager();
+                    bool savedClean;
+                    bool openedSaveAs;
+                    lock (Document)
+                    {
+                        Document.RequestSave(contentRoot);
+                        openedSaveAs = Document.SaveAsOpen;
+                        savedClean = !Document.Dirty && string.IsNullOrEmpty(Document.Error) && !openedSaveAs;
+                    }
+                    if (savedClean)
+                    {
+                        s_confirmProjectManager = false;
+                        SwitchToProjectManager();
+                    }
+                    else if (openedSaveAs)
+                    {
+                        // Untitled scene opened SaveAs dialog; keep editor open so user can finish saving first.
+                        s_confirmProjectManager = false;
+                    }
                 }
                 s_imgui.SameLine();
                 if (s_imgui.Button("放弃改动并切换##PMConfirmDiscard"))

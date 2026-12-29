@@ -6,7 +6,9 @@
     <_CascadedHostAssembly Condition="'$(_CascadedHostAssembly)' == '' and '$(_CascadedSdkRoot)' != ''">$(_CascadedSdkRoot)sdk\managed\Scripting.Managed.dll</_CascadedHostAssembly>
     <_CascadedAssetGenerator Condition="'$(_CascadedSdkRoot)' != ''">$(_CascadedSdkRoot)sdk\managed\Cascaded.AssetGenerator.dll</_CascadedAssetGenerator>
 
-    <_CascadedPkgNorm>;$(CascadedPackages.Replace(' ', '').Replace(',', ';'));</_CascadedPkgNorm>
+    <_CascadedPkgSemi>$(CascadedPackages.Replace(' ', '').Replace(',', ';'))</_CascadedPkgSemi>
+    <_CascadedPkgUnescaped Condition="'$(_CascadedPkgSemi)' != ''">$([MSBuild]::Unescape($(_CascadedPkgSemi)))</_CascadedPkgUnescaped>
+    <_CascadedPkgNorm>;$(_CascadedPkgUnescaped);</_CascadedPkgNorm>
     <_CascadedUseJolt Condition="$(_CascadedPkgNorm.IndexOf(';Jolt;', System.StringComparison.OrdinalIgnoreCase)) &gt;= 0">true</_CascadedUseJolt>
     <!-- Jolt depends transitively on Math3D -->
     <_CascadedUseMath3D Condition="$(_CascadedPkgNorm.IndexOf(';Math3D;', System.StringComparison.OrdinalIgnoreCase)) &gt;= 0 or '$(_CascadedUseJolt)' == 'true'">true</_CascadedUseMath3D>
@@ -83,8 +85,8 @@
            Condition="!Exists('$(_CascadedAssetGenerator)')"
            Text="CascadedEngine asset generator analyzer not found at '$(_CascadedAssetGenerator)'." />
 
-    <ItemGroup>
-      <_CascadedRequestedPkg Include="$(CascadedPackages.Replace(' ', '').Replace(',', ';'))" />
+    <ItemGroup Condition="'$(_CascadedPkgUnescaped)' != ''">
+      <_CascadedRequestedPkg Include="$(_CascadedPkgUnescaped)" />
       <_CascadedUnknownPkg Include="@(_CascadedRequestedPkg)"
                            Condition="'%(Identity)' != '' and '%(Identity)' != 'Math3D' and '%(Identity)' != 'Jolt' and '%(Identity)' != 'Audio' and '%(Identity)' != 'RuntimeUI'" />
     </ItemGroup>

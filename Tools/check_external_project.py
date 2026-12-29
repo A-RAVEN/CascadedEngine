@@ -515,6 +515,157 @@ def main(argv: list[str] | None = None) -> int:
                 check_png_non_blank(shot, f"{name}/{backend}")
         print("  [7/10] External SDK standalone export & dual-backend CascadedPlayer.exe render verified (4/4)", flush=True)
 
+        # 7b. Multi-package combinations (Jolt transitive Math3D, Audio+RuntimeUI, 3d mandatory Math3D) & Unicode paths/scenes.
+        multi_specs = [
+            (
+                "ThreeDJoltApp",
+                "3d",
+                "Jolt",
+                {"cascaded.math3d.dll", "cascaded.jolt.dll"},
+                {"CascadedJoltNative.dll"},
+                {"CascadedAudioNative.dll", "CascadedRuntimeUiNative.dll"},
+            ),
+            (
+                "TwoDMultiApp",
+                "2d",
+                "Audio,RuntimeUI",
+                {"cascaded.audio.dll", "cascaded.runtimeui.dll"},
+                {"CascadedAudioNative.dll", "CascadedRuntimeUiNative.dll"},
+                {"CascadedJoltNative.dll"},
+            ),
+            (
+                "ThreeDAudioApp",
+                "3d",
+                "Audio",
+                {"cascaded.math3d.dll", "cascaded.audio.dll"},
+                {"CascadedAudioNative.dll"},
+                {"CascadedJoltNative.dll", "CascadedRuntimeUiNative.dll"},
+            ),
+        ]
+        for mname, mtmpl, mpkgs, expected_managed, expected_native, forbidden_native in multi_specs:
+            mdir = projects_root / mname
+            rc, out = run_logged(
+                [sys.executable, "-B", str(proj_cli), "new", str(mdir), "--name", mname, "--template", mtmpl, "--packages", mpkgs],
+                cwd=projects_root,
+                env=clean_env(),
+                log_path=logs_dir / f"new_{mname}.log",
+            )
+            require(rc == 0, f"cascaded_project.py new {mname} failed (rc={rc}):\n{out}")
+            rc, out = run_logged(
+                [sys.executable, "-B", str(proj_cli), "build", str(mdir), "--backend", "vulkan"],
+                cwd=projects_root,
+                env=clean_env(),
+                log_path=logs_dir / f"build_{mname}.log",
+                timeout=180,
+            )
+            require(rc == 0, f"cascaded_project.py build {mname} failed (rc={rc}):\n{out}")
+            mbuild = mdir / ".cascaded" / "build"
+            present_managed = {
+                p.name.lower()
+                for p in mbuild.iterdir()
+                if p.is_file() and p.name.lower().startswith("cascaded.") and p.suffix.lower() == ".dll"
+            }
+            require(
+                present_managed == expected_managed,
+                f"{mname}: multi-package managed DLL mismatch got={sorted(present_managed)} expected={sorted(expected_managed)}",
+            )
+            for nat in expected_native:
+                require((mbuild / nat).is_file(), f"{mname}: missing expected native DLL {nat}")
+            for nat in forbidden_native:
+                require(not (mbuild / nat).exists(), f"{mname}: unexpected native DLL leaked {nat}")
+
+            if mname in ("ThreeDJoltApp", "TwoDMultiApp"):
+                mexp = exports_root / mname
+                rc, out = run_logged(
+                    [
+                        sys.executable, "-B", str(export_cli),
+                        "--project", str(mdir),
+                        "--output", str(mexp),
+                        "--backend", "vulkan",
+                        "--engine-sdk", str(sdk_dir),
+                    ],
+                    cwd=projects_root,
+                    env=clean_env(),
+                    log_path=logs_dir / f"export_{mname}.log",
+                    timeout=180,
+                )
+                require(rc == 0, f"export_standalone.py {mname} failed (rc={rc}):\n{out}")
+                mgame = mexp / "Game"
+                exp_managed = {
+                    p.name.lower()
+                    for p in mgame.iterdir()
+                    if p.is_file() and p.name.lower().startswith("cascaded.") and p.suffix.lower() == ".dll"
+                }
+                require(
+                    exp_managed == expected_managed,
+                    f"Export {mname}: managed DLL mismatch got={sorted(exp_managed)} expected={sorted(expected_managed)}",
+                )
+                for nat in expected_native:
+                    require((mgame / nat).is_file(), f"Export {mname}: missing expected native DLL {nat}")
+                for nat in forbidden_native:
+                    require(not (mgame / nat).exists(), f"Export {mname}: unexpected native DLL leaked {nat}")
+
+        # 7c. Non-ASCII (Chinese) project path, Chinese defaultScene, and Chinese CASCADED_TMP_DIR.
+        cn_proj = projects_root / "中文工程"
+        cn_tmp = work_root / "中文临时目录"
+        cn_tmp.mkdir(parents=True, exist_ok=True)
+        rc, out = run_logged(
+            [sys.executable, "-B", str(proj_cli), "new", str(cn_proj), "--name", "中文工程", "--template", "2d"],
+            cwd=projects_root,
+            env=clean_env(),
+            log_path=logs_dir / "new_cn.log",
+        )
+        require(rc == 0, f"Chinese project creation failed (rc={rc}):\n{out}")
+        orig_scene = cn_proj / "CAAssets" / "Scenes" / "Main.scene"
+        cn_scene = cn_proj / "CAAssets" / "Scenes" / "主场景.scene"
+        shutil.move(str(orig_scene), str(cn_scene))
+        cn_manifest_path = cn_proj / "EditorProject.json"
+        cn_manifest = json.loads(cn_manifest_path.read_text(encoding="utf-8"))
+        cn_manifest["defaultScene"] = "Scenes/主场景.scene"
+        cn_manifest_path.write_text(json.dumps(cn_manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        rc, out = run_logged(
+            [sys.executable, "-B", str(proj_cli), "build", str(cn_proj), "--backend", "vulkan"],
+            cwd=projects_root,
+            env=clean_env({"CASCADED_TMP_DIR": str(cn_tmp)}),
+            log_path=logs_dir / "build_cn.log",
+            timeout=180,
+        )
+        require(rc == 0, f"Chinese project build failed (rc={rc}):\n{out}")
+        rc, out = run_logged(
+            [str(editor_exe), "--project", str(cn_proj), "--backend", "vulkan", "--headless", "5"],
+            cwd=projects_root,
+            env=clean_env({"CASCADED_TMP_DIR": str(cn_tmp)}),
+            log_path=logs_dir / "editor_cn.log",
+            timeout=120,
+        )
+        require(rc == 0, f"Chinese project/tmp/scene Editor headless load failed (rc={rc}):\n{out[-2000:]}")
+        require("boundFrames=5" in out, f"Chinese project Editor missing boundFrames=5:\n{out[-1500:]}")
+        require("Scenes/主场景.scene" in out, f"Chinese defaultScene not preserved cleanly in Editor log:\n{out[-1500:]}")
+        cn_exp = exports_root / "中文导出"
+        rc, out = run_logged(
+            [
+                sys.executable, "-B", str(export_cli),
+                "--project", str(cn_proj),
+                "--output", str(cn_exp),
+                "--backend", "vulkan",
+                "--engine-sdk", str(sdk_dir),
+            ],
+            cwd=projects_root,
+            env=clean_env({"CASCADED_TMP_DIR": str(cn_tmp)}),
+            log_path=logs_dir / "export_cn.log",
+            timeout=180,
+        )
+        require(rc == 0, f"Chinese project export failed (rc={rc}):\n{out}")
+        rc, pout = run_logged(
+            [str(cn_exp / "CascadedPlayer.exe"), "--backend", "vulkan", "--headless", "3"],
+            cwd=cn_exp,
+            env=clean_env({"CASCADED_TMP_DIR": str(cn_tmp)}),
+            log_path=logs_dir / "player_cn.log",
+            timeout=120,
+        )
+        require(rc == 0, f"Chinese project standalone player failed (rc={rc}):\n{pout[-2000:]}")
+        print("  [7b/10] Multi-package (Jolt, Audio+RuntimeUI, 3D+Audio) & Chinese Unicode paths/scenes/tmp passed", flush=True)
+
         # 8. Negative test cases.
         neg_root = work_root / "Negative"
         neg_root.mkdir(parents=True, exist_ok=True)
@@ -607,7 +758,68 @@ def main(argv: list[str] | None = None) -> int:
             log_path=logs_dir / "neg_escape_v2.log",
         )
         require(rc != 0, f"Expected non-zero exit for v2 escaping gameAssembly:\n{out}")
-        print("  [8/10] All 8 negative test cases rejected cleanly", flush=True)
+
+        # 8i. defaultScene escaping CAAssets/ (still inside project root) refused by BOTH Editor AND export_standalone.py.
+        escape_scene_proj = neg_root / "EscapeScene"
+        (escape_scene_proj / "CAResources").mkdir(parents=True)
+        (escape_scene_proj / "CAAssets").mkdir(parents=True)
+        (escape_scene_proj / "outside.scene").write_text("{}", encoding="utf-8")
+        (escape_scene_proj / "EditorProject.json").write_text(
+            json.dumps({"schemaVersion": 2, "name": "EscapeScene", "defaultScene": "../outside.scene"}),
+            encoding="utf-8",
+        )
+        rc, out = run_logged(
+            [str(editor_exe), "--project", str(escape_scene_proj), "--headless", "2"],
+            cwd=neg_root,
+            env=clean_env(),
+            log_path=logs_dir / "neg_escape_scene_editor.log",
+        )
+        require(rc != 0, f"Expected Editor to reject defaultScene='../outside.scene':\n{out}")
+        shutil.copy2(proj_dirs["EmptyApp"] / ".cascaded" / "build" / "GameScripts.dll", escape_scene_proj / "GameScripts.dll")
+        rc, out = run_logged(
+            [
+                sys.executable, "-B", str(export_cli),
+                "--project", str(escape_scene_proj),
+                "--output", str(neg_root / "EscapeSceneOut"),
+                "--assembly", str(escape_scene_proj / "GameScripts.dll"),
+                "--backend", "vulkan",
+                "--engine-sdk", str(sdk_dir),
+            ],
+            cwd=neg_root,
+            env=clean_env(),
+            log_path=logs_dir / "neg_escape_scene_export.log",
+        )
+        require(rc != 0, f"Expected export_standalone.py to reject defaultScene='../outside.scene':\n{out}")
+
+        # 8j. Duplicate schemaVersion key & NUL \u0000 escape refused by CascadedEditor.exe.
+        dup_key_proj = neg_root / "DupKey"
+        (dup_key_proj / "CAResources").mkdir(parents=True)
+        (dup_key_proj / "EditorProject.json").write_text(
+            '{"schemaVersion":2,"schemaVersion":1,"gameAssembly":"../../escape.dll"}',
+            encoding="utf-8",
+        )
+        rc, out = run_logged(
+            [str(editor_exe), "--project", str(dup_key_proj), "--headless", "2"],
+            cwd=neg_root,
+            env=clean_env(),
+            log_path=logs_dir / "neg_dup_key.log",
+        )
+        require(rc != 0, f"Expected Editor to reject duplicate JSON keys:\n{out}")
+
+        nul_key_proj = neg_root / "NulEscape"
+        (nul_key_proj / "CAResources").mkdir(parents=True)
+        (nul_key_proj / "EditorProject.json").write_text(
+            '{"schemaVersion":2,"name":"Bad\\u0000Name"}',
+            encoding="utf-8",
+        )
+        rc, out = run_logged(
+            [str(editor_exe), "--project", str(nul_key_proj), "--headless", "2"],
+            cwd=neg_root,
+            env=clean_env(),
+            log_path=logs_dir / "neg_nul_escape.log",
+        )
+        require(rc != 0, f"Expected Editor to reject \\u0000 in JSON string:\n{out}")
+        print("  [8/10] All 11 negative test cases rejected cleanly", flush=True)
 
         # 9. Strict read-only zero-write invariant on Engine SDK directory.
         sdk_after = snapshot_directory(sdk_dir)

@@ -85,12 +85,12 @@ namespace Scripting.Managed.Editor
 
         internal static (List<RecentProjectEntry> Entries, string Warning) Load(string pathOverride = null)
         {
-            string file = ResolveStorePath(pathOverride);
-            if (!File.Exists(file))
-                return (new List<RecentProjectEntry>(), string.Empty);
-
             try
             {
+                string file = ResolveStorePath(pathOverride);
+                if (!File.Exists(file))
+                    return (new List<RecentProjectEntry>(), string.Empty);
+
                 string raw = File.ReadAllText(file, Encoding.UTF8);
                 var doc = JsonSerializer.Deserialize<RecentProjectsFile>(raw, JsonOptions);
                 if (doc == null || doc.Projects == null)
@@ -279,7 +279,7 @@ namespace Scripting.Managed.Editor
                 foreach (var kv in BuildCleanHandoffEnvironment())
                     psi.Environment[kv.Key] = kv.Value;
 
-                var proc = Process.Start(psi);
+                using var proc = Process.Start(psi);
                 if (proc == null)
                 {
                     error = "拉起 CascadedEditor.exe 失败（Process.Start 返回 null）";

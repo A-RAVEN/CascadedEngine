@@ -52,16 +52,16 @@ namespace cef_webview
 		const std::wstring localesDir = JoinPath(cefDir, L"locales");
 		std::wstring cacheDir;
 		std::wstring logFile;
-		const std::string envCache = EnvText("CASCADED_CEF_CACHE_DIR");
-		const std::string envTmp = EnvText("CASCADED_TMP_DIR");
+		const std::wstring envCache = EnvTextW(L"CASCADED_CEF_CACHE_DIR");
+		const std::wstring envTmp = EnvTextW(L"CASCADED_TMP_DIR");
 		if (!envCache.empty())
 		{
-			cacheDir = Utf8ToWide(envCache);
+			cacheDir = envCache;
 			logFile = JoinPath(cacheDir, L"cef.log");
 		}
 		else if (!envTmp.empty())
 		{
-			cacheDir = JoinPath(Utf8ToWide(envTmp), L"cef-cache");
+			cacheDir = JoinPath(envTmp, L"cef-cache");
 			logFile = JoinPath(cacheDir, L"cef.log");
 		}
 		else

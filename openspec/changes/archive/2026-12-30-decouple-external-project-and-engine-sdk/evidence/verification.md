@@ -39,3 +39,13 @@
 | `python -O -B Tools/check_editor_launcher.py`（静默） | RelWithDebInfo & Debug | PASS |
 | `python -O -B Tools/check_editor_launcher.py --interactive` | Vulkan & D3D12 | PASS |
 | `python -O -B Tools/check_standalone_player.py`（静默 + `--interactive`） | Vulkan & D3D12 | PASS |
+
+## 4. 双独立复审修订补录（Remediation Addendum）
+
+针对双独立复审者（执行验收复审 + 实现与对抗回归复审）检出的问题完成全量修复并在双配置上复验通过：
+- **[B1] MSBuild 多包解析**：`sdk/msbuild/Cascaded.Game.targets` 通过 `[MSBuild]::Unescape(...)` 解转义 `;`，修复多包列表（如 `Math3D;Jolt`、`Audio,RuntimeUI`）误报 `CASCADED003`；新增 `ThreeDJoltApp`、`TwoDMultiApp`、`ThreeDAudioApp` 多包构建与独立导出验证。
+- **[B2] `defaultScene` 越界收紧**：`Editor/Main.cpp`（含 CLI `--scene` 与清单 `defaultScene`）及 `Tools/export_standalone.py` 均强制校验 `defaultScene` 严格位于 `CAAssets/` 内（拦截 `../outside.scene` 与目录本身 `.`）。
+- **[B3] 非 ASCII（中文）路径 / 场景 / `CASCADED_TMP_DIR`**：为 `CascadedEditor`、`CascadedPlayer`、`ShaderLibraryCompiler` 嵌入 `Editor/CascadedUtf8.manifest`（Windows UTF-8 Active Code Page）；`Editor/Main.cpp` 全量改用 `CommandLineToArgvW` + UTF-8↔UTF-16 路径与 `Get/SetEnvironmentVariableW`；`CefWebView/private/CefCommon.{h,cpp}` 与 `CefHost.cpp` 改用动态 `EnvTextW` 与递归 `create_directories`。新增中文工程目录（`中文工程`）+ 中文场景（`Scenes/主场景.scene`）+ 中文 `CASCADED_TMP_DIR`（`中文临时目录`）端到端编辑器加载 + 独立导出 + Player 运行回归。
+- **[M3] 3D 模板必选 `Math3D`**：`Tools/cascaded_project.py` 在 `template == "3d"` 时自动保留 `Math3D` 依赖，避免 `--template 3d --packages Audio` 触发 `CS0246`。
+- **[M4] `EditorProject.json` 严格校验**：`Editor/Main.cpp` 拒绝顶层重复键（防止重复 `schemaVersion` 降级绕过 v2 约束）与 `\u0000` 空字符转义。
+- **复验结果**：`RelWithDebInfo` & `Debug` 双配置构建通过；`python -O Tools/check_external_project.py` 双配置均 **PASS（10/10，含 7b 多包+中文路径与 11 项负向用例）**；`CoreTests`、`check_interface_encapsulation.py`（0 违规）、`check_editor_launcher.py`（双配置静默 + 双后端 `--interactive`）、`check_standalone_player.py`（静默）全绿。

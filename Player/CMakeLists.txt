@@ -6,6 +6,10 @@ add_executable(${PROJECT_NAME}
     GpuExports.cpp
 )
 
+if(MSVC)
+    target_sources(${PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/Editor/CascadedUtf8.manifest)
+endif()
+
 target_link_libraries(${PROJECT_NAME} PRIVATE
     CACore
     ProfilerRuntime

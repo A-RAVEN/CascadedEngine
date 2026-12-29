@@ -34,6 +34,7 @@ namespace cef_webview
 	bool EnsureDirectory(std::wstring const& path);
 
 	std::string EnvText(char const* name);
+	std::wstring EnvTextW(wchar_t const* name);
 	int EnvInt(char const* name, int fallback);
 
 	// 一次 CEF 进程内日志（带模块前缀，写 stdout 与调试输出）。只有 CEF 面板相关路径调用它。
