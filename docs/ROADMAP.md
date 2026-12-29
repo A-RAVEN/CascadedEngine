@@ -651,13 +651,22 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | 3D-08 | [`track-stable-asset-references`](../openspec/changes/archive/2026-12-28-track-stable-asset-references/evidence/verification.md) | 已归档 2026-12-28 | Godot 4 混合资源身份（自有文件头 `assetGuid` + 外部旁路 `.meta` + 目录零 `.meta`）、`AssetIdentityIndex` 冲突/孤儿诊断、`AssetRef<T>` 与 `SceneCodec` v5 双写 `{ guid, path }` 引用及旧版纯路径兼容、受控跨目录 `move` / 副本重签 `DuplicateEntry` 与 `.meta` 自动联动（资产浏览器隐藏 `.meta` 并在右键支持移动到目录），以及只读静态校验脚本 `Tools/check_assets.py`（双配置构建、全量测试与静默门禁全绿）。 |
 | 3D-09 | [`instantiate-nested-scenes`](../openspec/changes/archive/2026-12-28-instantiate-nested-scenes/evidence/verification.md) | 已归档 2026-12-28 | 统一 `.scene` 实体集合复用（零 `.prefab` 双轨格式）：单/多实体子 `.scene` 多次实例化、通用内部实体引用重映射（如 `transform.parent` 不串台）、多层递归嵌套与循环引用强拦截、`SceneCodec` v5 `SceneInstanceLink` 覆盖清单与同步/提取/回写/还原/解包（含源 `.scene` 改名移动不断链与缺源保护），以及资产浏览器「实例化到当前场景」/Inspector 集成与试玩隔离（双配置静默门禁与双后端真桌面 `--interactive` 门禁及高清截图目检全绿）。 |
 
+#### 已立项待执行（可选音效引擎包）
+
+> **架构裁定（2026-12-29）**：
+> - **可选包隔离 + 自研混音核 + 双载荷 `CAAU`（`.aud`）产物（`AUD-01`）**：参照 `Packages/Jolt` 落地为独立可选包 `Packages/Audio`（零侵入默认构建与无音频/2D 工程）；底层仅用裁剪版 `miniaudio`（`MA_NO_ENGINE` / `MA_NO_NODE_GRAPH`）处理跨平台设备回调与解码，核心无锁混音/Voice 池/虚声道/总线树/DSP/3D 空间化 100% 自研 C++20 并支持无声卡离线确定性渲染验收；参照 `CATX`/`.tex` 与 `CAMH`/`.mesh` 建立 `CAAU`（`.aud`）二进制音频产物（统一头 + 短音效预解码 PCM / 长音频压缩流双载荷），导入参数可选挂入 `3D-08` 旁路 `.meta`。
+
+| 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
+| --- | --- | --- | --- |
+| AUD-01 | [`add-optional-audio-engine-package`](../openspec/changes/add-optional-audio-engine-package/proposal.md) | 3D-08、3D-09（引擎默认构建零依赖） | 独立可选包 `Packages/Audio`（`CascadedAudioNative.dll` + `Cascaded.Audio.dll`）、双载荷 `CAAU`（`.aud`）音频导入器（短音效预解码 PCM + 长音频压缩流 + `.meta` 导入配置）、自研 C++20 无锁实时混音核（SPSC 命令队列、64 槽 Voice 池/优先级抢占/虚声道、防爆音 Ramp、`Master`←`BGM`/`SFX`/`UI`/`Voice`+`Reverb` 总线树、Biquad/Freeverb/Ducking/Limiter、3D 空间化与离线确定性渲染）、C# `SoundCue`/`audio.listener`/`audio.source`/`AudioSceneWorld` 试玩隔离与 `Samples/PhysicsSandbox3D` 程序化无版权音效实装。 |
+
 #### 后续候选 change
 
 下表为排期建议，尚未创建 OpenSpec 工件。前置列标明可以并行的部分。
 
 | 方向 | 编号与候选名 | 前置 | 预期结果 |
 | --- | --- | --- | --- |
-| 音效引擎包 | AUD-01 `add-optional-audio-engine-package` | 可独立推进 | 作为可选包 `Packages/Audio` 落地（引擎默认构建零音频依赖）：仅借 `miniaudio` 处理跨平台音频设备回调与 WAV/OGG/MP3/FLAC 流式解码，自研 C++ 无锁实时混音核（固定容量 Voice 池、优先级抢占/虚声道、Master→BGM/SFX/UI/Voice 总线树、基础 DSP 滤波/限幅/混响/闪避、3D 衰减与声像，预留 Steam Audio 声学节点挂点），C# 侧直接复用 `[GameAsset]` / `[SceneComponent]` 提供 `SoundCue`（随机变体/音高/冷却）、`AudioMixer` 快照、`audio.source` / `audio.listener` 组件，并联动编辑器试听与 Play/Pause/Stop 生命周期。 |
+| 资产身份策略下放 | ASSET-05 `declare-asset-identity-storage-per-type` | 3D-08（可独立推进） | 将当前集中在 `AssetMeta.cs` 中的硬编码身份存储判定（是否生成旁路 `.meta` / 文件头内嵌 `assetGuid` / 不分配身份）下放到资源类型能力契约（如 `AssetIdentityStorageMode`: `None` / `EmbeddedHeader` / `SidecarMeta` 挂载至 `AssetTypeCapabilities` 或资源类型描述符），支持引擎内置类型、可选包与工程自定义扩展名各自声明身份存储策略与跨大类改后缀守卫，同时为未显式登记的未知文件和无程序集离线扫描保留默认兜底规则。 |
 | 运行时 UI 包 | UI-01 `add-optional-runtime-ui-package` | 可独立推进 | 作为可选包 `Packages/RuntimeUI` 落地（2D/3D 共用，与编辑器 ImGui/CEF 解耦，引擎默认构建零耦合）：立项时在两条免费商用路线间拍板——首选 `RmlUi`（MIT，薄 `RenderInterface` 直连 `GPUGraph` 双后端，开箱即用 Flexbox/CSS 动画/九宫格/滚动/输入/MVVM/FreeType 中文排版与热重载），或轻量自研路线 `Yoga`/`Clay` 布局 + C# 2D 精灵与字体合批；支持在 `Game` 视口与独立窗口渲染游戏内 HUD/菜单并正确处理焦点输入隔离。 |
 
 **优先跑通试玩。** 资源身份和 Prefab 依次推进，这条线可与物理和角色控制并行，首个手工摆放的关卡无需等待两者。沙盒可玩后，按内容需要分别立项骨骼与动画采样、蒙皮接入、空间音频和运行时 UI。蒙皮与图形开发线共同核对接口。阶段 7 用同一工程验证独立发布。
