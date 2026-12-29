@@ -174,7 +174,7 @@ def include_ecs(project):
     sample = ROOT / "Samples/Ecs"
     content = project / "CAResources"
     shutil.copyfile(sample / "CAResources/Game.cs", content / "EcsGame.cs")
-    shutil.copyfile(sample / "CAResources/Movement.scene", content / "Level.scene")
+    shutil.copyfile(sample / "CAAssets/Movement.scene", content / "Level.scene")
     shutil.copyfile(ROOT / "Test/EcsEditor/PlayProbe.cs", content / "PlayProbe.cs")
     path = project / "Scripting/Game/Cascaded.Game.csproj"
     tree = ET.parse(path)
@@ -284,7 +284,7 @@ def main():
         expected = [f"{version} {action}" for version in "AAAAB" for action in ("start", "moved", "disposed")]
         if events != expected:
             raise AssertionError(f"ECS lifecycle: {events}")
-        if (content / "Level.scene").read_bytes() != (ROOT / "Samples/Ecs/CAResources/Movement.scene").read_bytes():
+        if (content / "Level.scene").read_bytes() != (ROOT / "Samples/Ecs/CAAssets/Movement.scene").read_bytes():
             raise AssertionError("Play changed the persisted scene")
         print("Checked: five isolated ECS worlds, initial positions, movement, stale handles and scene file")
     print(f"{args.backend} editor module lifecycle, factory recovery and reload: pass", flush=True)

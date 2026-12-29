@@ -1141,8 +1141,9 @@ namespace Scripting.Managed.Editor
                     try
                     {
                         if (!ImGuiEditorShell.Active) throw new InvalidOperationException("资产创作未启用");
-                        if (!TryResolveContentRoot(out _, out string root, out string problem))
+                        if (!TryResolveContentRoot(out string resourceRoot, out string sourceRoot, out string problem))
                             throw new InvalidOperationException(problem);
+                        string assetRoot = ResolveEffectiveAssetRoot(resourceRoot, sourceRoot, out bool splitRoots);
                         if (command.Directory != null && IsRestrictedAssetPath(command.Directory))
                             throw new InvalidOperationException("不能在构建或虚拟目录新建资产");
                         if (command.AssetAction == "create")
@@ -1160,14 +1161,17 @@ namespace Scripting.Managed.Editor
                             throw new InvalidOperationException("不能操作构建或虚拟目录中的条目");
                         if (command.AssetAction == "rename")
                         {
-                            string candidatePath = Path.Combine(root, (command.DetailPath ?? string.Empty).Replace('/', Path.DirectorySeparatorChar));
+                            string owner = splitRoots
+                                ? ResolveOwningRoot(assetRoot, sourceRoot, command.DetailPath, preferAssets: true)
+                                : sourceRoot;
+                            string candidatePath = Path.Combine(owner, (command.DetailPath ?? string.Empty).Replace('/', Path.DirectorySeparatorChar));
                             bool renamingDir = Directory.Exists(candidatePath);
                             if ((renamingDir && IsRestrictedAssetPath(command.NewName)) ||
                                 (!renamingDir && command.NewName != null &&
                                  command.NewName.EndsWith(".shlib", StringComparison.OrdinalIgnoreCase)))
                                 throw new InvalidOperationException("目标名称不能为构建或虚拟目录名");
                         }
-                        var result = AssetAuthoring.Execute(client, command, root);
+                        var result = AssetAuthoring.Execute(client, command, assetRoot, sourceRoot, splitRoots);
                         Enqueue(client, EditorProtocol.BuildAuthoringResult(command.RequestId, result));
                     }
                     catch (Exception ex)
@@ -1181,10 +1185,16 @@ namespace Scripting.Managed.Editor
                     try
                     {
                         if (!ImGuiEditorShell.Active) throw new InvalidOperationException("场景编辑器未启用");
-                        if (!TryResolveContentRoot(out _, out string contentRoot, out string problem))
+                        if (!TryResolveContentRoot(out string resourceRoot, out string sourceRoot, out string problem))
                             throw new InvalidOperationException(problem);
+                        string assetRoot = ResolveEffectiveAssetRoot(resourceRoot, sourceRoot, out bool splitRoots);
+                        bool isObj = command.SceneAction == "add-mesh" ||
+                                     (command.DetailPath != null && command.DetailPath.EndsWith(".obj", StringComparison.OrdinalIgnoreCase));
+                        string targetRoot = splitRoots
+                            ? (isObj ? sourceRoot : ResolveOwningRoot(assetRoot, sourceRoot, command.DetailPath, preferAssets: true))
+                            : sourceRoot;
                         var message = ImGuiEditorShell.ApplySceneAction(command.SceneGeneration, command.SceneAction,
-                            contentRoot, command.DetailPath);
+                            targetRoot, command.DetailPath);
                         Enqueue(client, EditorProtocol.BuildSceneResult(command.RequestId, message));
                     }
                     catch (Exception ex)
@@ -1610,17 +1620,18 @@ namespace Scripting.Managed.Editor
         {
             try
             {
-                if (!TryResolveContentRoot(out _, out string contentRoot, out string rootError))
+                if (!TryResolveContentRoot(out string resourceRoot, out string sourceRoot, out string rootError))
                 {
-                    // 详情请求同样要内容根（文件 stat / 模块源存在性都以内容根为基准）：根不可用时显式报错，
-                    // 不返回假详情（PROTOCOL.md 2.7 的失败语义）。
                     Enqueue(client, EditorProtocol.BuildError(command.RequestId,
                         EditorProtocol.ErrorAssetDetails, rootError));
                     return;
                 }
+                string assetRoot = ResolveEffectiveAssetRoot(resourceRoot, sourceRoot, out bool splitRoots);
+                string owningRoot = splitRoots
+                    ? ResolveOwningRoot(assetRoot, sourceRoot, command.DetailPath, preferAssets: true)
+                    : sourceRoot;
                 if (EditorSourceDisplay.Enabled)
                 {
-                    // 幂等：详情可能在第一次 list-assets 之前到达（路由表还没装），这里补齐注册。
                     EditorSourceDisplay.EnsureRegistered();
                 }
                 IDisplayProvider provider = AssetDisplayProviders.Resolve(command.DetailKind, command.DetailPath);
@@ -1628,7 +1639,7 @@ namespace Scripting.Managed.Editor
                 {
                     Path = command.DetailPath,
                     Kind = command.DetailKind,
-                    ContentRoot = contentRoot,
+                    ContentRoot = owningRoot,
                 };
                 AssetDetails details = provider.DescribeDetails(context);
                 // 形状校验：提供者必须回请求的 path/kind（不为空且逐字回填），否则视为无法回答。
@@ -1662,6 +1673,53 @@ namespace Scripting.Managed.Editor
         /// 资源根（shLib 所在）、`contentRoot` 是枚举/详情根。全部在主线程命令执行内做完。
         /// </summary>
         internal static string ContentRootCache { get; private set; }
+        internal static string AssetRootCache { get; private set; }
+        internal static string SourceRootCache { get; private set; }
+
+        internal static bool UsesSplitAssetRoot(string resourceRoot)
+        {
+            if (string.IsNullOrWhiteSpace(resourceRoot)) return false;
+            string leaf = Path.GetFileName(Path.TrimEndingDirectorySeparator(resourceRoot));
+            return string.Equals(leaf, "CAAssets", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static string ResolveEffectiveAssetRoot(string resourceRoot, string sourceRoot, out bool splitRoots)
+        {
+            splitRoots = UsesSplitAssetRoot(resourceRoot);
+            if (!splitRoots) return resourceRoot;
+            string sourceProject = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(sourceRoot)) ?? string.Empty;
+            string resParent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(resourceRoot)) ?? string.Empty;
+            // Headless launcher mirrors projectRoot/CAAssets into a temp CAAssets folder; use resourceRoot directly there.
+            if (string.Equals(sourceProject, resParent, StringComparison.OrdinalIgnoreCase) ||
+                Environment.GetEnvironmentVariable("CASCADED_EDITOR_HEADLESS") == "1")
+            {
+                return resourceRoot;
+            }
+            // When CASCADED_EDITOR_PROJECT_ROOT overrides to a different project (e.g. emptyProjectRoot test),
+            // bind to that project's own CAAssets/ instead of leaking files from another project's resourceRoot.
+            return Path.Combine(sourceProject, "CAAssets");
+        }
+
+        internal static string ResolveOwningRoot(string assetRoot, string sourceRoot, string relativePath, bool preferAssets = true)
+        {
+            string norm = (relativePath ?? string.Empty).Trim().Replace('/', Path.DirectorySeparatorChar);
+            if (norm.Length > 0 && norm != "." && !Path.IsPathRooted(norm))
+            {
+                string first = preferAssets ? assetRoot : sourceRoot;
+                string second = preferAssets ? sourceRoot : assetRoot;
+                if (!string.IsNullOrWhiteSpace(first) && Directory.Exists(first))
+                {
+                    string p1 = Path.Combine(first, norm);
+                    if (File.Exists(p1) || Directory.Exists(p1)) return first;
+                }
+                if (!string.IsNullOrWhiteSpace(second) && Directory.Exists(second))
+                {
+                    string p2 = Path.Combine(second, norm);
+                    if (File.Exists(p2) || Directory.Exists(p2)) return second;
+                }
+            }
+            return preferAssets && !string.IsNullOrWhiteSpace(assetRoot) ? assetRoot : sourceRoot;
+        }
 
         private static bool TryResolveContentRoot(out string resourceRoot, out string contentRoot,
             out string errorMessage)
@@ -1675,8 +1733,6 @@ namespace Scripting.Managed.Editor
                 errorMessage = "资产根不可用：" + Host.EditorResourceFacadeError;
                 return false;
             }
-            // 根空串先判空、目录不存在先 Directory.Exists 判：两条都在把路径交给 Directory.EnumerateFiles
-            // 之前分流（空串 / 部分非法字符会在枚举里抛 ArgumentException）。
             resourceRoot = registry.GetResourceRootPath();
             NoteNativeCall();
             if (string.IsNullOrEmpty(resourceRoot))
@@ -1693,7 +1749,6 @@ namespace Scripting.Managed.Editor
             {
                 return false;
             }
-            // 枚举根 = 内容根（工程根下的 CAResources）；它不存在是显式错误，不是空态（空态 = 目录在但没文件）。
             contentRoot = Path.Combine(projectRoot, ContentRootName);
             if (!Directory.Exists(contentRoot))
             {
@@ -1701,7 +1756,10 @@ namespace Scripting.Managed.Editor
                                ContentRootName + "（工程根 " + projectRoot + "）";
                 return false;
             }
-            ContentRootCache = contentRoot;
+            SourceRootCache = contentRoot;
+            string effectiveAssets = ResolveEffectiveAssetRoot(resourceRoot, contentRoot, out bool split);
+            AssetRootCache = split ? effectiveAssets : string.Empty;
+            ContentRootCache = split && Directory.Exists(effectiveAssets) ? effectiveAssets : contentRoot;
             return true;
         }
 
@@ -1727,10 +1785,17 @@ namespace Scripting.Managed.Editor
             {
                 return null;
             }
-            directories = CollectContentDirectories(contentRoot);
+            string effectiveAssetRoot = ResolveEffectiveAssetRoot(resourceRoot, contentRoot, out bool splitRoots);
 
-            // 源显示门控（每次枚举重读；启动时已注册过，这里再调一次覆盖「启动时 off、之后翻回 on」）。
-            // 模块数读数每次枚举重算（off 时清零 —— 读数反映本次提取链的实际产出，不留上一次的旧值）。
+            var dirSet = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string d in CollectContentDirectories(contentRoot)) dirSet.Add(d);
+            if (splitRoots && Directory.Exists(effectiveAssetRoot))
+            {
+                foreach (string d in CollectContentDirectories(effectiveAssetRoot)) dirSet.Add(d);
+            }
+            directories = new List<string>(dirSet);
+            directories.Sort(StringComparer.Ordinal);
+
             s_assetModuleCounts.Clear();
             bool sourceDisplayEnabled = EditorSourceDisplay.Enabled;
             if (sourceDisplayEnabled)
@@ -1739,40 +1804,33 @@ namespace Scripting.Managed.Editor
             }
 
             var entries = new List<AssetEntry>();
-            foreach (string file in Directory.EnumerateFiles(contentRoot, "*", SearchOption.AllDirectories))
+            void ScanRoot(string rootDir)
             {
-                string relative = Path.GetRelativePath(contentRoot, file).Replace('\\', '/');
-                if (relative.Length == 0 || relative == ".")
+                if (string.IsNullOrEmpty(rootDir) || !Directory.Exists(rootDir)) return;
+                foreach (string file in Directory.EnumerateFiles(rootDir, "*", SearchOption.AllDirectories))
                 {
-                    continue;
+                    string relative = Path.GetRelativePath(rootDir, file).Replace('\\', '/');
+                    if (relative.Length == 0 || relative == ".") continue;
+                    if (IsBuildArtifactPath(relative) || Assets.AssetMeta.IsMetaPath(relative)) continue;
+                    string kind = AssetDisplayProviders.KindOf(Path.GetExtension(relative));
+                    if (AssetDisplayProviders.IsProductKind(kind)) continue;
+                    IDisplayProvider provider = sourceDisplayEnabled
+                        ? AssetDisplayProviders.Resolve(kind, relative)
+                        : DefaultFileDisplayProvider.Shared;
+                    var context = new AssetContext
+                    {
+                        RelativePath = relative,
+                        Kind = kind,
+                    };
+                    IReadOnlyList<AssetEntry> described = provider.Describe(context);
+                    if (described != null) entries.AddRange(described);
                 }
-                // 构建产物目录（obj / bin）整枝不显示；内部旁路 .meta 元数据文件对用户隐藏。
-                if (IsBuildArtifactPath(relative) || Assets.AssetMeta.IsMetaPath(relative))
-                {
-                    continue;
-                }
-                string kind = AssetDisplayProviders.KindOf(Path.GetExtension(relative));
-                // 产物按 kind 隐藏：shader-library / script / texture / mesh 不进树。未知扩展名（.hdr /
-                // .fbx / .txt …）落 kind=file 保留 —— MUST NOT 用扩展名白名单把它们静默丢掉。
-                if (AssetDisplayProviders.IsProductKind(kind))
-                {
-                    continue;
-                }
-                IDisplayProvider provider = sourceDisplayEnabled
-                    ? AssetDisplayProviders.Resolve(kind, relative)
-                    : DefaultFileDisplayProvider.Shared;
-                var context = new AssetContext
-                {
-                    RelativePath = relative,
-                    Kind = kind,
-                };
-                IReadOnlyList<AssetEntry> described = provider.Describe(context);
-                if (described == null)
-                {
-                    continue;
-                }
-                entries.AddRange(described);
             }
+
+            // Runtime assets in CAAssets take precedence over CAResources on path deduplication.
+            if (splitRoots && Directory.Exists(effectiveAssetRoot))
+                ScanRoot(effectiveAssetRoot);
+            ScanRoot(contentRoot);
 
             if (sourceDisplayEnabled)
             {

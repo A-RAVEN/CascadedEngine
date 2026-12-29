@@ -7,6 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Samples/Ecs/Scripting/Game/Cascaded.Game.csproj" />
-    <None Include="../../Samples/Ecs/CAResources/Movement.scene" Link="Movement.scene" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../Samples/Ecs/CAAssets/Movement.scene" Link="Movement.scene" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

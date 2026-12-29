@@ -143,7 +143,10 @@ public sealed class AudioEngineRuntime : IDisposable
         if (string.IsNullOrWhiteSpace(sourceKeyOrGuid))
             throw new ArgumentException("Audio source key cannot be empty.", nameof(sourceKeyOrGuid));
 
-        string resolvedRel = ResolveAssetPath(contentRoot, sourceKeyOrGuid, null, index);
+        string resolveRoot = !string.IsNullOrWhiteSpace(contentRoot) && Directory.Exists(contentRoot)
+            ? contentRoot
+            : productRoot;
+        string resolvedRel = ResolveAssetPath(resolveRoot, sourceKeyOrGuid, null, index);
         string mirrorAud = AudioSourceImporter.EnsureImported(contentRoot, productRoot, resolvedRel);
         string audFull = AudioSourceImporter.SafeContentPath(productRoot, mirrorAud);
         return LoadClipFromCaau(audFull);

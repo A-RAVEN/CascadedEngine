@@ -8,7 +8,12 @@ cmake_install.cmake
 install_manifest.txt
 compile_commands.json
 CTestTestfile.cmake
-CAAssets
+/CAAssets/
+**/CAAssets/**/*.shLib
+**/CAAssets/**/*.aud
+**/CAAssets/**/*.tex
+**/CAAssets/**/*.mesh
+**/CAAssets/**/*.res
 CAAssets.shader-manifests/
 **/.cascaded/shader-reload/
 _deps

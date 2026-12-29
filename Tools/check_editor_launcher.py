@@ -1041,11 +1041,14 @@ def run_interactive_backend(
     shots_dir: Path,
     simulate_blocked: bool = False,
 ) -> int:
-    sandbox_scene = repo_root / "Samples" / "PhysicsSandbox3D" / "CAResources" / "Scenes" / "Sandbox.scene"
+    sandbox_assets = repo_root / "Samples" / "PhysicsSandbox3D" / "CAAssets"
     sandbox_resources = repo_root / "Samples" / "PhysicsSandbox3D" / "CAResources"
-    temp_ed06_dir = sandbox_resources / f"_TempVerifyED06_{backend}"
+    sandbox_scene = sandbox_assets / "Scenes" / "Sandbox.scene"
+    temp_ed06_dir = sandbox_assets / f"_TempVerifyED06_{backend}"
     if temp_ed06_dir.exists():
         shutil.rmtree(temp_ed06_dir, ignore_errors=True)
+    if (sandbox_resources / f"_TempVerifyED06_{backend}").exists():
+        shutil.rmtree(sandbox_resources / f"_TempVerifyED06_{backend}", ignore_errors=True)
     scene_before = sandbox_scene.read_bytes()
     port = 18610 + (0 if backend == "vulkan" else 1)
     readings_file = Path(tempfile.gettempdir()) / f"cascaded-interactive-{backend}-{os.getpid()}.txt"
@@ -1520,8 +1523,11 @@ def run_interactive_backend(
             {"action": "create", "generation": cat_gen, "directory": tmp_dir_name, "typeId": "builtin.scene", "name": "TempStage"},
         )
         require(bool(c_scn.get("ok")) and c_scn["value"].get("path") == f"{tmp_dir_name}/TempStage.scene", f"Create scene failed: {c_scn}")
-        # Verify 3D-08 hybrid identity: .scene embeds assetGuid in header and creates ZERO .meta files
+        # Verify 3D-08 hybrid identity + ASSET-05a separation: .scene lives in CAAssets (not CAResources) with assetGuid & zero .meta
         created_scene_file = temp_ed06_dir / "TempStage.scene"
+        require(created_scene_file.is_file(), f"Created .scene missing under CAAssets ({backend}): {created_scene_file}")
+        require(not (sandbox_resources / tmp_dir_name / "TempStage.scene").exists(),
+                f"ASSET-05a violation: .scene must NOT be written under CAResources ({backend})")
         created_scene_json = json.loads(created_scene_file.read_text(encoding="utf-8"))
         orig_guid = str(created_scene_json.get("assetGuid", ""))
         require(len(orig_guid) == 36, f"New .scene missing assetGuid header ({backend}): {created_scene_json}")

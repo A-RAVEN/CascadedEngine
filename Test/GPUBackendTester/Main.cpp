@@ -8825,7 +8825,7 @@ void TestCSharpScene(TestContext& ctx)
 	{
 		~SceneEnvGuard() { SetEnvironmentVariableA("MESH_FIXTURE_SCENE", nullptr); ::SetEnvironmentVariableA("CASCADED_CSHARP_SCENE_PROBE", nullptr); ::SetEnvironmentVariableW(L"CASCADED_TEST_TRIANGLE_SCENE", nullptr); }
 	} envGuard;
-	auto triangleScene = std::filesystem::path(ctx.resourcePath).parent_path() / "Samples/Mesh3D/CAResources/Triangle.scene";
+	auto triangleScene = std::filesystem::path(ctx.resourcePath).parent_path() / "Samples/Mesh3D/CAAssets/Triangle.scene";
 	::SetEnvironmentVariableW(L"CASCADED_TEST_TRIANGLE_SCENE", triangleScene.c_str());
 	::SetEnvironmentVariableA("CASCADED_CSHARP_SCENE_PROBE", "1");
 
@@ -25724,8 +25724,7 @@ int main(int argc, char* argv[])
 	{
 		auto sandboxRoot = rootPath / "Samples/PhysicsSandbox3D";
 		ctx.resourcePath = (sandboxRoot / "CAResources").string();
-		auto work = cacore::CascadedTemp::Root() / ("sandbox3d-" + std::to_string(GetCurrentProcessId()));
-		ctx.assetPath = (work / "assets").string();
+		ctx.assetPath = (sandboxRoot / "CAAssets").string();
 		std::filesystem::create_directories(ctx.assetPath);
 		if (!std::getenv("CASCADED_GAME_ASSEMBLY"))
 		{

@@ -436,8 +436,9 @@ internal static class Program
     private static void TestSamplePhysicsSandboxCuesDecodeAndAudible()
     {
         string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", ".."));
-        string sampleContent = Path.Combine(repoRoot, "Samples", "PhysicsSandbox3D", "CAResources");
-        string audioDir = Path.Combine(sampleContent, "Audio");
+        string sampleSources = Path.Combine(repoRoot, "Samples", "PhysicsSandbox3D", "CAResources");
+        string sampleAssets = Path.Combine(repoRoot, "Samples", "PhysicsSandbox3D", "CAAssets");
+        string audioDir = Path.Combine(sampleAssets, "Audio");
         if (!Directory.Exists(audioDir)) return;
 
         string tempProducts = TempDir();
@@ -451,9 +452,13 @@ internal static class Program
 
             foreach (string cueFull in cues)
             {
-                string rel = Path.GetRelativePath(sampleContent, cueFull).Replace('\\', '/');
-                var cue = AudioEngineRuntime.LoadCueFile(sampleContent, rel);
-                uint vh = rt.PlayCue(rel, cue, sampleContent, tempProducts, new Vector3(0f, 1.0f, 0f));
+                string rel = Path.GetRelativePath(sampleAssets, cueFull).Replace('\\', '/');
+                var cue = AudioEngineRuntime.LoadCueFile(sampleAssets, rel);
+                foreach (string clip in cue.Clips)
+                    Require(clip.EndsWith(".aud", StringComparison.OrdinalIgnoreCase),
+                        $"Sample cue '{rel}' must reference runtime .aud asset, got '{clip}'");
+                // Dev auto-import from CAResources -> tempProducts
+                uint vh = rt.PlayCue(rel, cue, sampleSources, tempProducts, new Vector3(0f, 1.0f, 0f));
                 Require(vh != 0, $"Sample cue '{rel}' failed to start voice");
                 float[] buf = new float[8192 * 2];
                 rt.RenderOffline(buf);
@@ -463,6 +468,23 @@ internal static class Program
                 rt.StopAll();
                 rt.AdvanceClock(1.0);
             }
+
+            // Now verify pure sourceless playback: copy .cue files into tempProducts (which has ONLY .cue + .aud, ZERO .wav / ZERO CAResources!)
+            Directory.CreateDirectory(Path.Combine(tempProducts, "Audio"));
+            foreach (string cueFull in cues)
+                File.Copy(cueFull, Path.Combine(tempProducts, "Audio", Path.GetFileName(cueFull)), overwrite: true);
+
+            using var sourcelessRt = new AudioEngineRuntime(AudioDeviceMode.Offline);
+            var emptyScene = SceneModel.Create("SourcelessAudio");
+            using var world = new AudioSceneWorld(sourcelessRt, emptyScene, null, contentRoot: null, productRoot: tempProducts);
+            sourcelessRt.SetListener(new Vector3(0f, 4.3f, 6.8f), Vector3.Normalize(new Vector3(0f, -3.4f, -6.8f)), Vector3.UnitY);
+            uint svh = world.PlayCueAt("Audio/Jump.cue", new Vector3(0f, 1.0f, 0f));
+            Require(svh != 0, "Sourceless CAAssets-only PlayCueAt failed with null contentRoot");
+            float[] sbuf = new float[8192 * 2];
+            sourcelessRt.RenderOffline(sbuf);
+            float speak = 0f;
+            for (int i = 0; i < sbuf.Length; ++i) speak = MathF.Max(speak, MathF.Abs(sbuf[i]));
+            Require(speak > 0.10f, $"Sourceless CAAssets-only Jump.cue produced silent output (peak={speak:F4})");
         }
         finally
         {

@@ -677,7 +677,7 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
-| ASSET-05a | [`separate-source-resources-and-runtime-assets`](../openspec/changes/separate-source-resources-and-runtime-assets/proposal.md) | 3D-08、AUD-01、UI-01 | `CAResources/`（纯源文件）与 `CAAssets/`（全部引擎直用文件）彻底分离：`.gitignore` 精准仅忽略机器产物、`.scene`/`.cue`/`.rml`/`.rcss` 归位 `CAAssets/`、`.cue` 直引 `.aud` 且移除 `CAResources/` 后完整可跑、编辑器双根按类型分流创建/保存、`Editor/main.cpp` 无头隔离兼容、`Tools/check_assets.py` 双目录跨界混放拦截与全量双门禁绿过。 |
+| ASSET-05a | [`separate-source-resources-and-runtime-assets`](../openspec/changes/archive/2026-12-29-separate-source-resources-and-runtime-assets/evidence/verification.md) | 已归档 2026-12-29 | `CAResources/`（纯源文件）与 `CAAssets/`（全部引擎直用文件）彻底分离：`.gitignore` 精准仅忽略机器产物、`.scene`/`.cue`/`.rml`/`.rcss` 归位 `CAAssets/`、`.cue` 直引 `.aud` 且移除 `CAResources/` 后完整可跑、编辑器双根按类型分流创建/保存、`Editor/main.cpp` 无头隔离兼容、`Tools/check_assets.py` 双目录跨界混放拦截与全量双门禁绿过。 |
 | PKG-01 | [`add-standalone-player-and-export`](../openspec/changes/add-standalone-player-and-export/proposal.md) | ASSET-05a、3D-15、ED-04、AUD-01、UI-01 | 脱离编辑器与源码目录的便携式独立游戏发布闭环：`CascadedPlayer.exe` 零编辑器/CEF/ImGui/WebView2 污染、支持 `PlayerManifest.json` 双击零参启动、原生独立窗口支持完整玩法输入与 RuntimeUI 鼠标/`Esc` 交互（含编辑器「模式:独立窗」）、`Tools/export_standalone.py` 与编辑器菜单一键导出（原样复制 `CAAssets/` 零 `CAResources/` 零倒腾，`PhysicsSandbox3D` 按需携带 `Jolt`/`Audio`/`RuntimeUI`，`TwoPass2D` 零可选包泄漏），并通过 `Tools/check_standalone_player.py` 双后端静默与真桌面 `--interactive` 双门禁验收。 |
 
 #### 后续候选 change

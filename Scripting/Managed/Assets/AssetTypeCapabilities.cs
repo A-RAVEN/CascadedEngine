@@ -7,6 +7,12 @@ using SceneModel = Scripting.Managed.Scene.Scene;
 
 namespace Scripting.Managed.Assets;
 
+public enum AssetTargetRoot
+{
+    RuntimeAssets = 0,
+    SourceFiles = 1,
+}
+
 public sealed record AssetCreatorDescriptor(
     string TypeId,
     string Menu,
@@ -14,7 +20,21 @@ public sealed record AssetCreatorDescriptor(
     string Icon,
     string Extension,
     string DefaultName,
-    bool IsDirectory = false);
+    bool IsDirectory = false,
+    AssetTargetRoot TargetRoot = AssetTargetRoot.RuntimeAssets)
+{
+    public AssetCreatorDescriptor(
+        string TypeId,
+        string Menu,
+        string Category,
+        string Icon,
+        string Extension,
+        string DefaultName,
+        bool IsDirectory)
+        : this(TypeId, Menu, Category, Icon, Extension, DefaultName, IsDirectory, AssetTargetRoot.RuntimeAssets)
+    {
+    }
+}
 
 public sealed record AssetCreationContext(
     string ContentRoot,
@@ -242,7 +262,8 @@ public static class AssetTypeCapabilities
             Icon: "csharp",
             Extension: ".cs",
             DefaultName: "NewScript",
-            IsDirectory: false);
+            IsDirectory: false,
+            TargetRoot: AssetTargetRoot.SourceFiles);
 
         public byte[] CreateContent(AssetCreationContext context)
         {
@@ -298,7 +319,8 @@ public static class AssetTypeCapabilities
             Icon: "shader",
             Extension: ".slang",
             DefaultName: "NewShader",
-            IsDirectory: false);
+            IsDirectory: false,
+            TargetRoot: AssetTargetRoot.SourceFiles);
 
         public byte[] CreateContent(AssetCreationContext context)
         {

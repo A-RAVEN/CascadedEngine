@@ -164,11 +164,21 @@ public sealed partial class AssetDatabase
     // A probe never mutates the registry. Validate both sides even when a runtime reader is alive.
     private ResourceBase ReadReference(string root, string key, string expected, out string resolvedKey, string guid = null)
     {
-        resolvedKey = ResolveEffectiveKey(root, key, guid);
-        var source = AuthoringPath(root, resolvedKey);
+        bool texture = expected == Texture2DFactory.TypeName;
+        string lookupRoot = root;
+        if (texture && !string.IsNullOrWhiteSpace(root))
+        {
+            string trimmed = Path.TrimEndingDirectorySeparator(root);
+            if (string.Equals(Path.GetFileName(trimmed), "CAAssets", StringComparison.OrdinalIgnoreCase))
+            {
+                string sibling = Path.Combine(Path.GetDirectoryName(trimmed) ?? trimmed, "CAResources");
+                if (Directory.Exists(sibling)) lookupRoot = sibling;
+            }
+        }
+        resolvedKey = ResolveEffectiveKey(lookupRoot, key, guid);
+        var source = AuthoringPath(lookupRoot, resolvedKey);
         if (!File.Exists(source)) throw new FileNotFoundException("源文件缺失 " + resolvedKey);
         bool png = resolvedKey.EndsWith(TextureImport.SourceExtension, StringComparison.OrdinalIgnoreCase);
-        bool texture = expected == Texture2DFactory.TypeName;
         string product = AuthoringPath(m_registry.GetResourceRootPath(), png ? TextureImport.ProductKey(resolvedKey) : resolvedKey);
         var bytes = ReadAllBytes(resolvedKey, source);
         if (png)

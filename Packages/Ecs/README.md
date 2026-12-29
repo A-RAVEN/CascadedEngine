@@ -64,6 +64,6 @@ readonly record struct CastShadow;
 
 示例工程在 `IProjectModules.RegisterModules` 中登记 World 和 MovementSystem。宿主每轮游戏创建一组实例，结束时释放世界。普通代码可用 `update.Modules.TryGet<World>(out var world)` 查询，编辑器空闲时取不到实例。
 
-打开 [Movement.scene](../../Samples/Ecs/CAResources/Movement.scene) 后试玩。[示例脚本](../../Samples/Ecs/CAResources/Game.cs) 从当前试玩副本导入两个同名对象，按 UUID 选择初始 x 为 1 的对象，每秒沿 x 移动 2 个单位，另一个保持在 −1。停止后编辑文档保持原值。示例只验证数据更新，未登记绘制管线。可用 [编辑器验收](../../docs/testing.md#可选-ecs) 核对每轮读数。
+打开 [Movement.scene](../../Samples/Ecs/CAAssets/Movement.scene) 后试玩。[示例脚本](../../Samples/Ecs/CAResources/Game.cs) 从当前试玩副本导入两个同名对象，按 UUID 选择初始 x 为 1 的对象，每秒沿 x 移动 2 个单位，另一个保持在 −1。停止后编辑文档保持原值。示例只验证数据更新，未登记绘制管线。可用 [编辑器验收](../../docs/testing.md#可选-ecs) 核对每轮读数。
 
 默认示例采用同步的 `MovementSystem.Step`。通过 [ParallelMovement.For(world)](../../Samples/Ecs/Movement/ParallelMovement.cs) 取得同一世界的分块对照实现。先调用 `Start(scene, dt)`，在后续更新中轮询 `TryCommit(scene)`。等待期间避免再次推进模拟。任务只处理值快照，提交时检查激活状态、取消标记、世界修订号和实体有效性。失败会向调用方传播，过期结果会被丢弃。两种实现应分开测试。

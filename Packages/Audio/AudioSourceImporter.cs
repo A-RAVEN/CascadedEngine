@@ -35,6 +35,8 @@ public static class AudioSourceImporter
         if (string.IsNullOrWhiteSpace(relativeSourcePath))
             throw new ArgumentException("Audio source path cannot be empty.", nameof(relativeSourcePath));
         string norm = relativeSourcePath.Trim().Replace('\\', '/').TrimStart('/');
+        if (norm.EndsWith(".aud", StringComparison.OrdinalIgnoreCase))
+            return norm;
         int dot = norm.LastIndexOf('.');
         int slash = norm.LastIndexOf('/');
         return (dot > slash ? norm[..dot] : norm) + ".aud";
@@ -156,12 +158,55 @@ public static class AudioSourceImporter
         string relativeSourcePath,
         AudioImportSettings settingsOverride = null)
     {
-        string srcFull = SafeContentPath(contentRoot, relativeSourcePath);
-        if (!File.Exists(srcFull))
-            throw new FileNotFoundException($"找不到音频源文件：{relativeSourcePath}", srcFull);
-
-        string mirrorRel = MirrorAudPath(relativeSourcePath);
+        if (string.IsNullOrWhiteSpace(productRoot))
+            throw new ArgumentException("productRoot must be non-empty.", nameof(productRoot));
+        string norm = (relativeSourcePath ?? string.Empty).Trim().Replace('\\', '/').TrimStart('/');
+        bool isAudRef = norm.EndsWith(".aud", StringComparison.OrdinalIgnoreCase);
+        string mirrorRel = MirrorAudPath(norm);
         string dstFull = SafeContentPath(productRoot, mirrorRel);
+
+        // Locate optional source file under contentRoot (CAResources). In sourceless/standalone CAAssets mode,
+        // contentRoot may be null or absent; a valid pre-imported .aud in productRoot is used directly.
+        string effectiveSourceRel = null;
+        string srcFull = null;
+        if (!string.IsNullOrWhiteSpace(contentRoot) && Directory.Exists(contentRoot))
+        {
+            if (isAudRef)
+            {
+                string stem = mirrorRel[..^4];
+                foreach (string ext in SupportedExtensions)
+                {
+                    string candidateRel = stem + ext;
+                    string candidateFull = SafeContentPath(contentRoot, candidateRel);
+                    if (File.Exists(candidateFull))
+                    {
+                        effectiveSourceRel = candidateRel;
+                        srcFull = candidateFull;
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                string candidateFull = SafeContentPath(contentRoot, norm);
+                if (File.Exists(candidateFull))
+                {
+                    effectiveSourceRel = norm;
+                    srcFull = candidateFull;
+                }
+            }
+        }
+
+        if (srcFull == null)
+        {
+            if (File.Exists(dstFull) && settingsOverride == null)
+            {
+                _ = ReadHeader(dstFull);
+                return mirrorRel;
+            }
+            throw new FileNotFoundException($"找不到音频资产或源文件：{relativeSourcePath}", isAudRef ? dstFull : norm);
+        }
+
         if (File.Exists(dstFull) && settingsOverride == null)
         {
             DateTime srcTime = File.GetLastWriteTimeUtc(srcFull);
@@ -184,7 +229,7 @@ public static class AudioSourceImporter
                 }
             }
         }
-        return ImportFile(contentRoot, productRoot, relativeSourcePath, settingsOverride);
+        return ImportFile(contentRoot, productRoot, effectiveSourceRel, settingsOverride);
     }
 
     public static IReadOnlyList<string> ImportAll(string contentRoot, string productRoot)

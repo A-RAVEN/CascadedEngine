@@ -524,19 +524,48 @@ int main(int argc, char** argv)
 	}
 
 	// Headless runs place CAAssets and its sibling CAAssets.shader-manifests under one RAII temp folder.
+	// Mirror persistent non-.shLib runtime assets from projectRoot/CAAssets (e.g. .scene, .cue, .aud, .rml, .rcss)
+	// so headless smoke tests can open the real project scene & assets without dirtying the workspace CAAssets/.
 	HeadlessTempGuard headlessGuard;
 	fs::path assetRoot;
+	std::error_code ec;
 	if (opt.headlessFrames > 0)
 	{
 		headlessGuard.dir = cacore::CascadedTemp::Root() / ("editor-launcher-" + std::to_string(GetCurrentProcessId()));
 		assetRoot = headlessGuard.dir / "CAAssets";
+		fs::create_directories(assetRoot, ec);
+		fs::path const srcAssets = projectRoot / "CAAssets";
+		if (fs::is_directory(srcAssets, ec))
+		{
+			std::error_code iterEc;
+			for (fs::recursive_directory_iterator it(srcAssets, fs::directory_options::skip_permission_denied, iterEc), end;
+				 it != end; it.increment(iterEc))
+			{
+				if (iterEc) break;
+				fs::path const entryPath = it->path();
+				if (it->is_symlink(iterEc)) continue;
+				fs::path const rel = fs::relative(entryPath, srcAssets, iterEc);
+				if (iterEc || rel.empty()) continue;
+				if (it->is_directory(iterEc))
+				{
+					fs::create_directories(assetRoot / rel, iterEc);
+					continue;
+				}
+				if (!it->is_regular_file(iterEc)) continue;
+				std::string ext = entryPath.extension().string();
+				std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+				if (ext == ".shlib") continue; // Recompiled cleanly into isolated temp folder with fresh manifest.
+				fs::path const dstFile = assetRoot / rel;
+				fs::create_directories(dstFile.parent_path(), iterEc);
+				fs::copy_file(entryPath, dstFile, fs::copy_options::overwrite_existing, iterEc);
+			}
+		}
 	}
 	else
 	{
 		assetRoot = projectRoot / "CAAssets";
+		fs::create_directories(assetRoot, ec);
 	}
-	std::error_code ec;
-	fs::create_directories(assetRoot, ec);
 
 	// Configure editor environment before CSharpHost boots.
 	SetEnvironmentVariableA("CASCADED_EDITOR", "1");

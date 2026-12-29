@@ -12,7 +12,7 @@ void TestPhysicsSandbox3D(TestContext& ctx)
 		fail("E_SANDBOX_HOST", "IScriptHost / IWindowSystem / IMGUIContext unavailable");
 
 	std::filesystem::path const projectRoot = std::filesystem::path(ctx.resourcePath).parent_path();
-	std::filesystem::path const scenePath = std::filesystem::path(ctx.resourcePath) / "Scenes" / "Sandbox.scene";
+	std::filesystem::path const scenePath = projectRoot / "CAAssets" / "Scenes" / "Sandbox.scene";
 	std::vector<unsigned char> sceneBytesBefore;
 	if (!ReadWholeFileBytes(scenePath, &sceneBytesBefore) || sceneBytesBefore.empty())
 		fail("E_SANDBOX_SCENE", "cannot read " + scenePath.string());

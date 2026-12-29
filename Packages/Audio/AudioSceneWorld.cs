@@ -46,10 +46,31 @@ public sealed class AudioSceneWorld : IDisposable
         this.contentRoot = contentRoot;
         this.productRoot = productRoot;
         this.ownsRuntime = ownsRuntime;
-        identityIndex = !string.IsNullOrWhiteSpace(contentRoot) && System.IO.Directory.Exists(contentRoot)
-            ? AssetIdentityIndex.Build(contentRoot)
-            : null;
+        identityIndex = !string.IsNullOrWhiteSpace(productRoot) && System.IO.Directory.Exists(productRoot)
+            ? AssetIdentityIndex.Build(productRoot)
+            : (!string.IsNullOrWhiteSpace(contentRoot) && System.IO.Directory.Exists(contentRoot)
+                ? AssetIdentityIndex.Build(contentRoot)
+                : null);
         StartInitialSources();
+    }
+
+    private SoundCueAsset LoadCue(string cueKey, string cueGuid = null)
+    {
+        // Prefer runtime asset root (CAAssets); fall back to contentRoot for legacy tests.
+        if (!string.IsNullOrWhiteSpace(productRoot) && System.IO.Directory.Exists(productRoot))
+        {
+            try
+            {
+                return AudioEngineRuntime.LoadCueFile(productRoot, cueKey, cueGuid, identityIndex);
+            }
+            catch (System.IO.FileNotFoundException) when (!string.IsNullOrWhiteSpace(contentRoot) &&
+                                                          !string.Equals(productRoot, contentRoot, StringComparison.OrdinalIgnoreCase) &&
+                                                          System.IO.Directory.Exists(contentRoot))
+            {
+                return AudioEngineRuntime.LoadCueFile(contentRoot, cueKey, cueGuid, AssetIdentityIndex.Build(contentRoot));
+            }
+        }
+        return AudioEngineRuntime.LoadCueFile(contentRoot, cueKey, cueGuid, identityIndex);
     }
 
     public void SetEntityOcclusion(string entityId, float occlusion)
@@ -60,16 +81,16 @@ public sealed class AudioSceneWorld : IDisposable
 
     public uint PlayCueAt(string cueRelativePath, Vector3 position, float volumeScale = 1f, float pitchScale = 1f)
     {
-        if (disposed || string.IsNullOrWhiteSpace(contentRoot) || string.IsNullOrWhiteSpace(productRoot))
+        if (disposed || string.IsNullOrWhiteSpace(productRoot))
             return 0;
-        var cue = AudioEngineRuntime.LoadCueFile(contentRoot, cueRelativePath, null, identityIndex);
+        var cue = LoadCue(cueRelativePath);
         return runtime.PlayCue(cueRelativePath, cue, contentRoot, productRoot, position, volumeScale, pitchScale, index: identityIndex);
     }
 
     private void StartInitialSources()
     {
         if (registry == null || registry.Find(AudioSourceComponent.ComponentId) == null) return;
-        if (string.IsNullOrWhiteSpace(contentRoot) || string.IsNullOrWhiteSpace(productRoot)) return;
+        if (string.IsNullOrWhiteSpace(productRoot)) return;
 
         foreach (var entity in scene.Entities)
         {
@@ -81,7 +102,7 @@ public sealed class AudioSceneWorld : IDisposable
                 uint vh = 0;
                 if (!src.Cue.IsEmpty)
                 {
-                    var cue = AudioEngineRuntime.LoadCueFile(contentRoot, src.Cue.Key, src.Cue.Guid, identityIndex);
+                    var cue = LoadCue(src.Cue.Key, src.Cue.Guid);
                     vh = runtime.PlayCue(
                         src.Cue.Key ?? src.Cue.Guid,
                         cue,

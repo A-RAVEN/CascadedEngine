@@ -114,15 +114,29 @@ public sealed class SandboxProject : IGameScript, IWorkerConsumer, IProjectRende
                 }
 
                 // Initialize optional Packages/Audio session (auto-silent in headless/agent tests).
+                // Runtime assets (.scene, .cue, .aud, .rml, .rcss) live exclusively under CAAssets (scene.ContentRoot);
+                // sibling CAResources is only passed as an optional dev-time import fallback when present.
                 AudioEngineRuntime audioRt = null;
                 try
                 {
-                    string contentRoot = scene.ContentRoot;
-                    string productRoot = !string.IsNullOrWhiteSpace(contentRoot)
-                        ? Path.Combine(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(contentRoot)) ?? contentRoot, "CAAssets")
-                        : null;
+                    string assetRoot = scene.ContentRoot;
+                    string optionalSourceRoot = null;
+                    if (!string.IsNullOrWhiteSpace(assetRoot))
+                    {
+                        string trimmed = Path.TrimEndingDirectorySeparator(assetRoot);
+                        string parentDir = Path.GetDirectoryName(trimmed);
+                        if (!string.IsNullOrWhiteSpace(parentDir))
+                        {
+                            string candidate = Path.Combine(parentDir, "CAResources");
+                            if (Directory.Exists(candidate) &&
+                                !string.Equals(trimmed, candidate, StringComparison.OrdinalIgnoreCase))
+                            {
+                                optionalSourceRoot = candidate;
+                            }
+                        }
+                    }
                     audioRt = new AudioEngineRuntime(AudioDeviceMode.Real);
-                    audioWorld = new AudioSceneWorld(audioRt, scene, registry, contentRoot, productRoot, ownsRuntime: true);
+                    audioWorld = new AudioSceneWorld(audioRt, scene, registry, optionalSourceRoot, assetRoot, ownsRuntime: true);
                     audioRt = null;
                 }
                 catch (Exception)

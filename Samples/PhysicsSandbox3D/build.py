@@ -6,6 +6,7 @@ into out/samples/PhysicsSandbox3D/ without coupling engine default builds or
 2D/Empty samples to Jolt or 3D physics.
 """
 import argparse
+import ctypes
 import os
 import shutil
 import subprocess
@@ -150,6 +151,51 @@ def ensure_runtimeui_native(repo_root: Path, ui_build_dir: Path, rebuild: bool) 
     raise SystemExit(f"ERROR: CascadedRuntimeUiNative.dll not found under {ui_build_dir}")
 
 
+def import_project_audio(sample_dir: Path, audio_dll: Path) -> int:
+    src_audio = sample_dir / "CAResources" / "Audio"
+    dst_audio = sample_dir / "CAAssets" / "Audio"
+    if not src_audio.is_dir():
+        return 0
+    dst_audio.mkdir(parents=True, exist_ok=True)
+    lib = ctypes.CDLL(str(audio_dll))
+    fn = lib.ca_audio_import_to_caau
+    fn.argtypes = [
+        ctypes.c_char_p,
+        ctypes.c_char_p,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_uint32,
+        ctypes.c_uint64,
+        ctypes.c_uint64,
+        ctypes.c_char_p,
+        ctypes.c_int32,
+    ]
+    fn.restype = ctypes.c_int32
+    count = 0
+    for src_file in sorted(src_audio.rglob("*")):
+        if not src_file.is_file() or src_file.suffix.lower() not in {".wav", ".ogg", ".mp3", ".flac"}:
+            continue
+        rel = src_file.relative_to(src_audio)
+        dst_file = (dst_audio / rel).with_suffix(".aud")
+        dst_file.parent.mkdir(parents=True, exist_ok=True)
+        err = ctypes.create_string_buffer(512)
+        rc = fn(
+            str(src_file).encode("utf-8"),
+            str(dst_file).encode("utf-8"),
+            -1,  # Auto load mode
+            0,   # forceMono = false
+            48000,
+            0,
+            0,
+            err,
+            len(err),
+        )
+        if rc != 0:
+            raise SystemExit(f"ERROR: Failed importing audio {src_file}: {err.value.decode('utf-8', 'replace')}")
+        count += 1
+    return count
+
+
 def main() -> int:
     repo_root = Path(__file__).resolve().parents[2]
     parser = argparse.ArgumentParser(description="Build Samples/PhysicsSandbox3D (project-side, opt-in).")
@@ -205,11 +251,12 @@ def main() -> int:
     shutil.copy2(jolt_dll, output_dir / "CascadedJoltNative.dll")
     shutil.copy2(audio_dll, output_dir / "CascadedAudioNative.dll")
     shutil.copy2(ui_dll, output_dir / "CascadedRuntimeUiNative.dll")
+    imported_audio = import_project_audio(repo_root / "Samples" / "PhysicsSandbox3D", audio_dll)
     # Invalidate stale editor shader-reload releases so fresh GameScripts.dll & newly added .slang shaders load immediately.
     stale_reload = repo_root / "Samples" / "PhysicsSandbox3D" / ".cascaded" / "shader-reload"
     if stale_reload.is_dir():
         shutil.rmtree(stale_reload, ignore_errors=True)
-    print(f"PhysicsSandbox3D ready: {output_dir / 'GameScripts.dll'} (+ CascadedJoltNative.dll, CascadedAudioNative.dll, CascadedRuntimeUiNative.dll)")
+    print(f"PhysicsSandbox3D ready: {output_dir / 'GameScripts.dll'} (+ CascadedJoltNative.dll, CascadedAudioNative.dll, CascadedRuntimeUiNative.dll; imported {imported_audio} .aud)")
     return 0
 
 

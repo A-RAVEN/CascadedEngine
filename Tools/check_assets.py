@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Read-only static asset identity & reference validator for CascadedEngine projects (3D-08).
+"""Read-only static asset boundary, identity & reference validator for CascadedEngine projects (3D-08 + ASSET-05a).
 
-Validates the Godot 4 hybrid asset identity model under <project>/CAResources:
-- Engine-owned structured JSON assets (.scene, [GameAsset]): top-level "assetGuid" (no .meta)
-- External native source files: optional sidecar <file>.meta ({ "formatVersion": 1, "guid": "<uuid>" })
-- Folders & .cs files: zero .meta allowed
-- Detects:
-  1. Duplicate GUIDs across files
-  2. Orphan .meta files (target missing)
+Enforces the strict CAResources vs CAAssets separation:
+- <project>/CAResources (pure source files, never read directly by engine runtime):
+  - Allowed: .cs, .slang, .hslang, .wav/.ogg/.mp3/.flac, .png/.jpg/.jpeg/.tga/.bmp, .obj/.fbx/.gltf/.glb, optional <file>.meta
+  - Forbidden: runtime assets (.scene, .cue, .mix, .mat, .rml, .rcss, .aud, .tex, .mesh, .shLib)
+- <project>/CAAssets (all engine runtime assets):
+  - Allowed: compiled/imported products (.shLib, .aud, .tex, .mesh) + engine-native runtime assets (.scene, .cue, .mix, .mat, .rml, .rcss, fonts)
+  - Forbidden: pure source files (.cs, .slang, .hslang, .wav, .ogg, .mp3, .flac, .obj, .fbx, .gltf, .glb, .meta)
+- Also validates:
+  1. Duplicate GUIDs across CAResources & CAAssets
+  2. Orphan .meta files (target missing) or .meta on .cs / folders
   3. Malformed .meta JSON or invalid UUIDs
   4. Broken dual-write references ({ "guid": ..., "path": ... }) whose target GUID and path are both missing
 """
@@ -22,6 +25,17 @@ from pathlib import Path
 
 RESTRICTED_SEGMENTS = {"obj", "bin"}
 META_EXT = ".meta"
+
+RUNTIME_ONLY_EXTS = {
+    ".scene", ".cue", ".mix", ".mat", ".rml", ".rcss",
+    ".aud", ".tex", ".mesh", ".shlib",
+}
+SOURCE_ONLY_EXTS = {
+    ".cs", ".slang", ".hslang",
+    ".wav", ".ogg", ".mp3", ".flac",
+    ".obj", ".fbx", ".gltf", ".glb",
+}
+BINARY_PRODUCT_EXTS = {".shlib", ".aud", ".tex", ".mesh", ".res"}
 
 
 def is_valid_uuid(raw: object) -> str | None:
@@ -39,7 +53,7 @@ def is_valid_uuid(raw: object) -> str | None:
 def is_restricted(rel: str) -> bool:
     for seg in rel.replace("\\", "/").split("/"):
         low = seg.lower()
-        if low in RESTRICTED_SEGMENTS or low.endswith(".shlib"):
+        if low in RESTRICTED_SEGMENTS:
             return True
     return False
 
@@ -75,18 +89,15 @@ def collect_dual_write_refs(obj: object, out: list[tuple[str, str | None]]) -> N
             collect_dual_write_refs(item, out)
 
 
-def validate_content_root(content_root: Path) -> tuple[list[str], dict[str, int]]:
-    errors: list[str] = []
-    if not content_root.is_dir():
-        return [f"E_MISSING_ROOT: content root does not exist: {content_root}"], {}
-
+def _walk_root(root: Path) -> tuple[dict[str, Path], list[tuple[str, Path]]]:
     regular_files: dict[str, Path] = {}
     meta_files: list[tuple[str, Path]] = []
+    if not root.is_dir():
+        return regular_files, meta_files
 
-    for dirpath, dirnames, filenames in os.walk(content_root, followlinks=False):
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         dp = Path(dirpath)
-        rel_dir = "" if dp == content_root else dp.relative_to(content_root).as_posix()
-        # Prune restricted dirs and symlinks/junctions
+        rel_dir = "" if dp == root else dp.relative_to(root).as_posix()
         kept = []
         for d in dirnames:
             sub = dp / d
@@ -109,40 +120,80 @@ def validate_content_root(content_root: Path) -> tuple[list[str], dict[str, int]
                 meta_files.append((rel, fp))
             else:
                 regular_files[rel] = fp
+    return regular_files, meta_files
 
-    lower_to_canonical = {k.lower(): k for k in regular_files}
+
+def validate_project(project_root: Path) -> tuple[list[str], dict[str, int]]:
+    errors: list[str] = []
+    source_root = project_root / "CAResources"
+    asset_root = project_root / "CAAssets"
+    if not source_root.is_dir() and not asset_root.is_dir():
+        return [f"E_MISSING_ROOT: neither CAAssets nor CAResources exists under: {project_root}"], {}
+
+    src_files, src_metas = _walk_root(source_root)
+    asset_files, asset_metas = _walk_root(asset_root)
+
+    # 1. Strict separation boundary checks
+    for rel in sorted(src_files):
+        ext = Path(rel).suffix.lower()
+        if ext in RUNTIME_ONLY_EXTS:
+            errors.append(
+                f"E_BOUNDARY_SOURCE_HAS_RUNTIME_ASSET: CAResources/{rel} "
+                f"(runtime asset '{ext}' must live under CAAssets/, not CAResources/)"
+            )
+
+    for rel in sorted(asset_files):
+        ext = Path(rel).suffix.lower()
+        if ext in SOURCE_ONLY_EXTS:
+            errors.append(
+                f"E_BOUNDARY_ASSETS_HAS_SOURCE_FILE: CAAssets/{rel} "
+                f"(pure source file '{ext}' must live under CAResources/, not CAAssets/)"
+            )
+
+    for rel_meta, _ in sorted(asset_metas):
+        errors.append(
+            f"E_BOUNDARY_ASSETS_HAS_META: CAAssets/{rel_meta} "
+            f"(sidecar .meta files belong only beside source files in CAResources/)"
+        )
+
+    # 2. Validate .meta files under CAResources
+    src_lower = {k.lower(): k for k in src_files}
+    asset_lower = {k.lower(): k for k in asset_files}
+    combined_lower = {**src_lower, **asset_lower}
     path_claims: dict[str, str] = {}
     parsed_json_docs: list[tuple[str, object]] = []
 
-    for rel_meta, full_meta in sorted(meta_files):
+    for rel_meta, full_meta in sorted(src_metas):
         target_rel_raw = rel_meta[: -len(META_EXT)]
-        target_canon = lower_to_canonical.get(target_rel_raw.lower())
+        target_canon = src_lower.get(target_rel_raw.lower())
         if target_canon is None:
-            errors.append(f"E_ORPHAN_META: {rel_meta} (target '{target_rel_raw}' missing)")
+            errors.append(f"E_ORPHAN_META: CAResources/{rel_meta} (target '{target_rel_raw}' missing)")
             continue
         if target_canon.lower().endswith(".cs"):
-            errors.append(f"E_DISALLOWED_META: {rel_meta} (.cs scripts must not have sidecar .meta)")
+            errors.append(f"E_DISALLOWED_META: CAResources/{rel_meta} (.cs scripts must not have sidecar .meta)")
             continue
         try:
             data = json.loads(full_meta.read_text(encoding="utf-8-sig"))
         except Exception as exc:
-            errors.append(f"E_MALFORMED_META: {rel_meta} ({exc})")
+            errors.append(f"E_MALFORMED_META: CAResources/{rel_meta} ({exc})")
             continue
         if not isinstance(data, dict):
-            errors.append(f"E_MALFORMED_META: {rel_meta} (root is not a JSON object)")
+            errors.append(f"E_MALFORMED_META: CAResources/{rel_meta} (root is not a JSON object)")
             continue
         ver = data.get("formatVersion")
         if isinstance(ver, bool) or not isinstance(ver, int) or ver < 1 or ver > 1:
-            errors.append(f"E_MALFORMED_META: {rel_meta} (unsupported formatVersion={ver!r})")
+            errors.append(f"E_MALFORMED_META: CAResources/{rel_meta} (unsupported formatVersion={ver!r})")
             continue
         norm_guid = is_valid_uuid(data.get("guid"))
         if norm_guid is None:
-            errors.append(f"E_MALFORMED_META: {rel_meta} (invalid guid={data.get('guid')!r})")
+            errors.append(f"E_MALFORMED_META: CAResources/{rel_meta} (invalid guid={data.get('guid')!r})")
             continue
-        path_claims[target_canon] = norm_guid
+        path_claims[f"CAResources/{target_canon}"] = norm_guid
 
-    for rel, fp in sorted(regular_files.items()):
-        if rel.lower().endswith(".cs") or not looks_like_json_object(fp):
+    # 3. Parse structured JSON runtime assets under CAAssets
+    for rel, fp in sorted(asset_files.items()):
+        ext = Path(rel).suffix.lower()
+        if ext in BINARY_PRODUCT_EXTS or not looks_like_json_object(fp):
             continue
         try:
             doc = json.loads(fp.read_text(encoding="utf-8-sig"))
@@ -150,19 +201,18 @@ def validate_content_root(content_root: Path) -> tuple[list[str], dict[str, int]
             continue
         if not isinstance(doc, dict):
             continue
-        parsed_json_docs.append((rel, doc))
+        parsed_json_docs.append((f"CAAssets/{rel}", doc))
         if "assetGuid" in doc and doc["assetGuid"] is not None:
             norm = is_valid_uuid(doc["assetGuid"])
             if norm is None:
-                errors.append(f"E_MALFORMED_HEADER_GUID: {rel} (invalid assetGuid={doc['assetGuid']!r})")
+                errors.append(f"E_MALFORMED_HEADER_GUID: CAAssets/{rel} (invalid assetGuid={doc['assetGuid']!r})")
             else:
-                if (rel + META_EXT).lower() in {m[0].lower() for m in meta_files}:
-                    errors.append(f"E_REDUNDANT_META: {rel}{META_EXT} (structured asset already embeds assetGuid)")
-                path_claims[rel] = norm
+                path_claims[f"CAAssets/{rel}"] = norm
 
+    # 4. Duplicate GUID detection
     by_guid: dict[str, list[str]] = {}
-    for rel, g in path_claims.items():
-        by_guid.setdefault(g, []).append(rel)
+    for labeled_path, g in path_claims.items():
+        by_guid.setdefault(g, []).append(labeled_path)
 
     valid_guids: dict[str, str] = {}
     for g, paths in sorted(by_guid.items()):
@@ -172,8 +222,9 @@ def validate_content_root(content_root: Path) -> tuple[list[str], dict[str, int]
         else:
             valid_guids[g] = paths[0]
 
+    # 5. Dual-write reference validation
     broken_refs = 0
-    for rel, doc in parsed_json_docs:
+    for labeled_rel, doc in parsed_json_docs:
         refs: list[tuple[str, str | None]] = []
         collect_dual_write_refs(doc, refs)
         for raw_guid, hint_path in refs:
@@ -181,7 +232,7 @@ def validate_content_root(content_root: Path) -> tuple[list[str], dict[str, int]
             if norm is not None and norm in valid_guids:
                 continue
             if norm is not None and norm in by_guid and len(by_guid[norm]) > 1:
-                errors.append(f"E_CONFLICT_REF: {rel} references conflicting guid={norm}")
+                errors.append(f"E_CONFLICT_REF: {labeled_rel} references conflicting guid={norm}")
                 broken_refs += 1
                 continue
             if hint_path:
@@ -190,14 +241,20 @@ def validate_content_root(content_root: Path) -> tuple[list[str], dict[str, int]
                     candidates.append(hint_path + ".slang")
                 if hint_path.lower().endswith(".mesh"):
                     candidates.append(hint_path[:-5] + ".obj")
-                if any(c.lower() in lower_to_canonical for c in candidates):
+                if hint_path.lower().endswith(".aud"):
+                    base = hint_path[:-4]
+                    for ext in (".wav", ".ogg", ".mp3", ".flac"):
+                        candidates.append(base + ext)
+                if any(c.lower() in combined_lower for c in candidates):
                     continue
-            errors.append(f"E_BROKEN_REF: {rel} references missing target guid={raw_guid} path={hint_path or '-'}")
+            errors.append(f"E_BROKEN_REF: {labeled_rel} references missing target guid={raw_guid} path={hint_path or '-'}")
             broken_refs += 1
 
     stats = {
-        "files": len(regular_files),
-        "metas": len(meta_files),
+        "source_files": len(src_files),
+        "asset_files": len(asset_files),
+        "files": len(src_files) + len(asset_files),
+        "metas": len(src_metas) + len(asset_metas),
         "indexed_guids": len(valid_guids),
         "errors": len(errors),
         "broken_refs": broken_refs,
@@ -206,11 +263,12 @@ def validate_content_root(content_root: Path) -> tuple[list[str], dict[str, int]
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Validate CascadedEngine CAResources asset identities & references.")
-    parser.add_argument("--project", required=True, help="Project directory containing CAResources/")
+    parser = argparse.ArgumentParser(
+        description="Validate CascadedEngine CAResources (pure source) / CAAssets (runtime assets) boundary & identities."
+    )
+    parser.add_argument("--project", required=True, help="Project directory containing CAResources/ and/or CAAssets/")
     args = parser.parse_args(argv)
-    content_root = Path(args.project).resolve() / "CAResources"
-    errors, stats = validate_content_root(content_root)
+    errors, stats = validate_project(Path(args.project).resolve())
     if errors:
         for err in errors:
             print(err, file=sys.stderr)

@@ -57,7 +57,8 @@ public sealed partial class AssetDatabase
         return codec;
     }
 
-    internal string CreateDeclared(string contentRoot, string directory, string name, string generation, string typeId)
+    internal string CreateDeclared(string contentRoot, string directory, string name, string generation, string typeId,
+        bool autoCreateParent = false)
     {
         lock (SceneIO)
         {
@@ -70,7 +71,10 @@ public sealed partial class AssetDatabase
             string key = (directory == "" ? "" : directory + "/") + name + codec.Extension;
             string source = AuthoringPath(contentRoot, key);
             string product = AuthoringPath(m_registry.GetResourceRootPath(), key);
-            if (!Directory.Exists(Path.GetDirectoryName(source))) throw new DirectoryNotFoundException(directory);
+            string parentDir = Path.GetDirectoryName(source);
+            if (autoCreateParent && !string.IsNullOrEmpty(parentDir) && !Directory.Exists(parentDir))
+                Directory.CreateDirectory(parentDir);
+            if (!Directory.Exists(parentDir)) throw new DirectoryNotFoundException(directory);
             if (File.Exists(source) || File.Exists(product) || Directory.Exists(source) || Directory.Exists(product) ||
                 m_registry.HasResource(key))
                 throw new IOException($"文件或登记已存在 {key}");
@@ -175,7 +179,8 @@ public sealed partial class AssetDatabase
     }
 
     internal static string CreateWithCreator(string contentRoot, string directory, string name,
-        IAssetCreator creator, string resourceRoot = null, Func<string, bool> hasRegistered = null)
+        IAssetCreator creator, string resourceRoot = null, Func<string, bool> hasRegistered = null,
+        bool autoCreateParent = false)
     {
         ArgumentNullException.ThrowIfNull(creator);
         lock (SceneIO)
@@ -196,6 +201,8 @@ public sealed partial class AssetDatabase
                          (d.IsDirectory ? leaf : leaf + d.Extension);
             string target = AuthoringPath(contentRoot, key);
             string parentDir = Path.GetDirectoryName(target);
+            if (autoCreateParent && !string.IsNullOrEmpty(parentDir) && !Directory.Exists(parentDir))
+                Directory.CreateDirectory(parentDir);
             if (string.IsNullOrEmpty(parentDir) || !Directory.Exists(parentDir))
                 throw new DirectoryNotFoundException(normDir.Length == 0 ? contentRoot : normDir);
             if (File.Exists(target) || Directory.Exists(target))
@@ -573,10 +580,11 @@ public sealed partial class AssetDatabase
         return full;
     }
 
-    internal string CreateWithCreator(string contentRoot, string directory, string name, IAssetCreator creator)
+    internal string CreateWithCreator(string contentRoot, string directory, string name, IAssetCreator creator,
+        bool autoCreateParent = false)
     {
         string resRoot = m_registry.GetResourceRootPath();
-        return CreateWithCreator(contentRoot, directory, name, creator, resRoot, key => m_registry.HasResource(key));
+        return CreateWithCreator(contentRoot, directory, name, creator, resRoot, key => m_registry.HasResource(key), autoCreateParent);
     }
 
     internal string RenameEntry(string contentRoot, string relativePath, string newName)

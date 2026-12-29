@@ -93,7 +93,7 @@ namespace Scripting.Managed.Editor
             return string.Equals(current, target, cmp) || current.StartsWith(target + "/", cmp);
         }
 
-        internal static string CreateAsset(string root, EditorCommand command)
+        internal static string CreateAsset(string root, EditorCommand command, bool autoCreateParent = false)
         {
             lock (Document)
             {
@@ -102,10 +102,10 @@ namespace Scripting.Managed.Editor
                 var creator = Assets.AssetTypeCapabilities.Find(command.TypeId, out _);
                 if (creator != null)
                 {
-                    return Assets.AssetDatabase.Current.CreateWithCreator(root, command.Directory, command.LeafName, creator);
+                    return Assets.AssetDatabase.Current.CreateWithCreator(root, command.Directory, command.LeafName, creator, autoCreateParent);
                 }
                 return Assets.AssetDatabase.Current.CreateDeclared(root, command.Directory, command.LeafName,
-                    command.Generation, command.TypeId);
+                    command.Generation, command.TypeId, autoCreateParent);
             }
         }
 
@@ -293,11 +293,19 @@ namespace Scripting.Managed.Editor
         private static string ResolveContentRoot()
         {
             if (!string.IsNullOrWhiteSpace(Document.Root)) return Document.Root;
+            if (!string.IsNullOrWhiteSpace(EditorService.AssetRootCache) && Directory.Exists(EditorService.AssetRootCache))
+                return EditorService.AssetRootCache;
+            var registry = Host.EnsureEditorResourceFacade();
+            string resRoot = registry?.GetResourceRootPath();
+            if (!string.IsNullOrWhiteSpace(resRoot) && EditorService.UsesSplitAssetRoot(resRoot) && Directory.Exists(resRoot))
+                return resRoot;
             if (!string.IsNullOrWhiteSpace(EditorService.ContentRootCache)) return EditorService.ContentRootCache;
             string projectRoot = Environment.GetEnvironmentVariable("CASCADED_EDITOR_PROJECT_ROOT")
                 ?? Environment.GetEnvironmentVariable("CASCADED_MOUNTED_PROJECT_ROOT");
             if (!string.IsNullOrWhiteSpace(projectRoot))
             {
+                string assetsDir = Path.Combine(projectRoot, "CAAssets");
+                if (Directory.Exists(assetsDir)) return assetsDir;
                 string candidate = Path.Combine(projectRoot, "CAResources");
                 if (Directory.Exists(candidate)) return candidate;
             }
@@ -622,10 +630,15 @@ namespace Scripting.Managed.Editor
             s_initialSceneAttempted = true;
             string initialScene = Environment.GetEnvironmentVariable("CASCADED_EDITOR_INITIAL_SCENE");
             if (string.IsNullOrWhiteSpace(initialScene)) return;
-            string projectRoot = Environment.GetEnvironmentVariable("CASCADED_EDITOR_PROJECT_ROOT")
-                ?? Environment.GetEnvironmentVariable("CASCADED_MOUNTED_PROJECT_ROOT");
-            if (string.IsNullOrWhiteSpace(projectRoot)) return;
-            string contentRoot = Path.Combine(projectRoot, "CAResources");
+            string contentRoot = ResolveContentRoot();
+            if (string.IsNullOrWhiteSpace(contentRoot))
+            {
+                string projectRoot = Environment.GetEnvironmentVariable("CASCADED_EDITOR_PROJECT_ROOT")
+                    ?? Environment.GetEnvironmentVariable("CASCADED_MOUNTED_PROJECT_ROOT");
+                if (string.IsNullOrWhiteSpace(projectRoot)) return;
+                string assetsDir = Path.Combine(projectRoot, "CAAssets");
+                contentRoot = Directory.Exists(assetsDir) ? assetsDir : Path.Combine(projectRoot, "CAResources");
+            }
             string trimmed = initialScene.Trim();
             try
             {

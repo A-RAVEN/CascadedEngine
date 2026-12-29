@@ -4,8 +4,8 @@
   "version": 1,
   "data": {
     "Clips": [
-      "Audio/Footstep1.wav",
-      "Audio/Footstep2.wav"
+      "Audio/Footstep1.aud",
+      "Audio/Footstep2.aud"
     ],
     "Bus": 2,
     "Volume": 0.75,

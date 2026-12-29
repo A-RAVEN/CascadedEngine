@@ -256,6 +256,7 @@ namespace Scripting.Managed.Editor
                 [".tex"] = TextureKind,
                 [".mesh"] = MeshKind,
                 [".res"] = ResourceKind,
+                [".aud"] = "audio",
                 [".cs"] = EditorProtocol.AssetKindCSharpSource,
                 [".slang"] = EditorProtocol.AssetKindShaderSource,
             };
