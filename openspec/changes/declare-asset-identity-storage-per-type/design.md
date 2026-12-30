@@ -45,16 +45,16 @@ public sealed record AssetIdentityPolicy(
     string DisplayName = null);
 ```
 并扩展 `AssetCreatorDescriptor` 增加可选 `AssetIdentityStorageMode? IdentityStorage = null`（保留旧 7 参/8 参构造重载，源码 100% 兼容）：
-- 当 `IdentityStorage` 为 `null` 且 `!IsDirectory` 时，按确定性默认映射：`TargetRoot == AssetTargetRoot.SourceFiles` 时，`.cs` 为 `None`，其余为 `SidecarMeta`；`TargetRoot == AssetTargetRoot.RuntimeAssets` 时，`.scene` 为 `EmbeddedHeader`，其余为 `None`（如 `.rml`/`.rcss`）。
-- 当调用 `AssetTypeCapabilities.Register(IAssetCreator)` 注册非目录创建器时，同步把其解析出的 `AssetIdentityPolicy` 登记到策略表（同 `OwnerInstance`，热重载时随创建器一并切换/清理）。
+- 当 `IdentityStorage` 为 `null` 且 `!IsDirectory` 时，按确定性默认映射：`TargetRoot == AssetTargetRoot.SourceFiles` 时，`.cs` 为 `None`，其余为 `SidecarMeta`；`TargetRoot == AssetTargetRoot.RuntimeAssets` 时，`.scene` 为 `EmbeddedHeader`，其余为 `None`（如 `.rml`/`.rcss`）。为避免 `CS0121` 命名参数二义性，主构造直接带第 9 个可选参数 `AssetIdentityStorageMode? IdentityStorage = null`（不额外叠写 8 参重载，仅保留既有 7 参构造重载，实测覆盖 6/7/8/9 参调用形态）。
+- 当调用 `AssetTypeCapabilities.Register(IAssetCreator)` 注册非目录创建器时，其推导策略与显式 `RegisterIdentityPolicy` 分层存储（按创建器动态派生或引用计数管理），确保多个创建器共享同一扩展名时注销其一不会误删共用策略，且脚本热重载时随创建器一并切换/清理。
 - 非创建型扩展名（如 `.png`/`.obj`/`.wav`/`.aud`/`.tex`/`.mesh`）通过 `AssetTypeCapabilities.RegisterIdentityPolicy(AssetIdentityPolicy policy)` 显式注册，遵守严格校验：
   1. `Extension` 必须以 `.` 开头、长度 ≥ 2、不含路径分隔符或非法文件名字符，且不得为 `.meta`；规范化为小写存储；
   2. **合法组合约束**：`SidecarMeta` 只能配 `AssetTargetRoot.SourceFiles`（禁止在 `CAAssets/` 生成旁路 `.meta`）；`EmbeddedHeader` 只能配 `AssetTargetRoot.RuntimeAssets`（禁止在 `CAResources/` 放置引擎自有结构化运行时资产）；违反组合一律抛 `ArgumentException`；
-  3. **冲突保护**：同一扩展名若以**相同 `(Storage, TargetRoot)`** 重复注册视为幂等，若以**不同策略**覆盖内置或已有活动策略则抛 `ArgumentException`（防止包间静默互踩）。
+  3. **热重载 Stage 与冲突保护**：在 `Stage(owner)` 期间仅校验与 `Builtins` 及 `Staged[owner]` 的冲突（避免热重载重注同扩展名时被旧代 `previousOwner` 条目误拦截）；在 `ActivateStage(newOwner, previousOwner)` 先排除 `previousOwner` 对应条目并校验全部剩余冲突，全部通过后再原子提交；同一扩展名以相同 `(Storage, TargetRoot)` 重复注册幂等，以不同策略覆盖则抛 `ArgumentException`。同时在 `GameAssembly.Load` 补齐 `AssetTypeCapabilities.Stage`/`ActivateStage` 与异常 `catch` 里的 `ClearForOwner` 清理。
 
 ### D2. 内置策略表与单一解析入口 `ResolveIdentityStorage`
-`AssetTypeCapabilities` 内置表（与 `ASSET-05a` 严格一致）：
-- `EmbeddedHeader` + `RuntimeAssets`：`.scene`；另动态查询 `GeneratedAssetCodec.MenuSnapshot()` / 已注册 `[GameAsset]` 扩展名（`.mat`、`.cue`、`.mix` 及工程自定义 `[GameAsset]`）视为 `EmbeddedHeader` + `RuntimeAssets`。
+`AssetTypeCapabilities` 内置表（与 `ASSET-05a` 及离线 `Tools/check_assets.py` `DEFAULT_IDENTITY_POLICIES` 严格 1:1 一致）：
+- `EmbeddedHeader` + `RuntimeAssets`：`.scene`、`.mat`、`.cue`、`.mix`；另通过新增轻量零分配辅助 `GeneratedAssetCodec.HasRegisteredExtension(string normalizedExt)`（同时查 `Catalog` 与 `staged ?? active`）动态覆盖任意工程自定义 `[GameAsset]` 扩展名。
 - `SidecarMeta` + `SourceFiles`：`.png`、`.jpg`、`.jpeg`、`.tga`、`.bmp`、`.obj`、`.fbx`、`.gltf`、`.glb`、`.slang`、`.hslang`、`.wav`、`.ogg`、`.mp3`、`.flac`。
 - `None` + `SourceFiles`：`.cs`。
 - `None` + `RuntimeAssets`：`.rml`、`.rcss`、`.shlib`、`.aud`、`.tex`、`.mesh`、`.res`、`.ttf`、`.ttc`、`.otf`。
@@ -68,8 +68,8 @@ public static AssetIdentityStorageMode ResolveIdentityStorage(
 ```
 解析优先级（完全确定性）：
 1. 空路径、受限段（`obj`/`bin`/`.shLib`）、`.meta` 文件或已存在目录 → `None`。
-2. 查显式注册表（内置策略 → 活动自定义策略 → 已登记 `[GameAsset]` 扩展名）命中即返回对应 `Storage`。
-   - **特例兼容**：对未知或未登记的 `.json` 文件（或尚未加载游戏程序集时的 `[GameAsset]` 文件），若 `fullPath` 存在且文件头命中 `AssetMeta.HasGeneratedAssetEnvelope(bytes)`（`{type, version, data}`），返回 `EmbeddedHeader`。
+2. 查显式注册表（内置策略 → 活动显式自定义策略 → 活动创建器推导策略 → `GeneratedAssetCodec.HasRegisteredExtension`）命中即返回对应 `Storage`。
+   - **特例兼容（防大文件全读）**：对未登记扩展名（如离线单测或尚未加载程序集的自定义 JSON 资产），仅当 `fullPath` 存在、`2 < FileInfo.Length <= 16MB` 且先 peek 前 16 字节（跳过 UTF-8 BOM 与空白后首字节为 `'{'`）时，才读取字节判断是否满足 `AssetMeta.HasGeneratedAssetEnvelope(bytes)`（`{type, version, data}`）→ `EmbeddedHeader`。
 3. 仍未命中的**未知扩展名兜底**：
    - 若 `rootHint == AssetTargetRoot.RuntimeAssets`（已知在 `CAAssets/` 下）→ `None`（绝不在 `CAAssets/` 擅自生成 `.meta`）；
    - 否则（在 `CAResources/` 或未分根的单根旧测试目录）→ `SidecarMeta`（与既有 `3D-08` 对任意外部素材支持 `.meta` 保持兼容）。
@@ -86,15 +86,21 @@ public static AssetIdentityStorageMode ResolveIdentityStorage(
 
 ### D4. 跨身份存储策略改后缀守卫（`AssetDatabase.RenameEntry` / `DuplicateEntry`）
 在 `RenameEntry` 与 `DuplicateEntry` 算出 `oldKey` 和 `newKey` 后、落盘前：
-- 计算 `oldMode = AssetTypeCapabilities.ResolveIdentityStorage(oldKey, source)` 与 `newMode = AssetTypeCapabilities.ResolveIdentityStorage(newKey, fullPath: null, rootHint)`（对自定义/已知扩展名按扩展名解析；若旧文件靠信封嗅探为 `EmbeddedHeader` 且新后缀不是同类结构化后缀，同样识别为变化）；
-- 计算 `oldRoot` 与 `newRoot`（若两后缀在策略表中均有显式 `TargetRoot` 且不同）；
-- 若 `oldMode != newMode` 或跨 `TargetRoot` 边界：直接抛 `ArgumentException` 并点名原后缀、目标后缀及各自策略，磁盘文件与 `.meta` 保持原样不变。
-- 若仅同策略改后缀（如 `.jpeg` → `.jpg`，同属 `SidecarMeta` + `SourceFiles`），仍允许且 `.meta` 随文件同步改名或重签。
+1. **未改后缀快速放行**：若 `string.Equals(Path.GetExtension(oldKey), Path.GetExtension(newKey), StringComparison.OrdinalIgnoreCase)`（未更改后缀或仅大小写变化），直接放行——既保证既有单根测试复制未注册信封资产（如 `Wood.mat -> WoodCopy.mat`）零误杀，也避免不必要的磁盘嗅探。
+2. **实际更改了扩展名时**：
+   - 计算 `oldMode = AssetTypeCapabilities.ResolveIdentityStorage(oldKey, source)` 与 `newMode = AssetTypeCapabilities.ResolveIdentityStorage(newKey, fullPath: null)`；
+   - 若 `oldMode == AssetIdentityStorageMode.EmbeddedHeader`（`.scene` / `[GameAsset]` / 信封资产），**一律拒绝更改扩展名**（其编码器与扩展名强绑定，禁止 `.scene -> .mat`、`.mat -> .scene` 或 `.mat -> .txt`）；
+   - 其余模式要求 `oldMode == newMode`，且若两后缀在策略表中均有显式 `AssetTargetRoot` 时必须相同（拦截 `.png -> .cs`、`.png -> .scene`、无后缀 `README -> README.cs`/`README.scene` 等）；违规一律抛 `ArgumentException` 并点名原后缀、目标后缀及各自策略，原文件与 `.meta` 保持原样不变；
+   - 同策略同归属改后缀（如 `.jpeg -> .jpg`、同属 `SidecarMeta + SourceFiles`）正常放行且 `.meta` 随文件同步改名或重签。
 
-### D5. 离线静态校验工具对齐（`Tools/check_assets.py`）
+### D5. 离线静态校验工具对齐（`Tools/check_assets.py` 与 `Tools/test_check_assets.py`）
 - 将 `Tools/check_assets.py` 拆出与 `AssetTypeCapabilities` 内置表 1:1 对应的默认映射 `DEFAULT_IDENTITY_POLICIES`（`extension -> (storage_mode, target_root)`）。
-- 支持读取 `<project>/EditorProject.json` 可选字段 `"assetIdentityPolicies"`（格式 `[{"extension": ".dlg", "storage": "embeddedHeader", "targetRoot": "assets"}]`），在无游戏程序集离线扫描时即可识别工程自定义扩展名；若声明非法组合（如 `sidecarMeta` + `assets`）立即报 `E_INVALID_IDENTITY_POLICY` 并返回非零退出码。
+- 支持读取 `<project>/EditorProject.json` 可选字段 `"assetIdentityPolicies"`（格式 `[{"extension": ".dlg", "storage": "embeddedHeader", "targetRoot": "assets"}]`）：
+  - `storage` 仅允许 `"none"` / `"embeddedHeader"` / `"sidecarMeta"`，`targetRoot` 仅允许 `"assets"` / `"source"`；
+  - 非法字段、非法扩展名、重复声明、冲突覆写内置表或非法组合（`sidecarMeta + assets` / `embeddedHeader + source`）一律报 `E_INVALID_IDENTITY_POLICY` 并返回非零退出码；
+  - 合法的自定义策略同步参与 `E_BOUNDARY_SOURCE_HAS_RUNTIME_ASSET` / `E_BOUNDARY_ASSETS_HAS_SOURCE_FILE` 边界检查与 `E_DISALLOWED_META` 检查。
 - 对 `CAResources/` 内任何策略为 `None` 或 `EmbeddedHeader` 的文件若旁挂 `.meta`（不再局限于 `.cs`），统一报 `E_DISALLOWED_META`；对 `CAAssets/` 内任何 `.meta` 继续报 `E_BOUNDARY_ASSETS_HAS_META`。
+- **同步修复迁移 `Tools/test_check_assets.py`**：该文件在 `ASSET-05a` 后仍引用旧函数 `validate_content_root`（直接运行报 `ImportError`）；本批先将其既有全部测试迁移至 `validate_project` 双根布局，再追加自定义 `assetIdentityPolicies`、`E_INVALID_IDENTITY_POLICY` 与 `E_DISALLOWED_META` 新用例。
 
 ## Risks / Trade-offs
 

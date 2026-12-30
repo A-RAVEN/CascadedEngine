@@ -39,8 +39,9 @@
 - **受影响代码**：
   - `Scripting/Managed/Assets/`：`AssetReimportCapabilities.cs`（`ISourceAssetReimporter`、`AssetReimportContext`、`AssetReloadEvent`、`AssetHotReloadHub`）、`Importers/BuiltInAutoReimporters.cs`；
   - `Scripting/Managed/Editor/`：`EditorAssetReimporter.cs`、`EditorService.cs`、`ImGuiEditorShell.cs`、`AssetInspector.cs`；
-  - `Packages/Audio/`：`AudioAutoReimporter.cs`、`AudioSceneWorld.cs`；
+  - `Packages/Audio/`：`AudioAutoReimporter.cs`、`AudioSourceImporter.cs`、`AudioEngineRuntime.cs`、`AudioSceneWorld.cs`；
   - `Packages/RuntimeUI/`：`RuntimeUiContext.cs`（接入可选 `AssetHotReloadHub` 订阅）；
-  - `Samples/Mesh3D/`、`Samples/PhysicsSandbox3D/`（管线响应 `.tex`/`.mesh` 热重载失效 GPU 缓存并注册 `AudioAutoReimporter`）；
-  - `Test/GameInputTests/Program.cs`、`Packages/Audio/Tests/`、`Tools/check_asset_hot_reload.py`（或纳入 `check_external_project.py` + 独立静默测试）。
+  - `Samples/Mesh3D/`（`SceneRenderer` 响应 `.mesh` 热重载失效 GPU 缓存）与 `Samples/PhysicsSandbox3D/`（注册 `AudioAutoReimporter` 并联动音频/UI 热刷新）；
+  - `Scripting/Managed/Scripting.Managed.csproj`（将 `AudioPackageTests` 与 `RuntimeUiPackageTests` 纳入 `<InternalsVisibleTo>` 以保持 `PublishOnMainThread` 为 `internal`）；
+  - `Test/GameInputTests/Program.cs`、`Test/Audio/AudioPackageTests/`、`Test/RuntimeUI/RuntimeUiPackageTests/`、`Tools/check_external_project.py`。
 - **依赖方向与封装**：`Scripting.Managed` 零依赖 `Packages/Audio` 与 `Packages/RuntimeUI`；可选包单向通过公开 `Scripting.Managed.Assets` 契约注册导入器与订阅重载事件，严格遵守 `AGENTS.md` 接口封装红线。

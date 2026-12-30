@@ -51,10 +51,10 @@ public interface ISourceAssetReimporter
 ```
 - `AssetTypeCapabilities.RegisterReimporter(ISourceAssetReimporter reimporter)` / `UnregisterReimporter(string importerId)` / `FindReimporterForExtension(string extension)`：
   - 校验 `ImporterId` 非空且不重复、`SourceExtensions` 非空且每项均合法（禁止注册 `.cs`/`.slang`/`.hslang`/`.meta` 防止抢占 `GameScriptCompiler`）、`ProductExtension` 合法；
-  - 同一 `SourceExtension` 不允许两个不同 `ImporterId` 冲突抢占（同 `ImporterId` 在同一非 stage 测试进程内幂等或先注销再注册）；
+  - `Stage(owner)` 期间仅校验与 `Builtins` 及 `Staged[owner]` 的冲突，在 `ActivateStage(newOwner, previousOwner)` 先排除旧代再校验并原子提交（支持热重载重注同 `ImporterId` 的 `AudioAutoReimporter` 不误报冲突）；
   - 脚本热重载时自动随 `OwnerInstance` 隔离与卸载旧程序集注册的自定义导入器。
 - **内置导入器**：`PngAutoReimporter`（`.png → .tex`，复接 `PngDecoder.Decode` + `Texture2D.Serialize` 原子写盘）与 `ObjAutoReimporter`（`.obj → .mesh`，复接 `ObjParser.Parse` + `Mesh.Serialize` 原子写盘）。
-- **可选包导入器**：`Packages/Audio/AudioAutoReimporter.cs`（`.wav/.ogg/.mp3/.flac → .aud`，内部调用 `AudioSourceImporter.ImportFile`，并在 `AudioSourceImporter` 写盘路径确保先写临时文件再原子 `File.Move` 覆盖以保证崩溃/失败不损坏既有 `.aud`），在启用 `Packages/Audio` 的工程初始化期（如 `AudioSceneComponents.Register()` / `AudioAssets.Register()`）调用 `AssetTypeCapabilities.RegisterReimporter(...)`。
+- **可选包导入器**：`Packages/Audio/AudioAutoReimporter.cs`（`.wav/.ogg/.mp3/.flac → .aud`，内部调用 `AudioSourceImporter.ImportFile`；在 `AudioSourceImporter.ImportFile` 中先 `Directory.CreateDirectory(Path.GetDirectoryName(dstFull))`，写出 `<dstFull>.<guid>.tmp` 并校验 `ReadHeader` 后再原子 `File.Move` 覆盖以保证失败零截断既有 `.aud`），在启用 `Packages/Audio` 的工程初始化期（`AudioSceneComponents.Register()` / `AudioAssets.Register()`）调用 `AssetTypeCapabilities.RegisterReimporter(...)`。
 
 2. **主线程安全帧边界热重载总线（`AssetHotReloadHub`）**：
 ```csharp
@@ -69,53 +69,57 @@ public static class AssetHotReloadHub
     public static IDisposable Subscribe(Action<AssetReloadEvent> handler);
     internal static void PublishOnMainThread(AssetReloadEvent ev);
     internal static void ClearForOwner(long ownerInstance);
+    internal static void ClearAll();
 }
 ```
-- 订阅自动绑定当前 `GameAssembly.AssetAccessInstance`（若由游戏程序集注册），在脚本热重载切换时自动注销旧程序集回调，杜绝卸载后悬挂委托；
-- `PublishOnMainThread` 逐个隔离 `try/catch` 调用订阅者，单个监听者异常不阻断其他子系统刷新并在 Console 打印诊断。
+- 订阅在任何时机（含非 Stage 期的渲染帧首次构造，如 `SceneRenderer`）均记录当前 `OwnerInstance = GameAssembly.AssetAccessInstance`；`GameAssembly.ReloadCore`（`catch` 与 `Retire(previous)` 之前）与 `ShutdownCore` **无条件调用 `AssetHotReloadHub.ClearForOwner(...)` / `ClearAll()`**，彻底杜绝旧 ALC 委托悬挂泄漏；
+- `PublishOnMainThread` 保持 `internal`（并在 `Scripting.Managed.csproj` 将 `AudioPackageTests`/`RuntimeUiPackageTests` 加入 `<InternalsVisibleTo>`，严禁暴露 `*ForTest` 公开方法），逐个隔离 `try/catch` 调用订阅者，单个监听者异常不阻断其他子系统刷新并在 Console 打印诊断。
 
 ### D2. 双根监听、防抖与内容哈希缓存（`Scripting/Managed/Editor/EditorAssetReimporter.cs`）
 线程模型与 `GameScriptCompiler` 完全一致——**后台工作线程绝不碰 GPU / ImGui / `AssetDatabase` / `IScriptHost`**，所有发布与回调仅在主线程 `Host.Tick` 安全间隙执行：
 
-1. **双根 `FileSystemWatcher` 监听**：
+1. **启动门控与双根 `FileSystemWatcher` 监听**：
+   - **启动范围**：与 `GameScriptCompiler` 对齐，仅在 `ImGuiShellEnabled && !ProjectManagerShell.Enabled` 模式下启动（零干扰旧 WebView 壳测试 `TestEditorAssetBrowser` / `TestCodeSourceDisplay`）；构造前先确保目标目录存在，并将 `InternalBufferSize` 设为 `64 * 1024`（兼容中文长路径与突发事件）；
+   - **动态扩展名查询**：不缓存静态扩展名列表，每次处理变更/自愈扫描均实时调用 `AssetTypeCapabilities.FindReimporterForExtension(ext)`，保证外部工程冷启动延迟编译加载 `GameScripts.dll` 后注册的 `AudioAutoReimporter` 立即生效；
    - `sourceWatcher` 监听 `CAResources/`（`IncludeSubdirectories = true`）：
      - 忽略 `obj/`、`bin/`、`.cascaded/`、`.tmp`、`GameScriptCompiler` 专属后缀（`.cs`/`.slang`/`.hslang`）；
      - 收到 `<file>.meta` 改动事件时，自动映射回目标源路径 `<file>`（用于捕获音频/贴图 `.meta` 中 `import` 参数修改触发重导入！）；
-     - 任何目录/文件增删改名均标记 `browserDirty = true` 以触发资产浏览器刷新。
+     - `RenamedEventArgs` 同时将 `OldFullPath` 入队删除核验并将 `FullPath` 入队重导入；目录级 `Deleted`/`Renamed` 按 `<rel>/` 前缀匹配缓存内全部受追踪源文件做安全清理并扫描改名后的新目录；
+     - 仅在发生文件/目录**增删改名**时标记 `browserDirty = true`（纯保存改内容不触发无意义全盘枚举）。
    - `assetWatcher` 监听 `CAAssets/`（`IncludeSubdirectories = true`）：
      - 忽略 `.shLib`、`CAAssets.shader-manifests/`、`.tmp`、`obj/`、`bin/`；
-     - 屏蔽由本重导入器自己刚刚原子写盘/删除产生的自触发事件（通过短窗口 `(relPath, expectedProductHash)` 自写登记表精确过滤，防止回环！）；
-     - 外部编辑 `.rml`/`.rcss`/`.cue`/`.mat`/`.scene` 或手工放置 `.tex`/`.mesh`/`.aud` 均防抖入队为 `ChangedAssetPaths` / `DeletedAssetPaths` 并标记 `browserDirty = true`。
+     - 屏蔽由本重导入器自己刚刚原子写盘/删除产生的自触发事件（通过带 **2 秒 TTL** 的 `(relPath, expectedProductHash)` 自写屏蔽表并核对当前磁盘哈希，防止 NTFS 单次 `File.Move` 连发 2–3 条 `Changed` 造成重复跳 gen，同时不吞外部真实二次改写）；
+     - 外部编辑 `.rml`/`.rcss`/`.cue`/`.mat`/`.scene` 或手工放置 `.tex`/`.mesh`/`.aud` 均防抖入队为 `ChangedAssetPaths` / `DeletedAssetPaths`，仅增删改名标记 `browserDirty = true`。
    - `Error` 事件（缓冲区溢出）：标记 `fullRescanRequested = true`，下次防抖到期执行一次只读全量哈希比对自愈。
    - **防抖窗口**：默认 `200 ms`（支持环境变量 `CASCADED_ASSET_WATCH_DEBOUNCE_MS` 在 `[20, 2000]` 调整，方便确定性快速测试；生产默认 `200 ms` 合并编辑器/DCC 的临时保存重命名抖动）。
 
-2. **内容哈希增量缓存（`<project>/.cascaded/asset-import-cache.json`）**：
+2. **内容哈希增量缓存（工程本地 `.cascaded/` 或无头隔离临时目录）**：
+   - **缓存路径公式**：当 `Path.GetDirectoryName(assetRoot)` 与 `Path.GetDirectoryName(sourceRoot)` 不同（如 `Editor/Main.cpp` 无头隔离拷贝到 `<tmp>/ed-<pid>/CAAssets`）或 `CASCADED_EDITOR_HEADLESS == "1"` 时，缓存写入 `Path.Combine(Path.GetDirectoryName(assetRoot), ".cascaded", "asset-import-cache.json")`（随 `HeadlessTempGuard` 自动清理、零污染工作区）；正常交互模式写入 `<project>/.cascaded/asset-import-cache.json`（只读 Engine SDK 零写入）；
    - 每条记录保存：`sourceRel -> { importerId, productRel, sourceSha256, metaSha256, productSha256 }`；
    - 文件读取带短重试（应对外部进程短时写锁 `ERROR_SHARING_VIOLATION`，重试 5 次指数退避，超时后推迟到下一防抖周期而不误报坏文件）；
    - 若 `(importerId, sourceSha256, metaSha256)` 均未变 **且** `productFullPath` 存在且哈希等于 `productSha256` → 记入 `reimport_skipped` 并**跳过重复导入**；
    - 否则调用 `reimporter.Import(ctx, ct)` 原子写出新产物，计算新 `productSha256`，更新缓存文件（原子写盘）并将 `productRel` 入队主线程发布队列。
-   - **无头隔离模式兼容**：当 `CascadedEditor.exe --headless` 将 `CAAssets/` 镜像至临时目录 `ed-<pid>/CAAssets` 时，缓存文件写于临时目录旁（不污染工作区 `.cascaded/`），但仍完整支持无头自动重导入验证！
 
 3. **源文件删除时的镜像产物安全清理（遵循 `I2` 边界）**：
-   - 仅当 `sourceRel` 存在于本导入器的 `asset-import-cache.json` 记录中，且对应 `CAAssets/<productRel>` 存在且其当前 SHA-256 仍等于缓存中记录的 `productSha256`（证明未被人工覆盖或替换）时，才在非 Play 安全边界删除该过期镜像产物并推送 `DeletedAssetPaths`；
+   - 仅当 `sourceRel` 存在于本导入器的 `asset-import-cache.json` 记录中，且对应 `CAAssets/<productRel>` 存在且其当前 SHA-256 仍等于缓存中记录的 `productSha256`（证明未被人工覆盖或替换）时，才在非 Play 主线程安全边界先释放 `AssetDatabase` 注册项（若未在编辑文档中打开）再删除该过期镜像产物并推送 `DeletedAssetPaths`；
    - 若磁盘产物已被手工修改（哈希不符）或从未由自动导入器生成，绝不误删，仅清理缓存条目并记一条温和日志。
 
 ### D3. 主线程安全帧边界热重载与 Play 期保护
 在 `EditorService` / `ImGuiEditorShell` 的主线程 Tick 中调用 `EditorAssetReimporter.FlushMainThread(playBusy, ...)`:
-1. **资产浏览器自动刷新**：若 `browserDirty` 为真，自动重扫当前文件/目录快照并仅在有增删时通过既有 `BroadcastAssetsChangedIfNeeded`（`assets-changed` 事件）推送给前端 CEF 面板，零新增协议字段、零空转轮询开销；
-2. **Play 期间延后保护**：若 `playBusy == true`，后台导入的已完成产物不立即覆盖运行中 `AssetDatabase` 注册项、也不执行产物删除和 `AssetHotReloadHub` 发布，而是保留在 `pendingChanged` / `pendingDeleted` 合并集合中；一旦 `playBusy` 恢复 `false`，下一帧安全间隙立即批量应用并清空队列；
-3. **非 Play 安全帧边界重载**：
+1. **资产浏览器自动刷新**：仅当 `browserDirty` 为真且 `(s_lastAssetPaths != null || s_clients.Count > 0)` 时，自动重扫当前文件/目录快照并通过既有 `BroadcastAssetsChangedIfNeeded`（`assets-changed` 事件）推送给前端 CEF 面板，零新增协议字段、零空转轮询开销；
+2. **Play 期间延后保护**：若 `playBusy == true`，后台导入的已完成产物不立即覆盖运行中 `AssetDatabase` 注册项、也不执行产物删除和 `AssetHotReloadHub` 发布，而是保留在 `pendingChanged` / `pendingDeleted` 合并集合中（`asset_hot_reload_gen` 冻结）；一旦 `playBusy` 恢复 `false`，下一帧安全间隙立即批量应用并清空队列；
+3. **非 Play 安全帧边界重载（原地热替换保活 `GameResourceSlot`）**：
    - 对 `ChangedAssetPaths` 中的 `.tex` / `.mesh`：若 `AssetDatabase.Current.Registry.HasResource(rel)`，调用 `AssetDatabase.Current.Load(rel)`（内部已遵循先解析后释放原则；失败保活旧资产并记录 Console 错误）；
    - 对 `ChangedAssetPaths` 中的 `[GameAsset]`（如 `.mat`/`.cue`/`.mix`）：
-     - 若该路径当前正在 `AssetInspector` 中打开且处于 **未保存脏态（Dirty）**，**绝不覆盖用户未保存编辑**，仅在 Console 输出非破坏性提醒；
-     - 否则若已加载于 `AssetDatabase`，安全重载并同步刷新 `AssetInspector` 视图；
+     - 在 `AssetDatabase` 新增 `internal TryReloadGameAssetInPlace(string path)`：先解码并校验 `codec.Id == entry.Type`，若存在且 `slot.Editor == null`，**原地替换 `slot.Payload = decoded; ++slot.Revision;`**（保持原 `GameResourceSlot` 与原生 `registration` 句柄不变，使 `AssetScope` / `AssetHandle<T>` 与 `Samples/Mesh3D` `MeshView` 零报错自动读到新值；仅当 `codec.Id` 变化时再退回释放+重建并同步 `RefreshReferences()`）；
+     - 在 `AssetInspector` 新增遍历全量 `documents` 字典（不限于 `active`）的 `TryReloadExternal(relativePath, assetRoot, out skippedDirty, out diagnostic)`：若找到且 `doc.Dirty || doc.ContinuousField != null`，绝不覆盖用户未保存编辑并记 Console 提醒；若找到且干净，先 `doc.Close(discard: true)` 解除 `slot.Editor` 占用并移出 `documents` → 调原地重载 → 若原为 `active` 则重新 `Select` 刷新 UI 与 `epoch`；
    - 递增 `AssetHotReloadHub.Generation` 并广播 `AssetReloadEvent(changed, deleted, gen)`：
-     - `Packages/Audio`（`AudioSceneWorld` / `AudioEngineRuntime`）：对匹配的 `.aud`/`.cue` 失效/重新解析音频缓冲；
-     - `Packages/RuntimeUI`（`RuntimeUiContext`）：订阅 `AssetHotReloadHub`，收到匹配已加载文档或依赖 `.rcss` 的变更时立即触发热重载（不再干等周期轮询，且保留独立播放器无编辑器时的原有轮询回退）；
-     - `Samples/Mesh3D` 与 `Samples/PhysicsSandbox3D`：渲染管线在收到匹配 `.tex`/`.mesh` 变更（或 `Generation` 推进）时失效其内部 GPU 纹理/顶点缓冲缓存，下一帧按最新 `AssetDatabase` 字节重建并渲染到 SceneView！
+     - `Packages/Audio`：`AudioEngineRuntime` 对匹配的 `.aud` 从 `loadedClips` 移除并调 `UnloadClip` 失效缓存，`AudioSceneWorld` 同步刷新 `identityIndex`；
+     - `Packages/RuntimeUI`：`RuntimeUiContext` 订阅 `AssetHotReloadHub`，收到匹配已加载文档或依赖 `.rcss` 的变更时立即重载（同时保留独立播放器无编辑器时的周期轮询回退）；
+     - `Samples/Mesh3D`：`SceneRenderer` 订阅 `AssetHotReloadHub`（并在 `Dispose()` 注销），收到匹配 `.mesh` 变更时移除 `meshCache` 对应键使下一帧自动重建 GPU 顶点缓冲；`Samples/PhysicsSandbox3D`（程序化网格，无 `.tex`/`.mesh` GPU 缓存）注册 `AudioAutoReimporter` 并由音频/UI 包自动联动热刷新。
 
 ### D4. 诊断读数与停机排空
-- `EditorService` 读数与 `ui-query` 新增 6 个只读诊断键：
+- 将 6 个只读诊断键写入 **`ImGuiEditorShell.WriteBlock()`（并纳入 `CurrentStateKey()`，计数变动当帧立即刷盘，确保 `check_external_project.py` `parse_readings()` 可直接解析）** 及 **`ImGuiEditorShell.AgentShellSnapshot()`（覆盖 `ui-query`）**：
   - `asset_watch_active`（`0/1`）
   - `asset_reimport_count`（成功自动导入计数）
   - `asset_reimport_skipped`（内容哈希命中跳过计数）

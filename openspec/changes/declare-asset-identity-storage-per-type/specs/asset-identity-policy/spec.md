@@ -28,15 +28,15 @@
 
 ### Requirement: 跨身份存储策略与跨根目录改后缀守卫
 
-`AssetDatabase.RenameEntry` 与 `AssetDatabase.DuplicateEntry` MUST 在修改磁盘文件前核对源路径与目标路径解析出的 `AssetIdentityStorageMode` 与 `AssetTargetRoot`；若更改后缀会导致身份存储策略变化（如 `SidecarMeta` 改为 `None` 或 `EmbeddedHeader` 改为 `SidecarMeta`）或跨越 `SourceFiles` / `RuntimeAssets` 归属边界，操作 MUST 拒绝并抛出包含明确原因的 `ArgumentException`，原文件、目标路径与旁路 `.meta` 均保持不变；同策略同归属的改后缀（如 `.jpeg` 改为 `.jpg`）MUST 正常放行并保持 `.meta` 同步。
+`AssetDatabase.RenameEntry` 与 `AssetDatabase.DuplicateEntry` MUST 在修改磁盘文件前核对扩展名变更：若扩展名未变化（忽略大小写）MUST 直接放行；若实际更改了扩展名，当源资产为 `EmbeddedHeader`（`.scene` / `[GameAsset]` / 信封资产）时 MUST 一律拒绝更改扩展名，其余模式若导致 `AssetIdentityStorageMode` 变化（如 `SidecarMeta` 改为 `None`）或跨越显式 `AssetTargetRoot` 边界时 MUST 拒绝并抛出包含明确原因的 `ArgumentException`，原文件、目标路径与旁路 `.meta` 均保持不变；同策略同归属的改后缀（如 `.jpeg` 改为 `.jpg`）MUST 正常放行并保持 `.meta` 同步。
 
-#### Scenario: 拦截跨身份策略改后缀且保护原文件与 .meta 完好
-- **WHEN** 对 `Textures/Wood.png`（带 `Wood.png.meta`）调用 `RenameEntry` 改为 `Wood.cs`，或对 `Scenes/Room.scene` 调用 `RenameEntry` 改为 `Room.png`，或对 `Wood.png` 调用 `DuplicateEntry` 改为 `WoodCopy.cs`
+#### Scenario: 拦截跨身份策略及结构化资产改后缀且保护原文件与 .meta 完好
+- **WHEN** 对 `Textures/Wood.png`（带 `Wood.png.meta`）调用 `RenameEntry` 改为 `Wood.cs`，或对 `Scenes/Room.scene` 调用 `RenameEntry` 改为 `Room.mat` / `Room.png`，或对 `Wood.png` 调用 `DuplicateEntry` 改为 `WoodCopy.cs`，或对无后缀 `README` 改名为 `README.cs`
 - **THEN** 全部调用 MUST 抛出 `ArgumentException`，原文件与 `Wood.png.meta` 保持原位无损且不产生目标文件或孤儿 `.meta`
 
-#### Scenario: 允许同身份策略同归属的改后缀并同步 .meta
-- **WHEN** 对 `Textures/Sky.jpeg`（带 `Sky.jpeg.meta`）调用 `RenameEntry` 改为 `Sky.jpg`
-- **THEN** 操作 MUST 成功，生成 `Textures/Sky.jpg` 与 `Textures/Sky.jpg.meta` 且 GUID 保持不变
+#### Scenario: 允许同身份策略同归属改后缀与未改后缀复制
+- **WHEN** 对 `Textures/Sky.jpeg`（带 `Sky.jpeg.meta`）调用 `RenameEntry` 改为 `Sky.jpg`，或对未注册信封 `.mat` 调用同后缀 `DuplicateEntry`
+- **THEN** 操作 MUST 成功，同策略改后缀生成 `Textures/Sky.jpg` 与 `Textures/Sky.jpg.meta` 且 GUID 保持不变，同后缀复制不误报策略冲突
 
 ### Requirement: 离线静态校验工具与默认身份策略对齐
 
