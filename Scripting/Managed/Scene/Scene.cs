@@ -159,16 +159,27 @@ namespace Scripting.Managed.Scene
         /// <summary>可选子场景实例关联（3D-09 统一 .scene 模型；普通实体为 null）。</summary>
         public SceneInstanceLink SceneInstance;
 
-        internal Entity Snapshot() => new()
+        internal Entity Snapshot()
         {
-            Id = Id,
-            Name = Name,
-            Transform = Transform?.Snapshot(),
-            Camera = Camera?.Snapshot(),
-            MeshRenderer = MeshRenderer?.Snapshot(),
-            SceneInstance = SceneInstance?.Snapshot(),
-            Components = Components
-        };
+            var copy = new Entity
+            {
+                Id = Id,
+                Name = Name,
+                Transform = Transform?.Snapshot(),
+                Camera = Camera?.Snapshot(),
+                MeshRenderer = MeshRenderer?.Snapshot(),
+                SceneInstance = SceneInstance?.Snapshot(),
+                Components = Components
+            };
+            if (Scripts.Count > 0)
+            {
+                var cloned = new EntityScriptData[Scripts.Count];
+                for (int i = 0; i < Scripts.Count; ++i)
+                    cloned[i] = Scripts[i]?.Snapshot();
+                copy.InitializeScripts(cloned);
+            }
+            return copy;
+        }
 
         /// <summary>新建实体：id 是创建时生成的小写 uuid 字符串（"D" 格式，带连字符）。</summary>
         public static Entity Create(string name)

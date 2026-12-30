@@ -254,6 +254,7 @@ namespace Scripting.Managed.Scene
                 var clone = srcEntity.Snapshot();
                 clone.Id = srcToRuntime[srcEntity.Id];
                 clone.InitializeComponents(RemapComponents(clone.Components, srcToRuntime));
+                clone.InitializeScripts(RemapScripts(clone.Scripts, srcToRuntime));
 
                 bool isRoot = topLevelRoots.Contains(srcEntity.Id);
                 if (isRoot && rootOffset.HasValue)
@@ -554,6 +555,16 @@ namespace Scripting.Managed.Scene
                 string compId = overrideKey[SceneInstanceOverrides.ComponentRemovedPrefix.Length..];
                 link.RemoveOverride(SceneInstanceOverrides.Component(compId));
             }
+            else if (overrideKey.StartsWith(SceneInstanceOverrides.ScriptPrefix, StringComparison.Ordinal))
+            {
+                string scriptId = overrideKey[SceneInstanceOverrides.ScriptPrefix.Length..];
+                link.RemoveOverride(SceneInstanceOverrides.ScriptRemoved(scriptId));
+            }
+            else if (overrideKey.StartsWith(SceneInstanceOverrides.ScriptRemovedPrefix, StringComparison.Ordinal))
+            {
+                string scriptId = overrideKey[SceneInstanceOverrides.ScriptRemovedPrefix.Length..];
+                link.RemoveOverride(SceneInstanceOverrides.Script(scriptId));
+            }
             return link.AddOverride(overrideKey);
         }
 
@@ -782,6 +793,51 @@ namespace Scripting.Managed.Scene
                 target.InitializeComponents(nextComponents);
                 ++changed;
             }
+
+            // Scripts merge (mirrors component override semantics)
+            var nextScripts = new List<EntityScriptData>();
+            var srcScriptMap = new Dictionary<string, EntityScriptData>(StringComparer.Ordinal);
+            foreach (var s in source.Scripts) srcScriptMap[s.Id] = s;
+            var targetScriptMap = new Dictionary<string, EntityScriptData>(StringComparer.Ordinal);
+            foreach (var s in target.Scripts) targetScriptMap[s.Id] = s;
+
+            bool scriptsChanged = false;
+            foreach (var srcScript in source.Scripts)
+            {
+                if (link.HasOverride(SceneInstanceOverrides.ScriptRemoved(srcScript.Id)))
+                {
+                    if (targetScriptMap.ContainsKey(srcScript.Id)) scriptsChanged = true;
+                    continue;
+                }
+                if (link.HasOverride(SceneInstanceOverrides.Script(srcScript.Id)) &&
+                    targetScriptMap.TryGetValue(srcScript.Id, out var overriddenScript))
+                {
+                    nextScripts.Add(overriddenScript);
+                    continue;
+                }
+                var remapped = RemapSingleScript(srcScript, srcToRuntime);
+                nextScripts.Add(remapped);
+                if (!targetScriptMap.TryGetValue(srcScript.Id, out var existing) || !ScriptEqual(existing, remapped))
+                    scriptsChanged = true;
+            }
+            foreach (var targetScript in target.Scripts)
+            {
+                if (srcScriptMap.ContainsKey(targetScript.Id)) continue;
+                if (link.HasOverride(SceneInstanceOverrides.Script(targetScript.Id)))
+                {
+                    nextScripts.Add(targetScript);
+                }
+                else
+                {
+                    scriptsChanged = true;
+                }
+            }
+
+            if (scriptsChanged)
+            {
+                target.InitializeScripts(nextScripts);
+                ++changed;
+            }
             return changed;
         }
 
@@ -825,6 +881,23 @@ namespace Scripting.Managed.Scene
                     src.InitializeComponents(updated);
                     applied = true;
                 }
+                else if (key.StartsWith(SceneInstanceOverrides.ScriptPrefix, StringComparison.Ordinal))
+                {
+                    string scriptId = key[SceneInstanceOverrides.ScriptPrefix.Length..];
+                    var instScript = inst.FindScript(scriptId);
+                    if (instScript != null)
+                    {
+                        var remapped = RemapSingleScript(instScript, runtimeToSrc);
+                        src.SetRawScript(scriptId, remapped);
+                        applied = true;
+                    }
+                }
+                else if (key.StartsWith(SceneInstanceOverrides.ScriptRemovedPrefix, StringComparison.Ordinal))
+                {
+                    string scriptId = key[SceneInstanceOverrides.ScriptRemovedPrefix.Length..];
+                    src.SetRawScript(scriptId, null);
+                    applied = true;
+                }
             }
             // If the target source entity is itself a nested sub-scene instance (e.g. Level -> Room -> Crate),
             // preserve the applied override on the intermediate template so subsequent recursive SyncScene
@@ -856,6 +929,11 @@ namespace Scripting.Managed.Scene
             foreach (var comp in entity.Components)
             {
                 if (JsonContainsAnyId(comp.Data, candidateIds, selfId))
+                    return true;
+            }
+            foreach (var script in entity.Scripts)
+            {
+                if (JsonContainsAnyId(script.Fields, candidateIds, selfId))
                     return true;
             }
             return false;
@@ -981,9 +1059,38 @@ namespace Scripting.Managed.Scene
             return true;
         }
 
+        private static IEnumerable<EntityScriptData> RemapScripts(
+            IReadOnlyList<EntityScriptData> scripts,
+            IReadOnlyDictionary<string, string> idMap)
+        {
+            foreach (var script in scripts)
+                yield return RemapSingleScript(script, idMap);
+        }
+
+        private static EntityScriptData RemapSingleScript(
+            EntityScriptData script,
+            IReadOnlyDictionary<string, string> idMap)
+        {
+            if (idMap.Count == 0) return script;
+            bool changed = false;
+            var buffer = new ArrayBufferWriter<byte>();
+            using (var writer = new Utf8JsonWriter(buffer))
+            {
+                WriteRemappedJson(writer, script.Fields, idMap, ref changed);
+            }
+            if (!changed) return script;
+            using var doc = JsonDocument.Parse(buffer.WrittenMemory);
+            return new EntityScriptData(script.Id, script.Enabled, doc.RootElement);
+        }
+
         private static bool ComponentEqual(SceneComponentData a, SceneComponentData b) =>
             a.Version == b.Version &&
             string.Equals(a.Id, b.Id, StringComparison.Ordinal) &&
             string.Equals(a.Data.GetRawText(), b.Data.GetRawText(), StringComparison.Ordinal);
+
+        private static bool ScriptEqual(EntityScriptData a, EntityScriptData b) =>
+            a.Enabled == b.Enabled &&
+            string.Equals(a.Id, b.Id, StringComparison.Ordinal) &&
+            string.Equals(a.Fields.GetRawText(), b.Fields.GetRawText(), StringComparison.Ordinal);
     }
 }

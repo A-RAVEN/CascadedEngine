@@ -73,6 +73,7 @@ internal sealed class GameScriptVersion
     internal readonly RenderPipelines Pipelines = new();
     internal readonly GameModules Modules = new();
     internal readonly Scene.SceneComponentRegistry Components = new();
+    internal readonly Scene.EntityBehaviorRegistry Behaviors = new();
     internal readonly ScriptWorkGroup Work = new();
     internal readonly NativeWorkers Workers = new();
     internal readonly ProfilerMarkerCache ProfilerMarkers = new();
@@ -108,6 +109,7 @@ internal sealed class GameScriptVersion
         var implementations = types.Where(t => t.IsClass && !t.IsAbstract && typeof(IGameScript).IsAssignableFrom(t))
             .OrderBy(t => t.FullName, StringComparer.Ordinal).ToArray();
         if (implementations.Length == 0) throw new InvalidDataException("游戏程序集没有 IGameScript 实现");
+        Behaviors.Discover(assembly);
         return implementations;
     }
 
@@ -127,6 +129,7 @@ internal sealed class GameScriptVersion
             if (script is IProjectModules project) project.RegisterModules(Modules);
         }
         Components.Seal();
+        Behaviors.Seal();
         Modules.Seal();
         Pipelines.Seal();
     }
@@ -150,6 +153,7 @@ internal sealed class GameScriptVersion
             catch (Exception e) { Host.LogFromEditor($"Game script disposal failed: {e.Message}"); }
         }
         Scripts.Clear();
+        Behaviors.Retire();
         Components.Retire();
         Workers.Retire();
         if (Context.IsCollectible) Context.Unload();

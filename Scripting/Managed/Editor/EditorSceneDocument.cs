@@ -37,6 +37,7 @@ internal sealed class EditorSceneDocument
     private string[] preEditOverrides;
     private bool preEditDirty;
     private readonly ComponentInspector componentInspector = new();
+    private readonly ScriptInspector scriptInspector = new();
     private readonly UndoHistory history = new();
 
     internal EditorSceneDocument(SceneModel initialScene = null)
@@ -190,6 +191,7 @@ internal sealed class EditorSceneDocument
         if (Play.Busy || Instance == null || pending || saveAsOpen) return;
         CancelActivePreviewEditIfAny();
         componentInspector.Reset();
+        scriptInspector.Reset();
         Play.Request(Instance, Key);
     }
 
@@ -209,6 +211,7 @@ internal sealed class EditorSceneDocument
     private void ExecuteSwitch(PendingActionKind kind, string newRoot, string newKey)
     {
         componentInspector.Reset();
+        scriptInspector.Reset();
         if (kind == PendingActionKind.New)
         {
             var fresh = new SceneModel();
@@ -302,6 +305,7 @@ internal sealed class EditorSceneDocument
     {
         if (Instance != null) ++Instance.ReferenceRevision;
         componentInspector.Reset();
+        scriptInspector.Reset();
         ImGuiEditorShell.References.Invalidate();
     }
 
@@ -390,6 +394,7 @@ internal sealed class EditorSceneDocument
         var entity = Instance.AddEntity(name);
         selection = entity.Id;
         componentInspector.Reset();
+        scriptInspector.Reset();
         RecordTransaction("新建空实体", new IUndoOperation[]
         {
             new EntityLifecycleOp(GetScene, OnHistoryMutationApplied, entity.Id, idx, null, SceneCodec.EncodeEntity(entity))
@@ -416,6 +421,7 @@ internal sealed class EditorSceneDocument
         Instance.InsertEntityAt(insertIdx, clone);
         selection = clone.Id;
         componentInspector.Reset();
+        scriptInspector.Reset();
         RecordTransaction("复制实体", new IUndoOperation[]
         {
             new EntityLifecycleOp(GetScene, OnHistoryMutationApplied, clone.Id, insertIdx, null, SceneCodec.EncodeEntity(clone))
@@ -462,6 +468,7 @@ internal sealed class EditorSceneDocument
             ? null
             : Instance.Entities[Math.Min(removedIdx, Instance.Entities.Count - 1)]?.Id;
         componentInspector.Reset();
+        scriptInspector.Reset();
         RecordTransaction("删除实体", ops, beforeSel);
         return true;
     }
@@ -875,7 +882,9 @@ internal sealed class EditorSceneDocument
             ui.Text(Key + (dirty ? " *" : ""));
             if (Play.Busy)
             {
-                ComponentInspector.DrawReadOnly(ui, Instance.FindEntity(selection));
+                var playEntity = Instance.FindEntity(selection);
+                ComponentInspector.DrawReadOnly(ui, playEntity);
+                ScriptInspector.DrawReadOnly(ui, playEntity);
                 return;
             }
             var selected = Instance.FindEntity(selection);
@@ -962,6 +971,11 @@ internal sealed class EditorSceneDocument
                 ui.SeparatorText("实体名称");
                 if (ui.InputTextOnEnter("名称##Rename_" + selected.Id, selected.Name ?? string.Empty))
                     RenameSelectedEntity(ui.AcceptedText());
+                scriptInspector.Draw(
+                    ui, selected, Generation, ref dirty,
+                    getScene: GetScene,
+                    onUndoApplied: OnHistoryMutationApplied,
+                    recordTransaction: (lbl, ops) => RecordTransaction(lbl, ops));
                 DrawSceneInstanceSection(ui, selected);
             }
         }

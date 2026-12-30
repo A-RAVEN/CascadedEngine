@@ -808,6 +808,153 @@ def main(argv: list[str] | None = None) -> int:
         require(rc == 0, f"Chinese project standalone player failed (rc={rc}):\n{pout[-2000:]}")
         print("  [7b/10] Multi-package (Jolt, Audio+RuntimeUI, 3D+Audio) & Chinese Unicode paths/scenes/tmp passed", flush=True)
 
+        # 7d. SCRIPT-01: External project with attached EntityBehavior runs in CascadedPlayer.exe and stays inert in Editor Edit mode.
+        beh_dir = projects_root / "BehaviorApp"
+        rc, out = run_logged(
+            [sys.executable, "-B", str(proj_cli), "new", str(beh_dir), "--name", "BehaviorApp", "--template", "2d"],
+            cwd=projects_root,
+            env=clean_env(),
+            log_path=logs_dir / "new_BehaviorApp.log",
+        )
+        require(rc == 0, f"cascaded_project.py new BehaviorApp failed (rc={rc}):\n{out}")
+        beh_cs = beh_dir / "CAResources" / "Game" / "OrbitProofBehavior.cs"
+        beh_cs.write_text(
+            """using System;
+using System.Globalization;
+using System.IO;
+using Scripting.Managed;
+using Scripting.Managed.Scene;
+
+namespace GameScripts
+{
+    [EntityScript("ext.orbit-proof", DisplayName = "Orbit Proof")]
+    public sealed class OrbitProofBehavior : EntityBehavior
+    {
+        [Inspectable]
+        public float StepX = 1.0f;
+
+        [Inspectable]
+        public string Tag = "default";
+
+        private int updates;
+        private int fixedSteps;
+
+        private static void AppendProof(string line)
+        {
+            string proof = Environment.GetEnvironmentVariable("TEST_BEHAVIOR_PROOF_FILE");
+            if (!string.IsNullOrEmpty(proof))
+                File.AppendAllText(proof, line + "\\n");
+        }
+
+        public override void OnStart()
+        {
+            AppendProof($"START:{Tag}:{StepX.ToString("0.###", CultureInfo.InvariantCulture)}");
+        }
+
+        public override void OnFixedUpdate(double fixedDeltaSeconds)
+        {
+            ++fixedSteps;
+        }
+
+        public override void OnUpdate(GameUpdateContext update)
+        {
+            ++updates;
+            var p = Transform.Position;
+            Transform.Position = SceneValues.Vec(p.x + StepX, p.y, p.z);
+        }
+
+        public override void OnDestroy()
+        {
+            AppendProof($"DESTROY:updates={updates}:fixed={fixedSteps}:x={Transform.Position.x.ToString("0.###", CultureInfo.InvariantCulture)}");
+        }
+    }
+}
+""",
+            encoding="utf-8",
+        )
+        beh_scene_path = beh_dir / "CAAssets" / "Scenes" / "Main.scene"
+        beh_scene = json.loads(beh_scene_path.read_text(encoding="utf-8"))
+        beh_scene["formatVersion"] = 5
+        for ent in beh_scene.get("scene", {}).get("entities", []):
+            ent.setdefault("components", [])
+        require(len(beh_scene["scene"]["entities"]) >= 1, "BehaviorApp Main.scene has no entities")
+        beh_scene["scene"]["entities"][0]["scripts"] = [
+            {
+                "id": "ext.orbit-proof",
+                "enabled": True,
+                "fields": {"StepX": 2.5, "Tag": "standalone-ok"},
+            }
+        ]
+        beh_scene_path.write_text(json.dumps(beh_scene, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+        rc, out = run_logged(
+            [sys.executable, "-B", str(proj_cli), "build", str(beh_dir), "--backend", "vulkan"],
+            cwd=projects_root,
+            env=clean_env(),
+            log_path=logs_dir / "build_BehaviorApp.log",
+            timeout=180,
+        )
+        require(rc == 0, f"BehaviorApp build failed (rc={rc}):\n{out}")
+        rc, chk_out = run_logged(
+            [sys.executable, "-B", str(assets_cli), "--project", str(beh_dir)],
+            cwd=projects_root,
+            env=clean_env(),
+            log_path=logs_dir / "check_assets_BehaviorApp.log",
+        )
+        require(rc == 0, f"check_assets.py failed on BehaviorApp (rc={rc}):\n{chk_out}")
+
+        # Editor Edit mode must load cleanly WITHOUT executing EntityBehavior!
+        edit_proof = logs_dir / "behavior_edit_proof.txt"
+        rc, out = run_logged(
+            [str(editor_exe), "--project", str(beh_dir), "--backend", "vulkan", "--headless", "5"],
+            cwd=projects_root,
+            env=clean_env({"TEST_BEHAVIOR_PROOF_FILE": str(edit_proof)}),
+            log_path=logs_dir / "editor_BehaviorApp.log",
+            timeout=120,
+        )
+        require(rc == 0 and "boundFrames=5" in out, f"BehaviorApp Editor load failed (rc={rc}):\n{out[-2000:]}")
+        require(not edit_proof.exists(), f"SCRIPT-01 violation: EntityBehavior executed during Editor Edit mode! {edit_proof}")
+
+        # Export standalone and run CascadedPlayer.exe -> MUST run OnStart, OnUpdate, OnFixedUpdate, OnDestroy!
+        beh_exp = exports_root / "BehaviorApp"
+        rc, out = run_logged(
+            [
+                sys.executable, "-B", str(export_cli),
+                "--project", str(beh_dir),
+                "--output", str(beh_exp),
+                "--backend", "vulkan",
+                "--engine-sdk", str(sdk_dir),
+            ],
+            cwd=projects_root,
+            env=clean_env(),
+            log_path=logs_dir / "export_BehaviorApp.log",
+            timeout=180,
+        )
+        require(rc == 0, f"BehaviorApp export failed (rc={rc}):\n{out}")
+        player_proof = logs_dir / "behavior_player_proof.txt"
+        rc, pout = run_logged(
+            [str(beh_exp / "CascadedPlayer.exe"), "--backend", "vulkan", "--headless", "6"],
+            cwd=beh_exp,
+            env=clean_env({"TEST_BEHAVIOR_PROOF_FILE": str(player_proof)}),
+            log_path=logs_dir / "player_BehaviorApp.log",
+            timeout=120,
+        )
+        require(rc == 0, f"BehaviorApp CascadedPlayer.exe failed (rc={rc}):\n{pout[-2000:]}")
+        require(player_proof.is_file(), f"BehaviorApp proof file not written by CascadedPlayer.exe:\n{pout[-1500:]}")
+        proof_lines = [ln.strip() for ln in player_proof.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        require(
+            any(ln == "START:standalone-ok:2.5" for ln in proof_lines),
+            f"BehaviorApp missing OnStart proof line: {proof_lines}",
+        )
+        destroy_lines = [ln for ln in proof_lines if ln.startswith("DESTROY:")]
+        require(len(destroy_lines) == 1, f"BehaviorApp missing OnDestroy proof line: {proof_lines}")
+        # Verify updates >= 1 and Transform.Position.x moved positively by StepX
+        require(
+            "updates=0" not in destroy_lines[0] and "x=0" not in destroy_lines[0],
+            f"BehaviorApp OnUpdate/Transform mutation did not run in CascadedPlayer.exe: {destroy_lines}",
+        )
+        print(f"  [7d/10] SCRIPT-01 external EntityBehavior verified (edit-mode inert + CascadedPlayer.exe live: {destroy_lines[0]})", flush=True)
+
         # 8. Negative test cases.
         neg_root = work_root / "Negative"
         neg_root.mkdir(parents=True, exist_ok=True)

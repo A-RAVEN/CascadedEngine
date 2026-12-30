@@ -1502,7 +1502,7 @@ def run_interactive_backend(
         cat_gen = str(cat_val.get("generation", ""))
         cat_ids = [i.get("typeId") for i in cat_val.get("items", []) if i.get("source") == "builtin"]
         require(
-            cat_ids == ["builtin.folder", "builtin.csharp-script", "builtin.scene", "builtin.shader"],
+            cat_ids == ["builtin.folder", "builtin.csharp-script", "builtin.entity-behavior", "builtin.scene", "builtin.shader"],
             f"Unexpected builtin asset creators ({backend}): {cat_ids}",
         )
         tmp_dir_name = temp_ed06_dir.name

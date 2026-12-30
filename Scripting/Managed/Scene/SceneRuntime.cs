@@ -148,6 +148,7 @@ namespace Scripting.Managed.Scene
         private static void DetachTasks()
         {
             if (s_Active == null) return;
+            EntityBehaviorHost.Detach(s_Active);
             s_Active.Activation.Close();
             s_Active.Activation = null;
         }
@@ -157,7 +158,11 @@ namespace Scripting.Managed.Scene
             lock (ActivationGate)
             {
                 if (s_Active?.Activation is not {} scope || scope.Token.IsCancellationRequested) return;
-                if (SelfTestMode != "skip-onupdate") UserScript.OnUpdate(s_Active, update);
+                if (SelfTestMode != "skip-onupdate")
+                {
+                    UserScript.OnUpdate(s_Active, update);
+                    EntityBehaviorHost.Tick(s_Active, update);
+                }
             }
         }
     }

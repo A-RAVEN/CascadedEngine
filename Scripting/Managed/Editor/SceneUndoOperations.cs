@@ -213,6 +213,61 @@ internal sealed class ComponentDeltaOp : IUndoOperation
     }
 }
 
+/// <summary>单脚本纯数据增量操作（SCRIPT-01）：仅保存单个 EntityScriptData JSON 字节与覆盖键，大场景 O(1) 且零 ALC 引用。</summary>
+internal sealed class ScriptDeltaOp : IUndoOperation
+{
+    private readonly Func<SceneModel> m_getScene;
+    private readonly Action m_onApplied;
+    private readonly string m_entityId;
+    private readonly string m_scriptId;
+    private readonly bool m_beforeEnabled;
+    private readonly byte[] m_beforeFieldsBytes;
+    private readonly bool m_afterEnabled;
+    private readonly byte[] m_afterFieldsBytes;
+    private readonly string[] m_beforeOverrides;
+    private readonly string[] m_afterOverrides;
+
+    internal ScriptDeltaOp(
+        Func<SceneModel> getScene,
+        Action onApplied,
+        string entityId,
+        string scriptId,
+        EntityScriptData before,
+        string[] beforeOverrides,
+        EntityScriptData after,
+        string[] afterOverrides)
+    {
+        m_getScene = getScene;
+        m_onApplied = onApplied;
+        m_entityId = entityId;
+        m_scriptId = scriptId;
+        m_beforeEnabled = before?.Enabled ?? false;
+        m_beforeFieldsBytes = before?.EncodeFieldsUtf8();
+        m_afterEnabled = after?.Enabled ?? false;
+        m_afterFieldsBytes = after?.EncodeFieldsUtf8();
+        m_beforeOverrides = beforeOverrides ?? Array.Empty<string>();
+        m_afterOverrides = afterOverrides ?? Array.Empty<string>();
+    }
+
+    public int EstimatedBytes =>
+        96 + ((m_entityId?.Length ?? 0) + (m_scriptId?.Length ?? 0)) * 2
+        + (m_beforeFieldsBytes?.Length ?? 0) + (m_afterFieldsBytes?.Length ?? 0)
+        + SceneUndoHelpers.EstimateOverridesBytes(m_beforeOverrides, m_afterOverrides);
+
+    public void ApplyUndo() => Apply(m_beforeEnabled, m_beforeFieldsBytes, m_beforeOverrides);
+    public void ApplyRedo() => Apply(m_afterEnabled, m_afterFieldsBytes, m_afterOverrides);
+
+    private void Apply(bool enabled, byte[] fieldsBytes, string[] overrides)
+    {
+        var entity = m_getScene()?.FindEntity(m_entityId);
+        if (entity == null) return;
+        var record = fieldsBytes == null ? null : EntityScriptData.FromFieldsUtf8(m_scriptId, enabled, fieldsBytes);
+        entity.SetRawScript(m_scriptId, record);
+        SceneUndoHelpers.RestoreOverrides(entity, overrides);
+        m_onApplied?.Invoke();
+    }
+}
+
 /// <summary>单实体增/删/结构替换增量操作（仅编解码这 1 个实体，零整场景序列化）。</summary>
 internal sealed class EntityLifecycleOp : IUndoOperation
 {

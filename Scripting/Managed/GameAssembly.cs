@@ -40,6 +40,7 @@ namespace Scripting.Managed
         internal static readonly object RenderGate = new();
         internal static RenderPipelines Rendering => current?.Pipelines;
         internal static Scene.SceneComponentRegistry Components => (initializing ?? current)?.Components;
+        internal static Scene.EntityBehaviorRegistry Behaviors => (initializing ?? current)?.Behaviors;
         internal static GameModules Modules => s_readyCalls == 0 ? null : current?.Modules;
         internal static Scene.MeshRenderer CreateEditorMesh(string key)
         {
@@ -356,6 +357,7 @@ namespace Scripting.Managed
         private static void ShutdownCore()
         {
             if (current == null) return;
+            Scene.EntityBehaviorHost.DetachAll();
             Editor.ImGuiEditorShell.ClearUndoForOwner(current.Instance);
             Assets.AssetHotReloadHub.ClearAll();
             if (current.Context.IsCollectible) Assets.GeneratedAssetCodec.Activate(null);

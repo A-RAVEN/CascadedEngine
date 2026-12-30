@@ -14,6 +14,8 @@ namespace Scripting.Managed.Scene
         public const string Camera = "camera";
         public const string ComponentPrefix = "component:";
         public const string ComponentRemovedPrefix = "component-removed:";
+        public const string ScriptPrefix = "script:";
+        public const string ScriptRemovedPrefix = "script-removed:";
 
         public static string Component(string componentId)
         {
@@ -27,6 +29,20 @@ namespace Scripting.Managed.Scene
             if (string.IsNullOrWhiteSpace(componentId))
                 throw new ArgumentException("Component id cannot be empty.", nameof(componentId));
             return ComponentRemovedPrefix + componentId;
+        }
+
+        public static string Script(string scriptId)
+        {
+            if (string.IsNullOrWhiteSpace(scriptId))
+                throw new ArgumentException("Script id cannot be empty.", nameof(scriptId));
+            return ScriptPrefix + scriptId;
+        }
+
+        public static string ScriptRemoved(string scriptId)
+        {
+            if (string.IsNullOrWhiteSpace(scriptId))
+                throw new ArgumentException("Script id cannot be empty.", nameof(scriptId));
+            return ScriptRemovedPrefix + scriptId;
         }
     }
 

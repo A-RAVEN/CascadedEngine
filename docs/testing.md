@@ -975,3 +975,8 @@ python -O -B Tools/check_external_project.py --build-dir out/build/x64-relWithDe
 ### 场景级大场景 `O(k)` Undo/Redo 与 Hierarchy 实体编辑回归（`ED-07`）
 
 - `Test/GameInputTests`（`SceneUndoRedoTests`）验证 `IUndoOperation` / `UndoHistory` 双维预算与按 `OwnerInstance` 热重载清理、Gizmo 连续拖拽合并单步 `TransformDeltaOp`、退回保存基线自动归零 `Dirty`、Hierarchy 新建/复制/重命名/删除实体及原子清理与恢复悬空 `transform.parent`、**10,000 实体大场景 `O(1)` 单实体增量压测**（硬断言单步操作数 `= 1`、`EstimatedBytes < 2048` 且未改实体引用零重建）及 Play 期屏蔽守卫；`Tools/check_project_manager.py` 校验 235 个唯一中文 UI 字形全覆盖，双配置静默门禁与双后端真桌面 `--interactive` 门禁覆盖顶部「编辑」菜单、Hierarchy 底部操作栏与 Inspector 实体重命名。
+
+### 实体级可挂载 C# 行为脚本回归（`SCRIPT-01`）
+
+- `Test/GameInputTests`（`EntityBehaviorTests`）验证 `EntityBehavior` / `[EntityScript]` / `[Inspectable]` 6 类字段元数据发现与默认值采样、重复脚本 ID / 缺公有无参构造 / 非 `EntityBehavior` 快速失败、`.scene` v5 纯加法 `"scripts"` 往返与无脚本场景零变更字节兼容、未知脚本与未知字段无损保活、`3D-09` 子场景脚本覆盖同步与回写、`EntityBehaviorHost` 完整生命周期（`OnStart` / `OnUpdate` / 同步 `FixedStepClock.SingleStepRequestCount` 的 `OnFixedUpdate` Pause+Step / 逆序 `OnDestroy`）、单脚本异常隔离与试玩副本隔离、`ScriptDeltaOp` 撤销重做、`builtin.entity-behavior` 模板生成，以及动态可回收程序集 `Retire()` 后 GC 彻底卸载。
+- `Tools/check_external_project.py` 步骤 `[7d/10]` 在外部 `BehaviorApp` 与只读 Engine SDK 上验证挂载 `OrbitProofBehavior` 后：编辑器编辑态零执行、导出便携式 `CascadedPlayer.exe` 后自动执行 `OnStart`/`OnFixedUpdate`/`OnUpdate`/`OnDestroy` 并真实推进实体 `Transform`。

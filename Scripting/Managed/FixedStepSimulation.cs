@@ -92,6 +92,12 @@ public sealed class FixedStepClock
 
     public bool Paused { get; set; }
     public int PendingSingleSteps { get; private set; }
+    /// <summary>
+    /// Monotonically incremented on every effective RequestSingleStep() while Paused and cleared only by Reset()
+    /// (never decremented by Advance), so auxiliary fixed-step consumers can stay synchronized with Pause/Step
+    /// without mutating or racing against the primary clock.
+    /// </summary>
+    public ulong SingleStepRequestCount { get; private set; }
     public double Accumulator { get; private set; }
     public double Alpha => Math.Clamp(Accumulator / fixedDeltaSeconds, 0.0, 1.0);
     public ulong StepIndex { get; private set; }
@@ -100,12 +106,17 @@ public sealed class FixedStepClock
 
     public void RequestSingleStep()
     {
-        if (Paused) ++PendingSingleSteps;
+        if (Paused)
+        {
+            ++PendingSingleSteps;
+            ++SingleStepRequestCount;
+        }
     }
 
     public void Reset()
     {
         PendingSingleSteps = 0;
+        SingleStepRequestCount = 0;
         Accumulator = 0.0;
         StepIndex = 0;
         ElapsedFixedTime = 0.0;

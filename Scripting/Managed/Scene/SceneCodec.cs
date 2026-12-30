@@ -165,6 +165,7 @@ namespace Scripting.Managed.Scene
             bool hasV5 = !string.IsNullOrEmpty(scene.AssetGuid) ||
                          scene.Entities?.Exists(entity =>
                              entity?.SceneInstance != null ||
+                             entity?.Scripts?.Count > 0 ||
                              !string.IsNullOrEmpty(entity?.MeshRenderer?.MeshGuid) ||
                              !string.IsNullOrEmpty(entity?.MeshRenderer?.ShaderGuid)) == true;
             int version = hasV5 ? 5 : extended ? 4 : hasCamera ? 3 : referenced ? 2 : 1;
@@ -233,6 +234,25 @@ namespace Scripting.Managed.Scene
                     writer.WriteNumber("version", component.Version);
                     writer.WritePropertyName("data");
                     writer.WriteRawValue(component.Data.GetRawText());
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+            }
+            if (entity.Scripts?.Count > 0)
+            {
+                var seenScripts = new HashSet<string>(StringComparer.Ordinal);
+                writer.WriteStartArray("scripts");
+                foreach (var script in entity.Scripts)
+                {
+                    if (script == null)
+                        throw new ArgumentException($"Entity {entity.Id}: scripts contains null entry.");
+                    if (!seenScripts.Add(script.Id))
+                        throw new ArgumentException($"Entity {entity.Id}: duplicate script id '{script.Id}'.");
+                    writer.WriteStartObject();
+                    writer.WriteString("id", script.Id);
+                    writer.WriteBoolean("enabled", script.Enabled);
+                    writer.WritePropertyName("fields");
+                    writer.WriteRawValue(script.Fields.GetRawText());
                     writer.WriteEndObject();
                 }
                 writer.WriteEndArray();
@@ -419,6 +439,70 @@ namespace Scripting.Managed.Scene
             entity.InitializeComponents(records.Values);
         }
 
+        private static void ReadScripts(JsonElement element, Entity entity, string label, string path, int version)
+        {
+            int count = 0;
+            foreach (var property in element.EnumerateObject())
+                if (property.NameEquals("scripts")) ++count;
+            if (count == 0) return;
+            string field = $"{label} ({entity.Id}).scripts";
+            if (version < 5)
+                throw Format($"{field} requires v5 ({path}).");
+            if (count != 1)
+                throw Format($"{field}: duplicate scripts property ({path}).");
+            var scriptsEl = element.GetProperty("scripts");
+            if (scriptsEl.ValueKind == JsonValueKind.Null) return;
+            if (scriptsEl.ValueKind != JsonValueKind.Array)
+                throw Format($"{field}: expected array ({path}).");
+
+            var list = new List<EntityScriptData>();
+            var seenIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in scriptsEl.EnumerateArray())
+            {
+                string key = $"{field}[{list.Count}]";
+                if (item.ValueKind != JsonValueKind.Object)
+                    throw Format($"{key}: expected object ({path}).");
+                var seenProps = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var prop in item.EnumerateObject())
+                {
+                    if (prop.Name is not ("id" or "enabled" or "fields") || !seenProps.Add(prop.Name))
+                        throw Format($"{key}.{prop.Name}: unknown or duplicate ({path}).");
+                }
+                string id = ReadString(item, "id", key, path);
+                if (string.IsNullOrWhiteSpace(id))
+                    throw Format($"{key}.id: cannot be empty ({path}).");
+                bool enabled = true;
+                if (item.TryGetProperty("enabled", out var enabledEl))
+                {
+                    if (enabledEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                        throw Format($"{key}.enabled: expected boolean ({path}).");
+                    enabled = enabledEl.GetBoolean();
+                }
+                EntityScriptData record;
+                try
+                {
+                    if (item.TryGetProperty("fields", out var fieldsEl))
+                    {
+                        if (fieldsEl.ValueKind != JsonValueKind.Object)
+                            throw Format($"{key}.fields: expected object ({path}).");
+                        record = new EntityScriptData(id, enabled, fieldsEl);
+                    }
+                    else
+                    {
+                        record = EntityScriptData.CreateEmpty(id, enabled);
+                    }
+                }
+                catch (SceneFormatException ex)
+                {
+                    throw Format($"{key}: {ex.Message} ({path})");
+                }
+                if (!seenIds.Add(id))
+                    throw Format($"{key}.id: duplicate '{id}' ({path}).");
+                list.Add(record);
+            }
+            entity.InitializeScripts(list);
+        }
+
         private static Entity ReadEntity(JsonElement element, int index, string path, int version)
         {
             string label = $"entities[{index}]";
@@ -434,6 +518,7 @@ namespace Scripting.Managed.Scene
             }
             entity.Name = ReadString(element, "name", label, path);
             ReadComponents(element, entity, label, path, version);
+            ReadScripts(element, entity, label, path, version);
             JsonElement transform = RequireProperty(element, "transform", label, path);
             if (transform.ValueKind != JsonValueKind.Object)
             {

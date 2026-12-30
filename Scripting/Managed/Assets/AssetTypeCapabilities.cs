@@ -78,6 +78,7 @@ public static class AssetTypeCapabilities
     {
         new FolderCreator(),
         new CSharpScriptCreator(),
+        new EntityBehaviorScriptCreator(),
         new SceneCreator(),
         new ShaderCreator(),
     };
@@ -734,6 +735,55 @@ public static class AssetTypeCapabilities
                 "        {\n" +
                 "        }\n\n" +
                 "        public void OnUpdate(double deltaSeconds)\n" +
+                "        {\n" +
+                "        }\n" +
+                "    }\n" +
+                "}\n";
+            return Utf8NoBom.GetBytes(code);
+        }
+    }
+
+    private sealed class EntityBehaviorScriptCreator : IAssetCreator
+    {
+        private static readonly UTF8Encoding Utf8NoBom = new(false);
+
+        public AssetCreatorDescriptor Descriptor { get; } = new(
+            TypeId: "builtin.entity-behavior",
+            Menu: "实体行为脚本 (C#)",
+            Category: "脚本",
+            Icon: "csharp",
+            Extension: ".cs",
+            DefaultName: "NewBehavior",
+            IsDirectory: false,
+            TargetRoot: AssetTargetRoot.SourceFiles,
+            IdentityStorage: AssetIdentityStorageMode.None);
+
+        public byte[] CreateContent(AssetCreationContext context)
+        {
+            if (!IsValidCSharpIdentifier(context.LeafName))
+                throw new ArgumentException($"实体行为脚本名称必须是合法的 C# 标识符（不能以数字开头或使用关键字）：{context.LeafName}");
+            string scriptId = "game." + context.LeafName.ToLowerInvariant();
+            string code =
+                "using System;\n" +
+                "using Scripting.Managed;\n" +
+                "using Scripting.Managed.Scene;\n\n" +
+                "namespace GameScripts\n" +
+                "{\n" +
+                $"    [EntityScript(\"{scriptId}\", DisplayName = \"{context.LeafName}\")]\n" +
+                $"    public sealed class {context.LeafName} : EntityBehavior\n" +
+                "    {\n" +
+                "        [Inspectable]\n" +
+                "        public float Speed = 1.0f;\n\n" +
+                "        public override void OnStart()\n" +
+                "        {\n" +
+                "        }\n\n" +
+                "        public override void OnUpdate(GameUpdateContext update)\n" +
+                "        {\n" +
+                "        }\n\n" +
+                "        public override void OnFixedUpdate(double fixedDeltaSeconds)\n" +
+                "        {\n" +
+                "        }\n\n" +
+                "        public override void OnDestroy()\n" +
                 "        {\n" +
                 "        }\n" +
                 "    }\n" +

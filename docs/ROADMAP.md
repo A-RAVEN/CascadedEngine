@@ -712,7 +712,7 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
 | ED-07 | [`add-scene-undo-redo-and-hierarchy-editing`](../openspec/changes/archive/2026-12-30-add-scene-undo-redo-and-hierarchy-editing/evidence/verification.md) | 已归档 2026-12-30 | 通用 `IImGui` 输入原语（`WantTextInput` / `KeyChordPressed`）、公开 `IUndoOperation` / `UndoHistory` 双维预算事务栈与 `O(k)` 细粒度场景 Delta（万级实体单实体压测零整场景重建、Gizmo 合并单步、退回保存基线清 `Dirty`、热重载按属主清理）、顶部「编辑」菜单、Hierarchy 新建/复制/删除实体（原子清悬空父引用）、Inspector 实体重命名与焦点路由快捷键，及双配置双门禁全绿。 |
-| SCRIPT-01 | [`add-entity-script-behaviors`](../openspec/changes/add-entity-script-behaviors/proposal.md) | ED-07、PKG-01（已立项） | `EntityBehavior` 公开基类与版本隔离自动发现（零 ALC 泄漏）、`.scene` v5 纯加法 `"scripts"` 序列化与未知脚本保活、编辑器试玩（含 Pause/Step、单脚本异常隔离与编辑文档隔离）及 `CascadedPlayer.exe` 统一调度、Inspector「脚本」面板（联动 `ED-07` 撤销栈）与内置行为脚本模板。 |
+| SCRIPT-01 | [`add-entity-script-behaviors`](../openspec/changes/archive/2026-12-30-add-entity-script-behaviors/evidence/verification.md) | 已归档 2026-12-30 | `EntityBehavior` 公开基类与版本隔离自动发现（零 ALC 泄漏）、`.scene` v5 纯加法 `"scripts"` 序列化（无脚本字节兼容、未知脚本保活、`3D-09` 子场景覆盖联动）、`FixedStepClock.SingleStepRequestCount` 与 `EntityBehaviorHost` 编辑器试玩/独立播放器统一调度（含 Pause/Step、单脚本异常隔离与编辑态零执行）、Inspector「脚本」面板（联动 `ED-07` `ScriptDeltaOp` 撤销栈）与 `builtin.entity-behavior` 模板，通过双配置 `check_external_project.py`（`BehaviorApp` + `CascadedPlayer.exe`）与双门禁全绿。 |
 | ED-08 | [`add-asset-browser-image-thumbnails`](../openspec/changes/add-asset-browser-image-thumbnails/proposal.md) | ED-06、ASSET-07（已立项） | 本机受限只读 `/api/thumb`（严格越界/非图像/符号链接拦截、`.png`/`.jpg`/`.bmp` 直出与 `CATX` `.tex` ≤ 128px PNG 编码、ETag `304`）、资产浏览器网格/列表懒加载真实缩略图与损坏自动回退 SVG、`assets-changed` 联动刷新，及 `12/12` 无头套件与双门禁全绿。 |
 
 #### 后续候选 change

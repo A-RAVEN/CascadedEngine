@@ -159,7 +159,10 @@ internal static class Program
         // ED-07: O(k) extensible Undo/Redo transaction stack, Hierarchy CRUD, 10k-entity stress & Play guard
         SceneUndoRedoTests.Run();
 
-        Console.WriteLine("PASS: windowless source, two scripts, short press, snapshot retention, target switch, 5-action input, standalone nav, split-root authoring, editor async export, project manager store and auto-reimport");
+        // SCRIPT-01: EntityBehavior discovery, .scene v5 compat, sub-scene overrides, lifecycle/Pause/Step, Undo/Redo & ALC unload
+        EntityBehaviorTests.Run();
+
+        Console.WriteLine("PASS: windowless source, two scripts, short press, snapshot retention, target switch, 5-action input, standalone nav, split-root authoring, editor async export, project manager store, auto-reimport, undo/redo and entity behaviors");
     }
 
     private static void VerifySplitRootAssetRouting()

@@ -27,7 +27,7 @@ internal static class AssetCapabilitiesTests
         // 1. Builtin snapshot & lookup.
         var snap = AssetTypeCapabilities.Snapshot();
         var builtinIds = snap.Where(s => s.Source == "builtin").Select(s => s.Creator.Descriptor.TypeId).ToList();
-        Require(builtinIds.SequenceEqual(new[] { "builtin.folder", "builtin.csharp-script", "builtin.scene", "builtin.shader" }),
+        Require(builtinIds.SequenceEqual(new[] { "builtin.folder", "builtin.csharp-script", "builtin.entity-behavior", "builtin.scene", "builtin.shader" }),
             "unexpected builtin creators: " + string.Join(",", builtinIds));
 
         // 2. Register / duplicate / invalid / Unregister / ClearForOwner.
