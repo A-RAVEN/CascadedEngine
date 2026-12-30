@@ -238,7 +238,8 @@ namespace Scripting.Managed.Editor
                 : (id, phase, pos, rot, scale) => Document.ApplyPreviewTransformEdit(id, phase, pos, rot, scale);
             int generation = observeLivePlay ? Scene.SceneRuntime.Generation : Document.Generation;
             return preview.Draw(s_scene.Target, (uint)s_scene.Width, (uint)s_scene.Height, out error,
-                Snapshot, generation, Document.Play.Busy ? default : s_lastSceneRect, selected, onSelect, onTransformEdit);
+                Snapshot, generation, Document.Play.Busy ? default : s_lastSceneRect, selected, onSelect, onTransformEdit,
+                CurrentSnapSettings);
         }
         private static bool s_initialized;
         private static bool s_active;
@@ -287,7 +288,29 @@ namespace Scripting.Managed.Editor
         private static ItemRect? s_toolbarPlayRect;
         private static ItemRect? s_toolbarPauseRect;
         private static ItemRect? s_toolbarStepRect;
+        private static ItemRect? s_toolbarSnapToggleRect;
+        private static ItemRect? s_toolbarSnapStepRect;
+        private static ItemRect? s_consoleClearRect;
+        private static bool s_snapEnabled;
+        private static int s_snapPresetIndex = 1; // 0=0.25, 1=0.5, 2=1.0
+        private static readonly float[] s_snapTranslatePresets = { 0.25f, 0.5f, 1.0f };
+        private static readonly float[] s_snapRotatePresets = { 5.0f, 15.0f, 45.0f };
+        private static readonly float[] s_snapScalePresets = { 0.05f, 0.1f, 0.25f };
+        private static bool s_consoleShowInfo = true;
+        private static bool s_consoleShowWarn = true;
+        private static bool s_consoleShowError = true;
+        private static bool s_consoleCollapse = true;
+        private static string s_consoleFilter = string.Empty;
+        private static string s_lastLoggedScriptStatus = string.Empty;
+        private static string s_lastLoggedShaderStatus = string.Empty;
         private static ItemRect? s_gamePresetFreeRect;
+
+        internal static ViewportSnapSettings CurrentSnapSettings =>
+            new ViewportSnapSettings(
+                s_snapEnabled,
+                s_snapTranslatePresets[s_snapPresetIndex],
+                s_snapRotatePresets[s_snapPresetIndex],
+                s_snapScalePresets[s_snapPresetIndex]).Normalize();
         private static ItemRect? s_gamePreset16x9Rect;
         private static ItemRect? s_gamePreset1280x720Rect;
         private static ItemRect? s_gameModeToggleRect;
@@ -402,6 +425,8 @@ namespace Scripting.Managed.Editor
                        (Document.Play.Busy ? "1" : "0") + "|" + (Document.Play.Paused ? "1" : "0") + "|" +
                        stepIdx + "|" + s_windowConsole + "|" +
                        (Document.PendingConfirm ? "1" : "0") + "|" + (Document.SaveAsOpen ? "1" : "0") + "|" +
+                       (s_snapEnabled ? "1" : "0") + ":" + s_snapPresetIndex + "|" +
+                       EditorConsoleLog.Global.Version + "|" +
                        (s_fileMenuWasOpen ? "1" : "0") + "|" + reimpKey;
             }
         }
@@ -505,6 +530,12 @@ namespace Scripting.Managed.Editor
                 ["toolbar_play_rect"] = s_toolbarPlayRect is { } tpr ? ItemRectText(tpr) : "-",
                 ["toolbar_pause_rect"] = s_toolbarPauseRect is { } tpar ? ItemRectText(tpar) : "-",
                 ["toolbar_step_rect"] = s_toolbarStepRect is { } tsr ? ItemRectText(tsr) : "-",
+                ["toolbar_snap_toggle_rect"] = s_toolbarSnapToggleRect is { } tstr ? ItemRectText(tstr) : "-",
+                ["toolbar_snap_step_rect"] = s_toolbarSnapStepRect is { } tssr ? ItemRectText(tssr) : "-",
+                ["scene_snap_enabled"] = s_snapEnabled ? 1 : 0,
+                ["scene_snap_step"] = s_snapTranslatePresets[s_snapPresetIndex].ToString("0.##", CultureInfo.InvariantCulture),
+                ["console_clear_rect"] = s_consoleClearRect is { } cclr ? ItemRectText(cclr) : "-",
+                ["console_entry_count"] = EditorConsoleLog.Global.GetCounts().Total,
                 ["menu_file_rect"] = s_menuFileRect is { } mfr ? ItemRectText(mfr) : "-",
                 ["menu_window_rect"] = s_menuWindowRect is { } mwr ? ItemRectText(mwr) : "-",
                 ["menu_save_rect"] = s_menuSaveRect is { } msr ? ItemRectText(msr) : "-",
@@ -1144,10 +1175,12 @@ namespace Scripting.Managed.Editor
             s_toolbarPlayRect = null;
             s_toolbarPauseRect = null;
             s_toolbarStepRect = null;
+            s_toolbarSnapToggleRect = null;
+            s_toolbarSnapStepRect = null;
             if (s_imgui.BeginTopBar("##EditorTransportToolbar", 34.0f))
             {
                 float avail = s_imgui.ContentRegionWidth();
-                float startX = Math.Max(8.0f, (avail - 180.0f) * 0.5f);
+                float startX = Math.Max(8.0f, (avail - 320.0f) * 0.5f);
                 s_imgui.SetCursorPosX(startX);
                 lock (Document)
                 {
@@ -1187,6 +1220,17 @@ namespace Scripting.Managed.Editor
                     s_toolbarStepRect = s_imgui.LastItemRect();
                     s_imgui.EndDisabled();
                     if (clickStep) Document.Play.RequestStep();
+
+                    s_imgui.SameLine();
+                    bool clickSnap = s_imgui.Button((s_snapEnabled ? "吸附:开" : "吸附:关") + "##ToolbarSnap");
+                    s_toolbarSnapToggleRect = s_imgui.LastItemRect();
+                    if (clickSnap) s_snapEnabled = !s_snapEnabled;
+
+                    s_imgui.SameLine();
+                    string stepText = s_snapTranslatePresets[s_snapPresetIndex].ToString("0.##", CultureInfo.InvariantCulture);
+                    bool clickStepPreset = s_imgui.Button($"步进:{stepText}##ToolbarSnapStep");
+                    s_toolbarSnapStepRect = s_imgui.LastItemRect();
+                    if (clickStepPreset) s_snapPresetIndex = (s_snapPresetIndex + 1) % s_snapTranslatePresets.Length;
                 }
             }
             s_imgui.EndTopBar();
@@ -1244,18 +1288,67 @@ namespace Scripting.Managed.Editor
             }
             else s_windowHierarchy = 0;
 
+            s_consoleClearRect = null;
             if (s_showConsole)
             {
                 if (s_imgui.Begin(ConsoleWindow, 0))
                 {
-                    s_imgui.Text(EditorService.ScriptStatus);
+                    string scriptSt = EditorService.ScriptStatus;
+                    if (!string.IsNullOrEmpty(scriptSt) && !string.Equals(scriptSt, s_lastLoggedScriptStatus, StringComparison.Ordinal))
+                    {
+                        s_lastLoggedScriptStatus = scriptSt;
+                        EditorConsoleLog.Global.Record(EditorConsoleLog.ClassifyUnstructured(scriptSt), "Script", scriptSt);
+                    }
+                    s_imgui.Text(scriptSt);
+
                     string status = Environment.GetEnvironmentVariable("CASCADED_PROJECT_SHADER_STATUS");
                     projectShaderConsole = status;
-                    if (!string.IsNullOrEmpty(status)) s_imgui.Text(status);
+                    if (!string.IsNullOrEmpty(status))
+                    {
+                        if (!string.Equals(status, s_lastLoggedShaderStatus, StringComparison.Ordinal))
+                        {
+                            s_lastLoggedShaderStatus = status;
+                            EditorConsoleLog.Global.Record(EditorConsoleLog.ClassifyUnstructured(status), "Shader", status);
+                        }
+                        s_imgui.Text(status);
+                    }
                     if (!string.IsNullOrEmpty(s_initialSceneError)) s_imgui.Text(s_initialSceneError);
                     if (!string.IsNullOrEmpty(s_sceneError)) s_imgui.Text(s_sceneError);
                     string exportMsg = s_exportStatus;
                     if (!string.IsNullOrEmpty(exportMsg)) s_imgui.Text(exportMsg);
+
+                    s_imgui.Separator();
+                    var counts = EditorConsoleLog.Global.GetCounts();
+                    if (s_imgui.Button((s_consoleShowInfo ? "[信息:" : "信息:") + counts.Info + (s_consoleShowInfo ? "]" : "") + "##ConInfo"))
+                        s_consoleShowInfo = !s_consoleShowInfo;
+                    s_imgui.SameLine();
+                    if (s_imgui.Button((s_consoleShowWarn ? "[警告:" : "警告:") + counts.Warning + (s_consoleShowWarn ? "]" : "") + "##ConWarn"))
+                        s_consoleShowWarn = !s_consoleShowWarn;
+                    s_imgui.SameLine();
+                    if (s_imgui.Button((s_consoleShowError ? "[错误:" : "错误:") + counts.Error + (s_consoleShowError ? "]" : "") + "##ConErr"))
+                        s_consoleShowError = !s_consoleShowError;
+                    s_imgui.SameLine();
+                    s_consoleCollapse = s_imgui.Checkbox("合并##ConCollapse", s_consoleCollapse);
+                    s_imgui.SameLine();
+                    bool clickedClear = s_imgui.Button("清空##ConClear");
+                    s_consoleClearRect = s_imgui.LastItemRect();
+                    if (clickedClear) EditorConsoleLog.Global.Clear();
+
+                    if (s_imgui.InputText("过滤##ConFilter", s_consoleFilter))
+                        s_consoleFilter = s_imgui.AcceptedText();
+
+                    var items = EditorConsoleLog.Global.GetDisplaySnapshot(
+                        s_consoleShowInfo, s_consoleShowWarn, s_consoleShowError, s_consoleCollapse, s_consoleFilter);
+                    // Render latest 64 matching entries cleanly (newest first) to keep per-frame draw bounded even at 512 capacity.
+                    int limit = Math.Min(items.Count, 64);
+                    for (int idx = items.Count - 1; idx >= items.Count - limit; --idx)
+                    {
+                        var disp = items[idx];
+                        string lvlTag = disp.Entry.Level == EditorLogLevel.Error ? "E"
+                            : disp.Entry.Level == EditorLogLevel.Warning ? "W" : "I";
+                        string rep = disp.RepeatCount > 1 ? $" (x{disp.RepeatCount})" : string.Empty;
+                        s_imgui.TextWrapped($"[{disp.Entry.Timestamp}][{lvlTag}][{disp.Entry.Source}] {disp.Entry.Message}{rep}");
+                    }
                 }
                 s_imgui.End();
                 s_windowConsole = 1;

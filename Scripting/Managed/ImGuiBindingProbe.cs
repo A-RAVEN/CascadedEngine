@@ -101,6 +101,20 @@ namespace Scripting.Managed
                         s_checkboxValue = s_imgui.Checkbox(CheckboxLabel, s_checkboxValue);
                         checkbox = s_checkboxValue;
                         s_imgui.Text(TextContent);
+                        // ED-09: exercise the 4 new generic drag-drop & indent FFI slots safely (zero visual layout shift).
+                        s_imgui.BeginDragDropTextSource(string.Empty, "ignored", "ignored");
+                        s_imgui.BeginDragDropTextSource("_INTERNAL", "ignored", "ignored");
+                        s_imgui.BeginDragDropTextSource(new string('A', 32), "ignored", "ignored");
+                        s_imgui.BeginDragDropTextSource("CASCADED_PROBE", string.Empty, "空载荷");
+                        s_imgui.BeginDragDropTextSource("CASCADED_PROBE", "中文载荷", "预览");
+                        s_imgui.AcceptDragDropTextTarget(string.Empty);
+                        s_imgui.AcceptDragDropTextTarget("_INTERNAL");
+                        s_imgui.AcceptDragDropTextTarget("CASCADED_PROBE");
+                        s_imgui.Indent(0.0f);
+                        s_imgui.Indent(float.NaN);
+                        s_imgui.Indent(8.0f);
+                        s_imgui.Unindent(8.0f);
+                        s_imgui.Unindent(0.0f);
                     }
                 }
                 if (phase == "layout")

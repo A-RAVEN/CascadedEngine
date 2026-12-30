@@ -15,7 +15,8 @@ namespace Scripting.Managed.Scene
         CycleDetected,
         MissingSourceEntity,
         GuidConflict,
-        PathFallback
+        PathFallback,
+        UnportableExternalReference
     }
 
     public sealed record SceneSyncDiagnostic(
@@ -48,15 +49,9 @@ namespace Scripting.Managed.Scene
         public const int MaxNestingDepth = 16;
 
         /// <summary>
-        /// 从现有场景中提取选定实体（及所有在组件字符串中引用已收集实体的传递子树）为独立可复用 .scene。
+        /// 统一计算子场景提取闭包（包含所有组件 JSON 与脚本字段递归引用链），供提取、撤销快照与失败回滚共用。
         /// </summary>
-        public static Scene ExtractSubScene(
-            Scene source,
-            IEnumerable<string> rootEntityIds,
-            string sceneName = null,
-            bool linkSourceEntities = false,
-            string savedRelativePath = null,
-            string savedAssetGuid = null)
+        public static HashSet<string> CollectExtractSubtreeIds(Scene source, IEnumerable<string> rootEntityIds)
         {
             ArgumentNullException.ThrowIfNull(source);
             ArgumentNullException.ThrowIfNull(rootEntityIds);
@@ -79,8 +74,8 @@ namespace Scripting.Managed.Scene
             if (collected.Count == 0)
                 throw new ArgumentException("未在当前场景中找到指定的实体 ID。", nameof(rootEntityIds));
 
-            // Transitively include any entity whose component JSON references an already-collected entity ID
-            // (generic & dimension-agnostic: covers transform.parent or any custom hierarchy/constraint link).
+            // Transitively include any entity whose component or script JSON references an already-collected entity ID
+            // (generic & dimension-agnostic: covers transform.parent and any custom hierarchy/constraint/script link).
             bool expanded;
             do
             {
@@ -97,6 +92,67 @@ namespace Scripting.Managed.Scene
                 }
             } while (expanded);
 
+            return collected;
+        }
+
+        /// <summary>在子场景成功原子落盘后，将源场景中已提取的实体集合关联到该子场景模板。</summary>
+        public static void LinkExtractedSourceEntities(
+            Scene source,
+            IReadOnlyCollection<string> collectedIds,
+            string savedAssetGuid,
+            string savedRelativePath)
+        {
+            ArgumentNullException.ThrowIfNull(source);
+            ArgumentNullException.ThrowIfNull(collectedIds);
+            if (string.IsNullOrWhiteSpace(savedRelativePath))
+                throw new ArgumentException("关联源实体时必须提供 savedRelativePath。", nameof(savedRelativePath));
+
+            string assetGuid = AssetMeta.NormalizeGuid(savedAssetGuid);
+            string normSavedPath = NormalizeRelativePath(savedRelativePath);
+            var sourceOrderEntities = new List<Entity>();
+            foreach (var entity in source.Entities)
+            {
+                if (entity != null && collectedIds.Contains(entity.Id))
+                    sourceOrderEntities.Add(entity);
+            }
+            if (sourceOrderEntities.Count == 0) return;
+
+            string instanceId = AssetMeta.NewGuid();
+            var topLevelRoots = FindTopLevelRoots(sourceOrderEntities);
+            foreach (var orig in sourceOrderEntities)
+            {
+                var link = new SceneInstanceLink
+                {
+                    SourceSceneGuid = assetGuid,
+                    SourceScenePath = normSavedPath,
+                    InstanceId = instanceId,
+                    SourceEntityId = orig.Id
+                };
+                if (topLevelRoots.Contains(orig.Id))
+                    link.AddOverride(SceneInstanceOverrides.TransformPosition);
+                orig.SceneInstance = link;
+            }
+        }
+
+        /// <summary>
+        /// 从现有场景中提取选定实体（及所有在组件/脚本字符串中引用已收集实体的传递子树）为独立可复用 .scene。
+        /// </summary>
+        public static Scene ExtractSubScene(
+            Scene source,
+            IEnumerable<string> rootEntityIds,
+            string sceneName = null,
+            bool linkSourceEntities = false,
+            string savedRelativePath = null,
+            string savedAssetGuid = null)
+        {
+            ArgumentNullException.ThrowIfNull(source);
+            ArgumentNullException.ThrowIfNull(rootEntityIds);
+
+            var selectedIds = new HashSet<string>(
+                rootEntityIds.Where(id => !string.IsNullOrWhiteSpace(id)),
+                StringComparer.Ordinal);
+            var collected = CollectExtractSubtreeIds(source, selectedIds);
+
             string assetGuid = !string.IsNullOrEmpty(savedAssetGuid)
                 ? AssetMeta.NormalizeGuid(savedAssetGuid)
                 : AssetMeta.NewGuid();
@@ -112,11 +168,9 @@ namespace Scripting.Managed.Scene
                 AssetGuid = assetGuid
             };
 
-            var sourceOrderEntities = new List<Entity>();
             foreach (var entity in source.Entities)
             {
                 if (entity == null || !collected.Contains(entity.Id)) continue;
-                sourceOrderEntities.Add(entity);
                 var clone = entity.Snapshot();
                 // Avoid self-nesting if overwriting an existing template link pointing to the same scene.
                 if (clone.SceneInstance != null &&
@@ -134,21 +188,7 @@ namespace Scripting.Managed.Scene
             {
                 if (string.IsNullOrWhiteSpace(normSavedPath))
                     throw new ArgumentException("启用 linkSourceEntities 时必须提供 savedRelativePath。", nameof(savedRelativePath));
-                string instanceId = AssetMeta.NewGuid();
-                var topLevelRoots = FindTopLevelRoots(sourceOrderEntities);
-                foreach (var orig in sourceOrderEntities)
-                {
-                    var link = new SceneInstanceLink
-                    {
-                        SourceSceneGuid = assetGuid,
-                        SourceScenePath = normSavedPath,
-                        InstanceId = instanceId,
-                        SourceEntityId = orig.Id
-                    };
-                    if (topLevelRoots.Contains(orig.Id))
-                        link.AddOverride(SceneInstanceOverrides.TransformPosition);
-                    orig.SceneInstance = link;
-                }
+                LinkExtractedSourceEntities(source, collected, assetGuid, normSavedPath);
             }
 
             return extracted;
@@ -661,6 +701,7 @@ namespace Scripting.Managed.Scene
                 runtimeToSrc[member.Id] = member.SceneInstance.SourceEntityId;
 
             var topRoots = FindTopLevelRoots(members);
+            var applyDiagnostics = new List<SceneSyncDiagnostic>();
             foreach (var member in members)
             {
                 var link = member.SceneInstance;
@@ -675,6 +716,22 @@ namespace Scripting.Managed.Scene
                         remainingOverrides.Add(key);
                         continue;
                     }
+                    // Guard B5: Do not leak external runtime UUIDs (cross-instance or normal-entity parents) into source templates.
+                    if (string.Equals(key, SceneInstanceOverrides.Component(SceneParentLinks.ComponentId), StringComparison.Ordinal))
+                    {
+                        string extParent = SceneParentLinks.ReadParentId(member);
+                        if (!string.IsNullOrEmpty(extParent) && !runtimeToSrc.ContainsKey(extParent))
+                        {
+                            remainingOverrides.Add(key);
+                            applyDiagnostics.Add(new SceneSyncDiagnostic(
+                                SceneSyncDiagnosticKind.UnportableExternalReference,
+                                instanceId,
+                                sourceScene.AssetGuid,
+                                resolvedRel,
+                                $"已跳过回写实体 '{member.Name}' 的外部父引用 '{extParent}'：目标父实体不属于同一子场景实例，保留为当前实例级覆盖以避免污染源模板。"));
+                            continue;
+                        }
+                    }
                     ApplySingleOverrideToSource(member, srcEntity, key, runtimeToSrc);
                 }
 
@@ -687,7 +744,10 @@ namespace Scripting.Managed.Scene
             AssetMeta.WriteBytesAtomic(fullPath, encoded);
 
             // Re-sync sibling instances in current scene against updated source.
-            return SyncScene(scene, contentRoot, AssetIdentityIndex.Build(contentRoot), currentScenePath);
+            var syncRes = SyncScene(scene, contentRoot, AssetIdentityIndex.Build(contentRoot), currentScenePath);
+            if (applyDiagnostics.Count > 0)
+                syncRes.Diagnostics.InsertRange(0, applyDiagnostics);
+            return syncRes;
         }
 
         /// <summary>解包指定 InstanceId 组：清除 SceneInstanceLink，转为完全独立的普通场景实体。</summary>

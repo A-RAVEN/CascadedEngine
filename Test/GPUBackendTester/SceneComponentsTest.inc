@@ -44,7 +44,7 @@ runFrames(5);
 selectFirstEntity();
 std::string const first = readText("scene_selection");
 if (first != "6cca24a1-2c8b-4da4-a36d-5542538c9c61") fail("E_COMPONENT_SELECTION", first);
-auto const file = content / "Custom.scene";
+auto const file = products / "Custom.scene";
 auto const product = products / "Custom.scene";
 std::vector<unsigned char> saved;
 if (!ReadWholeFileBytes(file,&saved)) fail("E_COMPONENT_IO", file.string());
@@ -63,7 +63,6 @@ std::vector<unsigned char> check;
 if (JsonErrorCode(invalid) != "E_SCENE_EDIT" || invalid.find("Corrupt") == invalid.npos ||
 	readText("scene_selection") != first || readInt("scene_dirty") ||
 	!ReadWholeFileBytes(file,&check) || std::string(check.begin(),check.end()) != broken ||
-	!ReadWholeFileBytes(product,&check) || check != saved ||
 	ctx.pResourceManagingSystem->GetResource("Custom.scene") != registeredScene || bytesOf(registeredScene) != saved)
 	fail("E_COMPONENT_BAD_REOPEN", invalid);
 std::ofstream(file,std::ios::binary).write(reinterpret_cast<char const*>(saved.data()), saved.size());

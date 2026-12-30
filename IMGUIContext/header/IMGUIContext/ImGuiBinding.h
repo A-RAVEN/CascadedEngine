@@ -1,4 +1,5 @@
 #pragma once
+#include <cmath>
 #include <imgui.h>
 #include <IMGUIContext/IImGui.h>
 
@@ -69,6 +70,40 @@ namespace imgui_display
 		void RequestResetDockLayout() override;
 		bool WantTextInput() override { return ImGui::GetIO().WantTextInput; }
 		bool KeyChordPressed(int32_t glfwKey, bool ctrl, bool shift, bool alt) override;
+		bool BeginDragDropTextSource(castl::string const& payloadType, castl::string const& payload, castl::string const& previewText) override
+		{
+			if (!IsValidDragDropType(payloadType)) return false;
+			if (!ImGui::BeginDragDropSource(0)) return false;
+			void const* dataPtr = payload.empty() ? nullptr : payload.data();
+			ImGui::SetDragDropPayload(payloadType.c_str(), dataPtr, payload.size());
+			if (!previewText.empty()) ImGui::TextUnformatted(previewText.c_str());
+			ImGui::EndDragDropSource();
+			return true;
+		}
+		bool AcceptDragDropTextTarget(castl::string const& payloadType) override
+		{
+			if (!IsValidDragDropType(payloadType)) return false;
+			if (!ImGui::BeginDragDropTarget()) return false;
+			bool accepted = false;
+			if (ImGuiPayload const* p = ImGui::AcceptDragDropPayload(payloadType.c_str()))
+			{
+				if (p->Data && p->DataSize > 0)
+					m_AcceptedText.assign(static_cast<char const*>(p->Data), static_cast<size_t>(p->DataSize));
+				else
+					m_AcceptedText.clear();
+				accepted = true;
+			}
+			ImGui::EndDragDropTarget();
+			return accepted;
+		}
+		void Indent(float width) override
+		{
+			if (std::isfinite(width) && width > 0.0f) ImGui::Indent(width);
+		}
+		void Unindent(float width) override
+		{
+			if (std::isfinite(width) && width > 0.0f) ImGui::Unindent(width);
+		}
 		void CancelInteraction() { m_Cancelled = true; }
 		void EndInputFrame() { m_Cancelled = false; if (m_Press < 0) CancelPress(); }
 
@@ -197,6 +232,11 @@ namespace imgui_display
 		}
 
 	private:
+		static bool IsValidDragDropType(castl::string const& payloadType)
+		{
+			return !payloadType.empty() && payloadType[0] != '_' && payloadType.size() <= 31;
+		}
+
 		static void BeginInput(castl::string const& label)
 		{
 			// Align the property name before its editor. Keep the full label (including

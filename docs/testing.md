@@ -998,3 +998,17 @@ out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe --backend d3d12 --test T
 python -O -B Tools/check_external_project.py --build-dir out/build/x64-relWithDebugInfo
 python -O -B Tools/check_external_project.py --build-dir out/build/x64-debug
 ```
+
+### 编辑器零手改 JSON 关卡搭建闭环回归（`ED-09`）
+
+- **托管单测与数学对拍**：`Test/GameInputTests`（`EditorLevelAuthoringTests`）覆盖 `SceneParentLinks` 三键历史场景迁移与冲突双别名拒绝、删除 `"ParentId"` 父实体原子清理与撤销、`SceneTransformMath` 复合变换与非均匀缩放+旋转剪切残差拒绝、`ReparentDeltaOp` / `CameraDeltaOp` / `MeshRendererDeltaOp` 增量撤销与连续编辑合并、`ComponentInspector` `transform.parent` 专用路由防绕过造环、`SceneInstancing` 全引用闭包提取撤销/写盘失败回滚/跨实例外链拦截、迭代式树形 Hierarchy（深链/断链/环/搜索折叠恢复）、`EditorConsoleLog` 并发/512 有界/2048 截断/`"0 errors"` 防误判/折叠恢复与 `ViewportSnapSettings` `Preview`/`Game` 隔离；`Test/Math3DTests` 覆盖 `TransformGizmo3D` 增量步进量化（非对齐起点、负缩放符号与下限保护、非正/`NaN` 禁用）以及 `SceneTransformMath` 与 `Packages/Math3D`（`Space3D`/`TransformHierarchy3D`）的直接数值对拍。
+- **跨 FFI、字形覆盖与双门禁**：`TestImGuiBinding`（双配置双后端）跨 FFI 验证 4 个新 `IImGui` 拖放/缩进原语及边界守卫；`Tools/check_project_manager.py` 扩展校验 333 个唯一中文 UI 字形与 `⚠` 符号全覆盖；`Tools/check_game_modules.py --component-inspector`（双后端）验证 Inspector 组件实时编辑与像素坐标零回归；`Tools/check_editor_launcher.py` 双配置静默门禁核对稳态日志 `< 256 B/帧`，`--interactive` 双后端真桌面门禁验证工具栏吸附开关、Console 过滤/清空及 `PillarBase → PillarCap` 树形 Hierarchy 与 Inspector 下半区布局。
+
+```powershell
+dotnet run --project Test/Math3DTests/Math3DTests.csproj -p:NuGetAudit=false
+dotnet run --project Test/GameInputTests/GameInputTests.csproj -p:NuGetAudit=false
+python -O -B Tools/check_project_manager.py --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe
+python Tools/check_game_modules.py --backend vulkan --build-dir out/build/x64-relWithDebugInfo --component-inspector
+python Tools/check_editor_launcher.py --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe
+python Tools/check_editor_launcher.py --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe --interactive
+```

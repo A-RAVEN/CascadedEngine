@@ -1493,7 +1493,25 @@ def run_interactive_backend(
         time.sleep(0.20)
         _, sh_reset_layout = query_editor(ws)
         require(int(sh_reset_layout.get("shell_window_console", 0)) == 1, f"Window->Reset Default Layout did not restore Console ({backend}): {sh_reset_layout}")
-        print(f"[interactive:{backend}] 7b_game_edit_preview_presets_and_popup_smoke=PASS")
+        # ED-09: Verify real SendInput click on Toolbar Snap toggle & step preset + structured Console log count
+        require(int(sh_reset_layout.get("scene_snap_enabled", -1)) == 0, f"Expected initial snap disabled ({backend}): {sh_reset_layout}")
+        require(int(sh_reset_layout.get("console_entry_count", 0)) > 0, f"Expected non-empty structured Console log ({backend}): {sh_reset_layout}")
+        click_ui_rect("toolbar_snap_toggle_rect")
+        time.sleep(0.12)
+        _, sh_snap_on = query_editor(ws)
+        require(int(sh_snap_on.get("scene_snap_enabled", 0)) == 1, f"Toolbar Snap toggle failed ({backend}): {sh_snap_on}")
+        click_ui_rect("toolbar_snap_step_rect")
+        time.sleep(0.12)
+        _, sh_snap_step = query_editor(ws)
+        require(str(sh_snap_step.get("scene_snap_step", "")) == "1", f"Toolbar Snap step cycle failed ({backend}): {sh_snap_step}")
+        # Restore Snap state cleanly
+        click_ui_rect("toolbar_snap_toggle_rect")
+        time.sleep(0.10)
+        click_ui_rect("toolbar_snap_step_rect")
+        time.sleep(0.10)
+        click_ui_rect("toolbar_snap_step_rect")
+        time.sleep(0.10)
+        print(f"[interactive:{backend}] 7b_game_edit_preview_presets_and_popup_smoke=PASS (incl. ED-09 snap & console)")
 
         # 7c. ED-05/ED-06/3D-08/3D-09 Unity Asset Browser live authoring (catalog/create/directories/rename/move/reveal/delete) + sub-scene instantiation
         cat_res = ws.command("asset-authoring", {"action": "catalog", "paths": []})

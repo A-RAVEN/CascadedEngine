@@ -160,8 +160,7 @@ def verify_inspector(project, left, right):
             if not (actual["components"] == e["components"] and actual["transform"] == e["transform"]):
                 raise AssertionError((name, actual))
         print("Inspector", name, [item["type"] for item in additions], left["id"], "other entity unchanged")
-    if not (source.read_bytes() == (project / "CAResources/Editing.scene").read_bytes() == (
-        project / "CAAssets/Editing.scene").read_bytes()):
+    if source.read_bytes() != (project / "CAAssets/Editing.scene").read_bytes():
         raise AssertionError('editing scene copies differ')
     for shot in ("missing", "restored", "mismatch", "draft", "invalid", "edited", "playing", "removed"):
         if (output / f"component-{shot}.png").stat().st_size <= 100:
@@ -216,6 +215,8 @@ def main():
     project = workspace / "project"
     shutil.copytree(FIXTURE, project, ignore=shutil.ignore_patterns("bin", "obj"))
     content = project / "CAResources"
+    assets = project / "CAAssets"
+    assets.mkdir(exist_ok=True)
     (content / "EditorModuleProbe.cs").write_text(EDITOR_PROBE, encoding="utf-8")
     (content / "Level.scene").write_text(json.dumps({"formatVersion": 1,
         "scene": {"name": "Game modules", "entities": []}}), encoding="utf-8")
@@ -231,7 +232,7 @@ def main():
             {"type": "future.nested", "version": 5, "data": {"list": [False, None, {"id": 10**30}, "abc"]}}]
         entity = {"id": "6cca24a1-2c8b-4da4-a36d-5542538c9c61", "name": "Box", "components": component_records,
                   "transform": {"position": [1,2,3], "scale": [1,1,1], "rotation": [0,0,0]}}
-        custom = content / "Custom.scene"
+        custom = assets / "Custom.scene"
         custom.write_text(json.dumps({"formatVersion": 4, "scene": {"name": "Boxes", "entities": [entity]}}), encoding="utf-8")
         if args.component_inspector:
             left = dict(entity, components=[component_records[1]])
@@ -239,7 +240,7 @@ def main():
                          components=[dict(component_records[1], version=99)])
             for name in ("Editing", "Other"):
                 data = {"formatVersion": 4, "scene": {"name": name, "entities": [left, right]}}
-                (content / (name + ".scene")).write_text(json.dumps(data), encoding="utf-8")
+                (assets / (name + ".scene")).write_text(json.dumps(data), encoding="utf-8")
     bootstrap = workspace / "bootstrap"
     with (workspace / "bootstrap.log").open("wb") as log:
         subprocess.run(["dotnet", "build", project / "Scripting/Game/Cascaded.Game.csproj", "--nologo",

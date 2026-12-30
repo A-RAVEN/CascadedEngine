@@ -255,6 +255,10 @@ internal sealed class SandboxRenderer(SandboxProject project) : IViewportPipelin
         Matrix4x4 viewProjection)
     {
         var nav = frame.Navigation;
+        var snap = frame.Snap;
+        gizmo.TranslateSnap = snap.Enabled ? snap.TranslateStep : 0f;
+        gizmo.RotateSnapDegrees = snap.Enabled ? snap.RotateDegreesStep : 0f;
+        gizmo.ScaleSnap = snap.Enabled ? snap.ScaleStep : 0f;
         if (nav.ToolTranslatePressed) gizmo.Mode = GizmoMode.Translate;
         else if (nav.ToolRotatePressed) gizmo.Mode = GizmoMode.Rotate;
         else if (nav.ToolScalePressed) gizmo.Mode = GizmoMode.Scale;

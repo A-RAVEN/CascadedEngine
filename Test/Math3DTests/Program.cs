@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Numerics;
 using Cascaded.Math3D;
+using Scripting.Managed.Scene;
 
 static class Program
 {
@@ -626,7 +627,113 @@ static class Program
                 $"overlay-mesh-nonempty mode={mode}");
             Require(verts.All(float.IsFinite), $"overlay-verts-finite mode={mode}");
         }
+
+        // 5. ED-09: Incremental Snap quantization (Translate, Rotate, Scale + negative scale + non-positive/NaN disable)
+        // 5a. Translate from non-aligned initial X=0.3 with delta=0.6 and step=0.5 -> incremental 0.3 + 0.5 = 0.8
+        gizmo.Mode = GizmoMode.Translate;
+        gizmo.TranslateSnap = 0.5f;
+        var snapInitPos = new Vector3(0.3f, 0f, 0f);
+        float snapR = TransformGizmo3D.ComputeWorldRadius(camPos, snapInitPos);
+        var snapHit = snapInitPos + Vector3.UnitX * (snapR * 0.72f);
+        var snapStartRay = new Ray3D(camPos, Vector3.Normalize(snapHit - camPos));
+        Require(gizmo.TryBeginDrag(snapStartRay, camPos, snapInitPos, snapInitPos, Vector3.Zero, Vector3.One, Matrix4x4.Identity, out var snapAxis) && snapAxis == GizmoAxis.X,
+            "snap-translate-begin");
+        var snapMoveRay = new Ray3D(camPos, Vector3.Normalize((snapHit + new Vector3(0.6f, 0f, 0f)) - camPos));
+        Require(gizmo.UpdateDrag(snapMoveRay, out var snappedPos, out _, out _), "snap-translate-update");
+        Require(MathF.Abs(snappedPos.X - 0.8f) < 1e-3f, $"snap-translate-incremental expected 0.8, got {snappedPos.X}");
+        // Non-positive/NaN step disables snap cleanly -> returns continuous 0.9
+        gizmo.TranslateSnap = float.NaN;
+        Require(gizmo.UpdateDrag(snapMoveRay, out var unsnappedPos, out _, out _), "snap-translate-nan-disabled");
+        Require(MathF.Abs(unsnappedPos.X - 0.9f) < 1e-2f, $"snap-translate-continuous expected ~0.9, got {unsnappedPos.X}");
+        gizmo.EndDrag();
+        gizmo.TranslateSnap = 0f;
+
+        // 5b. Rotate incremental snap (step = 15 degrees -> +20° drag strictly on Z ring snaps to +15°)
+        gizmo.Mode = GizmoMode.Rotate;
+        gizmo.RotateSnapDegrees = 15f;
+        var rotPivot = rootPivot;
+        float rotR = TransformGizmo3D.ComputeWorldRadius(camPos, rotPivot);
+        float deg30 = 30f * (MathF.PI / 180f);
+        float deg50 = 50f * (MathF.PI / 180f);
+        var rotStartPt = rotPivot + new Vector3(MathF.Cos(deg30) * rotR, MathF.Sin(deg30) * rotR, 0f);
+        var rotStartRay = new Ray3D(camPos, Vector3.Normalize(rotStartPt - camPos));
+        Require(gizmo.TryBeginDrag(rotStartRay, camPos, rotPivot, rotPivot, Vector3.Zero, Vector3.One, Matrix4x4.Identity, out var rAxis) && rAxis == GizmoAxis.Z,
+            $"snap-rotate-begin got {rAxis}");
+        var rotDragPt = rotPivot + new Vector3(MathF.Cos(deg50) * rotR, MathF.Sin(deg50) * rotR, 0f);
+        var rotDragRay = new Ray3D(camPos, Vector3.Normalize(rotDragPt - camPos));
+        Require(gizmo.UpdateDrag(rotDragRay, out _, out var snappedRot, out _), "snap-rotate-update");
+        float expectedRad15 = 15f * (MathF.PI / 180f);
+        Require(MathF.Abs(snappedRot.Z - expectedRad15) < 1e-3f, $"snap-rotate expected {expectedRad15}, got {snappedRot.Z}");
+        gizmo.EndDrag();
+        gizmo.RotateSnapDegrees = 0f;
+
+        // 5c. Scale incremental snap preserves negative scale sign & minimum clamp
+        // Note: negative X scale flips the local +X scale shaft into world -X.
+        gizmo.Mode = GizmoMode.Scale;
+        gizmo.ScaleSnap = 0.25f;
+        var negScaleInit = new Vector3(-2f, 1f, 1f);
+        float scR = TransformGizmo3D.ComputeWorldRadius(camPos, Vector3.Zero);
+        var scStartPt = -Vector3.UnitX * (scR * 0.72f);
+        var scStartRay = new Ray3D(camPos, Vector3.Normalize(scStartPt - camPos));
+        Require(gizmo.TryBeginDrag(scStartRay, camPos, Vector3.Zero, Vector3.Zero, Vector3.Zero, negScaleInit, Matrix4x4.Identity, out var snapScaleAxis) && snapScaleAxis == GizmoAxis.X,
+            $"snap-scale-begin got {snapScaleAxis}");
+        var scDragRay = new Ray3D(camPos, Vector3.Normalize((scStartPt - Vector3.UnitX * (scR * 0.30f)) - camPos));
+        Require(gizmo.UpdateDrag(scDragRay, out _, out _, out var snappedScale), "snap-scale-update");
+        Require(snappedScale.X < 0f && MathF.Abs(snappedScale.X - (-2.5f)) < 1e-3f,
+            $"snap-scale negative sign expected -2.5, got {snappedScale.X}");
+        // Extreme inward drag still preserves negative sign and clamps to -0.01 minimum magnitude
+        var scClampRay = new Ray3D(camPos, Vector3.Normalize((scStartPt + Vector3.UnitX * (scR * 3.0f)) - camPos));
+        Require(gizmo.UpdateDrag(scClampRay, out _, out _, out var clampedScale), "snap-scale-clamp-update");
+        Require(clampedScale.X < 0f && MathF.Abs(clampedScale.X) >= 0.01f - 1e-6f,
+            $"snap-scale clamp expected negative >= 0.01 mag, got {clampedScale.X}");
+        gizmo.EndDrag();
+        gizmo.ScaleSnap = 0f;
+
         Console.WriteLine("[math3d] transform_gizmo_3d=PASS");
+    }
+
+    private static void TestSceneTransformMathParity()
+    {
+        // Direct numeric parity between Scripting.Managed SceneTransformMath and Packages/Math3D Space3D/TransformHierarchy3D
+        var cases = new[]
+        {
+            (new Vector3(5f, 6f, 7f), new Vector3(MathF.PI * 0.5f, MathF.PI * 0.5f, 0f), new Vector3(2f, 3f, 4f)),
+            (new Vector3(3f, -2f, 5f), new Vector3(0.41f, -1.17f, 2.09f), new Vector3(-2f, 0.5f, 3f)),
+            (new Vector3(-1.5f, 4.2f, 0.8f), new Vector3(0.5f, MathF.PI * 0.5f, 0.8f), new Vector3(1f, 1f, 1f)),
+            (new Vector3(0.25f, -3.1f, 9.4f), new Vector3(-0.3f, -MathF.PI * 0.5f + 1e-5f, 0.7f), new Vector3(1.5f, -1.5f, 1.5f)),
+        };
+
+        foreach (var (pos, rot, scale) in cases)
+        {
+            var mMath3D = Space3D.CreateModelMatrix(pos, rot, scale);
+            var mScene = SceneTransformMath.CreateModelMatrix(pos, rot, scale);
+            var testPt = new Vector3(1.2f, -0.7f, 2.4f);
+            RequireNear(Vector3.Transform(testPt, mScene), Space3D.TransformPoint(testPt, mMath3D), 1e-5f, $"scene-math-parity-point {rot}");
+
+            var qMath3D = Space3D.EulerXyzToQuaternion(rot);
+            var qScene = SceneTransformMath.EulerXyzToQuaternion(rot);
+            var eMath3D = Space3D.QuaternionToEulerXyz(qMath3D);
+            var eScene = SceneTransformMath.QuaternionToEulerXyz(qScene);
+            CheckBasisMatch(Space3D.CreateRotationMatrix(eScene), Space3D.CreateRotationMatrix(eMath3D), 1e-4f, $"scene-math-parity-euler {rot}");
+
+            // Decomposition parity for valid TRS (no shear)
+            Require(SceneTransformMath.TryDecomposeTransform(mScene, out var dPos, out var dRot, out var dScale, out _), $"scene-math-decompose {scale}");
+            var recon = SceneTransformMath.CreateModelMatrix(dPos, dRot, dScale);
+            RequireNear(Vector3.Transform(testPt, recon), Space3D.TransformPoint(testPt, mMath3D), 1e-4f, $"scene-math-reconstruct {scale}");
+        }
+
+        // Hierarchy world matrix parity with TransformHierarchy3D
+        var hier = TransformHierarchy3D.Solve(new[]
+        {
+            new TransformNodeInput("p", "", new Vector3(2f, 3f, -1f), new Vector3(0.2f, 0.9f, -0.4f), new Vector3(2f, 2f, 2f)),
+            new TransformNodeInput("c", "p", new Vector3(1f, -0.5f, 0.75f), new Vector3(-0.3f, 0.4f, 0.5f), new Vector3(1f, -1.5f, 0.5f)),
+        });
+        var sceneChildWorld = SceneTransformMath.CreateModelMatrix(new Vector3(1f, -0.5f, 0.75f), new Vector3(-0.3f, 0.4f, 0.5f), new Vector3(1f, -1.5f, 0.5f))
+                            * SceneTransformMath.CreateModelMatrix(new Vector3(2f, 3f, -1f), new Vector3(0.2f, 0.9f, -0.4f), new Vector3(2f, 2f, 2f));
+        RequireNear(Vector3.Transform(new Vector3(0.5f, 1.5f, -2f), sceneChildWorld),
+                    Vector3.Transform(new Vector3(0.5f, 1.5f, -2f), hier.WorldMatrices["c"]), 1e-4f, "scene-math-hierarchy-parity");
+
+        Console.WriteLine("[math3d] scene_transform_math_parity=PASS");
     }
 
     static int Main(string[] args)
@@ -652,6 +759,7 @@ static class Program
         TestTransformHierarchy3D();
         TestRayPicking3D();
         TestTransformGizmo3D();
+        TestSceneTransformMathParity();
         TestNoJoltDependency();
         Console.WriteLine("Math3DTests: ALL PASSED");
         return 0;

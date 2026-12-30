@@ -172,6 +172,10 @@ namespace Cascaded.Samples.Mesh3D
                         bool hasDragRay = RayPicking3D.TryCreateViewportRay(clampedX, clampedY,
                             frame.Width, frame.Height, viewProjection, out var dragRay, out _);
 
+                        var snap = frame.Snap;
+                        gizmo.TranslateSnap = snap.Enabled ? snap.TranslateStep : 0f;
+                        gizmo.RotateSnapDegrees = snap.Enabled ? snap.RotateDegreesStep : 0f;
+                        gizmo.ScaleSnap = snap.Enabled ? snap.ScaleStep : 0f;
                         if (nav.CancelPressed)
                         {
                             if (gizmo.CancelDrag(out var rPos, out var rRot, out var rScale))

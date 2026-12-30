@@ -104,9 +104,10 @@ public sealed class ComponentProbe : IGameScript, IProjectSceneComponents
         var shape = box.With(box.CreateDefault(), "Extents", new Vector3(11, 13, 17));
         using var data = JsonDocument.Parse(box.Encode(shape));
         var value = other.With(other.CreateDefault(), "Layer", 91);
-        if (table.Items.Count != 3 || box.Id != "fixture.box" || other.Id != "fixture.zone" ||
+        if (table.Items.Count != 4 || box.Id != "fixture.box" || other.Id != "fixture.zone" ||
             box.Decode(data.RootElement).Extents != new Vector3(11, 13, 17) || other.Get<int>(value, "Layer") != 91 ||
-            table.Get<Body>().CreateDefault().Mode != BodyMode.Dynamic)
+            table.Get<Body>().CreateDefault().Mode != BodyMode.Dynamic ||
+            table.Get<Tag>().CreateDefault().Label != "default")
             throw new Exception("Invalid scene component table");
         Environment.SetEnvironmentVariable("CA_COMPONENT_" + marker,
             FixtureVersion.Name + "," + other.CreateDefault().Layer + ",11,13,17,91");

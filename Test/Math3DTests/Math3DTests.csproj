@@ -6,5 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Packages/Math3D/Cascaded.Math3D.csproj" />
+    <ProjectReference Include="../../Scripting/Managed/Scripting.Managed.csproj" />
   </ItemGroup>
 </Project>

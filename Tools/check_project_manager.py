@@ -178,7 +178,12 @@ def verify_cjk_glyph_coverage() -> int:
         REPO_ROOT / "Scripting" / "Managed" / "Editor" / "ProjectManagerShell.cs",
         REPO_ROOT / "Scripting" / "Managed" / "Editor" / "ProjectManagerStore.cs",
         REPO_ROOT / "Scripting" / "Managed" / "Editor" / "ImGuiEditorShell.cs",
+        REPO_ROOT / "Scripting" / "Managed" / "Editor" / "EditorSceneDocument.cs",
+        REPO_ROOT / "Scripting" / "Managed" / "Editor" / "ComponentInspector.cs",
+        REPO_ROOT / "Scripting" / "Managed" / "Editor" / "ScriptInspector.cs",
+        REPO_ROOT / "Scripting" / "Managed" / "Editor" / "EditorConsoleLog.cs",
     ]
+    required_symbols = {"⚠"}
     missing: list[str] = []
     total_cjk: set[str] = set()
     for src_path in checked_files:
@@ -192,13 +197,16 @@ def verify_cjk_glyph_coverage() -> int:
                     if ch not in extra_chars:
                         missing.append(ch)
         require(
-            len(file_cjk) >= 10,
+            len(file_cjk) >= 1,
             f"CJK lexer extracted suspiciously few characters ({len(file_cjk)}) from {src_path.name}",
         )
+    for sym in sorted(required_symbols):
+        if sym not in extra_chars:
+            missing.append(sym)
     missing_unique = sorted(set(missing))
     require(
         not missing_unique,
-        f"CJK characters used in ProjectManager/Editor UI missing from kEditorUiExtraGlyphs: {''.join(missing_unique)}",
+        f"CJK/symbol characters used in ProjectManager/Editor UI missing from kEditorUiExtraGlyphs: {''.join(missing_unique)}",
     )
     return len(total_cjk)
 

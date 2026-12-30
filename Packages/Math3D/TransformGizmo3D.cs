@@ -33,6 +33,9 @@ public sealed class TransformGizmo3D
     public const float ForeshortenCosThreshold = 0.93f;
 
     public GizmoMode Mode { get; set; } = GizmoMode.Translate;
+    public float TranslateSnap { get; set; }
+    public float RotateSnapDegrees { get; set; }
+    public float ScaleSnap { get; set; }
     public GizmoAxis HoveredAxis { get; private set; } = GizmoAxis.None;
     public GizmoAxis ActiveAxis { get; private set; } = GizmoAxis.None;
     public bool IsDragging => ActiveAxis != GizmoAxis.None;
@@ -197,6 +200,8 @@ public sealed class TransformGizmo3D
                 return false;
             float delta = curT - dragStartParam;
             if (!float.IsFinite(delta)) return false;
+            if (float.IsFinite(TranslateSnap) && TranslateSnap > 0f)
+                delta = MathF.Round(delta / TranslateSnap) * TranslateSnap;
             var worldTarget = initialPivot + dragAxisWorld * delta;
             if (initialParentWorld == Matrix4x4.Identity)
                 newLocalPosition = initialLocalPos + dragAxisWorld * delta;
@@ -225,6 +230,12 @@ public sealed class TransformGizmo3D
                 angle = t / MathF.Max(initialRadius, 0.1f);
             }
             if (!float.IsFinite(angle)) return false;
+            if (float.IsFinite(RotateSnapDegrees) && RotateSnapDegrees > 0f)
+            {
+                float stepRad = RotateSnapDegrees * (MathF.PI / 180f);
+                if (float.IsFinite(stepRad) && stepRad > 0f)
+                    angle = MathF.Round(angle / stepRad) * stepRad;
+            }
             var deltaQuat = Quaternion.CreateFromAxisAngle(dragAxisWorld, angle);
             var newWorldQuat = Quaternion.Normalize(deltaQuat * initialWorldRot);
             var newLocalQuat = Quaternion.Normalize(Quaternion.Inverse(initialParentRot) * newWorldQuat);
@@ -240,7 +251,10 @@ public sealed class TransformGizmo3D
             return false;
         float deltaScale = curScaleT - dragStartParam;
         if (!float.IsFinite(deltaScale)) return false;
-        float factor = MathF.Max(0.05f, 1f + deltaScale / MathF.Max(initialRadius, 0.1f));
+        float rawFactor = 1f + deltaScale / MathF.Max(initialRadius, 0.1f);
+        if (float.IsFinite(ScaleSnap) && ScaleSnap > 0f)
+            rawFactor = 1f + MathF.Round((rawFactor - 1f) / ScaleSnap) * ScaleSnap;
+        float factor = MathF.Max(0.05f, rawFactor);
         static float ApplyScaleAxis(float initial, float mult)
         {
             float sign = initial < 0f ? -1f : 1f;

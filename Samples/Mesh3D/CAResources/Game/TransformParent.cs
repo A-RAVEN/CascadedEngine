@@ -17,26 +17,7 @@ public struct TransformParent
 
 internal static class SceneTransformHierarchy
 {
-    internal static string ReadParentId(Entity entity)
-    {
-        if (entity == null) return string.Empty;
-        if (SceneComponentRegistry.Active?.Find(TransformParent.ComponentId) != null &&
-            entity.TryGetComponent<TransformParent>(out var typed))
-        {
-            return TransformHierarchy3D.NormalizeParentId(typed.ParentId);
-        }
-        foreach (var component in entity.Components)
-        {
-            if (component.Id == TransformParent.ComponentId &&
-                component.Data.ValueKind == JsonValueKind.Object &&
-                component.Data.TryGetProperty(nameof(TransformParent.ParentId), out var prop) &&
-                prop.ValueKind == JsonValueKind.String)
-            {
-                return TransformHierarchy3D.NormalizeParentId(prop.GetString());
-            }
-        }
-        return string.Empty;
-    }
+    internal static string ReadParentId(Entity entity) => SceneParentLinks.ReadParentId(entity);
 
     internal static List<TransformNodeInput> CollectInputs(Scene scene)
     {

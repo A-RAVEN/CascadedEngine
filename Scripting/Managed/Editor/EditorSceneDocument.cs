@@ -39,6 +39,35 @@ internal sealed class EditorSceneDocument
     private readonly ComponentInspector componentInspector = new();
     private readonly ScriptInspector scriptInspector = new();
     private readonly UndoHistory history = new();
+    private readonly HashSet<string> collapsedHierarchyIds = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, float[]> cachedInlineVertices = new(StringComparer.Ordinal);
+    private string hierarchyFilter = string.Empty;
+    private bool keepWorldOnReparent = true;
+    private bool choosingParent;
+    private bool addingMeshRenderer;
+    private string meshDraftEntityId;
+    private string meshShaderDraft = string.Empty;
+    private string meshPathDraft = string.Empty;
+    private string lastLoggedError = string.Empty;
+
+    private void ReportError(string message)
+    {
+        error = message;
+        if (!string.IsNullOrWhiteSpace(message) && !string.Equals(lastLoggedError, message, StringComparison.Ordinal))
+        {
+            lastLoggedError = message;
+            EditorConsoleLog.Global.Record(EditorLogLevel.Error, "Scene", message);
+        }
+    }
+
+    private void ClearError()
+    {
+        error = null;
+        lastLoggedError = string.Empty;
+    }
+
+    private static float[] DefaultInlineTriangle() =>
+        new[] { -0.5f, -0.5f, 0.0f, 0.5f, -0.5f, 0.0f, 0.0f, 0.5f, 0.0f };
 
     internal EditorSceneDocument(SceneModel initialScene = null)
     {
@@ -212,6 +241,12 @@ internal sealed class EditorSceneDocument
     {
         componentInspector.Reset();
         scriptInspector.Reset();
+        collapsedHierarchyIds.Clear();
+        cachedInlineVertices.Clear();
+        hierarchyFilter = string.Empty;
+        choosingParent = false;
+        addingMeshRenderer = false;
+        meshDraftEntityId = null;
         if (kind == PendingActionKind.New)
         {
             var fresh = new SceneModel();
@@ -306,6 +341,9 @@ internal sealed class EditorSceneDocument
         if (Instance != null) ++Instance.ReferenceRevision;
         componentInspector.Reset();
         scriptInspector.Reset();
+        choosingParent = false;
+        addingMeshRenderer = false;
+        meshDraftEntityId = null;
         ImGuiEditorShell.References.Invalidate();
     }
 
@@ -447,17 +485,16 @@ internal sealed class EditorSceneDocument
         {
             if (candidate == null || string.Equals(candidate.Id, targetId, StringComparison.Ordinal))
                 continue;
-            var parentComp = candidate.FindComponent("transform.parent");
+            var parentComp = candidate.FindComponent(SceneParentLinks.ComponentId);
             if (parentComp == null) continue;
-            if (parentComp.Data.TryGetProperty("parentEntityId", out var pidEl) &&
-                pidEl.ValueKind == System.Text.Json.JsonValueKind.String &&
-                string.Equals(pidEl.GetString(), targetId, StringComparison.OrdinalIgnoreCase))
+            string pid = SceneParentLinks.ReadParentId(candidate);
+            if (!string.IsNullOrEmpty(pid) && string.Equals(pid, targetId, StringComparison.OrdinalIgnoreCase))
             {
                 string[] beforeOv = SceneUndoHelpers.SnapshotOverrides(candidate);
-                candidate.SetRawComponent("transform.parent", null);
-                SceneInstancing.MarkOverride(candidate, SceneInstanceOverrides.ComponentRemoved("transform.parent"));
+                candidate.SetRawComponent(SceneParentLinks.ComponentId, null);
+                SceneInstancing.MarkOverride(candidate, SceneInstanceOverrides.ComponentRemoved(SceneParentLinks.ComponentId));
                 string[] afterOv = SceneUndoHelpers.SnapshotOverrides(candidate);
-                ops.Add(new ComponentDeltaOp(GetScene, OnHistoryMutationApplied, candidate.Id, "transform.parent", parentComp, beforeOv, null, afterOv));
+                ops.Add(new ComponentDeltaOp(GetScene, OnHistoryMutationApplied, candidate.Id, SceneParentLinks.ComponentId, parentComp, beforeOv, null, afterOv));
             }
         }
 
@@ -504,6 +541,429 @@ internal sealed class EditorSceneDocument
         RecordTransaction("重命名实体", new IUndoOperation[]
         {
             new EntityNameDeltaOp(GetScene, OnHistoryMutationApplied, entity.Id, beforeName, beforeOv, trimmed, afterOv)
+        });
+        return true;
+    }
+
+    internal bool ReparentEntity(string entityId, string newParentId, bool keepWorldTransform = true)
+    {
+        if (Instance == null || Play.Busy || pending || saveAsOpen || saveSubSceneOpen || string.IsNullOrWhiteSpace(entityId))
+            return false;
+        var entity = Instance.FindEntity(entityId);
+        if (entity == null) return false;
+
+        string normParent = SceneParentLinks.NormalizeParentId(newParentId);
+        if (!string.IsNullOrEmpty(normParent) && Instance.FindEntity(normParent) == null)
+        {
+            ReportError($"目标父实体不存在：{normParent}");
+            return false;
+        }
+        if (SceneParentLinks.WouldCreateCycle(Instance, entityId, normParent))
+        {
+            ReportError("不能将实体挂到自身或其后代下（会形成父子环路）。");
+            return false;
+        }
+
+        string currentParent = SceneParentLinks.ReadParentId(entity);
+        var beforeComp = entity.FindComponent(SceneParentLinks.ComponentId);
+        if (string.Equals(currentParent, normParent, StringComparison.Ordinal) &&
+            ((string.IsNullOrEmpty(normParent) && beforeComp == null) || (!string.IsNullOrEmpty(normParent) && beforeComp != null)))
+        {
+            return false;
+        }
+
+        CancelActivePreviewEditIfAny();
+        entity.Transform ??= Transform.Identity();
+        var beforePos = entity.Transform.Position;
+        var beforeRot = entity.Transform.Rotation;
+        var beforeScl = entity.Transform.Scale;
+        var afterPos = beforePos;
+        var afterRot = beforeRot;
+        var afterScl = beforeScl;
+
+        if (keepWorldTransform)
+        {
+            if (!SceneTransformMath.TryComputeLocalTransformForReparent(
+                    Instance, entityId, normParent,
+                    out afterPos, out afterRot, out afterScl, out string mathErr))
+            {
+                ReportError(mathErr);
+                return false;
+            }
+        }
+
+        SceneComponentData afterComp;
+        try
+        {
+            afterComp = string.IsNullOrEmpty(normParent)
+                ? null
+                : SceneParentLinks.CreateOrUpdateParentComponent(entity, normParent, SceneComponentRegistry.Active);
+        }
+        catch (Exception ex)
+        {
+            ReportError(ex.Message);
+            return false;
+        }
+
+        string[] beforeOv = SceneUndoHelpers.SnapshotOverrides(entity);
+        entity.SetRawComponent(SceneParentLinks.ComponentId, afterComp);
+        entity.Transform.Position = afterPos;
+        entity.Transform.Rotation = afterRot;
+        entity.Transform.Scale = afterScl;
+
+        if (entity.SceneInstance != null)
+        {
+            if (afterComp == null)
+                SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.ComponentRemoved(SceneParentLinks.ComponentId));
+            else
+                SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.Component(SceneParentLinks.ComponentId));
+
+            if (beforePos.x != afterPos.x || beforePos.y != afterPos.y || beforePos.z != afterPos.z)
+                SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.TransformPosition);
+            if (beforeRot.x != afterRot.x || beforeRot.y != afterRot.y || beforeRot.z != afterRot.z)
+                SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.TransformRotation);
+            if (beforeScl.x != afterScl.x || beforeScl.y != afterScl.y || beforeScl.z != afterScl.z)
+                SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.TransformScale);
+        }
+
+        string[] afterOv = SceneUndoHelpers.SnapshotOverrides(entity);
+        choosingParent = false;
+        ClearError();
+        RecordTransaction(string.IsNullOrEmpty(normParent) ? "脱离父级" : "调整父子层级", new IUndoOperation[]
+        {
+            new ReparentDeltaOp(
+                GetScene, OnHistoryMutationApplied, entity.Id,
+                beforeComp, beforePos, beforeRot, beforeScl, beforeOv,
+                afterComp, afterPos, afterRot, afterScl, afterOv)
+        });
+        return true;
+    }
+
+    internal bool AddCameraToSelected()
+    {
+        if (Instance == null || Play.Busy || pending || saveAsOpen || saveSubSceneOpen || string.IsNullOrEmpty(selection))
+            return false;
+        var entity = Instance.FindEntity(selection);
+        if (entity == null || entity.Camera != null) return false;
+
+        CancelActivePreviewEditIfAny();
+        string[] beforeOv = SceneUndoHelpers.SnapshotOverrides(entity);
+        var next = new Camera();
+        entity.Camera = next;
+        SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.Camera);
+        string[] afterOv = SceneUndoHelpers.SnapshotOverrides(entity);
+        ClearError();
+        RecordTransaction("添加相机", new IUndoOperation[]
+        {
+            new CameraDeltaOp(GetScene, OnHistoryMutationApplied, entity.Id, null, beforeOv, next, afterOv)
+        });
+        return true;
+    }
+
+    internal bool UpdateSelectedCamera(float fov, float nearClip, float farClip, bool allowMerge = true)
+    {
+        if (Instance == null || Play.Busy || pending || saveAsOpen || saveSubSceneOpen || string.IsNullOrEmpty(selection))
+            return false;
+        var entity = Instance.FindEntity(selection);
+        if (entity?.Camera == null) return false;
+
+        var candidate = new Camera
+        {
+            VerticalFovDegrees = fov,
+            NearClip = nearClip,
+            FarClip = farClip,
+        };
+        if (candidate.InvalidField is string badField)
+        {
+            ReportError($"相机参数无效（{badField}）：FOV 须在 (0, 180)，Near > 0 且 Far > Near。");
+            return false;
+        }
+        var cur = entity.Camera;
+        if (cur.VerticalFovDegrees == candidate.VerticalFovDegrees &&
+            cur.NearClip == candidate.NearClip &&
+            cur.FarClip == candidate.FarClip)
+        {
+            return false;
+        }
+
+        CancelActivePreviewEditIfAny();
+        var beforeCam = cur.Snapshot();
+        string[] beforeOv = SceneUndoHelpers.SnapshotOverrides(entity);
+        entity.Camera = candidate;
+        SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.Camera);
+        string[] afterOv = SceneUndoHelpers.SnapshotOverrides(entity);
+        ClearError();
+        RecordTransaction("修改相机", new IUndoOperation[]
+        {
+            new CameraDeltaOp(GetScene, OnHistoryMutationApplied, entity.Id, beforeCam, beforeOv, candidate, afterOv)
+        }, mergeKey: allowMerge ? $"camera:{entity.Id}" : null);
+        return true;
+    }
+
+    internal bool RemoveSelectedCamera()
+    {
+        if (Instance == null || Play.Busy || pending || saveAsOpen || saveSubSceneOpen || string.IsNullOrEmpty(selection))
+            return false;
+        var entity = Instance.FindEntity(selection);
+        if (entity?.Camera == null) return false;
+
+        CancelActivePreviewEditIfAny();
+        var beforeCam = entity.Camera.Snapshot();
+        string[] beforeOv = SceneUndoHelpers.SnapshotOverrides(entity);
+        entity.Camera = null;
+        SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.Camera);
+        string[] afterOv = SceneUndoHelpers.SnapshotOverrides(entity);
+        ClearError();
+        RecordTransaction("移除相机", new IUndoOperation[]
+        {
+            new CameraDeltaOp(GetScene, OnHistoryMutationApplied, entity.Id, beforeCam, beforeOv, null, afterOv)
+        });
+        return true;
+    }
+
+    private string SuggestInitialShaderPath()
+    {
+        if (Instance != null)
+        {
+            foreach (var e in Instance.Entities)
+            {
+                if (!string.IsNullOrWhiteSpace(e?.MeshRenderer?.ShaderPath))
+                    return e.MeshRenderer.ShaderPath;
+            }
+        }
+        return string.Empty;
+    }
+
+    private static bool TryValidateShaderPath(string raw, out string trimmed, out string error)
+    {
+        trimmed = (raw ?? string.Empty).Trim();
+        error = null;
+        try
+        {
+            var parsed = ShaderReference.Parse(trimmed);
+            if (!MeshRenderer.ValidMeshPath(parsed.Entry))
+            {
+                error = $"着色器入口路径不合法：'{parsed.Entry}'";
+                return false;
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = $"着色器路径无效：{ex.Message}";
+            return false;
+        }
+    }
+
+    internal bool AddMeshRendererToSelected(string shaderPath)
+    {
+        if (Instance == null || Play.Busy || pending || saveAsOpen || saveSubSceneOpen || string.IsNullOrEmpty(selection))
+            return false;
+        var entity = Instance.FindEntity(selection);
+        if (entity == null || entity.MeshRenderer != null) return false;
+
+        if (!TryValidateShaderPath(shaderPath, out string trimmedShader, out string shaderErr))
+        {
+            ReportError(shaderErr);
+            return false;
+        }
+
+        CancelActivePreviewEditIfAny();
+        string[] beforeOv = SceneUndoHelpers.SnapshotOverrides(entity);
+        var next = new MeshRenderer
+        {
+            ShaderPath = trimmedShader,
+            ShaderGuid = null,
+            Color = SceneValues.Vec(0.8f, 0.8f, 0.8f),
+            Vertices = DefaultInlineTriangle(),
+            MeshPath = null,
+            MeshGuid = null,
+        };
+        if (next.GeometryError() is string geomErr)
+        {
+            ReportError(geomErr);
+            return false;
+        }
+        entity.MeshRenderer = next;
+        SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.MeshRenderer);
+        string[] afterOv = SceneUndoHelpers.SnapshotOverrides(entity);
+        addingMeshRenderer = false;
+        meshDraftEntityId = null;
+        ClearError();
+        RecordTransaction("添加网格渲染器", new IUndoOperation[]
+        {
+            new MeshRendererDeltaOp(GetScene, OnHistoryMutationApplied, entity.Id, null, beforeOv, next, afterOv)
+        });
+        return true;
+    }
+
+    internal bool UpdateSelectedMeshShader(string shaderPath)
+    {
+        if (Instance == null || Play.Busy || pending || saveAsOpen || saveSubSceneOpen || string.IsNullOrEmpty(selection))
+            return false;
+        var entity = Instance.FindEntity(selection);
+        if (entity?.MeshRenderer == null) return false;
+
+        if (!TryValidateShaderPath(shaderPath, out string trimmed, out string shaderErr))
+        {
+            ReportError(shaderErr);
+            return false;
+        }
+        if (string.Equals(entity.MeshRenderer.ShaderPath, trimmed, StringComparison.Ordinal))
+            return false;
+
+        CancelActivePreviewEditIfAny();
+        var before = entity.MeshRenderer.Snapshot();
+        string[] beforeOv = SceneUndoHelpers.SnapshotOverrides(entity);
+        var next = before.Snapshot();
+        next.ShaderPath = trimmed;
+        next.ShaderGuid = null; // Clear stale GUID so ResolveAssetReferences never rebinds old shader.
+        entity.MeshRenderer = next;
+        SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.MeshRenderer);
+        string[] afterOv = SceneUndoHelpers.SnapshotOverrides(entity);
+        meshDraftEntityId = null;
+        ClearError();
+        RecordTransaction("修改网格着色器", new IUndoOperation[]
+        {
+            new MeshRendererDeltaOp(GetScene, OnHistoryMutationApplied, entity.Id, before, beforeOv, next, afterOv)
+        });
+        return true;
+    }
+
+    internal bool UpdateSelectedMeshPath(string rawMeshPath, Func<string, bool> meshReadabilityValidator = null)
+    {
+        if (Instance == null || Play.Busy || pending || saveAsOpen || saveSubSceneOpen || string.IsNullOrEmpty(selection))
+            return false;
+        var entity = Instance.FindEntity(selection);
+        if (entity?.MeshRenderer == null) return false;
+
+        string trimmed = (rawMeshPath ?? string.Empty).Trim().Replace('\\', '/');
+        var before = entity.MeshRenderer.Snapshot();
+        var next = before.Snapshot();
+
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            if (before.MeshPath == null && before.Vertices != null)
+                return false;
+            next.MeshPath = null;
+            next.MeshGuid = null;
+            next.Vertices = cachedInlineVertices.TryGetValue(entity.Id, out var prevVerts) && prevVerts?.Length == MeshRenderer.VertexFloatCount
+                ? (float[])prevVerts.Clone()
+                : DefaultInlineTriangle();
+        }
+        else
+        {
+            if (!MeshRenderer.ValidMeshPath(trimmed) || !trimmed.EndsWith(".mesh", StringComparison.OrdinalIgnoreCase))
+            {
+                ReportError("网格路径必须是合法的相对 .mesh 路径（留空则切回内联三角形）。");
+                return false;
+            }
+            if (string.Equals(before.MeshPath, trimmed, StringComparison.Ordinal))
+                return false;
+            bool readable = false;
+            if (meshReadabilityValidator != null)
+            {
+                readable = meshReadabilityValidator(trimmed);
+            }
+            else if (AssetDatabase.Current != null)
+            {
+                try
+                {
+                    AssetDatabase.Current.ReadMeshTriangles(trimmed);
+                    readable = true;
+                }
+                catch (Exception ex)
+                {
+                    ReportError($"无法读取网格资产 '{trimmed}'：{ex.Message}");
+                    return false;
+                }
+            }
+            else
+            {
+                ReportError($"无法校验网格资产 '{trimmed}'：资产数据库未就绪。");
+                return false;
+            }
+            if (!readable)
+            {
+                ReportError($"网格资产 '{trimmed}' 不存在或不可读。");
+                return false;
+            }
+            if (before.Vertices != null && before.Vertices.Length == MeshRenderer.VertexFloatCount)
+                cachedInlineVertices[entity.Id] = (float[])before.Vertices.Clone();
+            next.Vertices = null;
+            next.MeshPath = trimmed;
+            next.MeshGuid = null; // Clear stale GUID so ResolveAssetReferences never rebinds old mesh.
+        }
+
+        if (next.GeometryError() is string geomErr)
+        {
+            ReportError(geomErr);
+            return false;
+        }
+
+        CancelActivePreviewEditIfAny();
+        string[] beforeOv = SceneUndoHelpers.SnapshotOverrides(entity);
+        entity.MeshRenderer = next;
+        SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.MeshRenderer);
+        string[] afterOv = SceneUndoHelpers.SnapshotOverrides(entity);
+        meshDraftEntityId = null;
+        ClearError();
+        RecordTransaction("修改网格路径", new IUndoOperation[]
+        {
+            new MeshRendererDeltaOp(GetScene, OnHistoryMutationApplied, entity.Id, before, beforeOv, next, afterOv)
+        });
+        return true;
+    }
+
+    internal bool UpdateSelectedMeshColor(float r, float g, float b, bool allowMerge = true)
+    {
+        if (Instance == null || Play.Busy || pending || saveAsOpen || saveSubSceneOpen || string.IsNullOrEmpty(selection))
+            return false;
+        var entity = Instance.FindEntity(selection);
+        if (entity?.MeshRenderer == null) return false;
+        if (!float.IsFinite(r) || !float.IsFinite(g) || !float.IsFinite(b))
+        {
+            ReportError("网格颜色必须是有限数值。");
+            return false;
+        }
+        var cur = entity.MeshRenderer.Color;
+        if (cur.x == r && cur.y == g && cur.z == b)
+            return false;
+
+        CancelActivePreviewEditIfAny();
+        var before = entity.MeshRenderer.Snapshot();
+        string[] beforeOv = SceneUndoHelpers.SnapshotOverrides(entity);
+        var next = before.Snapshot();
+        next.Color = SceneValues.Vec(r, g, b);
+        entity.MeshRenderer = next;
+        SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.MeshRenderer);
+        string[] afterOv = SceneUndoHelpers.SnapshotOverrides(entity);
+        ClearError();
+        RecordTransaction("修改网格颜色", new IUndoOperation[]
+        {
+            new MeshRendererDeltaOp(GetScene, OnHistoryMutationApplied, entity.Id, before, beforeOv, next, afterOv)
+        }, mergeKey: allowMerge ? $"mesh:{entity.Id}:color" : null);
+        return true;
+    }
+
+    internal bool RemoveSelectedMeshRenderer()
+    {
+        if (Instance == null || Play.Busy || pending || saveAsOpen || saveSubSceneOpen || string.IsNullOrEmpty(selection))
+            return false;
+        var entity = Instance.FindEntity(selection);
+        if (entity?.MeshRenderer == null) return false;
+
+        CancelActivePreviewEditIfAny();
+        var before = entity.MeshRenderer.Snapshot();
+        string[] beforeOv = SceneUndoHelpers.SnapshotOverrides(entity);
+        entity.MeshRenderer = null;
+        SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.MeshRenderer);
+        string[] afterOv = SceneUndoHelpers.SnapshotOverrides(entity);
+        meshDraftEntityId = null;
+        ClearError();
+        RecordTransaction("移除网格渲染器", new IUndoOperation[]
+        {
+            new MeshRendererDeltaOp(GetScene, OnHistoryMutationApplied, entity.Id, before, beforeOv, null, afterOv)
         });
         return true;
     }
@@ -772,14 +1232,14 @@ internal sealed class EditorSceneDocument
         }
     }
 
-    private bool TrySaveSubScene(string fallbackContentRoot, string entityId, string rawRelativePath)
+    internal bool TrySaveSubScene(string fallbackContentRoot, string entityId, string rawRelativePath)
     {
         if (Play.Busy || Instance == null || string.IsNullOrWhiteSpace(entityId)) return false;
         try
         {
             string targetRoot = !string.IsNullOrWhiteSpace(root) ? root : fallbackContentRoot;
             if (string.IsNullOrWhiteSpace(targetRoot))
-                throw new InvalidOperationException("当前工程缺少 CAResources 内容根");
+                throw new InvalidOperationException("当前工程缺少内容根");
             string normalized = (rawRelativePath ?? string.Empty).Trim().Replace('\\', '/');
             if (string.IsNullOrWhiteSpace(normalized) || !normalized.EndsWith(".scene", StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("子场景路径必须以 .scene 结尾");
@@ -787,26 +1247,33 @@ internal sealed class EditorSceneDocument
                 throw new InvalidOperationException("不能将子场景覆盖保存到当前已打开的场景自身（会形成自嵌套）。");
             string fullPath = AssetDatabase.ContentPath(targetRoot, normalized);
             CancelActivePreviewEditIfAny();
-            var beforeSnapshots = SnapshotSubtreeForUndo(entityId);
+
+            // B4: Compute exact full reference closure (components + scripts), extract WITHOUT mutating source,
+            // write to disk atomically FIRST, and only then link source entities & record undo transaction.
+            var affectedIds = SceneInstancing.CollectExtractSubtreeIds(Instance, new[] { entityId });
+            var beforeSnapshots = SnapshotEntitySetForUndo(affectedIds);
             var extracted = SceneInstancing.ExtractSubScene(
                 Instance,
                 new[] { entityId },
                 sceneName: Path.GetFileNameWithoutExtension(normalized),
-                linkSourceEntities: true,
+                linkSourceEntities: false,
                 savedRelativePath: normalized);
+            byte[] encoded = SceneCodec.Encode(extracted);
             string dir = Path.GetDirectoryName(fullPath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            AssetMeta.WriteBytesAtomic(fullPath, SceneCodec.Encode(extracted));
+            AssetMeta.WriteBytesAtomic(fullPath, encoded);
+
+            SceneInstancing.LinkExtractedSourceEntities(Instance, affectedIds, extracted.AssetGuid, normalized);
             ImGuiEditorShell.References.Invalidate();
             RecordChangedEntitiesTransaction("保存为子场景", beforeSnapshots);
             saveSubSceneOpen = false;
             saveSubSceneEntityId = null;
-            error = null;
+            ClearError();
             return true;
         }
         catch (Exception ex)
         {
-            error = ex.Message;
+            ReportError(ex.Message);
             return false;
         }
     }
@@ -836,20 +1303,117 @@ internal sealed class EditorSceneDocument
             ui.TextWrapped("也可通过顶部「文件 → 打开场景」或在底部资产浏览器双击 .scene 打开。");
             return;
         }
+
         ui.SeparatorText($"对象  ·  {Instance.Entities.Count}");
-        foreach (var entity in Instance.Entities)
+        var tree = SceneParentLinks.BuildHierarchySnapshot(Instance);
+        string filter = hierarchyFilter.Trim();
+        bool hasFilter = filter.Length > 0;
+        HashSet<string> filterVisible = null;
+        if (hasFilter)
         {
-            if (ui.Selectable(entity.Name + "##" + entity.Id, entity.Id == selection) && !pending && !Play.Busy)
+            filterVisible = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var e in Instance.Entities)
             {
-                CancelActivePreviewEditIfAny();
-                history.BreakMergeChain();
-                selection = entity.Id;
-                selected();
+                if (e == null) continue;
+                if ((e.Name ?? string.Empty).IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    string walk = e.Id;
+                    while (!string.IsNullOrEmpty(walk) && filterVisible.Add(walk))
+                    {
+                        if (!tree.EffectiveParentByChild.TryGetValue(walk, out walk))
+                            break;
+                    }
+                }
             }
         }
-        // Compact entity actions placed BELOW the entity list to keep existing C++ pixel-offset tests 100% compatible.
-        ui.Separator();
+
         bool locked = Play.Busy || pending || saveAsOpen || saveSubSceneOpen;
+        (string ChildId, string TargetParentId)? pendingReparent = null;
+        bool anyDragging = false;
+        const string EntityDragType = "CASCADED_ENTITY";
+        const float IndentStep = 14.0f;
+
+        // Iterative explicit stack rendering (O(N), zero recursion overflow on deep chains).
+        var stack = new Stack<(Entity Entity, int Depth)>();
+        for (int i = tree.Roots.Count - 1; i >= 0; --i)
+            stack.Push((tree.Roots[i], 0));
+
+        while (stack.Count > 0)
+        {
+            var (entity, depth) = stack.Pop();
+            if (hasFilter && !filterVisible.Contains(entity.Id))
+                continue;
+
+            bool hasChildren = tree.ChildrenByParent.TryGetValue(entity.Id, out var children) && children.Count > 0;
+            bool collapsed = !hasFilter && hasChildren && collapsedHierarchyIds.Contains(entity.Id);
+
+            float indentWidth = depth * IndentStep;
+            if (indentWidth > 0.0f) ui.Indent(indentWidth);
+            try
+            {
+                if (hasChildren)
+                {
+                    if (ui.Button((collapsed ? "[+]" : "[-]") + "##Fold_" + entity.Id))
+                    {
+                        if (collapsed) collapsedHierarchyIds.Remove(entity.Id);
+                        else collapsedHierarchyIds.Add(entity.Id);
+                    }
+                    ui.SameLine();
+                }
+
+                string suffix = tree.CycleEntityIds.Contains(entity.Id) ? " [环]"
+                    : tree.BrokenParentEntityIds.Contains(entity.Id) ? " [断链]"
+                    : tree.ConflictEntityIds.Contains(entity.Id) ? " [冲突]"
+                    : string.Empty;
+
+                if (ui.Selectable((entity.Name ?? string.Empty) + suffix + "##" + entity.Id, entity.Id == selection) && !pending && !Play.Busy)
+                {
+                    CancelActivePreviewEditIfAny();
+                    history.BreakMergeChain();
+                    selection = entity.Id;
+                    choosingParent = false;
+                    addingMeshRenderer = false;
+                    meshDraftEntityId = null;
+                    selected();
+                }
+
+                if (!locked)
+                {
+                    if (ui.BeginDragDropTextSource(EntityDragType, entity.Id, entity.Name ?? entity.Id))
+                        anyDragging = true;
+                    if (ui.AcceptDragDropTextTarget(EntityDragType))
+                    {
+                        string draggedId = ui.AcceptedText();
+                        if (!string.IsNullOrEmpty(draggedId))
+                            pendingReparent = (draggedId, entity.Id);
+                    }
+                }
+            }
+            finally
+            {
+                if (indentWidth > 0.0f) ui.Unindent(indentWidth);
+            }
+
+            if (hasChildren && !collapsed)
+            {
+                for (int c = children.Count - 1; c >= 0; --c)
+                    stack.Push((children[c], depth + 1));
+            }
+        }
+
+        // Compact actions & root drop target placed BELOW entity list to preserve existing top-row pixel offsets.
+        ui.Separator();
+        if (!locked)
+        {
+            ui.Selectable((anyDragging ? "[释放设为根级]" : "拖到此处设为根级") + "##HierarchyDropRoot", false);
+            if (ui.AcceptDragDropTextTarget(EntityDragType))
+            {
+                string draggedId = ui.AcceptedText();
+                if (!string.IsNullOrEmpty(draggedId))
+                    pendingReparent = (draggedId, string.Empty);
+            }
+        }
+
         bool hasSelection = !string.IsNullOrEmpty(selection) && Instance.FindEntity(selection) != null;
         ui.BeginDisabled(locked);
         if (ui.Button("+ 空实体##HierarchyCreate"))
@@ -872,6 +1436,21 @@ internal sealed class EditorSceneDocument
             selected();
         }
         ui.EndDisabled();
+
+        if (ui.InputText("过滤##HierarchyFilter", hierarchyFilter))
+            hierarchyFilter = ui.AcceptedText();
+        if (hierarchyFilter.Length > 0)
+        {
+            ui.SameLine();
+            if (ui.Button("清空##HierarchyFilterClear"))
+                hierarchyFilter = string.Empty;
+        }
+
+        if (pendingReparent is { } drop)
+        {
+            if (ReparentEntity(drop.ChildId, drop.TargetParentId, keepWorldOnReparent))
+                selected();
+        }
     }
 
     internal void DrawInspector(IImGui ui)
@@ -976,6 +1555,9 @@ internal sealed class EditorSceneDocument
                 ui.SeparatorText("实体名称");
                 if (ui.InputTextOnEnter("名称##Rename_" + selected.Id, selected.Name ?? string.Empty))
                     RenameSelectedEntity(ui.AcceptedText());
+                DrawParentSection(ui, selected);
+                DrawCameraSection(ui, selected);
+                DrawMeshRendererSection(ui, selected);
                 scriptInspector.Draw(
                     ui, selected, Generation, ref dirty,
                     getScene: GetScene,
@@ -984,9 +1566,157 @@ internal sealed class EditorSceneDocument
                 DrawSceneInstanceSection(ui, selected);
             }
         }
-        catch (Exception ex) { error = ex.Message; }
+        catch (Exception ex) { ReportError(ex.Message); }
         if (error != null) ui.Text(error);
         if (Play.Error != null) ui.Text(Play.Error);
+    }
+
+    private void DrawParentSection(IImGui ui, Entity selected)
+    {
+        ui.SeparatorText("父级关系");
+        bool validParent = SceneParentLinks.TryReadParentId(selected, out string currentParentId, out string conflict);
+        if (!validParent)
+        {
+            ui.TextWrapped(conflict);
+            return;
+        }
+        Entity currentParent = string.IsNullOrEmpty(currentParentId) ? null : Instance.FindEntity(currentParentId);
+        string parentLabel = string.IsNullOrEmpty(currentParentId)
+            ? "无 (根级)"
+            : (currentParent != null ? currentParent.Name : $"缺失 ({currentParentId})");
+        ui.Text("当前父级：" + parentLabel);
+        keepWorldOnReparent = ui.Checkbox("保持世界位姿##KeepWorld_" + selected.Id, keepWorldOnReparent);
+
+        if (ui.Button((choosingParent ? "取消选择" : "更改父级") + "##ChooseParent_" + selected.Id))
+            choosingParent = !choosingParent;
+        if (!string.IsNullOrEmpty(currentParentId))
+        {
+            ui.SameLine();
+            if (ui.Button("脱离父级##DetachParent_" + selected.Id))
+                ReparentEntity(selected.Id, string.Empty, keepWorldOnReparent);
+        }
+
+        if (choosingParent)
+        {
+            bool anyCandidate = false;
+            foreach (var cand in Instance.Entities)
+            {
+                if (cand == null || string.Equals(cand.Id, selected.Id, StringComparison.Ordinal))
+                    continue;
+                if (SceneParentLinks.WouldCreateCycle(Instance, selected.Id, cand.Id))
+                    continue;
+                anyCandidate = true;
+                bool isCurrent = string.Equals(cand.Id, currentParentId, StringComparison.Ordinal);
+                if (ui.Selectable((cand.Name ?? cand.Id) + "##PickParent_" + selected.Id + "_" + cand.Id, isCurrent))
+                {
+                    ReparentEntity(selected.Id, cand.Id, keepWorldOnReparent);
+                    choosingParent = false;
+                    break;
+                }
+            }
+            if (!anyCandidate) ui.Text("无可用非环父实体");
+        }
+    }
+
+    private void DrawCameraSection(IImGui ui, Entity selected)
+    {
+        ui.SeparatorText("相机");
+        if (selected.Camera == null)
+        {
+            if (ui.Button("+ 添加 Camera##AddCam_" + selected.Id))
+                AddCameraToSelected();
+            return;
+        }
+        var cam = selected.Camera;
+        float fov = ui.InputFloat("FOV##CamFov_" + selected.Id, cam.VerticalFovDegrees);
+        float near = ui.InputFloat("Near##CamNear_" + selected.Id, cam.NearClip);
+        float far = ui.InputFloat("Far##CamFar_" + selected.Id, cam.FarClip);
+        if (fov != cam.VerticalFovDegrees || near != cam.NearClip || far != cam.FarClip)
+            UpdateSelectedCamera(fov, near, far, allowMerge: true);
+        if (ui.Button("移除 Camera##RemCam_" + selected.Id))
+            RemoveSelectedCamera();
+    }
+
+    private void DrawMeshRendererSection(IImGui ui, Entity selected)
+    {
+        ui.SeparatorText("网格渲染器");
+        if (selected.MeshRenderer == null)
+        {
+            if (ui.Button((addingMeshRenderer ? "取消添加" : "+ 添加 MeshRenderer") + "##AddMeshToggle_" + selected.Id))
+            {
+                addingMeshRenderer = !addingMeshRenderer;
+                if (addingMeshRenderer) meshShaderDraft = SuggestInitialShaderPath();
+            }
+            if (addingMeshRenderer)
+            {
+                if (ui.InputText("着色器##NewMeshShader_" + selected.Id, meshShaderDraft))
+                    meshShaderDraft = ui.AcceptedText();
+                if (ui.Button("确认添加##ConfirmAddMesh_" + selected.Id))
+                    AddMeshRendererToSelected(meshShaderDraft);
+            }
+            return;
+        }
+
+        if (!string.Equals(meshDraftEntityId, selected.Id, StringComparison.Ordinal))
+        {
+            meshDraftEntityId = selected.Id;
+            meshShaderDraft = selected.MeshRenderer.ShaderPath ?? string.Empty;
+            meshPathDraft = selected.MeshRenderer.MeshPath ?? string.Empty;
+        }
+
+        if (ui.InputText("着色器##MeshShader_" + selected.Id, meshShaderDraft))
+            meshShaderDraft = ui.AcceptedText();
+        ui.SameLine();
+        if (ui.Button("应用##ApplyMeshShader_" + selected.Id))
+            UpdateSelectedMeshShader(meshShaderDraft);
+
+        if (ui.InputText("网格##MeshPath_" + selected.Id, meshPathDraft))
+            meshPathDraft = ui.AcceptedText();
+        ui.SameLine();
+        if (ui.Button("应用##ApplyMeshPath_" + selected.Id))
+            UpdateSelectedMeshPath(meshPathDraft);
+
+        var curColor = selected.MeshRenderer.Color;
+        var editedColor = ui.ColorEdit("颜色##MeshColor_" + selected.Id,
+            new ColorValue { r = curColor.x, g = curColor.y, b = curColor.z, a = 1.0f }, alpha: false);
+        if (editedColor.r != curColor.x || editedColor.g != curColor.y || editedColor.b != curColor.z)
+            UpdateSelectedMeshColor(editedColor.r, editedColor.g, editedColor.b, allowMerge: true);
+
+        if (ui.Button("移除 MeshRenderer##RemMesh_" + selected.Id))
+            RemoveSelectedMeshRenderer();
+    }
+
+    private List<(string Id, int Index, byte[] Bytes)> SnapshotEntitySetForUndo(ISet<string> entityIds)
+    {
+        var list = new List<(string, int, byte[])>();
+        if (Instance == null || entityIds == null || entityIds.Count == 0) return list;
+        for (int i = 0; i < Instance.Entities.Count; ++i)
+        {
+            var e = Instance.Entities[i];
+            if (e != null && entityIds.Contains(e.Id))
+                list.Add((e.Id, i, SceneCodec.EncodeEntity(e)));
+        }
+        return list;
+    }
+
+    private List<(string Id, int Index, byte[] Bytes)> SnapshotSameTemplateInstancesForUndo(SceneInstanceLink link)
+    {
+        var list = new List<(string, int, byte[])>();
+        if (Instance == null || link == null) return list;
+        for (int i = 0; i < Instance.Entities.Count; ++i)
+        {
+            var e = Instance.Entities[i];
+            var l = e?.SceneInstance;
+            if (l == null) continue;
+            bool same = string.Equals(l.InstanceId, link.InstanceId, StringComparison.Ordinal) ||
+                        (!string.IsNullOrEmpty(link.SourceSceneGuid) &&
+                         string.Equals(l.SourceSceneGuid, link.SourceSceneGuid, StringComparison.OrdinalIgnoreCase)) ||
+                        (!string.IsNullOrEmpty(link.SourceScenePath) &&
+                         string.Equals(l.SourceScenePath, link.SourceScenePath, StringComparison.OrdinalIgnoreCase));
+            if (same)
+                list.Add((e.Id, i, SceneCodec.EncodeEntity(e)));
+        }
+        return list;
     }
 
     private List<(string Id, int Index, byte[] Bytes)> SnapshotInstanceEntitiesForUndo(string instanceId)
@@ -997,38 +1727,6 @@ internal sealed class EditorSceneDocument
         {
             var e = Instance.Entities[i];
             if (e?.SceneInstance != null && string.Equals(e.SceneInstance.InstanceId, instanceId, StringComparison.Ordinal))
-                list.Add((e.Id, i, SceneCodec.EncodeEntity(e)));
-        }
-        return list;
-    }
-
-    private List<(string Id, int Index, byte[] Bytes)> SnapshotSubtreeForUndo(string rootEntityId)
-    {
-        var list = new List<(string, int, byte[])>();
-        if (Instance == null || string.IsNullOrEmpty(rootEntityId)) return list;
-        var visited = new HashSet<string>(StringComparer.Ordinal) { rootEntityId };
-        bool added = true;
-        while (added)
-        {
-            added = false;
-            foreach (var e in Instance.Entities)
-            {
-                if (e == null || visited.Contains(e.Id)) continue;
-                var p = e.FindComponent("transform.parent");
-                if (p != null &&
-                    p.Data.TryGetProperty("parentEntityId", out var el) &&
-                    el.ValueKind == System.Text.Json.JsonValueKind.String &&
-                    visited.Contains(el.GetString() ?? string.Empty))
-                {
-                    visited.Add(e.Id);
-                    added = true;
-                }
-            }
-        }
-        for (int i = 0; i < Instance.Entities.Count; ++i)
-        {
-            var e = Instance.Entities[i];
-            if (e != null && visited.Contains(e.Id))
                 list.Add((e.Id, i, SceneCodec.EncodeEntity(e)));
         }
         return list;
@@ -1085,11 +1783,11 @@ internal sealed class EditorSceneDocument
         ui.SameLine();
         if (ui.Button("应用到源场景##ApplySub_" + selected.Id) && !string.IsNullOrWhiteSpace(targetRoot))
         {
-            var before = SnapshotInstanceEntitiesForUndo(link.InstanceId);
+            var before = SnapshotSameTemplateInstancesForUndo(link);
             var res = SceneInstancing.ApplyToSourceScene(Instance, link.InstanceId, targetRoot, index: null, applyRootPosition: false, currentScenePath: key);
             syncDiagnostics = new List<SceneSyncDiagnostic>(res.Diagnostics);
             RecordChangedEntitiesTransaction("应用覆盖到源场景", before);
-            error = null;
+            ClearError();
         }
         if (ui.Button("还原覆盖##RevertSub_" + selected.Id) && !string.IsNullOrWhiteSpace(targetRoot))
         {

@@ -318,3 +318,188 @@ internal sealed class EntityLifecycleOp : IUndoOperation
         m_onApplied?.Invoke();
     }
 }
+
+/// <summary>单步原子改父子增量操作（ED-09）：统一保存前后 transform.parent、本地 TRS 与统一 Overrides，防止复合事务互相覆盖。</summary>
+internal sealed class ReparentDeltaOp : IUndoOperation
+{
+    private readonly Func<SceneModel> m_getScene;
+    private readonly Action m_onApplied;
+    private readonly string m_entityId;
+    private readonly int m_beforeVersion;
+    private readonly byte[] m_beforeParentBytes;
+    private readonly int m_afterVersion;
+    private readonly byte[] m_afterParentBytes;
+    private readonly float3 m_beforePos, m_beforeRot, m_beforeScale;
+    private readonly float3 m_afterPos, m_afterRot, m_afterScale;
+    private readonly string[] m_beforeOverrides;
+    private readonly string[] m_afterOverrides;
+
+    internal ReparentDeltaOp(
+        Func<SceneModel> getScene,
+        Action onApplied,
+        string entityId,
+        SceneComponentData beforeParent,
+        float3 beforePos, float3 beforeRot, float3 beforeScale,
+        string[] beforeOverrides,
+        SceneComponentData afterParent,
+        float3 afterPos, float3 afterRot, float3 afterScale,
+        string[] afterOverrides)
+    {
+        m_getScene = getScene;
+        m_onApplied = onApplied;
+        m_entityId = entityId;
+        m_beforeVersion = beforeParent?.Version ?? 0;
+        m_beforeParentBytes = SceneUndoHelpers.EncodeComponent(beforeParent);
+        m_afterVersion = afterParent?.Version ?? 0;
+        m_afterParentBytes = SceneUndoHelpers.EncodeComponent(afterParent);
+        m_beforePos = beforePos;
+        m_beforeRot = beforeRot;
+        m_beforeScale = beforeScale;
+        m_afterPos = afterPos;
+        m_afterRot = afterRot;
+        m_afterScale = afterScale;
+        m_beforeOverrides = beforeOverrides ?? Array.Empty<string>();
+        m_afterOverrides = afterOverrides ?? Array.Empty<string>();
+    }
+
+    public int EstimatedBytes =>
+        144 + (m_entityId?.Length ?? 0) * 2
+        + (m_beforeParentBytes?.Length ?? 0) + (m_afterParentBytes?.Length ?? 0)
+        + SceneUndoHelpers.EstimateOverridesBytes(m_beforeOverrides, m_afterOverrides);
+
+    public void ApplyUndo() => Apply(m_beforeVersion, m_beforeParentBytes, m_beforePos, m_beforeRot, m_beforeScale, m_beforeOverrides);
+    public void ApplyRedo() => Apply(m_afterVersion, m_afterParentBytes, m_afterPos, m_afterRot, m_afterScale, m_afterOverrides);
+
+    private void Apply(int version, byte[] parentBytes, float3 pos, float3 rot, float3 scale, string[] overrides)
+    {
+        var entity = m_getScene()?.FindEntity(m_entityId);
+        if (entity == null) return;
+        var rec = parentBytes == null ? null : SceneUndoHelpers.DecodeComponent(SceneParentLinks.ComponentId, version, parentBytes);
+        entity.SetRawComponent(SceneParentLinks.ComponentId, rec);
+        entity.Transform ??= Transform.Identity();
+        entity.Transform.Position = pos;
+        entity.Transform.Rotation = rot;
+        entity.Transform.Scale = scale;
+        SceneUndoHelpers.RestoreOverrides(entity, overrides);
+        m_onApplied?.Invoke();
+    }
+}
+
+/// <summary>纯数据 Entity.Camera 增量撤销操作（ED-09），支持连续编辑合并与覆盖还原。</summary>
+internal sealed class CameraDeltaOp : IUndoOperation
+{
+    private readonly Func<SceneModel> m_getScene;
+    private readonly Action m_onApplied;
+    private readonly string m_entityId;
+    private readonly Camera m_before;
+    private Camera m_after;
+    private readonly string[] m_beforeOverrides;
+    private string[] m_afterOverrides;
+
+    internal CameraDeltaOp(
+        Func<SceneModel> getScene,
+        Action onApplied,
+        string entityId,
+        Camera before,
+        string[] beforeOverrides,
+        Camera after,
+        string[] afterOverrides)
+    {
+        m_getScene = getScene;
+        m_onApplied = onApplied;
+        m_entityId = entityId;
+        m_before = before?.Snapshot();
+        m_beforeOverrides = beforeOverrides ?? Array.Empty<string>();
+        m_after = after?.Snapshot();
+        m_afterOverrides = afterOverrides ?? Array.Empty<string>();
+    }
+
+    public int EstimatedBytes =>
+        96 + (m_entityId?.Length ?? 0) * 2
+        + SceneUndoHelpers.EstimateOverridesBytes(m_beforeOverrides, m_afterOverrides);
+
+    public bool TryMergeWith(IUndoOperation next)
+    {
+        if (next is not CameraDeltaOp other || !string.Equals(m_entityId, other.m_entityId, StringComparison.Ordinal))
+            return false;
+        m_after = other.m_after?.Snapshot();
+        m_afterOverrides = other.m_afterOverrides;
+        return true;
+    }
+
+    public void ApplyUndo() => Apply(m_before, m_beforeOverrides);
+    public void ApplyRedo() => Apply(m_after, m_afterOverrides);
+
+    private void Apply(Camera target, string[] overrides)
+    {
+        var entity = m_getScene()?.FindEntity(m_entityId);
+        if (entity == null) return;
+        entity.Camera = target?.Snapshot();
+        SceneUndoHelpers.RestoreOverrides(entity, overrides);
+        m_onApplied?.Invoke();
+    }
+}
+
+/// <summary>纯数据 Entity.MeshRenderer 增量撤销操作（ED-09），支持连续取色编辑合并与覆盖还原。</summary>
+internal sealed class MeshRendererDeltaOp : IUndoOperation
+{
+    private readonly Func<SceneModel> m_getScene;
+    private readonly Action m_onApplied;
+    private readonly string m_entityId;
+    private readonly MeshRenderer m_before;
+    private MeshRenderer m_after;
+    private readonly string[] m_beforeOverrides;
+    private string[] m_afterOverrides;
+
+    internal MeshRendererDeltaOp(
+        Func<SceneModel> getScene,
+        Action onApplied,
+        string entityId,
+        MeshRenderer before,
+        string[] beforeOverrides,
+        MeshRenderer after,
+        string[] afterOverrides)
+    {
+        m_getScene = getScene;
+        m_onApplied = onApplied;
+        m_entityId = entityId;
+        m_before = before?.Snapshot();
+        m_beforeOverrides = beforeOverrides ?? Array.Empty<string>();
+        m_after = after?.Snapshot();
+        m_afterOverrides = afterOverrides ?? Array.Empty<string>();
+    }
+
+    private static int EstimateMeshBytes(MeshRenderer r)
+    {
+        if (r == null) return 0;
+        return 64
+            + ((r.ShaderPath?.Length ?? 0) + (r.ShaderGuid?.Length ?? 0) + (r.MeshPath?.Length ?? 0) + (r.MeshGuid?.Length ?? 0)) * 2
+            + (r.Vertices?.Length ?? 0) * sizeof(float);
+    }
+
+    public int EstimatedBytes =>
+        96 + (m_entityId?.Length ?? 0) * 2
+        + EstimateMeshBytes(m_before) + EstimateMeshBytes(m_after)
+        + SceneUndoHelpers.EstimateOverridesBytes(m_beforeOverrides, m_afterOverrides);
+
+    public bool TryMergeWith(IUndoOperation next)
+    {
+        if (next is not MeshRendererDeltaOp other || !string.Equals(m_entityId, other.m_entityId, StringComparison.Ordinal))
+            return false;
+        m_after = other.m_after?.Snapshot();
+        m_afterOverrides = other.m_afterOverrides;
+        return true;
+    }
+
+    public void ApplyUndo() => Apply(m_before, m_beforeOverrides);
+    public void ApplyRedo() => Apply(m_after, m_afterOverrides);
+
+    private void Apply(MeshRenderer target, string[] overrides)
+    {
+        var entity = m_getScene()?.FindEntity(m_entityId);
+        if (entity == null) return;
+        entity.MeshRenderer = target?.Snapshot();
+        SceneUndoHelpers.RestoreOverrides(entity, overrides);
+        m_onApplied?.Invoke();
+    }
+}

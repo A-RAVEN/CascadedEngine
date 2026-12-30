@@ -34,7 +34,7 @@ auto selectSecond = [&] {
     if (readText("scene_selection") != "bd318ac9-93db-4f23-a322-1fcb7f2b0021")
         fail("E_COMPONENT_SECOND", readText("scene_selection"));
 };
-auto const source = content / "Editing.scene";
+auto const source = products / "Editing.scene";
 auto const target = products / "Editing.scene";
 auto saveEvidence = [&](std::string const& name) {
     if (!readInt("scene_dirty") || readText("scene_selection") != first)
@@ -61,7 +61,7 @@ row(2);
 shot("mismatch");
 selectFirstEntity();
 saveEvidence("defaults");
-std::filesystem::copy_file(source, content / "Other.scene", std::filesystem::copy_options::overwrite_existing);
+std::filesystem::copy_file(source, products / "Other.scene", std::filesystem::copy_options::overwrite_existing);
 row(1);
 input(3, "8");
 input(4, "5.50");

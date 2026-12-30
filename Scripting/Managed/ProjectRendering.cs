@@ -163,6 +163,24 @@ public sealed class RenderPipelines
     }
 }
 
+/// <summary>Dimension-agnostic incremental viewport snap settings forwarded from editor toolbar to Preview pipelines.</summary>
+public readonly record struct ViewportSnapSettings(
+    bool Enabled,
+    float TranslateStep,
+    float RotateDegreesStep,
+    float ScaleStep)
+{
+    public static ViewportSnapSettings Disabled => new(false, 0.5f, 15.0f, 0.1f);
+
+    public ViewportSnapSettings Normalize()
+    {
+        float t = float.IsFinite(TranslateStep) && TranslateStep > 0f ? TranslateStep : 0.5f;
+        float r = float.IsFinite(RotateDegreesStep) && RotateDegreesStep > 0f ? RotateDegreesStep : 15.0f;
+        float s = float.IsFinite(ScaleStep) && ScaleStep > 0f ? ScaleStep : 0.1f;
+        return new ViewportSnapSettings(Enabled, t, r, s);
+    }
+}
+
 /// <summary>Valid only inside the synchronous Render callback for this viewport.</summary>
 public sealed class ViewportFrame
 {
@@ -190,6 +208,7 @@ public sealed class ViewportFrame
     public uint Height { get; }
     public ViewportPointer Pointer { get; }
     public ViewportNavigation Navigation { get; }
+    public ViewportSnapSettings Snap { get; }
     public string SelectedEntityId { get; }
     public int DocumentGeneration { get; }
     public SceneModel GetSceneSnapshot() => Live ? snapshot?.Invoke() : throw new InvalidOperationException("Expired viewport frame");
@@ -227,7 +246,8 @@ public sealed class ViewportFrame
     private static bool IsFinite(float3 v) => float.IsFinite(v.x) && float.IsFinite(v.y) && float.IsFinite(v.z);
 
     internal ViewportFrame(RenderViewport viewport, ScriptRenderTarget target, uint width, uint height,
-        Func<SceneModel> snapshot, int generation, SceneViewRect navigation, string selectedEntityId = null)
+        Func<SceneModel> snapshot, int generation, SceneViewRect navigation, string selectedEntityId = null,
+        ViewportSnapSettings snap = default)
     {
         Owner = viewport;
         Id = viewport.Id;
@@ -238,6 +258,7 @@ public sealed class ViewportFrame
         this.snapshot = snapshot;
         DocumentGeneration = generation;
         SelectedEntityId = viewport.Purpose == ViewportPurpose.Preview ? selectedEntityId : null;
+        Snap = viewport.Purpose == ViewportPurpose.Preview ? snap.Normalize() : ViewportSnapSettings.Disabled;
         Pointer = new(navigation.orbitX, navigation.orbitY, navigation.panX, navigation.panY, navigation.zoom);
         Navigation = new(
             navigation.orbitX, navigation.orbitY,
@@ -449,7 +470,8 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
     internal bool Draw(ScriptRenderTarget target, uint width, uint height, out string error,
         Func<SceneModel> snapshot = null, int generation = 0, SceneViewRect navigation = default,
         string selectedEntityId = null, Action<string> onSelectionRequested = null,
-        Action<string, TransformEditPhase, float3, float3, float3> onTransformEditRequested = null)
+        Action<string, TransformEditPhase, float3, float3, float3> onTransformEditRequested = null,
+        ViewportSnapSettings snap = default)
     {
         lock (GameAssembly.RenderGate)
         {
@@ -475,7 +497,7 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
             {
                 var pipeline = GameAssembly.Rendering?.Instance(this);
                 if (pipeline == null) return false;
-                var frame = new ViewportFrame(this, target, width, height, snapshot, generation, navigation, selectedEntityId);
+                var frame = new ViewportFrame(this, target, width, height, snapshot, generation, navigation, selectedEntityId, snap);
                 ActiveFrame = frame;
                 bool completed = GameAssembly.Rendering.Automatic(Purpose)
                     ? RenderAutomatic(pipeline, frame) : pipeline.Render(frame);

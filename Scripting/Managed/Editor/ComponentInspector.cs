@@ -26,11 +26,20 @@ internal sealed class ComponentInspector
         ++epoch;
     }
 
+    internal static bool IsManagedByDedicatedSection(string componentId) =>
+        string.Equals(componentId, SceneParentLinks.ComponentId, StringComparison.Ordinal);
+
     internal static string Unavailable(SceneComponentData record, SceneComponentRegistry registry)
     {
         var codec = registry?.Find(record.Id);
-        return codec == null ? $"缺少类型 · v{record.Version}" :
-            codec.Version != record.Version ? $"版本不符 · v{record.Version} / v{codec.Version}" : null;
+        if (codec == null) return $"缺少类型 · v{record.Version}";
+        if (codec.Version != record.Version) return $"版本不符 · v{record.Version} / v{codec.Version}";
+        if (string.Equals(record.Id, SceneParentLinks.ComponentId, StringComparison.Ordinal) &&
+            !SceneParentLinks.TryReadParentIdFromJson(record.Data, string.Empty, out _, out string conflict))
+        {
+            return conflict;
+        }
+        return null;
     }
 
     internal static void DrawReadOnly(IImGui ui, Entity entity)
@@ -75,7 +84,7 @@ internal sealed class ComponentInspector
                 bool any = false;
                 foreach (var option in registry.Items.OrderBy(c => c.Id, StringComparer.Ordinal))
                 {
-                    if (registry.Grouped(option.Id) || entity.Components.Any(r => r.Id == option.Id)) continue;
+                    if (IsManagedByDedicatedSection(option.Id) || registry.Grouped(option.Id) || entity.Components.Any(r => r.Id == option.Id)) continue;
                     any = true;
                     if (!ui.Selectable(Caption(option.Id) + scope + "add:" + Key(option.Id), false)) continue;
                     string[] beforeOv = SceneUndoHelpers.SnapshotOverrides(entity);
@@ -109,7 +118,7 @@ internal sealed class ComponentInspector
                 ui.Text(reason);
                 continue;
             }
-            if (registry.Grouped(record.Id)) continue;
+            if (IsManagedByDedicatedSection(record.Id) || registry.Grouped(record.Id)) continue;
             string id = scope + Key(record.Id);
             if (ui.Button(Caption(record.Id) + id + ":toggle"))
             {

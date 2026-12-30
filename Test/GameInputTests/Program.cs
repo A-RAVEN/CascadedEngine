@@ -165,7 +165,10 @@ internal static class Program
         // ED-08: Sandboxed image & CATX .tex thumbnail service, ETag 304, LRU cache & query parsing
         AssetThumbnailTests.Run();
 
-        Console.WriteLine("PASS: windowless source, two scripts, short press, snapshot retention, target switch, 5-action input, standalone nav, split-root authoring, editor async export, project manager store, auto-reimport, undo/redo, entity behaviors and asset thumbnails");
+        // ED-09: Unified transform.parent & shear guard, ReparentDeltaOp, Camera/MeshRenderer Inspector, ConsoleLog & Snap
+        EditorLevelAuthoringTests.Run();
+
+        Console.WriteLine("PASS: windowless source, two scripts, short press, snapshot retention, target switch, 5-action input, standalone nav, split-root authoring, editor async export, project manager store, auto-reimport, undo/redo, entity behaviors, asset thumbnails and ED-09 level authoring");
     }
 
     private static void VerifySplitRootAssetRouting()

@@ -84,21 +84,7 @@ public sealed partial class JoltSceneWorld : IDisposable
 
     private static Vector3 ToVec3(Scripting.Generated.Bindings.GraphicsBackend.float3 v) => new(v.x, v.y, v.z);
 
-    private static string ReadParentId(Entity entity)
-    {
-        if (entity == null) return string.Empty;
-        foreach (var c in entity.Components)
-        {
-            if (c.Id == ParentComponentId &&
-                c.Data.ValueKind == JsonValueKind.Object &&
-                c.Data.TryGetProperty("ParentId", out var prop) &&
-                prop.ValueKind == JsonValueKind.String)
-            {
-                return TransformHierarchy3D.NormalizeParentId(prop.GetString());
-            }
-        }
-        return string.Empty;
-    }
+    private static string ReadParentId(Entity entity) => SceneParentLinks.ReadParentId(entity);
 
     private static TransformHierarchyResult SolveHierarchy(Scene scene)
     {

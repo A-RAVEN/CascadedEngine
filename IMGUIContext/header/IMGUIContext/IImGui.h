@@ -153,5 +153,9 @@ namespace imgui_display
 		virtual void RequestResetDockLayout() = 0;
 		virtual bool WantTextInput() = 0;
 		virtual bool KeyChordPressed(int32_t glfwKey, bool ctrl, bool shift, bool alt) = 0;
+		virtual bool BeginDragDropTextSource(castl::string const& payloadType, castl::string const& payload, castl::string const& previewText) = 0;
+		virtual bool AcceptDragDropTextTarget(castl::string const& payloadType) = 0;
+		virtual void Indent(float width) = 0;
+		virtual void Unindent(float width) = 0;
 	};
 }

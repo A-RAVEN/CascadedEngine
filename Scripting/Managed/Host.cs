@@ -1564,6 +1564,7 @@ namespace Scripting.Managed
         internal static void LogFromEditor(string text)
         {
             LogLine(text);
+            Editor.EditorConsoleLog.Global.RecordUnstructured(text);
         }
 
         /// <summary>

@@ -135,6 +135,7 @@ public sealed partial class Scene
     /// <summary>Check known payloads without rewriting opaque entries or retaining a version.</summary>
     public void ValidateComponents(SceneComponentRegistry registry, SceneComponentRegistry previous = null)
     {
+        SceneParentLinks.NormalizeLegacyParentComponents(this, registry);
         foreach (var entity in Entities)
         foreach (var record in entity.Components)
         {
