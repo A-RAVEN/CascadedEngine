@@ -724,6 +724,15 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | --- | --- | --- | --- |
 | SDK-01 | [`polish-runtimeui-sdk-and-onboarding`](../openspec/changes/archive/2026-12-30-polish-runtimeui-sdk-and-onboarding/evidence/verification.md) | 已归档 2026-12-30 | `Packages/RuntimeUI/Resources/Shaders/RuntimeUi.slang` 单一真相源随只读 SDK 分发并在 `cascaded_project.py new --packages RuntimeUI` 自动落位（未选包零污染）；统一 `docs/project-rendering.md`（`RegisterGraph` 主路径）、扩充一页式 `Packages/RuntimeUI/README.md` 与 `docs/sdk-quickstart.md` 并随 SDK 打包至 `sdk/docs/`；`RuntimeUiGpuRenderer.RenderToTarget` 离屏目标渲染重载及双后端空帧透明清屏回归；以及 `check_external_project.py` `[7e/10]` 在仓库外仅用只读 SDK 完成 Vulkan & D3D12 双后端中文按钮/滑块 HUD 首帧像素、拖动回写、Resize、会话重启单次触发与只读 SDK 零写入端到端验收。 |
 
+#### 已立项（编辑器零手改 JSON 关卡搭建与调试闭环）
+
+> **背景与架构裁定（2026-12-30）**：
+> 继批次 C（`ED-07`/`SCRIPT-01`/`ED-08`）落地后，优先补齐编辑器通用关卡搭建与调试闭环（具体 3D/2D 渲染组件延后）：`IImGui` 仅增量暴露 4 个纯 Dear ImGui 拖放与缩进原语（经 `--update-methods` 仅增 4 槽、零编辑器耦合）；托管层建立单一 TRS 数学核与 `transform.parent` 规范契约（规范字段 `"ParentId"`、加载期安全兼容历史单别名并拦截冲突、专用托管路由防绕过造环、残差校验拒绝不可表示剪切），加固 `SceneInstancing` 全引用闭包撤销与跨实例回写拦截，升级迭代式树形可拖拽 Hierarchy；Inspector 补齐 `Parent`/`Camera`/`MeshRenderer` 的零 JSON 增删改与纯数据增量撤销；升级 512 条有界结构化 `Console` 面板；并经 `ViewportFrame.Snap` 提供维度无关的增量吸附契约与真实 Preview 消费闭环。
+
+| 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
+| --- | --- | --- | --- |
+| ED-09 | [`add-editor-hierarchy-inspector-and-console`](../openspec/changes/add-editor-hierarchy-inspector-and-console/proposal.md) | ED-07、SCRIPT-01、3D-09（已立项） | 通用 `IImGui` 拖放/缩进原语（方法锁仅增 4 槽）与 100% CJK/符号静态覆盖；`SceneTransformMath`/`SceneParentLinks` 规范 `"ParentId"` 契约、剪切残差拒绝、专用托管路由防绕过造环与删除父实体原子清理；`SceneInstancing` 全引用闭包撤销、写盘失败回滚与跨实例外链拦截；迭代式树形拖拽 Hierarchy（兼容 `PhysicsSandbox3D` 父子行序）与搜索过滤；Inspector 增删改 `Parent`/`Camera`/`MeshRenderer` 与纯数据增量撤销（含连续编辑合并与 GUID 同步）；512 条有界结构化 `Console`（满载 `< 256 B/帧`）；维度无关 `ViewportFrame.Snap` 增量吸附与真实 Preview 消费，及双配置构建与全量双门禁全绿。 |
+
 #### 后续候选 change
 
 下表为排期建议，尚未创建 OpenSpec 工件。前置列标明可以并行的部分。
