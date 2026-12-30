@@ -33,7 +33,7 @@ public sealed class EditorConsoleLog
     public const int MaxMessageLength = 2048;
 
     private static readonly Regex ZeroErrorPattern = new(
-        @"(?i)(\b0\s+errors?\b|\berrors?\s*[:=]\s*0\b|\bfailed\s*[:=]\s*0\b|0\s*个错误|错误\s*[:=]\s*0|命中\s*0\s*处问题)",
+        @"(?i)(\b0\s+(?:errors?|warnings?)\b|\b(?:errors?|warnings?|failed)\s*[:=]\s*0\b|0\s*个(?:错误|警告)|(?:错误|警告)\s*[:=]\s*0|命中\s*0\s*处问题)",
         RegexOptions.Compiled);
 
     private static readonly Regex ErrorPattern = new(
@@ -94,7 +94,11 @@ public sealed class EditorConsoleLog
         string cleanSource = string.IsNullOrWhiteSpace(source) ? "Editor" : source.Trim();
         string cleanMsg = message.TrimEnd();
         if (cleanMsg.Length > MaxMessageLength)
-            cleanMsg = cleanMsg.Substring(0, MaxMessageLength) + " ...[truncated]";
+        {
+            int cut = MaxMessageLength;
+            if (char.IsHighSurrogate(cleanMsg[cut - 1])) --cut;
+            cleanMsg = cleanMsg.Substring(0, cut) + " ...[已截断]";
+        }
         string ts = DateTime.Now.ToString("HH:mm:ss");
 
         lock (gate)

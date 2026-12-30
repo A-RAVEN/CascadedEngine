@@ -1523,6 +1523,12 @@ namespace
 		int button = 0;
 		int checkbox = 0;
 		int checkboxValue = 0;
+		int dragSourceActive = 0;
+		int dragDelivered = 0;
+		int dragInvalidRejected = 0;
+		std::string dragAccepted;
+		float srcMinX = 0.0f, srcMinY = 0.0f, srcMaxX = 0.0f, srcMaxY = 0.0f;
+		float dstMinX = 0.0f, dstMinY = 0.0f, dstMaxX = 0.0f, dstMaxY = 0.0f;
 		std::string item;
 		std::string instance;
 		std::string error;
@@ -1558,6 +1564,18 @@ namespace
 			else if (key == "button") out->button = std::atoi(value.c_str());
 			else if (key == "checkbox") out->checkbox = std::atoi(value.c_str());
 			else if (key == "checkboxValue") out->checkboxValue = std::atoi(value.c_str());
+			else if (key == "dragSourceActive") out->dragSourceActive = std::atoi(value.c_str());
+			else if (key == "dragDelivered") out->dragDelivered = std::atoi(value.c_str());
+			else if (key == "dragInvalidRejected") out->dragInvalidRejected = std::atoi(value.c_str());
+			else if (key == "dragAccepted") out->dragAccepted = value;
+			else if (key == "srcMinX") out->srcMinX = static_cast<float>(std::atof(value.c_str()));
+			else if (key == "srcMinY") out->srcMinY = static_cast<float>(std::atof(value.c_str()));
+			else if (key == "srcMaxX") out->srcMaxX = static_cast<float>(std::atof(value.c_str()));
+			else if (key == "srcMaxY") out->srcMaxY = static_cast<float>(std::atof(value.c_str()));
+			else if (key == "dstMinX") out->dstMinX = static_cast<float>(std::atof(value.c_str()));
+			else if (key == "dstMinY") out->dstMinY = static_cast<float>(std::atof(value.c_str()));
+			else if (key == "dstMaxX") out->dstMaxX = static_cast<float>(std::atof(value.c_str()));
+			else if (key == "dstMaxY") out->dstMaxY = static_cast<float>(std::atof(value.c_str()));
 			else if (key == "item") out->item = value;
 			else if (key == "instance") out->instance = value;
 			else if (key == "error") out->error = value;
@@ -1921,6 +1939,54 @@ void TestImGuiBinding(TestContext& ctx)
 	FrameResult const frame5 = stepFrame(5, "checkbox", true, checkboxCenter, 1, false);
 	FrameResult const frame6 = stepFrame(6, "checkbox", true, checkboxCenter, 0, false);
 	FrameResult const frame7 = stepFrame(7, "checkbox", true, checkboxCenter, -1, false);
+
+	// ---- ED-09: 跨 FFI 拖放与缩进原语真实投递（UTF-8 中文载荷 + 空载荷 + 非法类型拒收 + Indent 位移）----
+	auto verifyDragDropDelivery = [&](int baseIdx, char const* modeName, std::string const& expectedPayload) {
+		FrameResult const ddMeasure = stepFrame(baseIdx, modeName, true, ImVec2(5.0f, 5.0f), -1, false);
+		if (ddMeasure.reading.dragInvalidRejected != 1)
+		{
+			fail("E_IMGUI_DRAG_INVALID", std::string(modeName) + " 未拒绝非法 payloadType");
+		}
+		if (!(ddMeasure.reading.srcMaxX > ddMeasure.reading.srcMinX &&
+		      ddMeasure.reading.dstMaxX > ddMeasure.reading.dstMinX))
+		{
+			fail("E_IMGUI_DRAG_RECT", std::string(modeName) + " 拖放源/目标矩形无效");
+		}
+		if (ddMeasure.reading.dstMinX < ddMeasure.reading.srcMinX + 10.0f)
+		{
+			fail("E_IMGUI_INDENT", "Indent(12) 未使目标控件右移：srcMinX=" +
+			                           std::to_string(ddMeasure.reading.srcMinX) +
+			                           ", dstMinX=" + std::to_string(ddMeasure.reading.dstMinX));
+		}
+		ImVec2 const vp = ddMeasure.viewportPos;
+		ImVec2 const srcCenter(vp.x + (ddMeasure.reading.srcMinX + ddMeasure.reading.srcMaxX) * 0.5f,
+		                       vp.y + (ddMeasure.reading.srcMinY + ddMeasure.reading.srcMaxY) * 0.5f);
+		ImVec2 const dstCenter(vp.x + (ddMeasure.reading.dstMinX + ddMeasure.reading.dstMaxX) * 0.5f,
+		                       vp.y + (ddMeasure.reading.dstMinY + ddMeasure.reading.dstMaxY) * 0.5f);
+		stepFrame(baseIdx + 1, modeName, true, srcCenter, 1, false);
+		ImVec2 const midPt((srcCenter.x + dstCenter.x) * 0.5f, (srcCenter.y + dstCenter.y) * 0.5f);
+		stepFrame(baseIdx + 2, modeName, true, midPt, -1, false);
+		FrameResult const ddHover = stepFrame(baseIdx + 3, modeName, true, dstCenter, -1, false);
+		if (ddHover.reading.dragSourceActive != 1)
+		{
+			fail("E_IMGUI_DRAG_ACTIVE", std::string(modeName) + " 拖拽途中 BeginDragDropTextSource 未返回 true");
+		}
+		FrameResult const ddDrop = stepFrame(baseIdx + 4, modeName, true, dstCenter, 0, false);
+		if (ddDrop.reading.dragDelivered != 1 || ddDrop.reading.dragAccepted != expectedPayload)
+		{
+			fail("E_IMGUI_DRAG_DELIVER", std::string(modeName) + " 投递失败或 UTF-8 载荷不匹配：delivered=" +
+			                                 std::to_string(ddDrop.reading.dragDelivered) +
+			                                 " accepted=" + ddDrop.reading.dragAccepted +
+			                                 " expected=" + expectedPayload);
+		}
+		FrameResult const ddAfter = stepFrame(baseIdx + 5, modeName, true, ImVec2(5.0f, 5.0f), -1, false);
+		if (ddAfter.reading.dragSourceActive != 0 || ddAfter.reading.dragDelivered != 0)
+		{
+			fail("E_IMGUI_DRAG_RESET", std::string(modeName) + " 释放后下一帧拖放状态未清零");
+		}
+	};
+	verifyDragDropDelivery(20, "dragdrop", "中文载荷_UTF8");
+	verifyDragDropDelivery(30, "dragdrop_empty", "-");
 
 	for (int extra = 8; extra < ctx.headlessFrames; ++extra)
 	{

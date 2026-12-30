@@ -731,7 +731,7 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
-| ED-09 | [`2026-12-30-add-editor-hierarchy-inspector-and-console`](../openspec/changes/archive/2026-12-30-add-editor-hierarchy-inspector-and-console/evidence/verification.md) | ED-07、SCRIPT-01、3D-09（**已归档**） | 通用 `IImGui` 拖放/缩进原语（方法锁仅增 4 槽至 603）与 333 汉字 + `⚠` 静态全覆盖；`SceneTransformMath`/`SceneParentLinks` 规范 `"ParentId"` 契约、剪切残差拒绝、专用托管路由防绕过造环与删除父实体原子清理；`SceneInstancing` 全引用闭包撤销、写盘失败回滚与跨实例外链拦截；迭代式树形拖拽 Hierarchy（兼容 `PhysicsSandbox3D` 父子行序）与搜索过滤；Inspector 增删改 `Parent`/`Camera`/`MeshRenderer` 与纯数据增量撤销（含连续编辑合并与 GUID 同步）；512 条有界结构化 `Console`（稳态 `51.4~60.2 B/帧`）；维度无关 `ViewportFrame.Snap` 增量吸附与真实 Preview 消费；双配置构建、全量回归与双后端真桌面 `--interactive` 双门禁全绿。 |
+| ED-09 | [`2026-12-30-add-editor-hierarchy-inspector-and-console`](../openspec/changes/archive/2026-12-30-add-editor-hierarchy-inspector-and-console/evidence/verification.md) | ED-07、SCRIPT-01、3D-09（**已归档**） | 通用 `IImGui` 拖放/缩进原语（方法锁仅增 4 槽至 603，双配置双后端实测 UTF-8/空载荷拖放投递与缩进位移）与 363 汉字 + `⚠` 静态全覆盖；`SceneTransformMath`/`SceneParentLinks` 规范 `"ParentId"` 契约、原子迁移、`v99` 只读与剪切/`NaN` 拒绝、专用托管路由防绕过造环与删除父实体原子清理；`SceneInstancing` 全引用闭包撤销、写盘失败回滚与跨实例外链+局部变换双防线拦截；迭代式树形拖拽 Hierarchy（兼容 `PhysicsSandbox3D` 父子行序）与搜索折叠恢复；Inspector 增删改 `Parent`/`Camera`/`MeshRenderer` 与纯数据增量撤销（含连续编辑合并与 GUID 同步）；512 条有界结构化 `Console`（UTF-16 代理对安全截断，稳态 `0.3~0.9 B/帧`）；维度无关 `ViewportFrame.Snap` 增量吸附与真实 Preview 消费；双配置构建、全量回归与双后端真桌面 `--interactive` 双门禁全绿。 |
 
 #### 后续候选 change
 

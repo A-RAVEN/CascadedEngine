@@ -1493,7 +1493,7 @@ def run_interactive_backend(
         time.sleep(0.20)
         _, sh_reset_layout = query_editor(ws)
         require(int(sh_reset_layout.get("shell_window_console", 0)) == 1, f"Window->Reset Default Layout did not restore Console ({backend}): {sh_reset_layout}")
-        # ED-09: Verify real SendInput click on Toolbar Snap toggle & step preset + structured Console log count
+        # ED-09: Verify real SendInput clicks on Toolbar Snap, Console Collapse & Clear, Hierarchy Fold, and Inspector KeepWorld
         require(int(sh_reset_layout.get("scene_snap_enabled", -1)) == 0, f"Expected initial snap disabled ({backend}): {sh_reset_layout}")
         require(int(sh_reset_layout.get("console_entry_count", 0)) > 0, f"Expected non-empty structured Console log ({backend}): {sh_reset_layout}")
         click_ui_rect("toolbar_snap_toggle_rect")
@@ -1511,7 +1511,73 @@ def run_interactive_backend(
         time.sleep(0.10)
         click_ui_rect("toolbar_snap_step_rect")
         time.sleep(0.10)
-        print(f"[interactive:{backend}] 7b_game_edit_preview_presets_and_popup_smoke=PASS (incl. ED-09 snap & console)")
+
+        # Bring Console tab to front via Window->Console (hide -> show focuses Console), then click Collapse & Clear via SendInput
+        click_ui_rect("menu_window_rect")
+        time.sleep(0.12)
+        click_ui_rect("menu_window_console_rect")
+        time.sleep(0.12)
+        click_ui_rect("menu_window_rect")
+        time.sleep(0.12)
+        click_ui_rect("menu_window_console_rect")
+        time.sleep(0.18)
+        _, sh_console_front = query_editor(ws)
+        require(sh_console_front.get("console_collapse_rect", "-") != "-", f"Console collapse rect unavailable when focused ({backend}): {sh_console_front}")
+        require(sh_console_front.get("console_clear_rect", "-") != "-", f"Console clear rect unavailable when focused ({backend}): {sh_console_front}")
+        collapse_before = int(sh_console_front.get("console_collapse_enabled", 1))
+        click_ui_rect("console_collapse_rect")
+        time.sleep(0.12)
+        _, sh_collapse_toggled = query_editor(ws)
+        require(int(sh_collapse_toggled.get("console_collapse_enabled", -1)) == (0 if collapse_before else 1), f"Console collapse toggle failed ({backend}): {sh_collapse_toggled}")
+        click_ui_rect("console_collapse_rect")
+        time.sleep(0.10)
+        count_before_clear = int(sh_console_front.get("console_entry_count", 0))
+        require(count_before_clear >= 10, f"Expected >= 10 Console entries before clear ({backend}): {sh_console_front}")
+        click_ui_rect("console_clear_rect")
+        time.sleep(0.12)
+        _, sh_console_cleared = query_editor(ws)
+        count_after_clear = int(sh_console_cleared.get("console_entry_count", -1))
+        # Note: query_editor(ws) issues 2 ui-query WebSocket commands right after Clear(), which may enqueue up to 2 '[编辑器] 命令已入队' entries.
+        require(
+            0 <= count_after_clear <= 3 and count_after_clear < count_before_clear // 4,
+            f"Console clear button did not clear entries ({backend}): before={count_before_clear}, after={count_after_clear}, snap={sh_console_cleared}",
+        )
+
+        # Verify Hierarchy fold toggle on PillarBase via SendInput (collapse & restore)
+        _, sh_before_fold = query_editor(ws)
+        require(sh_before_fold.get("hierarchy_fold_rect", "-") != "-", f"Hierarchy fold rect unavailable ({backend}): {sh_before_fold}")
+        require(int(sh_before_fold.get("hierarchy_fold_collapsed", -1)) == 0, f"Expected PillarBase expanded initially ({backend}): {sh_before_fold}")
+        click_ui_rect("hierarchy_fold_rect")
+        time.sleep(0.12)
+        _, sh_after_fold = query_editor(ws)
+        require(int(sh_after_fold.get("hierarchy_fold_collapsed", -1)) == 1, f"Hierarchy fold click did not collapse PillarBase ({backend}): {sh_after_fold}")
+        click_ui_rect("hierarchy_fold_rect")
+        time.sleep(0.12)
+        _, sh_fold_restored = query_editor(ws)
+        require(int(sh_fold_restored.get("hierarchy_fold_collapsed", -1)) == 0, f"Hierarchy fold restore failed ({backend}): {sh_fold_restored}")
+
+        # Select PillarBase in Hierarchy (just to the right of its fold button) via SendInput, then verify Inspector KeepWorld checkbox toggle
+        fold_rect = parse_rect(str(sh_fold_restored.get("hierarchy_fold_rect", "-")))
+        require(fold_rect is not None, f"Missing hierarchy_fold_rect ({backend})")
+        px, py = client_to_screen(main_hwnd, fold_rect[0] + fold_rect[2] + 24.0, fold_rect[1] + fold_rect[3] * 0.5)
+        send_mouse_click(px, py, "left", hold_s=0.05)
+        time.sleep(0.15)
+        _, sh_before_kw = query_editor(ws)
+        require(str(sh_before_kw.get("scene_selection", "-")) != "-", f"Clicking PillarBase in Hierarchy did not select entity ({backend}): {sh_before_kw}")
+        require(sh_before_kw.get("inspector_keep_world_rect", "-") != "-", f"Inspector KeepWorld rect missing after selecting entity ({backend}): {sh_before_kw}")
+        kw_before = int(sh_before_kw.get("inspector_keep_world_enabled", 1))
+        click_ui_rect("inspector_keep_world_rect")
+        time.sleep(0.12)
+        _, sh_after_kw = query_editor(ws)
+        require(int(sh_after_kw.get("inspector_keep_world_enabled", -1)) == (0 if kw_before else 1), f"Inspector KeepWorld toggle failed ({backend}): {sh_after_kw}")
+        click_ui_rect("inspector_keep_world_rect")
+        time.sleep(0.10)
+        # Restore default layout so Asset Browser is back in front for step 7c
+        click_ui_rect("menu_window_rect")
+        time.sleep(0.12)
+        click_ui_rect("menu_window_reset_rect")
+        time.sleep(0.20)
+        print(f"[interactive:{backend}] 7b_game_edit_preview_presets_and_popup_smoke=PASS (incl. ED-09 snap, console clear/collapse, hierarchy fold, inspector)")
 
         # 7c. ED-05/ED-06/3D-08/3D-09 Unity Asset Browser live authoring (catalog/create/directories/rename/move/reveal/delete) + sub-scene instantiation
         cat_res = ws.command("asset-authoring", {"action": "catalog", "paths": []})

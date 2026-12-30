@@ -284,6 +284,38 @@ public static class SceneTransformMath
         }
 
         string normParent = SceneParentLinks.NormalizeParentId(newParentId);
+
+        // Explicitly verify finite local TRS on target and both ancestor chains before solving world matrices.
+        static bool HasFiniteLocalChain(Scene s, string startId, out string badName)
+        {
+            badName = null;
+            var visited = new HashSet<string>(StringComparer.Ordinal);
+            string cur = startId;
+            while (!string.IsNullOrEmpty(cur) && visited.Add(cur))
+            {
+                var e = s.FindEntity(cur);
+                if (e == null) break;
+                var t = e.Transform;
+                if (t != null && (!IsFinite(t.Position) || !IsFinite(t.Rotation) || !IsFinite(t.Scale)))
+                {
+                    badName = string.IsNullOrEmpty(e.Name) ? e.Id : e.Name;
+                    return false;
+                }
+                cur = SceneParentLinks.ReadParentId(e);
+            }
+            return true;
+        }
+        if (!HasFiniteLocalChain(scene, entityId, out string badChildChain))
+        {
+            error = $"实体 '{badChildChain}' 变换包含非有限数值，无法保持世界位姿。";
+            return false;
+        }
+        if (!string.IsNullOrEmpty(normParent) && !HasFiniteLocalChain(scene, normParent, out string badParentChain))
+        {
+            error = $"目标父链实体 '{badParentChain}' 变换包含非有限数值，无法保持世界位姿。";
+            return false;
+        }
+
         var worlds = SolveWorldMatrices(scene);
         if (!worlds.TryGetValue(entityId, out var childWorld) || !IsFinite(childWorld))
         {

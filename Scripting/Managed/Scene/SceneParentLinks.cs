@@ -79,7 +79,11 @@ public static class SceneParentLinks
         {
             if (!obj.TryGetProperty(key, out var prop)) return;
             if (prop.ValueKind == JsonValueKind.Null) return;
-            if (prop.ValueKind != JsonValueKind.String) return;
+            if (prop.ValueKind != JsonValueKind.String)
+            {
+                conflict ??= $"Entity {entityId}: transform.parent 字段 '{key}' 必须是字符串或 null。";
+                return;
+            }
             string norm = NormalizeParentId(prop.GetString());
             if (string.IsNullOrEmpty(norm)) return;
             if (string.IsNullOrEmpty(foundVal))
@@ -89,7 +93,7 @@ public static class SceneParentLinks
             }
             else if (!string.Equals(foundVal, norm, StringComparison.Ordinal))
             {
-                conflict = $"Entity {entityId}: transform.parent 字段 '{foundKey}' ('{foundVal}') 与 '{key}' ('{norm}') 冲突。";
+                conflict ??= $"Entity {entityId}: transform.parent 字段 '{foundKey}' ('{foundVal}') 与 '{key}' ('{norm}') 冲突。";
             }
         }
 
@@ -110,31 +114,57 @@ public static class SceneParentLinks
         TryReadParentId(entity, out string pid, out _) ? pid : string.Empty;
 
     /// <summary>
-    /// Normalizes single-alias legacy `transform.parent` records (`parentId` / `parentEntityId`) to canonical `"ParentId"`
-    /// before strict `SceneComponentCodec.Validate` runs. Conflicting multi-alias records throw `SceneFormatException`.
+    /// Checks whether an entity's `transform.parent` record can be edited safely.
+    /// Rejects conflicting/malformed records and version-mismatched opaque records so they remain read-only.
     /// </summary>
-    public static void NormalizeLegacyParentComponents(Scene scene, SceneComponentRegistry registry)
+    public static bool CanEditParentComponent(Entity entity, SceneComponentRegistry registry, out string reason)
     {
-        if (scene?.Entities == null) return;
+        reason = null;
+        if (entity == null) return true;
+        var existing = entity.FindComponent(ComponentId);
+        if (existing == null) return true;
+
         var codec = registry?.Find(ComponentId);
-        bool codecExpectsCanonical = codec != null && HasCanonicalStringField(codec);
+        if (codec != null && existing.Version != codec.Version)
+        {
+            reason = $"transform.parent 版本不符（v{existing.Version} / v{codec.Version}），保持只读。";
+            return false;
+        }
+        if (existing.Data.ValueKind != JsonValueKind.Object)
+        {
+            reason = "transform.parent 数据不是 JSON 对象，保持只读。";
+            return false;
+        }
+        if (!TryReadParentIdFromJson(existing.Data, entity.Id, out _, out string conflict))
+        {
+            reason = conflict;
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Computes legacy single-alias migrations (`parentId` / `parentEntityId` -> `"ParentId"`) without mutating the scene.
+    /// Never rewrites opaque unregistered or version-mismatched components.
+    /// </summary>
+    internal static List<(Entity Entity, SceneComponentData Migrated)> PlanLegacyParentMigrations(Scene scene, SceneComponentRegistry registry)
+    {
+        var planned = new List<(Entity, SceneComponentData)>();
+        if (scene?.Entities == null) return planned;
+        var codec = registry?.Find(ComponentId);
+        if (codec == null || !HasCanonicalStringField(codec))
+            return planned;
 
         foreach (var entity in scene.Entities)
         {
             if (entity == null) continue;
             var record = entity.FindComponent(ComponentId);
             if (record == null || record.Data.ValueKind != JsonValueKind.Object) continue;
+            if (record.Version != codec.Version) continue;
 
             if (!TryReadParentIdFromJson(record.Data, entity.Id, out string resolvedParent, out string conflict))
                 throw new SceneFormatException(conflict);
 
-            // Preserve version-mismatched records opaque/untouched per editor-scene-editing spec.
-            if (codec != null && record.Version != codec.Version)
-                continue;
-            if (!codecExpectsCanonical && codec != null)
-                continue;
-
-            bool hasCanonical = record.Data.TryGetProperty(CanonicalField, out _);
             bool hasLegacy = false;
             foreach (string alias in LegacyAliases)
             {
@@ -142,24 +172,40 @@ public static class SceneParentLinks
             }
             if (!hasLegacy) continue;
 
-            // Rewrite legacy single-alias key(s) into canonical "ParentId" while preserving any extra fields.
-            var buffer = new ArrayBufferWriter<byte>();
-            using (var writer = new Utf8JsonWriter(buffer))
-            {
-                writer.WriteStartObject();
-                writer.WriteString(CanonicalField, resolvedParent);
-                foreach (var prop in record.Data.EnumerateObject())
-                {
-                    if (string.Equals(prop.Name, CanonicalField, StringComparison.Ordinal)) continue;
-                    if (IsLegacyAlias(prop.Name)) continue;
-                    prop.WriteTo(writer);
-                }
-                writer.WriteEndObject();
-            }
-            using var doc = JsonDocument.Parse(buffer.WrittenMemory);
-            var migrated = new SceneComponentData(record.Id, record.Version, doc.RootElement);
-            entity.SetRawComponent(ComponentId, migrated);
+            var migrated = RewriteObjectWithCanonicalField(record.Data, record.Id, record.Version, resolvedParent);
+            planned.Add((entity, migrated));
         }
+        return planned;
+    }
+
+    /// <summary>
+    /// Normalizes single-alias legacy `transform.parent` records (`parentId` / `parentEntityId`) to canonical `"ParentId"`
+    /// when a matching canonical codec is registered. Conflicting multi-alias records throw `SceneFormatException`.
+    /// </summary>
+    public static void NormalizeLegacyParentComponents(Scene scene, SceneComponentRegistry registry)
+    {
+        var planned = PlanLegacyParentMigrations(scene, registry);
+        foreach (var (entity, migrated) in planned)
+            entity.SetRawComponent(ComponentId, migrated);
+    }
+
+    private static SceneComponentData RewriteObjectWithCanonicalField(JsonElement obj, string id, int version, string parentId)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString(CanonicalField, parentId);
+            foreach (var prop in obj.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, CanonicalField, StringComparison.Ordinal)) continue;
+                if (IsLegacyAlias(prop.Name)) continue;
+                prop.WriteTo(writer);
+            }
+            writer.WriteEndObject();
+        }
+        using var doc = JsonDocument.Parse(buffer.WrittenMemory);
+        return new SceneComponentData(id, version, doc.RootElement);
     }
 
     public static bool HasCanonicalStringField(SceneComponentCodec codec)
@@ -199,10 +245,25 @@ public static class SceneParentLinks
             if (!HasCanonicalStringField(codec))
                 throw new InvalidOperationException($"已注册的 '{ComponentId}' 组件缺少规范字符串字段 '{CanonicalField}'。");
 
+            if (existing != null && existing.Version != codec.Version)
+                throw new InvalidOperationException($"transform.parent 版本不符（v{existing.Version} / v{codec.Version}），禁止覆写降级。");
+
             using var valDoc = JsonDocument.Parse(JsonSerializer.Serialize(normParent));
-            if (existing != null && existing.Version == codec.Version)
+            if (existing != null && existing.Version == codec.Version && existing.Data.ValueKind == JsonValueKind.Object)
             {
-                byte[] updated = codec.WithField(existing.Data, CanonicalField, valDoc.RootElement);
+                // Strip any legacy alias keys before invoking strict codec.WithField so legacy-instanced entities never throw Unknown field.
+                JsonElement baseData = existing.Data;
+                bool hasLegacy = false;
+                foreach (string alias in LegacyAliases)
+                {
+                    if (baseData.TryGetProperty(alias, out _)) { hasLegacy = true; break; }
+                }
+                if (hasLegacy)
+                {
+                    var sanitized = RewriteObjectWithCanonicalField(baseData, existing.Id, existing.Version, normParent);
+                    baseData = sanitized.Data;
+                }
+                byte[] updated = codec.WithField(baseData, CanonicalField, valDoc.RootElement);
                 return SceneComponentData.Create(codec, updated);
             }
             using var defDoc = JsonDocument.Parse(codec.DefaultData());

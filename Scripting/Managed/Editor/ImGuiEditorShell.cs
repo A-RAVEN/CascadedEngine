@@ -291,6 +291,7 @@ namespace Scripting.Managed.Editor
         private static ItemRect? s_toolbarSnapToggleRect;
         private static ItemRect? s_toolbarSnapStepRect;
         private static ItemRect? s_consoleClearRect;
+        private static ItemRect? s_consoleCollapseRect;
         private static bool s_snapEnabled;
         private static int s_snapPresetIndex = 1; // 0=0.25, 1=0.5, 2=1.0
         private static readonly float[] s_snapTranslatePresets = { 0.25f, 0.5f, 1.0f };
@@ -462,6 +463,10 @@ namespace Scripting.Managed.Editor
             string emptyNewRect;
             string emptyOpenDefaultRect;
             string playTransformsDigest = "-";
+            string hierarchyFoldRect = "-";
+            int hierarchyFoldCollapsed = 0;
+            string inspectorKeepWorldRect = "-";
+            int inspectorKeepWorldEnabled = 1;
             lock (Document)
             {
                 selection = Document.Selection ?? "-";
@@ -480,6 +485,10 @@ namespace Scripting.Managed.Editor
                 confirmCancelRect = Document.ConfirmCancelRect is { } cc ? ItemRectText(cc) : "-";
                 emptyNewRect = Document.EmptyNewSceneRect is { } en ? ItemRectText(en) : "-";
                 emptyOpenDefaultRect = Document.EmptyOpenDefaultRect is { } eo ? ItemRectText(eo) : "-";
+                hierarchyFoldRect = Document.FirstHierarchyFoldRect is { } hf ? ItemRectText(hf) : "-";
+                hierarchyFoldCollapsed = Document.FirstHierarchyFoldCollapsed ? 1 : 0;
+                inspectorKeepWorldRect = Document.InspectorKeepWorldRect is { } ikw ? ItemRectText(ikw) : "-";
+                inspectorKeepWorldEnabled = Document.KeepWorldOnReparent ? 1 : 0;
                 if (Document.Play.Busy && Scene.SceneRuntime.Active is { } activePlayScene)
                 {
                     ulong h = 14695981039346656037UL;
@@ -535,7 +544,13 @@ namespace Scripting.Managed.Editor
                 ["scene_snap_enabled"] = s_snapEnabled ? 1 : 0,
                 ["scene_snap_step"] = s_snapTranslatePresets[s_snapPresetIndex].ToString("0.##", CultureInfo.InvariantCulture),
                 ["console_clear_rect"] = s_consoleClearRect is { } cclr ? ItemRectText(cclr) : "-",
+                ["console_collapse_rect"] = s_consoleCollapseRect is { } ccolr ? ItemRectText(ccolr) : "-",
+                ["console_collapse_enabled"] = s_consoleCollapse ? 1 : 0,
                 ["console_entry_count"] = EditorConsoleLog.Global.GetCounts().Total,
+                ["hierarchy_fold_rect"] = hierarchyFoldRect,
+                ["hierarchy_fold_collapsed"] = hierarchyFoldCollapsed,
+                ["inspector_keep_world_rect"] = inspectorKeepWorldRect,
+                ["inspector_keep_world_enabled"] = inspectorKeepWorldEnabled,
                 ["menu_file_rect"] = s_menuFileRect is { } mfr ? ItemRectText(mfr) : "-",
                 ["menu_window_rect"] = s_menuWindowRect is { } mwr ? ItemRectText(mwr) : "-",
                 ["menu_save_rect"] = s_menuSaveRect is { } msr ? ItemRectText(msr) : "-",
@@ -714,6 +729,16 @@ namespace Scripting.Managed.Editor
             s_fileMenuWasOpen = false;
             s_cachedScenesRoot = string.Empty;
             s_cachedProjectScenes.Clear();
+            s_snapEnabled = false;
+            s_snapPresetIndex = 1;
+            s_consoleShowInfo = s_consoleShowWarn = s_consoleShowError = true;
+            s_consoleCollapse = true;
+            s_consoleFilter = string.Empty;
+            s_lastLoggedScriptStatus = string.Empty;
+            s_lastLoggedShaderStatus = string.Empty;
+            s_consoleClearRect = null;
+            s_consoleCollapseRect = null;
+            EditorConsoleLog.Global.Clear();
             Environment.SetEnvironmentVariable("CASCADED_EDITOR_UI_HANDLE", null);
             FinishPlay();
             lock (Document) { References.Begin(null, null, null); AssetsPanel.Shutdown(); }
@@ -1289,6 +1314,7 @@ namespace Scripting.Managed.Editor
             else s_windowHierarchy = 0;
 
             s_consoleClearRect = null;
+            s_consoleCollapseRect = null;
             if (s_showConsole)
             {
                 if (s_imgui.Begin(ConsoleWindow, 0))
@@ -1329,6 +1355,7 @@ namespace Scripting.Managed.Editor
                         s_consoleShowError = !s_consoleShowError;
                     s_imgui.SameLine();
                     s_consoleCollapse = s_imgui.Checkbox("合并##ConCollapse", s_consoleCollapse);
+                    s_consoleCollapseRect = s_imgui.LastItemRect();
                     s_imgui.SameLine();
                     bool clickedClear = s_imgui.Button("清空##ConClear");
                     s_consoleClearRect = s_imgui.LastItemRect();

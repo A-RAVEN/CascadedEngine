@@ -93,6 +93,63 @@ internal sealed class EditorSceneDocument
     internal ItemRect? ConfirmSaveRect { get; private set; }
     internal ItemRect? ConfirmDiscardRect { get; private set; }
     internal ItemRect? ConfirmCancelRect { get; private set; }
+    internal ItemRect? FirstHierarchyFoldRect { get; private set; }
+    internal bool FirstHierarchyFoldCollapsed { get; private set; }
+    internal ItemRect? InspectorKeepWorldRect { get; private set; }
+    internal bool KeepWorldOnReparent => keepWorldOnReparent;
+    internal string HierarchyFilter { get => hierarchyFilter; set => hierarchyFilter = value ?? string.Empty; }
+    internal bool IsHierarchyCollapsed(string entityId) => !string.IsNullOrEmpty(entityId) && collapsedHierarchyIds.Contains(entityId);
+    internal void SetHierarchyCollapsed(string entityId, bool collapsed)
+    {
+        if (string.IsNullOrEmpty(entityId)) return;
+        if (collapsed) collapsedHierarchyIds.Add(entityId);
+        else collapsedHierarchyIds.Remove(entityId);
+    }
+
+    internal List<(Entity Entity, int Depth)> ComputeHierarchyDisplayRows()
+    {
+        var rows = new List<(Entity, int)>();
+        if (Instance == null) return rows;
+        var tree = SceneParentLinks.BuildHierarchySnapshot(Instance);
+        string filter = hierarchyFilter.Trim();
+        bool hasFilter = filter.Length > 0;
+        HashSet<string> filterVisible = null;
+        if (hasFilter)
+        {
+            filterVisible = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var e in Instance.Entities)
+            {
+                if (e == null) continue;
+                if ((e.Name ?? string.Empty).IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    string walk = e.Id;
+                    while (!string.IsNullOrEmpty(walk) && filterVisible.Add(walk))
+                    {
+                        if (!tree.EffectiveParentByChild.TryGetValue(walk, out walk))
+                            break;
+                    }
+                }
+            }
+        }
+        var stack = new Stack<(Entity Entity, int Depth)>();
+        for (int i = tree.Roots.Count - 1; i >= 0; --i)
+            stack.Push((tree.Roots[i], 0));
+        while (stack.Count > 0)
+        {
+            var (entity, depth) = stack.Pop();
+            if (hasFilter && !filterVisible.Contains(entity.Id))
+                continue;
+            rows.Add((entity, depth));
+            bool hasChildren = tree.ChildrenByParent.TryGetValue(entity.Id, out var children) && children.Count > 0;
+            bool collapsed = !hasFilter && hasChildren && collapsedHierarchyIds.Contains(entity.Id);
+            if (hasChildren && !collapsed)
+            {
+                for (int c = children.Count - 1; c >= 0; --c)
+                    stack.Push((children[c], depth + 1));
+            }
+        }
+        return rows;
+    }
     internal ItemRect? EmptyNewSceneRect { get; private set; }
     internal ItemRect? EmptyOpenDefaultRect { get; private set; }
     internal int Generation { get; private set; }
@@ -551,6 +608,12 @@ internal sealed class EditorSceneDocument
             return false;
         var entity = Instance.FindEntity(entityId);
         if (entity == null) return false;
+
+        if (!SceneParentLinks.CanEditParentComponent(entity, SceneComponentRegistry.Active, out string editErr))
+        {
+            ReportError(editErr);
+            return false;
+        }
 
         string normParent = SceneParentLinks.NormalizeParentId(newParentId);
         if (!string.IsNullOrEmpty(normParent) && Instance.FindEntity(normParent) == null)
@@ -1282,6 +1345,8 @@ internal sealed class EditorSceneDocument
     {
         EmptyNewSceneRect = null;
         EmptyOpenDefaultRect = null;
+        FirstHierarchyFoldRect = null;
+        FirstHierarchyFoldCollapsed = false;
         if (Instance == null)
         {
             ui.Text("当前未打开场景");
@@ -1353,10 +1418,18 @@ internal sealed class EditorSceneDocument
             {
                 if (hasChildren)
                 {
-                    if (ui.Button((collapsed ? "[+]" : "[-]") + "##Fold_" + entity.Id))
+                    bool clickFold = ui.Button((collapsed ? "[+]" : "[-]") + "##Fold_" + entity.Id);
+                    if (FirstHierarchyFoldRect == null)
+                    {
+                        FirstHierarchyFoldRect = ui.LastItemRect();
+                        FirstHierarchyFoldCollapsed = collapsed;
+                    }
+                    if (clickFold)
                     {
                         if (collapsed) collapsedHierarchyIds.Remove(entity.Id);
                         else collapsedHierarchyIds.Add(entity.Id);
+                        if (FirstHierarchyFoldRect != null && string.Equals(entity.Id, tree.Roots.Count > 0 ? entity.Id : string.Empty, StringComparison.Ordinal))
+                            FirstHierarchyFoldCollapsed = !collapsed;
                     }
                     ui.SameLine();
                 }
@@ -1455,6 +1528,7 @@ internal sealed class EditorSceneDocument
 
     internal void DrawInspector(IImGui ui)
     {
+        InspectorKeepWorldRect = null;
         try
         {
             if (Instance == null)
@@ -1574,18 +1648,19 @@ internal sealed class EditorSceneDocument
     private void DrawParentSection(IImGui ui, Entity selected)
     {
         ui.SeparatorText("父级关系");
-        bool validParent = SceneParentLinks.TryReadParentId(selected, out string currentParentId, out string conflict);
-        if (!validParent)
+        if (!SceneParentLinks.CanEditParentComponent(selected, SceneComponentRegistry.Active, out string editErr))
         {
-            ui.TextWrapped(conflict);
+            ui.TextWrapped(editErr);
             return;
         }
+        SceneParentLinks.TryReadParentId(selected, out string currentParentId, out _);
         Entity currentParent = string.IsNullOrEmpty(currentParentId) ? null : Instance.FindEntity(currentParentId);
         string parentLabel = string.IsNullOrEmpty(currentParentId)
             ? "无 (根级)"
             : (currentParent != null ? currentParent.Name : $"缺失 ({currentParentId})");
         ui.Text("当前父级：" + parentLabel);
         keepWorldOnReparent = ui.Checkbox("保持世界位姿##KeepWorld_" + selected.Id, keepWorldOnReparent);
+        InspectorKeepWorldRect = ui.LastItemRect();
 
         if (ui.Button((choosingParent ? "取消选择" : "更改父级") + "##ChooseParent_" + selected.Id))
             choosingParent = !choosingParent;
@@ -1719,6 +1794,42 @@ internal sealed class EditorSceneDocument
         return list;
     }
 
+    private List<(string Id, int Index, byte[] Bytes)> SnapshotAllInstancedEntitiesForUndo()
+    {
+        var list = new List<(string, int, byte[])>();
+        if (Instance == null) return list;
+        for (int i = 0; i < Instance.Entities.Count; ++i)
+        {
+            var e = Instance.Entities[i];
+            if (e?.SceneInstance != null)
+                list.Add((e.Id, i, SceneCodec.EncodeEntity(e)));
+        }
+        return list;
+    }
+
+    internal SceneSyncResult ApplyInstanceToSourceForUndo(string instanceId, string targetRoot, bool applyRootPosition = false)
+    {
+        if (Instance == null || Play.Busy || pending || string.IsNullOrWhiteSpace(instanceId) || string.IsNullOrWhiteSpace(targetRoot))
+            return new SceneSyncResult();
+        SceneInstanceLink link = null;
+        foreach (var e in Instance.Entities)
+        {
+            if (e?.SceneInstance != null && string.Equals(e.SceneInstance.InstanceId, instanceId, StringComparison.Ordinal))
+            {
+                link = e.SceneInstance;
+                break;
+            }
+        }
+        if (link == null) return new SceneSyncResult();
+        var before = SnapshotSameTemplateInstancesForUndo(link);
+        var res = SceneInstancing.ApplyToSourceScene(Instance, instanceId, targetRoot, index: null, applyRootPosition: applyRootPosition, currentScenePath: key);
+        syncDiagnostics = new List<SceneSyncDiagnostic>(res.Diagnostics);
+        meshDraftEntityId = null;
+        RecordChangedEntitiesTransaction("应用覆盖到源场景", before);
+        ClearError();
+        return res;
+    }
+
     private List<(string Id, int Index, byte[] Bytes)> SnapshotInstanceEntitiesForUndo(string instanceId)
     {
         var list = new List<(string, int, byte[])>();
@@ -1774,26 +1885,24 @@ internal sealed class EditorSceneDocument
         string targetRoot = !string.IsNullOrWhiteSpace(root) ? root : EditorService.ContentRootCache;
         if (ui.Button("同步源场景##SyncSub_" + selected.Id) && !string.IsNullOrWhiteSpace(targetRoot))
         {
-            var before = SnapshotInstanceEntitiesForUndo(link.InstanceId);
+            var before = SnapshotAllInstancedEntitiesForUndo();
             var res = SceneInstancing.SyncScene(Instance, targetRoot, index: null, currentScenePath: key);
             syncDiagnostics = new List<SceneSyncDiagnostic>(res.Diagnostics);
+            meshDraftEntityId = null;
             if (res.UpdatedEntities > 0) RecordChangedEntitiesTransaction("同步源场景", before);
             error = null;
         }
         ui.SameLine();
         if (ui.Button("应用到源场景##ApplySub_" + selected.Id) && !string.IsNullOrWhiteSpace(targetRoot))
         {
-            var before = SnapshotSameTemplateInstancesForUndo(link);
-            var res = SceneInstancing.ApplyToSourceScene(Instance, link.InstanceId, targetRoot, index: null, applyRootPosition: false, currentScenePath: key);
-            syncDiagnostics = new List<SceneSyncDiagnostic>(res.Diagnostics);
-            RecordChangedEntitiesTransaction("应用覆盖到源场景", before);
-            ClearError();
+            ApplyInstanceToSourceForUndo(link.InstanceId, targetRoot, applyRootPosition: false);
         }
         if (ui.Button("还原覆盖##RevertSub_" + selected.Id) && !string.IsNullOrWhiteSpace(targetRoot))
         {
             var before = SnapshotInstanceEntitiesForUndo(link.InstanceId);
             var res = SceneInstancing.RevertAllOverrides(Instance, link.InstanceId, targetRoot, index: null, keepRootPosition: true, currentScenePath: key);
             syncDiagnostics = new List<SceneSyncDiagnostic>(res.Diagnostics);
+            meshDraftEntityId = null;
             RecordChangedEntitiesTransaction("还原覆盖", before);
             error = null;
         }
@@ -1802,6 +1911,7 @@ internal sealed class EditorSceneDocument
         {
             var before = SnapshotInstanceEntitiesForUndo(link.InstanceId);
             SceneInstancing.UnpackInstance(Instance, link.InstanceId);
+            meshDraftEntityId = null;
             RecordChangedEntitiesTransaction("解包子场景", before);
             error = null;
         }

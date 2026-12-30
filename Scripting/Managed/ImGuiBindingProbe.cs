@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using Scripting.Generated.Bindings.ImguiDisplay;
@@ -81,6 +82,7 @@ namespace Scripting.Managed
                 bool begin = s_imgui.Begin(WindowTitle, 0);
                 bool button = false;
                 bool checkbox = false;
+                string dragExtra = string.Empty;
                 if (begin)
                 {
                     if (item == "button")
@@ -92,6 +94,46 @@ namespace Scripting.Managed
                         s_checkboxValue = s_imgui.Checkbox(CheckboxLabel, s_checkboxValue);
                         checkbox = s_checkboxValue;
                     }
+                    else if (item == "dragdrop" || item == "dragdrop_empty")
+                    {
+                        bool isEmpty = item == "dragdrop_empty";
+                        string payload = isEmpty ? string.Empty : "中文载荷_UTF8";
+                        bool invalidRejected = true;
+                        s_imgui.Button("拖拽源##DragSrc");
+                        var srcRect = s_imgui.LastItemRect();
+                        if (s_imgui.BeginDragDropTextSource(string.Empty, "x", "x")) invalidRejected = false;
+                        if (s_imgui.BeginDragDropTextSource("_INTERNAL", "x", "x")) invalidRejected = false;
+                        if (s_imgui.BeginDragDropTextSource(new string('A', 32), "x", "x")) invalidRejected = false;
+                        if (s_imgui.BeginDragDropTextSource("AB\0CD", "x", "x")) invalidRejected = false;
+                        bool srcActive = s_imgui.BeginDragDropTextSource("CASCADED_PROBE", payload, "预览");
+
+                        s_imgui.Indent(0.0f);
+                        s_imgui.Indent(float.NaN);
+                        s_imgui.Indent(12.0f);
+                        s_imgui.Button("投放目标##DragDst");
+                        var dstRect = s_imgui.LastItemRect();
+                        if (s_imgui.AcceptDragDropTextTarget(string.Empty)) invalidRejected = false;
+                        if (s_imgui.AcceptDragDropTextTarget("_INTERNAL")) invalidRejected = false;
+                        if (s_imgui.AcceptDragDropTextTarget(new string('B', 32))) invalidRejected = false;
+                        if (s_imgui.AcceptDragDropTextTarget("EF\0GH")) invalidRejected = false;
+                        bool delivered = s_imgui.AcceptDragDropTextTarget("CASCADED_PROBE");
+                        string accepted = delivered ? s_imgui.AcceptedText() : string.Empty;
+                        s_imgui.Unindent(12.0f);
+                        s_imgui.Unindent(0.0f);
+                        s_imgui.Unindent(float.NaN);
+
+                        dragExtra = string.Format(
+                            CultureInfo.InvariantCulture,
+                            " dragSourceActive={0} dragDelivered={1} dragInvalidRejected={2} dragAccepted={3}" +
+                            " srcMinX={4:F2} srcMinY={5:F2} srcMaxX={6:F2} srcMaxY={7:F2}" +
+                            " dstMinX={8:F2} dstMinY={9:F2} dstMaxX={10:F2} dstMaxY={11:F2}",
+                            srcActive ? 1 : 0,
+                            delivered ? 1 : 0,
+                            invalidRejected ? 1 : 0,
+                            Sanitize(accepted),
+                            srcRect.x, srcRect.y, srcRect.x + srcRect.width, srcRect.y + srcRect.height,
+                            dstRect.x, dstRect.y, dstRect.x + dstRect.width, dstRect.y + dstRect.height);
+                    }
                     else
                     {
                         // 两项都画的截图模式（2.2）：Button 必须是窗口内容的第一项 —— 截图核对要求
@@ -101,20 +143,6 @@ namespace Scripting.Managed
                         s_checkboxValue = s_imgui.Checkbox(CheckboxLabel, s_checkboxValue);
                         checkbox = s_checkboxValue;
                         s_imgui.Text(TextContent);
-                        // ED-09: exercise the 4 new generic drag-drop & indent FFI slots safely (zero visual layout shift).
-                        s_imgui.BeginDragDropTextSource(string.Empty, "ignored", "ignored");
-                        s_imgui.BeginDragDropTextSource("_INTERNAL", "ignored", "ignored");
-                        s_imgui.BeginDragDropTextSource(new string('A', 32), "ignored", "ignored");
-                        s_imgui.BeginDragDropTextSource("CASCADED_PROBE", string.Empty, "空载荷");
-                        s_imgui.BeginDragDropTextSource("CASCADED_PROBE", "中文载荷", "预览");
-                        s_imgui.AcceptDragDropTextTarget(string.Empty);
-                        s_imgui.AcceptDragDropTextTarget("_INTERNAL");
-                        s_imgui.AcceptDragDropTextTarget("CASCADED_PROBE");
-                        s_imgui.Indent(0.0f);
-                        s_imgui.Indent(float.NaN);
-                        s_imgui.Indent(8.0f);
-                        s_imgui.Unindent(8.0f);
-                        s_imgui.Unindent(0.0f);
                     }
                 }
                 if (phase == "layout")
@@ -129,7 +157,7 @@ namespace Scripting.Managed
                 }
                 line = $"tick={s_tick} bound=1 begin={(begin ? 1 : 0)} button={(button ? 1 : 0)}" +
                        $" checkbox={(checkbox ? 1 : 0)} checkboxValue={(s_checkboxValue ? 1 : 0)}" +
-                       $" instance={(long)s_instance:X} item={item}";
+                       $" instance={(long)s_instance:X} item={item}{dragExtra}";
             }
 
             try

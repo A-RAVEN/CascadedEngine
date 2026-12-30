@@ -94,6 +94,73 @@ internal static class EditorLevelAuthoringTests
             "transform.parent must be routed to dedicated Parent section in ComponentInspector");
         Require(!ComponentInspector.IsManagedByDedicatedSection("example.box"),
             "Ordinary components must remain managed by ComponentInspector");
+
+        // 4. Opaque unregistered transform.parent (codec == null) MUST NOT be rewritten by ValidateComponents
+        var opaqueScene = SceneModel.Create("OpaqueParent");
+        var opP = opaqueScene.AddEntity("OP");
+        var opC = opaqueScene.AddEntity("OC");
+        opC.SetRawComponent(SceneParentLinks.ComponentId, RawComp(SceneParentLinks.ComponentId, $"{{\"parentId\":\"{opP.Id}\"}}"));
+        opaqueScene.ValidateComponents(new SceneComponentRegistry());
+        var opComp = opC.FindComponent(SceneParentLinks.ComponentId);
+        Require(opComp != null && opComp.Data.TryGetProperty("parentId", out _) && !opComp.Data.TryGetProperty("ParentId", out _),
+            "Unregistered opaque transform.parent MUST NOT be rewritten by ValidateComponents");
+
+        // 5. Non-string ParentId/alias MUST be rejected explicitly (never silently swallowed)
+        var nonStrScene = SceneModel.Create("NonStrParent");
+        var nsC = nonStrScene.AddEntity("NSC");
+        nsC.SetRawComponent(SceneParentLinks.ComponentId, RawComp(SceneParentLinks.ComponentId, $"{{\"ParentId\":123,\"parentId\":\"{opP.Id}\"}}"));
+        bool threwNonStr = false;
+        try { nonStrScene.ValidateComponents(reg); }
+        catch (SceneFormatException) { threwNonStr = true; }
+        Require(threwNonStr, "Non-string ParentId must throw SceneFormatException");
+
+        // 6. Atomic ValidateComponents: later entity validation failure MUST NOT leave earlier entity mutated
+        var atomicScene = SceneModel.Create("AtomicValidate");
+        var aP = atomicScene.AddEntity("AP");
+        var aE0 = atomicScene.AddEntity("E0");
+        var aE1 = atomicScene.AddEntity("E1");
+        aE0.SetRawComponent(SceneParentLinks.ComponentId, RawComp(SceneParentLinks.ComponentId, $"{{\"parentId\":\"{aP.Id}\"}}"));
+        aE1.SetRawComponent(SceneParentLinks.ComponentId, RawComp(SceneParentLinks.ComponentId, "{\"ParentId\":\"x\",\"UnknownBadField\":1}"));
+        bool threwAtomic = false;
+        try { atomicScene.ValidateComponents(reg); }
+        catch (SceneFormatException) { threwAtomic = true; }
+        Require(threwAtomic, "Unknown field on E1 must fail ValidateComponents");
+        var e0CompAfter = aE0.FindComponent(SceneParentLinks.ComponentId);
+        Require(e0CompAfter != null && e0CompAfter.Data.TryGetProperty("parentId", out _) && !e0CompAfter.Data.TryGetProperty("ParentId", out _),
+            "Failed ValidateComponents must NOT leave E0 mutated");
+
+        // 7. Reparenting a legacy-alias entity under a strict codec MUST migrate cleanly without Unknown field
+        var legScene = SceneModel.Create("LegacyReparent");
+        var lp1 = legScene.AddEntity("LP1");
+        var lp2 = legScene.AddEntity("LP2");
+        var lc = legScene.AddEntity("LC");
+        lc.SetRawComponent(SceneParentLinks.ComponentId, RawComp(SceneParentLinks.ComponentId, $"{{\"parentId\":\"{lp1.Id}\"}}"));
+        var migratedComp = SceneParentLinks.CreateOrUpdateParentComponent(lc, lp2.Id, reg);
+        Require(migratedComp != null && migratedComp.Data.TryGetProperty("ParentId", out var mp) && mp.GetString() == lp2.Id,
+            "CreateOrUpdateParentComponent must cleanly migrate legacy alias under strict codec");
+
+        // 8. Version-mismatched v99 opaque transform.parent MUST stay read-only and never downgrade to v1
+        var v99Scene = SceneModel.Create("V99ReadOnly");
+        var v99P = v99Scene.AddEntity("P");
+        var v99C = v99Scene.AddEntity("C");
+        v99C.SetRawComponent(SceneParentLinks.ComponentId, RawComp(SceneParentLinks.ComponentId, $"{{\"ParentId\":\"{v99P.Id}\",\"futureFlag\":true}}", version: 99));
+        Require(!SceneParentLinks.CanEditParentComponent(v99C, reg, out _), "v99 transform.parent must be read-only when v1 codec is active");
+        bool threwV99 = false;
+        try { SceneParentLinks.CreateOrUpdateParentComponent(v99C, v99P.Id, reg); }
+        catch (InvalidOperationException) { threwV99 = true; }
+        Require(threwV99, "CreateOrUpdateParentComponent must refuse downgrading v99 to v1");
+
+        // 9. NaN/Infinity entity or parent transform MUST be rejected by keepWorldTransform
+        var nanScene = SceneModel.Create("NaNParent");
+        var nanP = nanScene.AddEntity("NaNP");
+        var nanC = nanScene.AddEntity("NaNC");
+        nanP.Transform.Position = SceneValues.Vec(float.NaN, 0f, 0f);
+        Require(!SceneTransformMath.TryComputeLocalTransformForReparent(nanScene, nanC.Id, nanP.Id, out _, out _, out _, out _),
+            "NaN parent transform must be rejected by TryComputeLocalTransformForReparent");
+        nanP.Transform.Position = SceneValues.Vec(0f, 0f, 0f);
+        nanC.Transform.Scale = SceneValues.Vec(float.PositiveInfinity, 1f, 1f);
+        Require(!SceneTransformMath.TryComputeLocalTransformForReparent(nanScene, nanC.Id, nanP.Id, out _, out _, out _, out _),
+            "Infinity child transform must be rejected by TryComputeLocalTransformForReparent");
     }
 
     private static void TestReparentCompositeTransformShearCycleAndUndo()
@@ -204,10 +271,16 @@ internal static class EditorLevelAuthoringTests
             var doc = new EditorSceneDocument(scene);
             doc.MarkSavedBaselineForTesting();
 
-            // Failure rollback: path escaping contentRoot must fail without mutating any entity!
+            // Failure rollback 1: path escaping contentRoot must fail without mutating any entity!
             Require(!doc.TrySaveSubScene(tmp, a.Id, "../escape.scene"), "Escaping sub-scene path must fail");
             Require(a.SceneInstance == null && b.SceneInstance == null && c.SceneInstance == null && d.SceneInstance == null,
                 "Failed TrySaveSubScene must NOT link any source entity");
+
+            // Failure rollback 2: valid relative path blocked on disk by an existing directory must fail AFTER extraction without linking any entity!
+            Directory.CreateDirectory(Path.Combine(tmp, "Prefabs", "Blocked.scene"));
+            Require(!doc.TrySaveSubScene(tmp, a.Id, "Prefabs/Blocked.scene"), "Directory-blocked sub-scene disk write must fail");
+            Require(a.SceneInstance == null && b.SceneInstance == null && c.SceneInstance == null && d.SceneInstance == null,
+                "Disk-write failure in TrySaveSubScene must NOT pollute source scene entities");
 
             // Success: extracts A, B, C, D and single Undo reverts ALL 4 links!
             Require(doc.TrySaveSubScene(tmp, a.Id, "Prefabs/Chain.scene"), "TrySaveSubScene failed");
@@ -220,7 +293,7 @@ internal static class EditorLevelAuthoringTests
                     scene.FindEntity(d.Id)?.SceneInstance == null,
                 "Single Undo of TrySaveSubScene MUST unlink ALL 4 closure entities A/B/C/D");
 
-            // 2. Cross-instance reparenting guard on ApplyToSourceScene (B5)
+            // 2. Cross-instance reparenting guard on ApplyToSourceScene (B5) under DEFAULT keepWorldTransform=true + rotated/scaled external parent!
             var sub = SceneModel.Create("BoxSub");
             var subRoot = sub.AddEntity("Root");
             var subChild = sub.AddEntity("Child");
@@ -236,23 +309,39 @@ internal static class EditorLevelAuthoringTests
 
             var aChild = instA.First(e => e.Name == "Child");
             var bRoot = instB.First(e => e.Name == "Root");
+            var bChild = instB.First(e => e.Name == "Child");
+            bRoot.Transform.Rotation = SceneValues.Vec(0f, MathF.PI * 0.5f, 0f);
+            bRoot.Transform.Scale = SceneValues.Vec(2f, 2f, 2f);
 
             var lvlDoc = new EditorSceneDocument(level);
-            Require(lvlDoc.ReparentEntity(aChild.Id, bRoot.Id, keepWorldTransform: false),
-                "Cross-instance reparent as local override should succeed");
+            Require(lvlDoc.ReparentEntity(aChild.Id, bRoot.Id, keepWorldTransform: true),
+                "Cross-instance reparent with keepWorldTransform=true as local override should succeed");
             Require(aChild.SceneInstance.HasOverride(SceneInstanceOverrides.Component(SceneParentLinks.ComponentId)),
                 "Cross-instance reparent must mark transform.parent override");
 
-            var applyRes = SceneInstancing.ApplyToSourceScene(level, aChild.SceneInstance.InstanceId, tmp);
+            var applyRes = lvlDoc.ApplyInstanceToSourceForUndo(aChild.SceneInstance.InstanceId, tmp, applyRootPosition: true);
             Require(applyRes.Diagnostics.Count > 0,
                 "ApplyToSourceScene MUST emit diagnostic warning when skipping external parent runtime UUID");
             var reloadedTemplate = SceneCodec.Load(subPath);
             var templateChild = reloadedTemplate.Entities.First(e => e.Name == "Child");
             Require(templateChild.FindComponent(SceneParentLinks.ComponentId) == null,
                 "Source template MUST NOT receive unportable runtime UUID from Instance B!");
-            var bChild = instB.First(e => e.Name == "Child");
-            Require(bChild.FindComponent(SceneParentLinks.ComponentId) == null,
-                "Sibling Instance B MUST NOT be polluted by Instance A's cross-instance parent!");
+            Require(MathF.Abs(templateChild.Transform.Rotation.y) < 1e-4f && MathF.Abs(templateChild.Transform.Scale.x - 1f) < 1e-4f,
+                "Source template MUST NOT receive external-parent-space local rotation/scale!");
+            Require(bChild.FindComponent(SceneParentLinks.ComponentId) == null &&
+                    MathF.Abs(bChild.Transform.Rotation.y) < 1e-4f && MathF.Abs(bChild.Transform.Scale.x - 1f) < 1e-4f,
+                "Sibling Instance B MUST NOT be polluted by Instance A's cross-instance parent or external-space TRS!");
+
+            // 3. Valid override ApplyToSourceScene propagates to sibling Instance B AND single Undo reverts BOTH A and sibling B!
+            var aRoot = instA.First(e => e.Name == "Root");
+            lvlDoc.SelectFromPreview(aRoot.Id, null);
+            Require(lvlDoc.RenameSelectedEntity("RenamedRoot"), "Rename instA Root failed");
+            var applyRenameRes = lvlDoc.ApplyInstanceToSourceForUndo(aRoot.SceneInstance.InstanceId, tmp);
+            Require(level.FindEntity(bRoot.Id)?.Name == "RenamedRoot",
+                "ApplyInstanceToSourceForUndo must propagate valid override to sibling Instance B");
+            Require(lvlDoc.Undo(), "Undo of ApplyInstanceToSourceForUndo failed");
+            Require(level.FindEntity(bRoot.Id)?.Name == "Root",
+                "Single Undo of ApplyInstanceToSourceForUndo MUST revert sibling Instance B in memory!");
         }
         finally
         {
@@ -297,6 +386,32 @@ internal static class EditorLevelAuthoringTests
                 for (int k = kids.Count - 1; k >= 0; --k) st.Push(kids[k]);
         }
         Require(visited == 3003, $"Expected all 3003 entities visible in iterative tree traversal, got {visited}");
+
+        // Hierarchy search filter reveals collapsed ancestor path, and clearing filter restores original collapsed state!
+        var filterScene = SceneModel.Create("FilterFold");
+        var rootNode = filterScene.AddEntity("RootGroup");
+        var midNode = filterScene.AddEntity("MidGroup");
+        var leafNode = filterScene.AddEntity("TargetLeaf");
+        var siblingNode = filterScene.AddEntity("UnrelatedBox");
+        midNode.SetRawComponent(SceneParentLinks.ComponentId, SceneParentLinks.CreateOrUpdateParentComponent(midNode, rootNode.Id));
+        leafNode.SetRawComponent(SceneParentLinks.ComponentId, SceneParentLinks.CreateOrUpdateParentComponent(leafNode, midNode.Id));
+
+        var fdoc = new EditorSceneDocument(filterScene);
+        fdoc.SetHierarchyCollapsed(rootNode.Id, true);
+        var collapsedRows = fdoc.ComputeHierarchyDisplayRows();
+        Require(collapsedRows.Count == 2 && collapsedRows.All(r => r.Entity.Id != leafNode.Id),
+            "Collapsed RootGroup must hide MidGroup and TargetLeaf");
+        fdoc.HierarchyFilter = "TargetLeaf";
+        var filteredRows = fdoc.ComputeHierarchyDisplayRows();
+        Require(filteredRows.Count == 3 &&
+                filteredRows[0].Entity.Id == rootNode.Id && filteredRows[0].Depth == 0 &&
+                filteredRows[1].Entity.Id == midNode.Id && filteredRows[1].Depth == 1 &&
+                filteredRows[2].Entity.Id == leafNode.Id && filteredRows[2].Depth == 2,
+            "Keyword filter must reveal collapsed ancestor chain RootGroup -> MidGroup -> TargetLeaf");
+        fdoc.HierarchyFilter = string.Empty;
+        var restoredRows = fdoc.ComputeHierarchyDisplayRows();
+        Require(fdoc.IsHierarchyCollapsed(rootNode.Id) && restoredRows.Count == 2,
+            "Clearing filter MUST restore original collapsed state of RootGroup");
     }
 
     private static void TestInspectorCameraAndMeshRendererValidationUndoAndGuids()
@@ -366,19 +481,21 @@ internal static class EditorLevelAuthoringTests
     {
         var log = new EditorConsoleLog();
 
-        // Classification must NOT flag zero-error messages as Error!
+        // Classification must NOT flag zero-error or zero-warning messages as Error/Warning!
         Require(EditorConsoleLog.ClassifyUnstructured("Build succeeded: 0 errors, 0 warnings") == EditorLogLevel.Info,
-            "'0 errors' must not be classified as Error");
-        Require(EditorConsoleLog.ClassifyUnstructured("check_assets: errors=0 failed=0") == EditorLogLevel.Info,
-            "'errors=0 failed=0' must not be classified as Error");
-        Require(EditorConsoleLog.ClassifyUnstructured("已成功生成：0 个错误") == EditorLogLevel.Info,
-            "'0 个错误' must not be classified as Error");
+            "'0 errors, 0 warnings' must be classified as Info");
+        Require(EditorConsoleLog.ClassifyUnstructured("Build succeeded: 0 error, 0 warning") == EditorLogLevel.Info,
+            "'0 error, 0 warning' must be classified as Info");
+        Require(EditorConsoleLog.ClassifyUnstructured("check_assets: errors=0 warnings=0 failed=0") == EditorLogLevel.Info,
+            "'errors=0 warnings=0 failed=0' must be classified as Info");
+        Require(EditorConsoleLog.ClassifyUnstructured("已成功生成：0 个错误，0 个警告") == EditorLogLevel.Info,
+            "'0 个错误，0 个警告' must be classified as Info");
         Require(EditorConsoleLog.ClassifyUnstructured("Shader compile failed with error CS0103") == EditorLogLevel.Error,
             "Real compile error must be classified as Error");
         Require(EditorConsoleLog.ClassifyUnstructured("警告：着色器缓存未命中") == EditorLogLevel.Warning,
             "Warning text must be classified as Warning");
 
-        // Concurrent burst > 512 entries + > 2048-char truncation
+        // Concurrent burst > 512 entries + > 2048-char truncation (including UTF-16 surrogate pair boundary!)
         var tasks = new Task[4];
         for (int t = 0; t < 4; ++t)
         {
@@ -393,12 +510,15 @@ internal static class EditorLevelAuthoringTests
         var counts = log.GetCounts();
         Require(counts.Total == EditorConsoleLog.MaxEntries, $"Expected bounded {EditorConsoleLog.MaxEntries} entries, got {counts.Total}");
 
-        string huge = new string('X', EditorConsoleLog.MaxMessageLength + 500);
-        log.Record(EditorLogLevel.Error, "Compiler", huge);
+        string emojiBoundary = new string('X', EditorConsoleLog.MaxMessageLength - 1) + "\U0001F525" + "TAIL";
+        log.Record(EditorLogLevel.Error, "Compiler", emojiBoundary);
         var errOnly = log.GetDisplaySnapshot(false, false, true, false, string.Empty);
         Require(errOnly.Count == 1 && errOnly[0].Entry.Message.Length <= EditorConsoleLog.MaxMessageLength + 32 &&
-                errOnly[0].Entry.Message.Contains("truncated"),
-            "Oversized log message must be truncated cleanly");
+                errOnly[0].Entry.Message.Contains("已截断"),
+            "Oversized log message must be truncated cleanly with [已截断]");
+        // Strict UTF-8 encoder throws on lone UTF-16 surrogate pairs!
+        var strictUtf8 = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+        _ = strictUtf8.GetBytes(errOnly[0].Entry.Message);
 
         // Collapse adjacent duplicates + restore when toggled off + keyword filter + clear
         log.Clear();
@@ -431,5 +551,16 @@ internal static class EditorLevelAuthoringTests
         var nanNorm = new ViewportSnapSettings(true, float.NaN, -5f, 0f).Normalize();
         Require(nanNorm.Enabled && nanNorm.TranslateStep == 0.5f && nanNorm.RotateDegreesStep == 15f && nanNorm.ScaleStep == 0.1f,
             "Non-finite / non-positive snap steps must normalize to safe defaults");
+
+        // Preview vs Game ViewportFrame snap isolation: Game MUST always receive Disabled even when Preview receives Enabled!
+        var activeSnap = new ViewportSnapSettings(true, 0.25f, 15f, 0.1f).Normalize();
+        var previewVp = new RenderViewport(ViewportPurpose.Preview);
+        var gameVp = new RenderViewport(ViewportPurpose.Game);
+        var previewFrame = new ViewportFrame(previewVp, null, 800, 450, null, 1, default, null, activeSnap);
+        var gameFrame = new ViewportFrame(gameVp, null, 800, 450, null, 1, default, null, activeSnap);
+        Require(previewFrame.Snap.Enabled && previewFrame.Snap.TranslateStep == 0.25f,
+            "Preview ViewportFrame must carry enabled normalized Snap settings");
+        Require(!gameFrame.Snap.Enabled,
+            "Game ViewportFrame MUST force Snap.Enabled = false regardless of passed Snap settings!");
     }
 }

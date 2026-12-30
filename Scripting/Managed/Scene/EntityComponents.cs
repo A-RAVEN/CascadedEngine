@@ -135,18 +135,36 @@ public sealed partial class Scene
     /// <summary>Check known payloads without rewriting opaque entries or retaining a version.</summary>
     public void ValidateComponents(SceneComponentRegistry registry, SceneComponentRegistry previous = null)
     {
-        SceneParentLinks.NormalizeLegacyParentComponents(this, registry);
+        var plannedParentMigrations = SceneParentLinks.PlanLegacyParentMigrations(this, registry);
+        Dictionary<Entity, SceneComponentData> migratedByEntity = null;
+        if (plannedParentMigrations.Count > 0)
+        {
+            migratedByEntity = new Dictionary<Entity, SceneComponentData>(plannedParentMigrations.Count);
+            foreach (var (ent, mig) in plannedParentMigrations) migratedByEntity[ent] = mig;
+        }
+
         foreach (var entity in Entities)
         foreach (var record in entity.Components)
         {
-            if (!record.Available(registry))
+            var effective = record;
+            if (migratedByEntity != null &&
+                string.Equals(record.Id, SceneParentLinks.ComponentId, StringComparison.Ordinal) &&
+                migratedByEntity.TryGetValue(entity, out var mig))
             {
-                if (record.Available(previous))
-                    throw new SceneFormatException($"Entity {entity.Id}: missing component {record.Id} v{record.Version}.");
+                effective = mig;
+            }
+            if (!effective.Available(registry))
+            {
+                if (effective.Available(previous))
+                    throw new SceneFormatException($"Entity {entity.Id}: missing component {effective.Id} v{effective.Version}.");
                 continue;
             }
-            try { registry.Find(record.Id).Validate(record.Data); }
+            try { registry.Find(effective.Id).Validate(effective.Data); }
             catch (InvalidDataException e) { throw new SceneFormatException($"Entity {entity.Id}: {e.Message}", e); }
         }
+
+        // Commit planned legacy parent migrations atomically only after ALL component validations succeed.
+        foreach (var (entity, migrated) in plannedParentMigrations)
+            entity.SetRawComponent(SceneParentLinks.ComponentId, migrated);
     }
 }

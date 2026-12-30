@@ -708,29 +708,53 @@ namespace Scripting.Managed.Scene
                 if (!srcById.TryGetValue(link.SourceEntityId, out var srcEntity)) continue;
 
                 bool isRoot = topRoots.Contains(member.Id);
+                var overrides = link.NormalizedOverrides();
+                string parentCompKey = SceneInstanceOverrides.Component(SceneParentLinks.ComponentId);
+                bool hasUnportableParent = false;
+                string unportableReason = null;
+                foreach (string k in overrides)
+                {
+                    if (!string.Equals(k, parentCompKey, StringComparison.Ordinal)) continue;
+                    if (!SceneParentLinks.TryReadParentId(member, out string extParent, out string conflict))
+                    {
+                        hasUnportableParent = true;
+                        unportableReason = $"已跳过回写实体 '{member.Name}' 的异常父引用与关联本地变换：{conflict}";
+                    }
+                    else if (!string.IsNullOrEmpty(extParent) && !runtimeToSrc.ContainsKey(extParent))
+                    {
+                        hasUnportableParent = true;
+                        unportableReason = $"已跳过回写实体 '{member.Name}' 的外部父引用 '{extParent}' 及关联本地变换：目标父实体不属于同一子场景实例，保留为当前实例级覆盖以避免污染源模板。";
+                    }
+                    break;
+                }
+                if (hasUnportableParent)
+                {
+                    applyDiagnostics.Add(new SceneSyncDiagnostic(
+                        SceneSyncDiagnosticKind.UnportableExternalReference,
+                        instanceId,
+                        sourceScene.AssetGuid,
+                        resolvedRel,
+                        unportableReason));
+                }
+
                 var remainingOverrides = new List<string>();
-                foreach (string key in link.NormalizedOverrides())
+                foreach (string key in overrides)
                 {
                     if (key == SceneInstanceOverrides.TransformPosition && isRoot && !applyRootPosition)
                     {
                         remainingOverrides.Add(key);
                         continue;
                     }
-                    // Guard B5: Do not leak external runtime UUIDs (cross-instance or normal-entity parents) into source templates.
-                    if (string.Equals(key, SceneInstanceOverrides.Component(SceneParentLinks.ComponentId), StringComparison.Ordinal))
+                    // Guard B5: When an entity is reparented to an external parent (or has a conflicting parent record),
+                    // skip writing back both transform.parent AND its external-parent-space local transform overrides.
+                    if (hasUnportableParent &&
+                        (string.Equals(key, parentCompKey, StringComparison.Ordinal) ||
+                         key == SceneInstanceOverrides.TransformPosition ||
+                         key == SceneInstanceOverrides.TransformRotation ||
+                         key == SceneInstanceOverrides.TransformScale))
                     {
-                        string extParent = SceneParentLinks.ReadParentId(member);
-                        if (!string.IsNullOrEmpty(extParent) && !runtimeToSrc.ContainsKey(extParent))
-                        {
-                            remainingOverrides.Add(key);
-                            applyDiagnostics.Add(new SceneSyncDiagnostic(
-                                SceneSyncDiagnosticKind.UnportableExternalReference,
-                                instanceId,
-                                sourceScene.AssetGuid,
-                                resolvedRel,
-                                $"已跳过回写实体 '{member.Name}' 的外部父引用 '{extParent}'：目标父实体不属于同一子场景实例，保留为当前实例级覆盖以避免污染源模板。"));
-                            continue;
-                        }
+                        remainingOverrides.Add(key);
+                        continue;
                     }
                     ApplySingleOverrideToSource(member, srcEntity, key, runtimeToSrc);
                 }

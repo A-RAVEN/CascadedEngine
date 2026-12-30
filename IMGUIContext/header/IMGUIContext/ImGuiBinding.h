@@ -234,7 +234,8 @@ namespace imgui_display
 	private:
 		static bool IsValidDragDropType(castl::string const& payloadType)
 		{
-			return !payloadType.empty() && payloadType[0] != '_' && payloadType.size() <= 31;
+			return !payloadType.empty() && payloadType[0] != '_' && payloadType.size() <= 31 &&
+			       payloadType.find('\0') == castl::string::npos;
 		}
 
 		static void BeginInput(castl::string const& label)
