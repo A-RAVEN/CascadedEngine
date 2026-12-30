@@ -387,7 +387,12 @@ internal sealed class EditorAssetReimporter : IDisposable
             {
                 string srcFull = Path.Combine(m_sourceRoot, item.SourceRel.Replace('/', Path.DirectorySeparatorChar));
                 if (File.Exists(srcFull)) continue; // Source reappeared before Play ended!
-                string prodFull = Path.Combine(m_assetRoot, item.ProductRel.Replace('/', Path.DirectorySeparatorChar));
+                if (!TryResolveSafeProductPath(item.ProductRel, out _, out string prodFull, out string prodErr))
+                {
+                    RecordError(item.SourceRel, prodErr);
+                    lock (m_cacheLock) { cacheDirty |= m_cache.Remove(item.SourceRel); }
+                    continue;
+                }
                 if (!File.Exists(prodFull))
                 {
                     lock (m_cacheLock) { cacheDirty |= m_cache.Remove(item.SourceRel); }
@@ -444,11 +449,18 @@ internal sealed class EditorAssetReimporter : IDisposable
                 {
                     if (reloadGameAsset != null)
                     {
-                        var (skippedDirty, err) = reloadGameAsset(rel);
-                        if (skippedDirty && !string.IsNullOrEmpty(err))
-                            Host.LogFromEditor("[资产热重载] " + err);
-                        else if (!string.IsNullOrEmpty(err))
-                            RecordError(rel, err);
+                        try
+                        {
+                            var (skippedDirty, err) = reloadGameAsset(rel);
+                            if (skippedDirty && !string.IsNullOrEmpty(err))
+                                Host.LogFromEditor("[资产热重载] " + err);
+                            else if (!string.IsNullOrEmpty(err))
+                                RecordError(rel, err);
+                        }
+                        catch (Exception ex)
+                        {
+                            RecordError(rel, ex.Message);
+                        }
                     }
                 }
             }
@@ -583,13 +595,30 @@ internal sealed class EditorAssetReimporter : IDisposable
             }
         }
 
+        bool singleRoot = m_assetWatcher == null;
+        var effectiveAssetChanges = new HashSet<string>(assetChanges, StringComparer.OrdinalIgnoreCase);
+        var effectiveAssetDeletes = new HashSet<string>(assetDeletes, StringComparer.OrdinalIgnoreCase);
+        if (singleRoot)
+        {
+            foreach (string del in srcDeletes)
+            {
+                if (!AssetMeta.IsMetaPath(del) && !IgnoredAssetExts.Contains(Path.GetExtension(del)))
+                    effectiveAssetDeletes.Add(del);
+            }
+        }
+
         // 2. Process source creations/modifications via dynamic reimporter lookup.
         foreach (string srcRel in expandedSrcChanges.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
         {
             ct.ThrowIfCancellationRequested();
             string ext = Path.GetExtension(srcRel);
             var reimporter = AssetTypeCapabilities.FindReimporterForExtension(ext);
-            if (reimporter == null) continue;
+            if (reimporter == null)
+            {
+                if (singleRoot && !IgnoredAssetExts.Contains(ext))
+                    effectiveAssetChanges.Add(srcRel);
+                continue;
+            }
 
             string srcFull = Path.Combine(m_sourceRoot, srcRel.Replace('/', Path.DirectorySeparatorChar));
             if (!File.Exists(srcFull)) continue;
@@ -605,14 +634,18 @@ internal sealed class EditorAssetReimporter : IDisposable
             string metaFull = AssetMeta.MetaPathFor(srcFull);
             string metaHash = File.Exists(metaFull) ? (TryComputeSha256(metaFull, ct) ?? string.Empty) : string.Empty;
 
-            string prodRel;
-            try { prodRel = reimporter.GetProductRelativePath(srcRel).Replace('\\', '/').TrimStart('/'); }
+            string rawProdRel;
+            try { rawProdRel = reimporter.GetProductRelativePath(srcRel); }
             catch (Exception ex)
             {
                 RecordError(srcRel, ex.Message);
                 continue;
             }
-            string prodFull = Path.Combine(m_assetRoot, prodRel.Replace('/', Path.DirectorySeparatorChar));
+            if (!TryResolveSafeProductPath(rawProdRel, out string prodRel, out string prodFull, out string pathErr))
+            {
+                RecordError(srcRel, pathErr);
+                continue;
+            }
 
             CacheEntry existing;
             lock (m_cacheLock) m_cache.TryGetValue(srcRel, out existing);
@@ -667,7 +700,27 @@ internal sealed class EditorAssetReimporter : IDisposable
         if (cacheDirty) SaveCacheSafe();
 
         // 3. Process external CAAssets/ changes & deletions (skipping self-written echoes).
-        foreach (string rel in assetChanges)
+        var expandedAssetChanges = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string rel in effectiveAssetChanges)
+        {
+            ct.ThrowIfCancellationRequested();
+            string full = Path.Combine(m_assetRoot, rel.Replace('/', Path.DirectorySeparatorChar));
+            if (Directory.Exists(full))
+            {
+                foreach (string child in EnumerateSafeFiles(full))
+                {
+                    if (TryNormalizeRelative(m_assetRoot, child, out string childRel) &&
+                        !IgnoredAssetExts.Contains(Path.GetExtension(childRel)))
+                        expandedAssetChanges.Add(childRel);
+                }
+            }
+            else if (File.Exists(full))
+            {
+                expandedAssetChanges.Add(rel);
+            }
+        }
+
+        foreach (string rel in expandedAssetChanges)
         {
             ct.ThrowIfCancellationRequested();
             string full = Path.Combine(m_assetRoot, rel.Replace('/', Path.DirectorySeparatorChar));
@@ -676,7 +729,11 @@ internal sealed class EditorAssetReimporter : IDisposable
             if (diskHash == null)
             {
                 needRetryLater = true;
-                lock (m_queueLock) m_pendingAssetChanges.Add(rel);
+                lock (m_queueLock)
+                {
+                    if (singleRoot) m_pendingSourceChanges.Add(rel);
+                    else m_pendingAssetChanges.Add(rel);
+                }
                 continue;
             }
             if (IsSuppressedSelfWrite(rel, diskHash))
@@ -684,7 +741,7 @@ internal sealed class EditorAssetReimporter : IDisposable
             lock (m_readyLock) m_readyChangedAssets.Add(rel);
         }
 
-        foreach (string rel in assetDeletes)
+        foreach (string rel in effectiveAssetDeletes)
         {
             ct.ThrowIfCancellationRequested();
             if (IsSuppressedSelfDelete(rel))
@@ -694,6 +751,64 @@ internal sealed class EditorAssetReimporter : IDisposable
 
         if (needRetryLater)
             ScheduleDebounce();
+    }
+
+    private bool TryResolveSafeProductPath(string rawProductRel, out string normProductRel, out string fullProductPath, out string error)
+    {
+        normProductRel = null;
+        fullProductPath = null;
+        error = null;
+        if (string.IsNullOrWhiteSpace(rawProductRel))
+        {
+            error = "导入器返回了空的产物相对路径";
+            return false;
+        }
+        string trimmed = rawProductRel.Trim();
+        if (Path.IsPathRooted(trimmed))
+        {
+            error = $"导入器产物路径不能为绝对路径：{rawProductRel}";
+            return false;
+        }
+        string normalized = trimmed.Replace('\\', '/');
+        string[] segments = normalized.Split('/');
+        foreach (string seg in segments)
+        {
+            if (seg.Length == 0 || seg == "." || seg == ".." ||
+                seg.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                seg.Equals("obj", StringComparison.OrdinalIgnoreCase) ||
+                seg.Equals("bin", StringComparison.OrdinalIgnoreCase) ||
+                seg.Equals(".cascaded", StringComparison.OrdinalIgnoreCase) ||
+                seg.Equals("CAAssets.shader-manifests", StringComparison.OrdinalIgnoreCase))
+            {
+                error = $"导入器产物路径包含非法或受限段：{rawProductRel}";
+                return false;
+            }
+        }
+        string ext = Path.GetExtension(normalized);
+        if (AssetMeta.IsMetaPath(normalized) || IgnoredAssetExts.Contains(ext))
+        {
+            error = $"导入器不允许写入受保护后缀：{rawProductRel}";
+            return false;
+        }
+        try
+        {
+            string candidate = Path.GetFullPath(Path.Combine(m_assetRoot, normalized.Replace('/', Path.DirectorySeparatorChar)));
+            var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            string prefix = m_assetRoot + Path.DirectorySeparatorChar;
+            if (!candidate.StartsWith(prefix, cmp))
+            {
+                error = $"导入器产物路径越界逃逸出 CAAssets 根目录：{rawProductRel}";
+                return false;
+            }
+            normProductRel = normalized;
+            fullProductPath = candidate;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = $"导入器产物路径无效（{rawProductRel}）：{ex.Message}";
+            return false;
+        }
     }
 
     private void RecordError(string path, string message)

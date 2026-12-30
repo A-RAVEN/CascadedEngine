@@ -7,6 +7,29 @@ using Scripting.Generated.Bindings.ResourceManagement;
 
 namespace Scripting.Managed.Assets;
 
+internal interface IAssetInspectorDocument
+{
+    string Root { get; }
+    string Key { get; }
+    string TypeId { get; }
+    bool Dirty { get; }
+    long Revision { get; }
+    int UndoCount { get; }
+    int RedoCount { get; }
+    string ContinuousField { get; }
+    GeneratedAssetCodec Codec { get; }
+    JsonElement Data { get; }
+    bool SetField(string field, JsonElement value);
+    void PreviewField(string field, JsonElement value);
+    void EndContinuous(bool cancel);
+    bool Undo();
+    bool Redo();
+    bool Restore();
+    void Save();
+    void Close(bool discard = false);
+    void ReleaseForExternalReload();
+}
+
 public sealed partial class AssetDatabase
 {
     // Opening an unregistered source is a read operation. Only a successful edit starts publication.
@@ -35,7 +58,7 @@ public sealed partial class AssetDatabase
 
     public long ContentRevision(string key) => RegisteredValue(key).Slot?.Revision ?? 0;
 
-    public sealed partial class AssetDocument
+    public sealed partial class AssetDocument : IAssetInspectorDocument
     {
         private readonly AssetDatabase db;
         private readonly string products;
@@ -183,6 +206,34 @@ public sealed partial class AssetDatabase
                         throw new InvalidOperationException("无法归还写入权");
                     slot.Editor = null;
                 }
+                closed = true;
+                OpenDocuments.Remove(this);
+            }
+        }
+
+        /// <summary>
+        /// 外部磁盘已合法改写干净文档时安全解除编辑占用：归还自动序列化权并清零 slot.Editor，
+        /// 不执行 ValueOnClose 的旧磁盘字节比对（避免外部合法格式化 JSON 触发 IOException）。
+        /// </summary>
+        public void ReleaseForExternalReload() => ReleaseForExternalReloadCore();
+
+        internal void ReleaseForExternalReloadCore()
+        {
+            lock (SceneIO)
+            {
+                if (closed) return;
+                if (Dirty || drag != null)
+                    throw new InvalidOperationException("不能对存在未保存修改的文档执行外部重载释放");
+                if (ownsWrites)
+                {
+                    var slot = CheckedSlot();
+                    if (slot != null && !db.m_registry.SetAutomaticSerialization(Key, registration, true))
+                        throw new InvalidOperationException("无法归还写入权");
+                    if (slot != null)
+                        slot.Editor = null;
+                    ownsWrites = false;
+                }
+                drag = null;
                 closed = true;
                 OpenDocuments.Remove(this);
             }

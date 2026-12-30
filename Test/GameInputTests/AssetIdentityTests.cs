@@ -237,6 +237,11 @@ internal static class AssetIdentityTests
         catch (ArgumentException) { threwOverride = true; }
         Require(threwOverride, "Overriding built-in .scene must throw");
 
+        bool threwMeta = false;
+        try { AssetTypeCapabilities.RegisterIdentityPolicy(new AssetIdentityPolicy(".meta", AssetIdentityStorageMode.None, AssetTargetRoot.SourceFiles)); }
+        catch (ArgumentException) { threwMeta = true; }
+        Require(threwMeta, "Registering .meta policy must throw");
+
         // 9d. Stage / ActivateStage / ClearForOwner hot-reload lifecycle + shared-extension creators
         using (AssetTypeCapabilities.Stage(101))
         {
@@ -315,5 +320,38 @@ internal static class AssetIdentityTests
         catch (ArgumentException) { threwSceneToMat = true; }
         Require(threwSceneToMat && File.Exists(scFile) && !File.Exists(Path.Combine(splitAssets, "Demo.mat")),
             "EmbeddedHeader .scene -> .mat extension change must throw");
+
+        // EnsureIdentity MUST throw on None-policy types (.cs and .rml)
+        bool threwEnsureCs = false;
+        try { AssetIdentityIndex.EnsureIdentity(splitSrc, "Logic.cs"); }
+        catch (InvalidOperationException) { threwEnsureCs = true; }
+        Require(threwEnsureCs, "EnsureIdentity must throw on None-policy .cs");
+
+        bool threwEnsureRml = false;
+        try { AssetIdentityIndex.EnsureIdentity(splitAssets, "Hud.rml"); }
+        catch (InvalidOperationException) { threwEnsureRml = true; }
+        Require(threwEnsureRml, "EnsureIdentity must throw on None-policy .rml");
+
+        // CAAssets rootHint enforcement in RenameEntry & DuplicateEntry (M1):
+        // Unregistered non-JSON file in CAAssets resolves as None -> renaming to .rml (None + RuntimeAssets) MUST succeed,
+        // while renaming or duplicating to .png (SidecarMeta + SourceFiles) MUST be rejected!
+        Directory.CreateDirectory(Path.Combine(splitAssets, "Data"));
+        string customAsset = Path.Combine(splitAssets, "Data", "Config.custom");
+        File.WriteAllText(customAsset, "plain text config");
+        bool threwCustomToPng = false;
+        try { AssetDatabase.RenameEntry(splitAssets, "Data/Config.custom", "Config.png", products); }
+        catch (ArgumentException) { threwCustomToPng = true; }
+        Require(threwCustomToPng && File.Exists(customAsset) && !File.Exists(Path.Combine(splitAssets, "Data", "Config.png")),
+            "CAAssets unregistered file -> SourceFiles .png rename must throw");
+
+        bool threwDupCustomToPng = false;
+        try { AssetDatabase.DuplicateEntry(splitAssets, "Data/Config.custom", "ConfigCopy.png", products); }
+        catch (ArgumentException) { threwDupCustomToPng = true; }
+        Require(threwDupCustomToPng && !File.Exists(Path.Combine(splitAssets, "Data", "ConfigCopy.png")),
+            "CAAssets unregistered file -> SourceFiles .png duplicate must throw");
+
+        string renamedRml = AssetDatabase.RenameEntry(splitAssets, "Data/Config.custom", "Config.rml", products);
+        Require(renamedRml == "Data/Config.rml" && File.Exists(Path.Combine(splitAssets, "Data", "Config.rml")),
+            "CAAssets unregistered file (None) -> .rml (None + RuntimeAssets) rename must succeed");
     }
 }

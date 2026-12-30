@@ -16,6 +16,7 @@ CTestTestfile.cmake
 **/CAAssets/**/*.res
 CAAssets.shader-manifests/
 **/.cascaded/shader-reload/
+**/.cascaded/asset-import-cache.json
 _deps
 /.vs/
 /out/

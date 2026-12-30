@@ -144,6 +144,27 @@ def main() -> int:
         pol_errs = [e for e in errs if "E_INVALID_IDENTITY_POLICY" in e]
         require(len(pol_errs) == 3, f"Expected 3 E_INVALID_IDENTITY_POLICY errors, got {errs}")
 
+        # 10. Malformed EditorProject.json (broken JSON & non-object root) must fail non-zero with E_INVALID_IDENTITY_POLICY
+        bad_json_proj = root / "BadManifestJson"
+        shutil.copytree(clean, bad_json_proj)
+        (bad_json_proj / "EditorProject.json").write_text("{broken json", encoding="utf-8")
+        errs, _ = validate_project(bad_json_proj)
+        require(any("E_INVALID_IDENTITY_POLICY" in e for e in errs), f"Broken EditorProject.json must fail: {errs}")
+
+        bad_root_proj = root / "BadManifestRoot"
+        shutil.copytree(clean, bad_root_proj)
+        (bad_root_proj / "EditorProject.json").write_text("[]", encoding="utf-8")
+        errs, _ = validate_project(bad_root_proj)
+        require(any("E_INVALID_IDENTITY_POLICY" in e for e in errs), f"Non-object EditorProject.json must fail: {errs}")
+
+        # 11. Unknown extension structured [GameAsset] JSON envelope ({type, version, data}) + .meta in CAResources must fail E_DISALLOWED_META
+        env_proj = root / "EnvelopeMeta"
+        shutil.copytree(clean, env_proj)
+        write_json(env_proj / "CAResources" / "Custom.weird", {"type": "demo.weird", "version": 1, "data": {"x": 1}})
+        write_json(env_proj / "CAResources" / "Custom.weird.meta", {"formatVersion": 1, "guid": str(uuid.uuid4())})
+        errs, _ = validate_project(env_proj)
+        require(any("E_DISALLOWED_META" in e and "Custom.weird.meta" in e for e in errs), f"Structured envelope .meta must fail E_DISALLOWED_META: {errs}")
+
         require(DEFAULT_IDENTITY_POLICIES[".scene"] == ("embeddedHeader", "assets"), "Built-in .scene policy mismatch")
         require(DEFAULT_IDENTITY_POLICIES[".rml"] == ("none", "assets"), "Built-in .rml policy mismatch")
         require(DEFAULT_IDENTITY_POLICIES[".cs"] == ("none", "source"), "Built-in .cs policy mismatch")

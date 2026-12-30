@@ -1281,6 +1281,30 @@ namespace Scripting.Managed
             return s_gameAssets = new Assets.AssetDatabase(registry, installLegacyFactories: true);
         }
 
+        internal static bool TryGetGameAssets(out Assets.AssetDatabase db)
+        {
+            if (s_gameAssets != null)
+            {
+                db = s_gameAssets;
+                return true;
+            }
+            if (s_api == null)
+            {
+                db = null;
+                return false;
+            }
+            try
+            {
+                db = GameAssets();
+                return db != null;
+            }
+            catch
+            {
+                db = null;
+                return false;
+            }
+        }
+
         private delegate void ResourceBinder(byte* table);
         private static void BindResourceTable(uint id, ResourceBinder bind)
         {

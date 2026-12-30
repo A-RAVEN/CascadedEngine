@@ -174,6 +174,8 @@ public abstract class GeneratedAssetCodec
     {
         try
         {
+            if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+                bytes = bytes[3..];
             // Remember the data slice so a type header appearing after it works without a DOM.
             var reader = new Utf8JsonReader(bytes);
             if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) throw new JsonException("Expected asset object.");

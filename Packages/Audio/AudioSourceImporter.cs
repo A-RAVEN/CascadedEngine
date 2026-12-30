@@ -76,9 +76,9 @@ public static class AudioSourceImporter
             ulong loopEnd = imp.TryGetProperty("loopEndFrame", out var leEl) && leEl.ValueKind == JsonValueKind.Number && leEl.TryGetUInt64(out ulong le) ? le : 0;
             return new AudioImportSettings(mode, forceMono, rate, loopStart, loopEnd);
         }
-        catch (Exception)
+        catch (JsonException ex)
         {
-            return defaults;
+            throw new InvalidDataException($"音频导入配置 .meta JSON 无效：{metaPath}（{ex.Message}）", ex);
         }
     }
 

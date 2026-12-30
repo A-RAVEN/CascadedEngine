@@ -23,6 +23,8 @@ namespace Scripting.Managed.Assets
         /// <summary>Game-side database for the active host resource registry.</summary>
         public static AssetDatabase Current => Host.GameAssets();
 
+        internal static bool TryGetCurrent(out AssetDatabase db) => Host.TryGetGameAssets(out db);
+
         private readonly IResourceRegistry m_registry;
         private readonly bool installLegacyFactories;
         private static readonly ConditionalWeakTable<IResourceRegistry, Dictionary<string, ulong>> Installed = new();
@@ -193,16 +195,34 @@ namespace Scripting.Managed.Assets
             return AssetFactoryBase.WithPrepared(codec.Id, value, () => CreateRegistered(codec.Id, path));
         }
 
-        // Scene consumers borrow disk data without replacing a shared registry entry.
-        /// <summary>原地热重载已登记的 [GameAsset]（保活 GameResourceSlot 与 AssetHandle 句柄）；若文件未登记则跳过。</summary>
-        internal bool TryReloadGameAssetInPlace(string path, out string error)
+        /// <summary>在关闭干净编辑文档前预校验外部磁盘上的 [GameAsset] 文件是否可正常解码。</summary>
+        internal static bool TryValidateExternalGameAssetFile(string fullPath, string key, string expectedTypeId, out string error)
         {
             error = null;
-            if (string.IsNullOrWhiteSpace(path) || !m_registry.HasResource(path))
+            try
+            {
+                byte[] bytes = ReadAllBytes(key, fullPath);
+                GeneratedAssetCodec.Decode(bytes, key, out var codec);
+                if (!string.IsNullOrEmpty(expectedTypeId) &&
+                    !string.Equals(codec.Id, expectedTypeId, StringComparison.Ordinal))
+                {
+                    error = $"资产类型变更（期望 {expectedTypeId}，实际 {codec.Id}）";
+                    return false;
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
                 return false;
-            var entries = GameResourceReload.Entries.GetOrCreateValue(m_registry);
-            if (!entries.TryGetValue(path, out var entry) || !entry.Slot.TryGetTarget(out var slot))
-                return false;
+            }
+        }
+
+        /// <summary>原地更新单个 GameResourceSlot 的载荷与 Revision（保活 AssetHandle；失败时旧载荷不变）。</summary>
+        internal static bool TryReloadSlotInPlace(GameResourceSlot slot, string expectedType, string path, string fullPath, out string error)
+        {
+            error = null;
+            if (slot == null) return false;
             if (slot.Editor != null)
             {
                 error = $"资产正由编辑文档管理：{path}";
@@ -210,23 +230,61 @@ namespace Scripting.Managed.Assets
             }
             try
             {
-                string fullPath = m_registry.GetResourceFullPath(path);
                 byte[] bytes = ReadAllBytes(path, fullPath);
                 var decoded = GeneratedAssetCodec.Decode(bytes, path, out var codec);
-                if (string.Equals(entry.Type, codec.Id, StringComparison.Ordinal))
+                if (!string.Equals(expectedType, codec.Id, StringComparison.Ordinal))
                 {
-                    slot.Payload = decoded;
-                    System.Threading.Interlocked.Increment(ref slot.Revision);
-                    return true;
+                    error = $"资产类型不匹配（期望 {expectedType}，实际 {codec.Id}）";
+                    return false;
                 }
-                PrepareReplacement(codec.Id, path);
-                AssetFactoryBase.WithPrepared(codec.Id, decoded, () => CreateRegistered(codec.Id, path));
+                slot.Payload = decoded;
+                System.Threading.Interlocked.Increment(ref slot.Revision);
                 return true;
             }
             catch (Exception ex)
             {
                 error = ex.Message;
                 return false;
+            }
+        }
+
+        // Scene consumers borrow disk data without replacing a shared registry entry.
+        /// <summary>原地热重载已登记的 [GameAsset]（保活 GameResourceSlot 与 AssetHandle 句柄）；若文件未登记则跳过。</summary>
+        internal bool TryReloadGameAssetInPlace(string path, out string error)
+        {
+            error = null;
+            if (string.IsNullOrWhiteSpace(path) || !m_registry.HasResource(path))
+                return false;
+            lock (SceneIO)
+            {
+                var entries = GameResourceReload.Entries.GetOrCreateValue(m_registry);
+                if (!entries.TryGetValue(path, out var entry) || !entry.Slot.TryGetTarget(out var slot))
+                    return false;
+                if (slot.Editor != null)
+                {
+                    error = $"资产正由编辑文档管理：{path}";
+                    return false;
+                }
+                try
+                {
+                    string fullPath = m_registry.GetResourceFullPath(path);
+                    byte[] bytes = ReadAllBytes(path, fullPath);
+                    var decoded = GeneratedAssetCodec.Decode(bytes, path, out var codec);
+                    if (string.Equals(entry.Type, codec.Id, StringComparison.Ordinal))
+                    {
+                        slot.Payload = decoded;
+                        System.Threading.Interlocked.Increment(ref slot.Revision);
+                        return true;
+                    }
+                    PrepareReplacement(codec.Id, path);
+                    AssetFactoryBase.WithPrepared(codec.Id, decoded, () => CreateRegistered(codec.Id, path));
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    error = ex.Message;
+                    return false;
+                }
             }
         }
 

@@ -264,6 +264,13 @@ public sealed partial class AssetDatabase
             throw new ArgumentException(
                 $"禁止通过改后缀跨根目录归属变更资产类型：{oldKey}（{oldPol.TargetRoot}）-> {newKey}（{newPol.TargetRoot}）");
         }
+        if (rootHint.HasValue &&
+            AssetTypeCapabilities.TryResolvePolicy(newKey, out var targetPol) &&
+            targetPol.TargetRoot != rootHint.Value)
+        {
+            throw new ArgumentException(
+                $"禁止在 {rootHint.Value} 根目录下将文件改后缀为归属 {targetPol.TargetRoot} 的扩展名：{oldKey} -> {newKey}");
+        }
     }
 
     internal static string RenameEntry(string contentRoot, string relativePath, string newName,
@@ -299,7 +306,11 @@ public sealed partial class AssetDatabase
                 throw new ArgumentException("新名称与原名称相同");
 
             if (isFile)
-                ValidateExtensionChange(oldKey, source, newKey);
+            {
+                AssetTargetRoot? rootHint = AssetIdentityIndex.InferRootHint(
+                    Path.TrimEndingDirectorySeparator(Path.GetFullPath(contentRoot)), null);
+                ValidateExtensionChange(oldKey, source, newKey, rootHint);
+            }
 
             string dest = AuthoringPath(contentRoot, newKey);
             if (File.Exists(dest) || Directory.Exists(dest))
@@ -563,7 +574,9 @@ public sealed partial class AssetDatabase
             if (string.Equals(oldKey, newKey, cmp))
                 throw new ArgumentException("副本名称不能与原文件相同");
 
-            ValidateExtensionChange(oldKey, source, newKey);
+            AssetTargetRoot? dupRootHint = AssetIdentityIndex.InferRootHint(
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(contentRoot)), null);
+            ValidateExtensionChange(oldKey, source, newKey, dupRootHint);
 
             string dest = AuthoringPath(contentRoot, newKey);
             if (File.Exists(dest) || Directory.Exists(dest))

@@ -58,7 +58,7 @@ public sealed class AssetIdentityIndex
         m_conflicts = duplicates.ToDictionary(d => d.Guid, d => d.Paths, StringComparer.OrdinalIgnoreCase);
     }
 
-    private static AssetTargetRoot? InferRootHint(string fullRoot, AssetTargetRoot? explicitHint)
+    internal static AssetTargetRoot? InferRootHint(string fullRoot, AssetTargetRoot? explicitHint)
     {
         if (explicitHint.HasValue) return explicitHint;
         string leaf = Path.GetFileName(fullRoot);

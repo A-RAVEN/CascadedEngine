@@ -74,6 +74,18 @@ public sealed class AudioSceneWorld : IDisposable
                 break;
             }
         }
+        if (!touchedAudio)
+        {
+            foreach (string rel in ev.DeletedAssetPaths)
+            {
+                if (rel.EndsWith(".cue", StringComparison.OrdinalIgnoreCase) ||
+                    rel.EndsWith(".aud", StringComparison.OrdinalIgnoreCase))
+                {
+                    touchedAudio = true;
+                    break;
+                }
+            }
+        }
         if (touchedAudio && !string.IsNullOrWhiteSpace(productRoot) && System.IO.Directory.Exists(productRoot))
         {
             try { identityIndex = AssetIdentityIndex.Build(productRoot); }

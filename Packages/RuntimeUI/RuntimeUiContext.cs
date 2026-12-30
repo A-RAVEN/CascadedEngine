@@ -92,42 +92,49 @@ public sealed class RuntimeUiContext : IDisposable
 
     private void OnAssetsReloaded(AssetReloadEvent ev)
     {
-        if (ev == null || ev.ChangedAssetPaths.Count == 0 || string.IsNullOrEmpty(contentRoot))
+        if (ev == null ||
+            (ev.ChangedAssetPaths.Count == 0 && ev.DeletedAssetPaths.Count == 0) ||
+            string.IsNullOrEmpty(contentRoot))
             return;
         List<uint> toReload = null;
         lock (gate)
         {
             if (disposed || handle == 0 || watchedDocs.Count == 0) return;
-            foreach (string rel in ev.ChangedAssetPaths)
+            void CollectMatches(System.Collections.Generic.IReadOnlyList<string> paths)
             {
-                if (string.IsNullOrWhiteSpace(rel)) continue;
-                if (!rel.EndsWith(".rml", StringComparison.OrdinalIgnoreCase) &&
-                    !rel.EndsWith(".rcss", StringComparison.OrdinalIgnoreCase))
-                    continue;
-                string normRel = rel.Replace('\\', '/').TrimStart('/');
-                string fullChanged = Path.GetFullPath(Path.Combine(contentRoot, normRel.Replace('/', Path.DirectorySeparatorChar)));
-                foreach (var doc in watchedDocs.Values)
+                foreach (string rel in paths)
                 {
-                    bool matched = string.Equals(doc.RelativePath.Replace('\\', '/').TrimStart('/'), normRel, StringComparison.OrdinalIgnoreCase);
-                    if (!matched)
+                    if (string.IsNullOrWhiteSpace(rel)) continue;
+                    if (!rel.EndsWith(".rml", StringComparison.OrdinalIgnoreCase) &&
+                        !rel.EndsWith(".rcss", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    string normRel = rel.Replace('\\', '/').TrimStart('/');
+                    string fullChanged = Path.GetFullPath(Path.Combine(contentRoot, normRel.Replace('/', Path.DirectorySeparatorChar)));
+                    foreach (var doc in watchedDocs.Values)
                     {
-                        foreach (string w in doc.WatchedFiles)
+                        bool matched = string.Equals(doc.RelativePath.Replace('\\', '/').TrimStart('/'), normRel, StringComparison.OrdinalIgnoreCase);
+                        if (!matched)
                         {
-                            if (string.Equals(Path.GetFullPath(w), fullChanged, StringComparison.OrdinalIgnoreCase))
+                            foreach (string w in doc.WatchedFiles)
                             {
-                                matched = true;
-                                break;
+                                if (string.Equals(Path.GetFullPath(w), fullChanged, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    matched = true;
+                                    break;
+                                }
                             }
                         }
-                    }
-                    if (matched)
-                    {
-                        toReload ??= new List<uint>();
-                        if (!toReload.Contains(doc.DocId))
-                            toReload.Add(doc.DocId);
+                        if (matched)
+                        {
+                            toReload ??= new List<uint>();
+                            if (!toReload.Contains(doc.DocId))
+                                toReload.Add(doc.DocId);
+                        }
                     }
                 }
             }
+            CollectMatches(ev.ChangedAssetPaths);
+            CollectMatches(ev.DeletedAssetPaths);
         }
         if (toReload != null)
         {

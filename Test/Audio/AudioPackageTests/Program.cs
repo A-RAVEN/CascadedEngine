@@ -544,6 +544,19 @@ internal static class Program
                 }));
             PumpUntil(() => watcher.ReimportCount >= 2 && AudioSourceImporter.ReadHeader(audPath).Channels == 1);
             Require(AudioSourceImporter.ReadHeader(audPath).Channels == 1, "Editing Ping.wav.meta forceMono did not reimport as mono");
+            byte[] monoBytes = File.ReadAllBytes(audPath);
+
+            // Corrupt .meta JSON must surface an error and preserve existing mono Ping.aud intact!
+            long errBeforeBadMeta = watcher.ErrorCount;
+            File.WriteAllText(AssetMeta.MetaPathFor(wavPath), "{corrupt meta json");
+            PumpUntil(() => watcher.ErrorCount > errBeforeBadMeta);
+            Require(watcher.ErrorCount > errBeforeBadMeta, "Corrupt Ping.wav.meta should increment ErrorCount");
+            Require(File.ReadAllBytes(audPath).AsSpan().SequenceEqual(monoBytes), "Corrupt Ping.wav.meta damaged existing Ping.aud");
+
+            // Deleting corrupt .meta recovers cleanly back to default stereo!
+            File.Delete(AssetMeta.MetaPathFor(wavPath));
+            PumpUntil(() => AudioSourceImporter.ReadHeader(audPath).Channels == 2);
+            Require(AudioSourceImporter.ReadHeader(audPath).Channels == 2, "Deleting corrupt .meta did not recover stereo Ping.aud");
 
             // Verify AudioEngineRuntime + AudioSceneWorld clip invalidation on AssetHotReloadHub push
             using var rt = new AudioEngineRuntime(AudioDeviceMode.Offline);

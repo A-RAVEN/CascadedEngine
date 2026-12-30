@@ -478,11 +478,14 @@ def main(argv: list[str] | None = None) -> int:
 
         reimp_readings = logs_dir / "asset_reimport_readings.txt"
         reimp_log = logs_dir / "asset_reimport_editor.log"
+        reimp_tmp = work_root / "reimp_tmp"
+        reimp_tmp.mkdir(parents=True, exist_ok=True)
         with reimp_log.open("wb") as log_fh:
             reimp_proc = subprocess.Popen(
                 [str(editor_exe), "--project", str(twod_dir), "--backend", "vulkan", "--headless", "6000"],
                 cwd=projects_root,
                 env=clean_env({
+                    "CASCADED_TMP_DIR": str(reimp_tmp),
                     "CASCADED_EDITOR_READINGS_FILE": str(reimp_readings),
                     "CASCADED_EDITOR_FRAME_DIAGNOSTICS": "1",
                     "CASCADED_ASSET_WATCH_DEBOUNCE_MS": "50",
@@ -511,6 +514,8 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 base_cnt = int(base_r.get("asset_reimport_count", "0") or "0")
                 base_gen = int(base_r.get("asset_hot_reload_gen", "0") or "0")
+                iso_assets = reimp_tmp / f"ed-{reimp_proc.pid}" / "CAAssets"
+                require(iso_assets.is_dir(), f"Isolated headless CAAssets root missing: {iso_assets}")
 
                 # Add valid PNG + OBJ into CAResources/ while editor is running
                 live_png = twod_dir / "CAResources" / "Textures" / "LiveTile.png"
@@ -531,35 +536,61 @@ def main(argv: list[str] | None = None) -> int:
                     and int(r1.get("asset_hot_reload_gen", "0") or "0") > base_gen,
                     f"ASSET-07 live PNG/OBJ auto-reimport failed: {r1}",
                 )
+                live_tex = iso_assets / "Textures" / "LiveTile.tex"
+                live_mesh = iso_assets / "Models" / "LiveTri.mesh"
+                require(live_tex.is_file() and live_tex.read_bytes()[:4] == b"CATX", f"Expected valid CATX at {live_tex}")
+                require(live_mesh.is_file() and live_mesh.read_bytes()[:4] == b"CAMH", f"Expected valid CAMH at {live_mesh}")
+                tex_bytes_v1 = live_tex.read_bytes()
                 cnt_after_add = int(r1["asset_reimport_count"])
                 skip_before = int(r1.get("asset_reimport_skipped", "0") or "0")
 
-                # Overwrite with identical PNG -> hash skip (no redundant import)
+                # Overwrite with identical PNG -> hash skip (no redundant import) & exact .tex bytes preserved
                 live_png.write_bytes(red_png)
                 r2 = _wait_reading(lambda r: int(r.get("asset_reimport_skipped", "0") or "0") > skip_before, 15.0)
                 require(
                     int(r2.get("asset_reimport_skipped", "0") or "0") > skip_before
-                    and int(r2.get("asset_reimport_count", "0") or "0") == cnt_after_add,
+                    and int(r2.get("asset_reimport_count", "0") or "0") == cnt_after_add
+                    and live_tex.read_bytes() == tex_bytes_v1,
                     f"ASSET-07 identical PNG overwrite should skip without reimporting: {r2}",
                 )
 
-                # Overwrite with corrupt PNG -> error counter increments, editor stays alive
+                # Overwrite with corrupt PNG -> error counter increments, editor stays alive & on-disk LiveTile.tex preserved byte-for-byte
                 err_before = int(r2.get("asset_reimport_errors", "0") or "0")
                 live_png.write_bytes(b"\x89PNG\x00\x01")
                 r3 = _wait_reading(lambda r: int(r.get("asset_reimport_errors", "0") or "0") > err_before, 15.0)
                 require(
                     int(r3.get("asset_reimport_errors", "0") or "0") > err_before
-                    and "LiveTile.png" in r3.get("asset_last_error", ""),
-                    f"ASSET-07 corrupt PNG error not surfaced: {r3}",
+                    and "LiveTile.png" in r3.get("asset_last_error", "")
+                    and live_tex.read_bytes() == tex_bytes_v1,
+                    f"ASSET-07 corrupt PNG error or old-product preservation failed: {r3}",
                 )
 
-                # Recover with valid green PNG -> count increments & last_error clears
+                # Recover with valid green PNG -> count increments, last_error clears & LiveTile.tex bytes updated
                 live_png.write_bytes(_make_solid_png(30, 210, 60))
                 r4 = _wait_reading(lambda r: int(r.get("asset_reimport_count", "0") or "0") > cnt_after_add, 15.0)
                 require(
                     int(r4.get("asset_reimport_count", "0") or "0") > cnt_after_add
-                    and r4.get("asset_last_error") == "-",
+                    and r4.get("asset_last_error") == "-"
+                    and live_tex.read_bytes() != tex_bytes_v1,
                     f"ASSET-07 recovery after corrupt PNG failed: {r4}",
+                )
+
+                # External edit directly under active CAAssets/ (create & modify .rml) -> bumps asset_hot_reload_gen
+                gen_before_ext = int(r4.get("asset_hot_reload_gen", "0") or "0")
+                ext_rml = iso_assets / "UI" / "ExternalHot.rml"
+                ext_rml.parent.mkdir(parents=True, exist_ok=True)
+                ext_rml.write_text("<rml><body>v1</body></rml>", encoding="utf-8")
+                r5 = _wait_reading(lambda r: int(r.get("asset_hot_reload_gen", "0") or "0") > gen_before_ext, 15.0)
+                require(
+                    int(r5.get("asset_hot_reload_gen", "0") or "0") > gen_before_ext,
+                    f"ASSET-07 external CAAssets/ create did not bump hot_reload_gen: {r5}",
+                )
+                gen_after_create = int(r5["asset_hot_reload_gen"])
+                ext_rml.write_text("<rml><body>v2</body></rml>", encoding="utf-8")
+                r6 = _wait_reading(lambda r: int(r.get("asset_hot_reload_gen", "0") or "0") > gen_after_create, 15.0)
+                require(
+                    int(r6.get("asset_hot_reload_gen", "0") or "0") > gen_after_create,
+                    f"ASSET-07 external CAAssets/ modify did not bump hot_reload_gen: {r6}",
                 )
             finally:
                 if reimp_proc.poll() is None:
@@ -576,7 +607,7 @@ def main(argv: list[str] | None = None) -> int:
             reimp_proc.returncode == 0,
             f"ASSET-07 editor exited rc={reimp_proc.returncode}:\n{reimp_log.read_text(encoding='utf-8', errors='replace')[-2000:]}",
         )
-        print("  [6b/10] External TwoDApp live PNG/OBJ auto-reimport, hash-skip & corrupt recovery passed", flush=True)
+        print("  [6b/10] External TwoDApp live PNG/OBJ auto-reimport, hash-skip, corrupt preservation, recovery & CAAssets external hot-reload passed", flush=True)
 
         # 7. Export TwoDApp & ThreeDApp via standalone SDK export_standalone.py and run zero-arg CascadedPlayer.exe!
         exports_root = work_root / "Exports"

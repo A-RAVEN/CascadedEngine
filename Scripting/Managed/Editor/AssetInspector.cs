@@ -13,12 +13,39 @@ namespace Scripting.Managed.Editor;
 
 internal sealed class AssetInspector
 {
-    private readonly Dictionary<string, AssetDocument> documents = new(
+    internal delegate bool ReloadInPlaceDelegate(string relativeKey, out string error);
+
+    private readonly Dictionary<string, IAssetInspectorDocument> documents = new(
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    private readonly Func<string, string, IAssetInspectorDocument> openDocument;
+    private readonly ReloadInPlaceDelegate reloadInPlace;
     private readonly InspectorFields fields = new();
-    private AssetDocument active;
+    private IAssetInspectorDocument active;
     private string unavailable, error;
     private bool closing, suppressContinuous;
+
+    internal AssetInspector()
+        : this(
+            (root, key) => AssetDatabase.Current.OpenDocument(root, key),
+            DefaultReloadInPlace)
+    {
+    }
+
+    internal AssetInspector(
+        Func<string, string, IAssetInspectorDocument> openDocument,
+        ReloadInPlaceDelegate reloadInPlace)
+    {
+        this.openDocument = openDocument ?? throw new ArgumentNullException(nameof(openDocument));
+        this.reloadInPlace = reloadInPlace ?? throw new ArgumentNullException(nameof(reloadInPlace));
+    }
+
+    private static bool DefaultReloadInPlace(string relativeKey, out string error)
+    {
+        error = null;
+        if (!AssetDatabase.TryGetCurrent(out var db))
+            return false;
+        return db.TryReloadGameAssetInPlace(relativeKey, out error);
+    }
     internal int UndoCount => active?.UndoCount ?? 0;
     internal int RedoCount => active?.RedoCount ?? 0;
     internal string Adjusting => active?.ContinuousField ?? "-";
@@ -63,14 +90,14 @@ internal sealed class AssetInspector
             string path = AuthoringPath(root, key);
             if (!documents.TryGetValue(path, out var document))
             {
-                document = AssetDatabase.Current.OpenDocument(root, key);
+                document = openDocument(root, key);
                 documents.Add(path, document);
             }
             else if (!document.Dirty && document.UndoCount == 0 && document.RedoCount == 0)
             {
                 document.Close();
                 documents.Remove(path);
-                document = AssetDatabase.Current.OpenDocument(root, key);
+                document = openDocument(root, key);
                 documents.Add(path, document);
             }
             active = document;
@@ -121,7 +148,7 @@ internal sealed class AssetInspector
         var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
         string matchedPath = null;
-        AssetDocument matchedDoc = null;
+        IAssetInspectorDocument matchedDoc = null;
         foreach (var kv in documents)
         {
             if (string.Equals(kv.Value.Key, relativeKey, cmp))
@@ -140,18 +167,57 @@ internal sealed class AssetInspector
                 diagnostic = $"外部修改了 {relativeKey}，但该资产在 Inspector 中有未保存修改，已保留当前编辑内容";
                 return false;
             }
+
+            string effectiveRoot = matchedDoc.Root ?? assetRoot;
+            string fullPath;
+            try
+            {
+                fullPath = AuthoringPath(effectiveRoot, relativeKey);
+            }
+            catch (Exception ex)
+            {
+                diagnostic = $"重载 {relativeKey} 失败：{ex.Message}";
+                return false;
+            }
+
+            // 先校验磁盘上的外部文件是否可合法解码；损坏时原样保留当前打开的文档与内存载荷，不破坏编辑面板。
+            if (!AssetDatabase.TryValidateExternalGameAssetFile(fullPath, relativeKey, matchedDoc.TypeId, out string validateErr))
+            {
+                diagnostic = $"外部修改的 {relativeKey} 格式无效，已保留当前资产：{validateErr}";
+                return false;
+            }
+
             bool wasActive = ReferenceEquals(active, matchedDoc);
-            string docRoot = matchedDoc.Root;
-            matchedDoc.Close(discard: true);
+            try
+            {
+                matchedDoc.ReleaseForExternalReload();
+            }
+            catch (Exception ex)
+            {
+                diagnostic = $"释放干净文档 {relativeKey} 失败：{ex.Message}";
+                return false;
+            }
+
             documents.Remove(matchedPath);
             if (wasActive) active = null;
 
-            bool reloaded = AssetDatabase.Current.TryReloadGameAssetInPlace(relativeKey, out string err);
+            bool reloaded;
+            string err;
+            try
+            {
+                reloaded = reloadInPlace(relativeKey, out err);
+            }
+            catch (Exception ex)
+            {
+                reloaded = false;
+                err = ex.Message;
+            }
+
             if (wasActive)
             {
                 try
                 {
-                    Select(docRoot ?? assetRoot, relativeKey);
+                    Select(effectiveRoot, relativeKey);
                 }
                 catch (Exception ex)
                 {
@@ -167,10 +233,17 @@ internal sealed class AssetInspector
             return true;
         }
 
-        if (AssetDatabase.Current.TryReloadGameAssetInPlace(relativeKey, out string reloadErr))
-            return true;
-        if (!string.IsNullOrEmpty(reloadErr))
-            diagnostic = $"重载 {relativeKey} 失败：{reloadErr}";
+        try
+        {
+            if (reloadInPlace(relativeKey, out string reloadErr))
+                return true;
+            if (!string.IsNullOrEmpty(reloadErr))
+                diagnostic = $"重载 {relativeKey} 失败：{reloadErr}";
+        }
+        catch (Exception ex)
+        {
+            diagnostic = $"重载 {relativeKey} 失败：{ex.Message}";
+        }
         return false;
     }
 

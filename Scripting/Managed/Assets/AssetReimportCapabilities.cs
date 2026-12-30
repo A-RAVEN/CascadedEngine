@@ -63,12 +63,14 @@ public static class AssetHotReloadHub
 
     public static long Generation => Interlocked.Read(ref s_generation);
 
-    public static IDisposable Subscribe(Action<AssetReloadEvent> handler)
+    public static IDisposable Subscribe(Action<AssetReloadEvent> handler) =>
+        SubscribeForOwner(handler, GameAssembly.AssetAccessInstance);
+
+    internal static IDisposable SubscribeForOwner(Action<AssetReloadEvent> handler, long ownerInstance)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        long owner = GameAssembly.AssetAccessInstance;
         long id = Interlocked.Increment(ref s_nextId);
-        var sub = new Subscription(id, owner, handler);
+        var sub = new Subscription(id, ownerInstance, handler);
         lock (Gate) Subscribers[id] = sub;
         return sub;
     }

@@ -75,9 +75,13 @@ def load_effective_identity_policies(project_root: Path) -> tuple[dict[str, tupl
         return policies, errors
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
-    except Exception:
+    except Exception as exc:
+        errors.append(f"E_INVALID_IDENTITY_POLICY: EditorProject.json is not valid JSON ({exc})")
         return policies, errors
-    if not isinstance(manifest, dict) or "assetIdentityPolicies" not in manifest:
+    if not isinstance(manifest, dict):
+        errors.append("E_INVALID_IDENTITY_POLICY: EditorProject.json root must be a JSON object")
+        return policies, errors
+    if "assetIdentityPolicies" not in manifest:
         return policies, errors
 
     raw_list = manifest["assetIdentityPolicies"]
@@ -273,6 +277,25 @@ def validate_project(project_root: Path) -> tuple[list[str], dict[str, int]]:
                 f"(type '{target_ext}' declares storage='{pol[0]}' and must not have sidecar .meta)"
             )
             continue
+        if pol is None:
+            target_fp = src_files.get(target_canon)
+            if target_fp is not None and looks_like_json_object(target_fp):
+                try:
+                    target_doc = json.loads(target_fp.read_text(encoding="utf-8-sig"))
+                except Exception:
+                    target_doc = None
+                if (
+                    isinstance(target_doc, dict)
+                    and isinstance(target_doc.get("type"), str)
+                    and isinstance(target_doc.get("version"), int)
+                    and not isinstance(target_doc.get("version"), bool)
+                    and "data" in target_doc
+                ):
+                    errors.append(
+                        f"E_DISALLOWED_META: CAResources/{rel_meta} "
+                        f"(structured [GameAsset] JSON envelope uses EmbeddedHeader and must not have sidecar .meta)"
+                    )
+                    continue
         try:
             data = json.loads(full_meta.read_text(encoding="utf-8-sig"))
         except Exception as exc:
