@@ -24,8 +24,8 @@
    - 接入 `SceneRuntime` / `GameSession`：在活动游戏场景（编辑器 Play 试玩副本与独立播放器 `CascadedPlayer.exe`）中自动按实体挂载清单实例化启用的行为脚本、应用序列化字段值、首帧调用 `OnStart()`、每帧推进 `OnUpdate(update)` 与固定步长 `OnFixedUpdate(fixedDt)`（复用 `FixedStepSimulation` 步进），停止试玩或注销场景时逆序调用 `OnDestroy()` 并彻底释放实例。
    - 单脚本生命周期抛异常时捕获并记录带实体 ID 与脚本 ID 的诊断日志，不拖垮同帧其他脚本或引擎主循环；编辑态（非 Play）绝不执行游戏行为脚本。
 4. **Inspector 实体脚本面板与资产浏览器模板联动**：
-   - 在 `EditorSceneDocument` / 新增 `ScriptInspector` 中为选中实体渲染「脚本」区段：`+ 添加脚本`（列出当前 `EntityBehaviorRegistry` 全部可用脚本）、启用勾选框、可检查字段实时编辑（接入 `ED-07` `SceneEditHistory` 撤销/重做栈）、移除脚本、缺失脚本类型显式提示（只读保活不丢原 JSON）；试玩期间只读显示。
-   - 资产浏览器 `AssetTypeCapabilities` 新增内置「实体行为脚本（C#）」模板（`script.entity-behavior`，生成继承 `EntityBehavior` 的合法 C# 模板，保存后经既有热编译自动出现在 Inspector「添加脚本」列表中）。
+   - 在 `EditorSceneDocument` / 新增 `ScriptInspector` 中为选中实体渲染「脚本」区段（位于「旋转 / 缩放」与重命名下方，不偏移既有 C++ 像素测试）：`+ 添加脚本`（列出当前 `EntityBehaviorRegistry` 全部可用脚本）、启用勾选框、可检查字段实时编辑（接入 `ED-07` `UndoHistory` 的 `ScriptDeltaOp` 增量撤销栈）、移除脚本、缺失脚本类型显式提示（只读保活不丢原 JSON）；试玩期间只读显示。
+   - 资产浏览器 `AssetTypeCapabilities` 新增内置「实体行为脚本（C#）」模板（`builtin.entity-behavior`，生成继承 `EntityBehavior` 的合法 C# 模板，保存后经既有热编译自动出现在 Inspector「添加脚本」列表中）。
 
 ## Impact
 

@@ -27,9 +27,9 @@
      - 同步提供 `Scene.FindEntityIndex(string id)` / `SceneCodec.EncodeEntity` / `SceneCodec.DecodeEntity`（维护轻量 `id -> index` 查找表），使 `10,000+` 实体大场景下修改/撤销/重做单实体均保持 `O(1)` 耗时与百字节级内存，绝不整场景重编。
 3. **「编辑」主菜单、Hierarchy 快捷操作栏与焦点路由快捷键（`ImGuiEditorShell` / `EditorSceneDocument`）**：
    - 顶部主菜单栏在「文件」与「窗口」之间新增「编辑」菜单：`撤销 (Ctrl+Z)`、`重做 (Ctrl+Y)`、`新建空实体`、`复制选中实体 (Ctrl+D)`、`删除选中实体 (Del)`（菜单项动态显示当前撤销/重做步标签与启用态）。
-   - Hierarchy 面板顶部新增紧凑操作栏（`+ 空实体`、`复制`、`删除`），Inspector 新增当前实体名称编辑框（回车提交并记录 `EntityNameDeltaOp`）。
+   - Hierarchy 面板在实体列表下方（`ui.Separator()` 之后，确保不偏移既有 C++ 像素点击测试坐标）新增紧凑操作栏（`+ 空实体`、`复制`、`删除`），Inspector 在「旋转 / 缩放」下方新增当前实体名称编辑框（回车提交并记录 `EntityNameDeltaOp`）。
    - 快捷键 `Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z` / `Ctrl+S` / `Ctrl+D` / `Delete` 严格门控：试玩期（`Play.Busy`）、确认/保存弹窗期、ImGui 文本输入期（`WantTextInput()`）或 CEF 资产面板聚焦期绝不误触场景；当 `AssetInspector` 存在激活文档时，`Ctrl+Z` / `Ctrl+Y` 自动路由至 `AssetInspector` 资产文档撤销栈（`Ctrl+D` / `Delete` 不误删场景实体）。
-   - 在 `ImGuiEditorShell.WriteBlock()`、`CurrentStateKey()` 与 `AgentShellSnapshot()`（`ui-query`）暴露 `scene_undo`、`scene_redo` 与 `scene_entities` 读数。
+   - 在 `ImGuiEditorShell.WriteBlock()`、`CurrentStateKey()` 与 `AgentShellSnapshot()`（`ui-query`，保持既有 `scene_entity_count` 不变）暴露 `scene_undo`、`scene_redo` 与 `scene_entities` 读数。
 
 ## Impact
 

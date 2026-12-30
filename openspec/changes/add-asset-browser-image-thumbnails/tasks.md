@@ -5,10 +5,10 @@
 
 ## 2. 受限只读缩略图编码与 HTTP 端点
 - [ ] 2.1 新增 `Scripting/Managed/Editor/AssetThumbnails.cs`：实现严格双根路径沙箱校验（拒绝 `..`、绝对路径、符号链接、受限目录、非图像后缀与超大文件）、`.png`/`.jpg`/`.jpeg`/`.bmp` 直出、`CATX` `.tex` 解码 + 最长边 ≤ 128px 等比下采样 + 纯 C# PNG 编码、有界 64 项 LRU 缓存与 `ETag` / `304 Not Modified`。
-- [ ] 2.2 在 `Scripting/Managed/Editor/EditorService.cs` 接入 `GET /api/thumb?path=...` 路由并在 `Shutdown()` 清理缩略图缓存。
+- [ ] 2.2 在 `Scripting/Managed/Editor/EditorService.cs` 接入 `GET`/`HEAD` `/api/thumb?path=...` 路由（仅读线程安全缓存的 `SourceRootCache`/`AssetRootCache` + 纯托管环境回退，零后台线程原生调用；非 `GET`/`HEAD` 返回 `405`；`304`/`HEAD` 不写响应体；`Uri.UnescapeDataString` 解析原始查询串防 `+` 被改为空格），并在 `Shutdown()` 清理缩略图缓存。
 
 ## 3. 前端懒加载缩略图与热重载联动
-- [ ] 3.1 在 `EditorWeb/src/assets.ts` 与 `EditorWeb/src/styles.css` 为 `.png`/`.jpg`/`.jpeg`/`.bmp`/`.tex` 卡片接入懒加载 `img.tile-thumb`、暗色棋盘底纹、加载失败优雅回退既有 SVG 图标，以及 `assets-changed` / 手动刷新递增 `thumbRevision` 缓存版本号，保持既有 DOM 契约 100% 不变。
+- [ ] 3.1 在 `EditorWeb/src/assets.ts`（`renderFile` 与 `iconSvgFor` 补齐 `tex` 回退图标）与 `EditorWeb/assets.html`（内联 `<style>`，`.tile-icon` 相对定位与 `.tile-thumb` 绝对定位 `pointer-events: none` + `draggable=false` 防干扰拖放）接入懒加载 `img.tile-thumb`、先绑 `onload`/`onerror` 再赋 `src` + 同步缓存命中检查、加载失败优雅回退既有 SVG 图标，以及 `assets-changed` / 手动刷新递增 `thumbRevision`，保持既有 DOM 契约 100% 不变。
 
 ## 4. 单元、前端构建、双配置与双门禁验收
 - [ ] 4.1 在 `Test/GameInputTests/` 新增 `AssetThumbnailTests.cs` 并接入 `Program.cs`：覆盖合法 `.png`/`.jpg` 直出、256×128 `CATX` `.tex` 等比下采样至 `128×64` PNG 并校验像素与魔数、ETag `304` 命中、改盘后 ETag 变化、路径穿越（`../`）、非图像后缀（`.cs`/`.scene`）、受限目录（`obj/`）与损坏 `.tex` 的拒绝返回码。

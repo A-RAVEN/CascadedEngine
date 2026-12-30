@@ -5,7 +5,8 @@
 ### 1.1 `IImGui` Minimal Generic Primitives
 In `IMGUIContext/header/IMGUIContext/IImGui.h`:
 - `virtual bool WantTextInput() = 0;` → returns `ImGui::GetIO().WantTextInput`.
-- `virtual bool KeyChordPressed(int32_t glfwKey, bool ctrl, bool shift, bool alt) = 0;` → translates standard GLFW key codes (`A–Z` 65..90, `Delete` 261, `Backspace` 259, `Enter` 257, `Escape` 256, `F1–F12` 290..301) to `ImGuiKey`, checks exact modifier match (`io.KeyCtrl == ctrl && io.KeyShift == shift && io.KeyAlt == alt`), and returns `ImGui::IsKeyPressed(imKey, /*repeat=*/false)`.
+- `virtual bool KeyChordPressed(int32_t glfwKey, bool ctrl, bool shift, bool alt) = 0;` → reuses existing `ImGui_ImplGlfw_KeyToImGuiKey(glfwKey)` to map GLFW/`CA_KEY_*` codes to `ImGuiKey`, checks modifiers via `io.KeyCtrl || ImGui::IsKeyDown(ImGuiKey_LeftCtrl) || ImGui::IsKeyDown(ImGuiKey_RightCtrl)` (and same for Shift/Alt), requires `!superDown` (so OS `Win+D`/`Win+S` never misfire), and returns `ImGui::IsKeyPressed(imKey, /*repeat=*/false)`.
+- Implement overrides in `IMGUIContext/header/IMGUIContext/ImGuiBinding.h` + `IMGUIContext/IMGUIContext.cpp`, update `openspec/changes/archive/2026-10-18-csharp-bindable-surface/evidence/bindable-audit.md`, and run `python build.py --config RelWithDebInfo --update-methods` to update `Tools/CodeGen/binding-methods.lock`.
 - Zero editor-specific command names or scene logic enter `IMGUIContext`.
 
 ### 1.2 Layer 1 — Domain-Agnostic Extensible `UndoHistory` (`Scripting/Managed/Editor/UndoHistory.cs`)
@@ -38,8 +39,8 @@ public interface IUndoOperation
 To avoid `O(N)` whole-scene serialization on large scenes (10,000+ entities) AND avoid fragile per-field inverse boilerplate for new components/scripts:
 
 1. **`Scene` Fast Entity Index & Single-Entity Codec (`Scene.cs` & `SceneCodec.cs`)**:
-   - `Scene` maintains an internal `Dictionary<string, int>` index cache (rebuilt lazily only if `Entities` list version/count mutates outside indexed helpers) providing `O(1)` `FindEntity(id)`, `FindEntityIndex(id)`, `InsertEntityAt(index, entity)`, `RemoveEntityById(id)`, and `ReplaceEntityById(id, entity)`.
-   - `SceneCodec.EncodeEntity(Entity entity)` and `SceneCodec.DecodeEntity(ReadOnlySpan<byte> bytes, string sourceName)` encode/decode a **single** `Entity` record (reusing the exact same JSON writer/reader helpers as `SceneCodec.Encode`/`Decode`, so any future `Entity` field such as `SCRIPT-01`'s `Entity.Scripts` automatically round-trips!).
+   - `Scene` maintains an internal `Dictionary<string, int>` index cache with `O(1)` verification on every lookup (`index < Entities.Count && Entities[index]?.Id == id`; lazily rebuilt once on mismatch so direct mutations to the public `List<Entity> Entities` never return stale indices!) providing `O(1)` amortized `FindEntity(id)`, `FindEntityIndex(id)`, `InsertEntityAt(index, entity)`, `RemoveEntityById(id)`, and `ReplaceEntityById(id, entity)`.
+   - `SceneCodec.EncodeEntity(Entity entity)` and `SceneCodec.DecodeEntity(ReadOnlySpan<byte> bytes, string sourceName)` encode/decode a **single** `Entity` record at v5 format (reusing the exact same JSON writer/reader helpers as `SceneCodec.Encode`/`Decode`, so any future `Entity` field such as `SCRIPT-01`'s `Entity.Scripts` automatically round-trips!).
 2. **Built-in `IUndoOperation` implementations** (each takes a `Func<SceneModel>` accessor to the active document's scene instance + `Action` to bump `ReferenceRevision` / reset `ComponentInspector`):
    - **`TransformDeltaOp`**: `{ EntityId, BeforePos/Rot/Scale, AfterPos/Rot/Scale, BeforeOverridesSnapshot, AfterOverridesSnapshot }` (~96–160 B, **zero JSON serialization**!). Implements `TryMergeWith` when `EntityId` matches within the same merge window.
    - **`EntityNameDeltaOp`**: `{ EntityId, BeforeName, AfterName, BeforeOverridesSnapshot, AfterOverridesSnapshot }`.
@@ -53,6 +54,10 @@ To avoid `O(N)` whole-scene serialization on large scenes (10,000+ entities) AND
   - Subsequent `Preview` frames mutate `Transform` live with zero history allocation and zero `dirty` flip.
   - `Cancel` restores pre-edit `Transform` cleanly with zero history entry.
   - `Commit` checks if any transform value actually changed; if yes, applies final `Transform` + `SceneInstancing.MarkOverride(...)` and commits **1** `TransformDeltaOp` step!
+- **Inspector `InputFloat` (`X/Y/Z`, `RX/RY/RZ`, `SX/SY/SZ`) coalescing**:
+  - Because `ImGuiBinding::InputFloat` mutates live per-keystroke without `EnterReturnsTrue`, Inspector transform edits push `TransformDeltaOp` with a deterministic `(entityId, transformGroup)` `MergeKey` so consecutive keystrokes coalesce via `TryMergeWith` into 1 undo step (coalescing breaks automatically on selection change, Undo/Redo, Save, or any different op).
+- **UI Layout Compatibility with Existing C++ Pixel-Offset Tests**:
+  - Place Hierarchy's compact action bar (`+ 空实体` / `复制` / `删除`) **below** the entity list (after `ui.Separator()`), and place Inspector's entity-rename `InputTextOnEnter` **below** `旋转 / 缩放` (right above `DrawSceneInstanceSection`) so all 6 existing `Test/GPUBackendTester` pixel-offset suites remain 100% untouched.
 - **`ComponentInspector` mutations**:
   - `ComponentInspector.Draw` captures the single target `ComponentId`'s before-state (only for the component currently being added, edited, removed, or reference-group switched!) and emits a `ComponentDeltaOp` (or a small multi-op transaction for reference-group swap where one component is removed and another added!) straight into `EditorSceneDocument.CommitTransaction(...)`. Idle frames execute **zero** JSON encoding!
 
@@ -67,7 +72,10 @@ To avoid `O(N)` whole-scene serialization on large scenes (10,000+ entities) AND
 
 ### 1.6 Shortcut Routing & Focus Isolation
 In `ImGuiEditorShell.OnFrame` (once per frame):
-- Block all editing shortcuts when: `Document.Play.Busy || Document.PendingConfirm || Document.SaveAsOpen || Document.SaveSubSceneOpen || s_imgui.WantTextInput() || s_cefBrowserFocused`.
+- Expose `internal bool SaveSubSceneOpen => saveSubSceneOpen;` on `EditorSceneDocument`.
+- Compute `bool cefFocused = CefPanelHost.HasPanelRect && CefPanelHost.PanelRect.visible && (CefPanelHost.PanelRect.navFlags & SceneViewNavFocused) != 0;` (matching existing `GameInputAllowed` pattern).
+- Block all editing shortcuts when: `Document.Play.Busy || Document.PendingConfirm || Document.SaveAsOpen || Document.SaveSubSceneOpen || s_confirmProjectManager || s_imgui.WantTextInput() || cefFocused`.
+- Add safe `internal bool TryUndo()`, `TryRedo()`, `TrySave()` on `AssetInspector` (guarding `if (active == null || closing) return false;`, calling `CancelInteraction()` first, catching errors into `error`).
 - If `AssetsPanel.Selection != "-"` (an open `[GameAsset]` document is active in `AssetInspector`):
   - `Ctrl+Z` → `AssetsPanel.TryUndo()`; `Ctrl+Y` / `Ctrl+Shift+Z` → `AssetsPanel.TryRedo()`; `Ctrl+S` → `AssetsPanel.TrySave()`; `Ctrl+D` / `Delete` do NOT touch the underlying scene.
 - Otherwise (when `Document.Instance != null`):

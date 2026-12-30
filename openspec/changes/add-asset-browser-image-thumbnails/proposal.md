@@ -15,7 +15,7 @@ Unity 风格双栏资产浏览器（`ED-06`）已实现网格/列表视图与缩
        - `CAResources/` 原生图像：`.png`（`image/png`）、`.jpg`/`.jpeg`（`image/jpeg`）、`.bmp`（`image/bmp`），文件大小上限 `16 MiB`；
        - `CAAssets/` 引擎贴图产物：`.tex`（解析 `CATX` 头与 RGBA8 像素，经纯 C# `ZLibStream` + CRC32 编码为标准 PNG 并下采样至最长边 ≤ `128px`，保持像素比例）；
      - 基于 `(fullPath, lastWriteTimeUtc, length)` 返回 `ETag` 并支持 `If-None-Match` 返回 `304 Not Modified`，带有限 LRU 内存缓存（最多 64 项、单张 ≤ 256 KiB）防止高频滚动重复解码。
-2. **资产浏览器懒加载缩略图与自动热刷新（`EditorWeb/src/assets.ts` + `styles.css`）**：
+2. **资产浏览器懒加载缩略图与自动热刷新（`EditorWeb/src/assets.ts` + `EditorWeb/assets.html`）**：
    - 在网格卡片与列表行的图标容器 `.tile-icon` 内，对 `.png`/`.jpg`/`.jpeg`/`.bmp`/`.tex` 条目按需渲染 `<img class="tile-thumb" loading="lazy" decoding="async" alt="" src="/api/thumb?path=...&v=...">`；
    - 保留原有内联 SVG 作为默认兜底（图片加载中或损坏返回 `4xx/5xx` 时通过 `onerror` 隐藏 `<img>` 并无缝显示原 SVG 图标，不显示破图符号）；
    - 当收到 `ASSET-07` / `EditorService` 广播的 `assets-changed`（或用户点击「刷新」）时递增本地 `thumbRevision` 缓存破坏版本号 `v`，确保外部修改 `.png` 或重导入 `.tex` 后卡片缩略图即时更新；

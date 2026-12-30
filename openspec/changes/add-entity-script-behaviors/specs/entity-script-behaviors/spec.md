@@ -40,7 +40,7 @@
 
 ### Requirement: Inspector 实体脚本挂载编辑与撤销联动
 
-编辑器 Inspector MUST 为选中实体提供「脚本」区段，支持从当前 `EntityBehaviorRegistry` 添加脚本、切换 `Enabled`、编辑全部支持的 `[Inspectable]` 字段与移除脚本；上述全部操作 MUST 接入 `ED-07` `SceneEditHistory` 支持完整 Undo/Redo，并在试玩期转为只读展示；资产浏览器 MUST 提供内置「实体行为脚本 (C#)」创建模板。
+编辑器 Inspector MUST 为选中实体提供「脚本」区段，支持从当前 `EntityBehaviorRegistry` 添加脚本、切换 `Enabled`、编辑全部支持的 `[Inspectable]` 字段与移除脚本；上述全部操作 MUST 通过 `ScriptDeltaOp` 接入 `ED-07` `UndoHistory` 支持完整 Undo/Redo，并在试玩期转为只读展示；资产浏览器 MUST 提供内置「实体行为脚本 (C#)」创建模板（`builtin.entity-behavior`）。
 
 #### Scenario: Inspector 挂载编辑脚本与 Undo/Redo 联动
 - **WHEN** 在编辑器中为实体添加 `game.spinner`、修改其浮点参数与 `Enabled` 状态、随后连续执行 `Undo` 与 `Redo`

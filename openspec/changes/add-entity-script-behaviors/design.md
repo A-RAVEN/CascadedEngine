@@ -37,7 +37,9 @@ public abstract class EntityBehavior
 ```
 
 ### Field Discovery & Serialization Rules
-- For each discovered non-abstract `EntityBehavior` subclass with a public parameterless constructor:
+- For each discovered non-abstract `EntityBehavior` subclass (or class decorated with `[EntityScript]`):
+  - Must have a public parameterless constructor; otherwise `Discover()` fails fast with `InvalidOperationException` naming the offending type (never silently skipped).
+  - `EntityBehavior` retains an `internal EntityBehaviorHost Host` back-pointer (cleared on `OnDestroy()`) to implement `GetBehavior<T>()`.
   - Script ID: `[EntityScript("...")]?.Id` if present, else `type.FullName`. Rejects whitespace/control chars or duplicate IDs across the same `GameScriptVersion`.
   - Inspectable members: all public instance fields (not `readonly`/`const`/`static`) and public instance properties with public getter + setter (excluding base `EntityBehavior` properties `Scene`, `Entity`, `EntityId`, `Transform`, `Enabled`) that either have `[Inspectable]` OR are declared directly on the behavior class (and not marked `[NonSerialized]` / `[JsonIgnore]`), whose type is one of:
     - `bool`, `int`, `float`, `string`, `System.Numerics.Vector3`, or `enum` (`FieldKind` reuses existing `InspectorFields` / `ComponentInspector` kinds!).
@@ -64,26 +66,25 @@ In `Scripting/Managed/Scene/Entity.cs` & `SceneCodec.cs`:
 }
 ```
 - When `entity.Scripts.Count == 0`, `"scripts"` is NOT written — preserving 100% byte-for-byte compatibility with every existing `.scene` fixture and golden test.
+- `SceneCodec.WriteDocument`'s `hasV5` check MUST include `entity?.Scripts?.Count > 0` so any scene carrying `scripts` writes `"formatVersion": 5` (along with `"components": []` required by v4+ readers). `Entity.Snapshot()` MUST deep-clone `Scripts` (`EntityScriptData` + `Fields.Clone()`). `SceneInstancing` (`MarkOverride`, `SyncEntityFromSource`, `ApplySingleOverrideToSource`) mirrors `Component`/`ComponentRemoved` handling for `Script`/`ScriptRemoved` overrides.
 - Unknown script IDs or unknown field keys in `"fields"` are preserved losslessly on load/save (never silently dropped if a script fails to compile temporarily!), and displayed as `缺少脚本类型 · 只读` in Inspector.
 - Validation rejects missing/empty `id`, duplicate script `id` on the same entity, or non-object `fields`.
 
 ## 3. Runtime Lifecycle (`EntityBehaviorHost`)
 Location: `Scripting/Managed/Scene/EntityBehaviorHost.cs` (`internal sealed class EntityBehaviorHost`).
-- Owned per active game session (wired inside `SceneRuntime` / `GameSession` / `Host.Tick` game update path):
-  - **Attachment point**:
-    - When `SceneRuntime.Active` becomes active for gameplay (both Editor Play mode via `EditorScenePlay` AND Standalone Player `CascadedPlayer.exe`), `EntityBehaviorHost` binds to that `Scene` instance (and ONLY runs when `GameUpdateContext` ticks active gameplay — NEVER in editor edit mode!).
-    - On first update (and when new entities/scripts appear dynamically during runtime): instantiates each `EntityScriptData` whose `Enabled == true` and whose `Id` exists in `EntityBehaviorRegistry.Active`, injects `Scene` / `Entity` / `Enabled` and deserialized field values, and calls `OnStart()` once per instance.
-    - Every frame:
-      1. If `update.Simulation != null`, advances fixed steps (`OnFixedUpdate(fixedDt)`) aligned with `update.Simulation` (NOTE: we must NOT double-consume `update.Simulation.Advance(...)` if project scripts like `PhysicsSandbox3D` also call `playWorld.Step(update.Simulation, ...)`! Instead, let `FixedStepSimulation` record `LastStepCount` / `LastFixedDelta` OR run `EntityBehaviorHost` fixed steps from a dedicated `FixedStepClock` synchronized to `update.Simulation.Paused` / `TimeScale` / `FixedDeltaSeconds` / single-step counter!).
-         - **Critical design choice**: giving `EntityBehaviorHost` its own synchronized fixed-step accumulator reading `Paused`, `TimeScale`, `FixedDeltaSeconds`, and `SingleStepGeneration` guarantees ZERO interference with `JoltSceneWorld.Step(update.Simulation, ...)` while still honoring Play/Pause/Step identically!
-      2. Calls `OnUpdate(update)` on each active, enabled behavior (if `Enabled` was flipped `false` at runtime, skips `OnUpdate`/`OnFixedUpdate`).
-    - On `SceneRuntime.Unregister` / `EditorScenePlay.Finish` / `Host.Shutdown`: calls `OnDestroy()` in reverse creation order (each wrapped in `try/catch` diagnostic logging), clears all instance references.
-    - On C# hot-reload: remember `EditorScenePlay` defers script reload while `Play.Busy == true`, so running behaviors are never torn mid-play; after Play stops, the new `GameScriptVersion` publishes the refreshed `EntityBehaviorRegistry`.
+- **Exact Hook Points (guaranteed coverage for Play docked + popup + Standalone Player + `Host.Shutdown()`)**:
+  - `SceneRuntime.Tick(GameUpdateContext update)` invokes `EntityBehaviorHost.Tick(s_Active, update)` (`s_Active == null` in Editor Edit mode → zero execution during editing!).
+  - `SceneRuntime.DetachTasks()` invokes `EntityBehaviorHost.Detach(s_Active)` (which runs on Play Stop, scene replacement, AND `Host.Shutdown()` where `StopTasks()` clears `s_Active` before `Unregister()`!).
+- **Fixed-Step Synchronization (`FixedStepSimulation.cs`)**:
+  - Add `public ulong SingleStepRequestCount { get; private set; }` to `FixedStepClock` (incremented in `RequestSingleStep()`, cleared in `Reset()`, NEVER decremented by `Advance()`), because `GameAssembly.Update(update)` runs before `SceneRuntime.Tick(update)` and may already consume `PendingSingleSteps` for Jolt physics!
+  - `EntityBehaviorHost` maintains its own `FixedStepClock` synced to `update.Simulation.Paused`, `TimeScale`, `FixedDeltaSeconds`, and `SingleStepRequestCount` delta — zero interference with `JoltSceneWorld.Step(...)` while honoring Pause/Step identically.
+- **Per-Frame & Teardown Execution**:
+  - Instantiates each enabled `EntityScriptData` whose `Id` exists in `EntityBehaviorRegistry.Active`, injects `Scene`/`Entity`/`Host`/`Enabled` and deserialized fields, calls `OnStart()` once per instance, drives `OnFixedUpdate(fixedDt)` and `OnUpdate(update)` while `Enabled == true`, isolates exceptions per behavior with entity+script ID logging, and calls `OnDestroy()` in reverse creation order on `Detach`.
 
 ## 4. Inspector & Asset Creator Integration
 - `Scripting/Managed/Editor/ScriptInspector.cs`:
-  - Draws `脚本` section under `ComponentInspector` in `EditorSceneDocument.DrawInspector`.
+  - Draws `脚本` section **below** `旋转 / 缩放` and entity rename (right above `DrawSceneInstanceSection`, preserving all existing Inspector C++ pixel-offset tests).
   - `+ 添加脚本` lists all registered scripts not yet on the entity; selecting one appends `EntityScriptData` with default fields, marks `SceneInstanceOverrides.Script(id)`, and records a pure-data `ScriptDeltaOp` (`IUndoOperation` in `ED-07` `UndoHistory`, recording ONLY the single `EntityScriptData` JSON bytes + overrides — `O(1)` on large scenes and zero ALC references!).
   - Each attached script shows toggle button + `启用` checkbox + editable inspectable fields (`bool`/`int`/`float`/`string`/`Vector3`/`enum`) + `移除` button (all recording single-script `ScriptDeltaOp` steps & `3D-09` overrides).
 - `Scripting/Managed/Assets/AssetTypeCapabilities.cs`:
-  - Adds built-in creator `script.entity-behavior` ("实体行为脚本 (C#)", `.cs`, `TargetRoot: SourceFiles`, `IdentityStorage: None`) generating a ready-to-attach `EntityBehavior` subclass under `CAResources/Game/`.
+  - Adds built-in creator `builtin.entity-behavior` ("实体行为脚本 (C#)", `.cs`, `TargetRoot: SourceFiles`, `IdentityStorage: None`) generating a ready-to-attach `EntityBehavior` subclass under `CAResources/Game/` (and updates builtin creator list assertions in `Test/GameInputTests/AssetCapabilitiesTests.cs` & `Tools/check_editor_launcher.py`).

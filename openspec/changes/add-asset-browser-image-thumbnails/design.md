@@ -15,18 +15,19 @@
   - If request `If-None-Match` matches ETag → return `304 Not Modified` with zero body.
   - Bounded in-memory LRU cache (max `64` entries, skip caching entries `> 256 KiB`) keyed by `(fullPath, ticks, len)` so repeated renders and scrolling hit memory in microseconds; `ClearCache()` called on `EditorService.Shutdown()`.
 
-## 2. `EditorService` HTTP Route Integration
-- In `EditorService.cs` HTTP request dispatcher (before static `editor-web` file serving):
+## 2. `EditorService` HTTP Route Integration (Thread-Safe, Zero Native Calls on HTTP Thread)
+- In `EditorService.cs` `HandleContext` (runs on background HTTP listener thread, BEFORE static `editor-web` serving):
   - Match `string.Equals(request.Url?.AbsolutePath, "/api/thumb", StringComparison.OrdinalIgnoreCase)`.
-  - Parse `path` query parameter (URL-decoded).
-  - Resolve `(assetRoot, sourceRoot, splitRoots)` from active project roots; invoke `AssetThumbnails.TryServe(sourceRoot, assetRoot, splitRoots, relPath, ifNoneMatch)` → write status (`200` / `304` / `400` / `403` / `404` / `415` / `422`), `Content-Type`, `ETag`, `Cache-Control: no-cache`, and bytes.
+  - Reject non-`GET`/`HEAD` methods with `405 Method Not Allowed`.
+  - Parse `path` directly from `request.Url.Query` using `Uri.UnescapeDataString` (never `request.QueryString`, which corrupts `+` into spaces).
+  - Read thread-safe cached roots `(SourceRootCache, AssetRootCache)` populated by main thread (with pure-managed fallback to `CASCADED_EDITOR_PROJECT_ROOT`/`CASCADED_MOUNTED_PROJECT_ROOT` + `/CAResources` & `/CAAssets` if `list-assets` has not run yet) — **strictly zero native `IResourceRegistry` calls on the HTTP thread**!
+  - Write response via a dedicated helper that sets `ETag`, `Cache-Control: no-cache`, `Content-Type`, and **omits writing to `OutputStream` on `304 Not Modified` and `HEAD`** (setting `ContentLength64` on `HEAD` to avoid `ProtocolViolationException`).
 
-## 3. `EditorWeb/src/assets.ts` & `EditorWeb/src/styles.css`
-- Helper `isThumbnailPath(path: string): boolean` matching `.png`, `.jpg`, `.jpeg`, `.bmp`, `.tex` (case-insensitive).
+## 3. `EditorWeb/src/assets.ts` & `EditorWeb/assets.html`
+- Helper `isThumbnailPath(path: string): boolean` matching `.png`, `.jpg`, `.jpeg`, `.bmp`, `.tex` (case-insensitive); also add `tex` to `iconSvgFor(entry)` so `.tex` falls back to `SVG_ICONS.image`.
 - State `let thumbRevision = 1;` incremented on every `assets-changed` event and manual refresh click.
-- Inside `createFileCard(entry)` (both grid and list modes):
-  - Keep existing SVG icon element inside `.tile-icon`.
-  - When `isThumbnailPath(entry.path)` is true, append `<img class="tile-thumb" loading="lazy" decoding="async" alt="" src="/api/thumb?path=${encodeURIComponent(entry.path)}&v=${thumbRevision}">`:
-    - On `load`: add class `has-thumb` to `.tile-icon` (CSS hides the fallback SVG and displays the crisp `object-fit: contain` thumbnail with checkerboard dark backdrop for transparent PNGs).
-    - On `error`: remove the `<img>` cleanly so the fallback SVG remains visible with zero broken-image glyphs.
+- Inside `renderFile(entry, fullPath)` (both grid and list modes):
+  - Keep existing SVG icon element inside `.tile-icon` (styled `position: relative; overflow: hidden;`).
+  - When `isThumbnailPath(entry.path)` is true, create `<img class="tile-thumb" loading="lazy" decoding="async" alt="">` with `img.draggable = false` (`pointer-events: none` in CSS so dragging `.png` cards to Inspector never triggers native browser image drag!).
+  - Attach `onload` (adds `has-thumb` to `.tile-icon`, revealing `.tile-thumb` over the hidden fallback SVG) and `onerror` (removes `<img>` cleanly) **before** assigning `img.src = "/api/thumb?path=" + encodeURIComponent(entry.path) + "&v=" + thumbRevision`, and immediately check `if (img.complete && img.naturalWidth > 0)` for synchronous cache hits.
 - Preserve every existing `data-path`, `data-kind`, text content, click, double-click, drag, and context-menu behavior untouched.
