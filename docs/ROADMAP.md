@@ -689,7 +689,18 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
 | PROJ-01 | [`decouple-external-project-and-engine-sdk`](../openspec/changes/archive/2026-12-30-decouple-external-project-and-engine-sdk/evidence/verification.md) | 已归档 2026-12-30 | 只读自包含 Engine SDK（`sdk/msbuild/Cascaded.Game.{props,targets}`、`Tools/stage_engine_sdk.py`）、三套开箱即用外部工程模板（`Templates/{Empty,2D,3D}`）与 UI/CLI 共用脚手架（`Tools/cascaded_project.py`）、`EditorProject.json` v2 严格解析与路径越界防护、外部未预编工程冷加载与实时 `.cs`/`.slang` 热重载、`CefHost`/`export_standalone` 只读 SDK 零写入保护，以及双配置 `Tools/check_external_project.py` 10/10 与全量双门禁绿过。 |
-| PROJ-02 | [`add-editor-project-manager`](../openspec/changes/archive/2026-12-30-add-editor-project-manager/evidence/verification.md) | 已归档 2026-12-30 | 单二进制双模式内置 ImGui 工程管理器（无参交互或 `--project-manager` 启动、零 CEF 子进程、零 `IImGui` 指纹变化、中文字形 178/178 覆盖零 `?`、`recent_projects.json` 原子持久化与损坏/失效恢复、后台异步新建与构建外部工程、会话环境变量白名单干净进程移交、编辑器 `文件 → 工程管理器...` 切换入口），并通过双配置 `Tools/check_project_manager.py` 静默 + 双后端真桌面 `--interactive` 双门禁与截图目检。 |
+| PROJ-02 | [`add-editor-project-manager`](../openspec/changes/archive/2026-12-30-add-editor-project-manager/evidence/verification.md) | 已归档 2026-12-30 | 单二进制双模式内置 ImGui 工程管理器（无参交互或 `--project-manager` 启动、零 CEF 子进程、零 `IImGui` 指纹变化、中文字形 229/229 覆盖零 `?`、`recent_projects.json` 原子持久化与损坏/失效恢复、后台异步新建与构建外部工程、会话环境变量白名单干净进程移交、编辑器 `文件 → 工程管理器...` 切换入口），并通过双配置 `Tools/check_project_manager.py` 静默 + 双后端真桌面 `--interactive` 双门禁与截图目检。 |
+
+#### 已立项（批次 B：资源类型身份策略下放与编辑器通用资源自动重导入/热刷新）
+
+> **架构裁定（2026-12-30）**：
+> 1. **类型级身份存储策略（`ASSET-05`）**：将硬编码于 `AssetMeta.cs` 的混合资源身份存储判定下放至 `Scripting.Managed.Assets.AssetTypeCapabilities` 公开契约（`AssetIdentityStorageMode`: `None` / `EmbeddedHeader` / `SidecarMeta` + `AssetIdentityPolicy`），与脚本热重载生命周期联动；内置类型、`[GameAsset]`、可选包与工程统一声明，重命名/复制拦截跨身份策略与跨根目录改后缀，并与 `Tools/check_assets.py` 离线静态校验保持 1:1 对齐（零 C++ 绑定变更）。
+> 2. **通用资源自动增量重导入与安全边界热刷新（`ASSET-07`）**：在 `Scripting.Managed.Assets` 提供零业务耦合的 `ISourceAssetReimporter` 与 `AssetHotReloadHub` 契约（内置 `.png → .tex`、`.obj → .mesh`，可选包 `Packages/Audio` 通过公开契约注册 `.wav/.ogg/.mp3/.flac (+ .meta) → .aud`，`Packages/RuntimeUI` 订阅 `.rml`/`.rcss` 实时重载）；编辑器常驻双根监听 `CAResources/` 与 `CAAssets/`，SHA-256 增量缓存落工程本地 `.cascaded/`（只读 SDK 零写入），失败保活旧产物、Play 期延后、脏文档不被覆盖，并自动复用既有 `assets-changed` 事件推送资产浏览器实时刷新。
+
+| 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
+| --- | --- | --- | --- |
+| ASSET-05 | [`declare-asset-identity-storage-per-type`](../openspec/changes/declare-asset-identity-storage-per-type/proposal.md) | 3D-08、ASSET-05a（已立项） | 公开 `AssetIdentityStorageMode`/`AssetIdentityPolicy` 与单一解析入口 `ResolveIdentityStorage`、自定义扩展名注册与热重载清理、非法组合拦截、违规 `.meta` 显式诊断、`RenameEntry`/`DuplicateEntry` 跨身份策略改后缀守卫，以及 `Tools/check_assets.py` 离线策略对齐与可选 `EditorProject.json` `assetIdentityPolicies` 校验。 |
+| ASSET-07 | [`editor-auto-reimport-and-asset-hot-reload`](../openspec/changes/editor-auto-reimport-and-asset-hot-reload/proposal.md) | ASSET-05a、ASSET-05（已立项） | 编辑器常驻双根监听（`CAResources/` 与 `CAAssets/`）、内置 PNG/OBJ 与可选包 Audio 自动增量重导入（SHA-256 缓存落 `.cascaded/`、只读 SDK 零写入、原子写盘失败保活旧产物与恢复、`I2` 哈希核验安全清理）、资产浏览器自动推送 `assets-changed` 刷新、安全帧边界热重载（Play 期延后、脏 Inspector 保护、`RuntimeUI`/Audio/渲染管线实时刷新）与双配置双门禁全量验收。 |
 
 #### 后续候选 change
 
@@ -697,9 +708,7 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 
 | 方向 | 编号与候选名 | 前置 | 预期结果 |
 | --- | --- | --- | --- |
-| 资产身份策略下放 | ASSET-05 `declare-asset-identity-storage-per-type` | 3D-08（可独立推进） | 将当前集中在 `AssetMeta.cs` 中的硬编码身份存储判定（是否生成旁路 `.meta` / 文件头内嵌 `assetGuid` / 不分配身份）下放到资源类型能力契约（如 `AssetIdentityStorageMode`: `None` / `EmbeddedHeader` / `SidecarMeta` 挂载至 `AssetTypeCapabilities` 或资源类型描述符），支持引擎内置类型、可选包与工程自定义扩展名各自声明身份存储策略与跨大类改后缀守卫，同时为未显式登记的未知文件和无程序集离线扫描保留默认兜底规则。 |
 | 源-产强绑定与无源直通缓存服 | ASSET-06 `decouple-source-files-and-artifact-cache` | 3D-08、ASSET-05（可先于多端发布推进） | 面向中大型团队与资产服务器协作，**不采用源文件与导入产物断连的孤立模式**，而是建立统一的「源-产强绑定 + 源文件可缺省（仅产物只读直通）+ 远程 DDC/产物缓存服」管线（统一覆盖音频 `.aud`、贴图 `.tex`、模型 `.mesh` 等外部导入型资产）：① 本地含源文件时按 `assetGuid` + 逻辑路径 + `sourceHash/importHash` 自动增量重导并可推送产物至资产缓存服；② 程序/策划/QA 稀疏检出跳过大体积源素材目录时，导入器与运行时不因缺源文件报错，而是按逻辑资产身份直接命中本地 `CAAssets/` 或从资产服务器按 `(assetGuid, importHash, platform)` 拉取导入产物运行与预览；③ 资产浏览器统一展示逻辑资产并标记「本地含源 / 仅产物只读」状态，仅在修改导入设置或重导时提示拉取源文件。 |
-| 编辑器通用资源自动重导入与热刷新 | ASSET-07 `editor-auto-reimport-and-asset-hot-reload` | ASSET-05a（可与 ASSET-05/06 并行） | 补齐编辑器对非代码/非 Shader 资源的统一自动刷新闭环（对齐现有 `.cs`/`.slang` 热重载体验）：① 常驻监听 `CAResources/`，当贴图（`.png`/`.jpg`）、模型（`.obj`）、音频源（`.wav`/`.ogg`/`.mp3`/`.flac`）新增、修改或删除时防抖并在后台按内容哈希增量触发对应导入器更新 `CAAssets/` 产物（`.tex`/`.mesh`/`.aud`），导入失败保活旧产物并在 Console 输出诊断；② 常驻监听 `CAAssets/`，当导入产物落盘或外部编辑 `.rml`/`.rcss`/`.cue`/`.mat` 等原生资产时，自动推送资产浏览器刷新并对已加载的贴图、网格、音频与 RuntimeUI 文档执行安全边界热重载（Play 期间不撕裂运行态资源）。 |
 
 **优先跑通试玩。** 资源身份和 Prefab 依次推进，这条线可与物理和角色控制并行，首个手工摆放的关卡无需等待两者。沙盒可玩后，按内容需要分别立项骨骼与动画采样、蒙皮接入、空间音频和运行时 UI。蒙皮与图形开发线共同核对接口。阶段 7 用同一工程验证独立发布。
 
