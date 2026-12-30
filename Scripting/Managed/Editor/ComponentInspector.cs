@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using Scripting.Generated.Bindings.ImguiDisplay;
 using Scripting.Managed.Scene;
+using SceneModel = Scripting.Managed.Scene.Scene;
 using static Scripting.Managed.Editor.InspectorFields;
 
 namespace Scripting.Managed.Editor;
@@ -45,7 +47,15 @@ internal sealed class ComponentInspector
         }
     }
 
-    internal void Draw(IImGui ui, Entity entity, int document, string root, ref bool dirty)
+    internal void Draw(
+        IImGui ui,
+        Entity entity,
+        int document,
+        string root,
+        ref bool dirty,
+        Func<SceneModel> getScene = null,
+        Action onUndoApplied = null,
+        Action<string, IReadOnlyList<IUndoOperation>> recordTransaction = null)
     {
         var registry = SceneComponentRegistry.Active;
         var current = (document, entity.Id, GameAssembly.Instance);
@@ -68,8 +78,18 @@ internal sealed class ComponentInspector
                     if (registry.Grouped(option.Id) || entity.Components.Any(r => r.Id == option.Id)) continue;
                     any = true;
                     if (!ui.Selectable(Caption(option.Id) + scope + "add:" + Key(option.Id), false)) continue;
+                    string[] beforeOv = SceneUndoHelpers.SnapshotOverrides(entity);
                     entity.AddDefaultComponent(option.Id, registry);
                     SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.Component(option.Id));
+                    if (recordTransaction != null && getScene != null)
+                    {
+                        var afterRec = entity.FindComponent(option.Id);
+                        string[] afterOv = SceneUndoHelpers.SnapshotOverrides(entity);
+                        recordTransaction("添加组件", new IUndoOperation[]
+                        {
+                            new ComponentDeltaOp(getScene, onUndoApplied, entity.Id, option.Id, null, beforeOv, afterRec, afterOv)
+                        });
+                    }
                     dirty = true;
                     adding = false;
                     expanded = option.Id;
@@ -100,17 +120,38 @@ internal sealed class ComponentInspector
             if (expanded != record.Id) continue;
             foreach (var field in registry.Find(record.Id).Fields)
             {
+                var beforeRec = entity.FindComponent(record.Id);
+                string[] beforeOv = SceneUndoHelpers.SnapshotOverrides(entity);
                 if (DrawField(ui, entity, registry, record, field, id + ":" + Key(field.Key)))
                 {
                     SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.Component(record.Id));
+                    if (recordTransaction != null && getScene != null)
+                    {
+                        var afterRec = entity.FindComponent(record.Id);
+                        string[] afterOv = SceneUndoHelpers.SnapshotOverrides(entity);
+                        recordTransaction("修改组件", new IUndoOperation[]
+                        {
+                            new ComponentDeltaOp(getScene, onUndoApplied, entity.Id, record.Id, beforeRec, beforeOv, afterRec, afterOv)
+                        });
+                    }
                     dirty = true;
                 }
             }
             if (ui.Button("移除" + id + ":remove"))
             {
+                var beforeRec = entity.FindComponent(record.Id);
+                string[] beforeOv = SceneUndoHelpers.SnapshotOverrides(entity);
                 if (entity.RemoveComponent(record.Id, registry))
                 {
                     SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.ComponentRemoved(record.Id));
+                    if (recordTransaction != null && getScene != null)
+                    {
+                        string[] afterOv = SceneUndoHelpers.SnapshotOverrides(entity);
+                        recordTransaction("移除组件", new IUndoOperation[]
+                        {
+                            new ComponentDeltaOp(getScene, onUndoApplied, entity.Id, record.Id, beforeRec, beforeOv, null, afterOv)
+                        });
+                    }
                     dirty = true;
                 }
                 expanded = null;
@@ -126,7 +167,9 @@ internal sealed class ComponentInspector
             var records = entity.Components.Where(r => group.Contains(r.Id)).ToArray();
             if (records.Any(r => !r.Available(registry))) { ui.Text("包含不兼容的记录 · 只读"); continue; }
             if (records.Length > 1) ui.Text("引用冲突 · 请保留一项");
-            var beforeIds = records.Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
+            var beforeMap = records.ToDictionary(r => r.Id, r => r, StringComparer.Ordinal);
+            var beforeIds = beforeMap.Keys.ToHashSet(StringComparer.Ordinal);
+            string[] beforeOv = SceneUndoHelpers.SnapshotOverrides(entity);
             foreach (var option in group.Options)
             {
                 var record = records.FirstOrDefault(r => r.Id == option.Codec.Id);
@@ -137,12 +180,12 @@ internal sealed class ComponentInspector
                     records.Length > 1 || record != null && value.ValueKind == JsonValueKind.Null);
                 if (changed)
                 {
+                    var afterMap = entity.Components
+                        .Where(r => group.Contains(r.Id))
+                        .ToDictionary(r => r.Id, r => r, StringComparer.Ordinal);
                     if (entity.SceneInstance != null)
                     {
-                        var afterIds = entity.Components
-                            .Where(r => group.Contains(r.Id))
-                            .Select(r => r.Id)
-                            .ToHashSet(StringComparer.Ordinal);
+                        var afterIds = afterMap.Keys.ToHashSet(StringComparer.Ordinal);
                         foreach (string removedId in beforeIds)
                         {
                             if (!afterIds.Contains(removedId))
@@ -150,6 +193,19 @@ internal sealed class ComponentInspector
                         }
                         foreach (string activeId in afterIds)
                             SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.Component(activeId));
+                    }
+                    if (recordTransaction != null && getScene != null)
+                    {
+                        string[] afterOv = SceneUndoHelpers.SnapshotOverrides(entity);
+                        var allIds = beforeMap.Keys.Union(afterMap.Keys, StringComparer.Ordinal).OrderBy(k => k, StringComparer.Ordinal);
+                        var ops = new List<IUndoOperation>();
+                        foreach (string cid in allIds)
+                        {
+                            beforeMap.TryGetValue(cid, out var bRec);
+                            afterMap.TryGetValue(cid, out var aRec);
+                            ops.Add(new ComponentDeltaOp(getScene, onUndoApplied, entity.Id, cid, bRec, beforeOv, aRec, afterOv));
+                        }
+                        if (ops.Count > 0) recordTransaction("修改引用", ops);
                     }
                     dirty = true;
                     ImGuiEditorShell.References.Invalidate();

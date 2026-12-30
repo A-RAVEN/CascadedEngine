@@ -156,6 +156,9 @@ internal static class Program
         // ASSET-07: EditorAssetReimporter contracts, hash skip, corrupt preservation, I2 protection & Play deferral
         AssetAutoReimportTests.Run();
 
+        // ED-07: O(k) extensible Undo/Redo transaction stack, Hierarchy CRUD, 10k-entity stress & Play guard
+        SceneUndoRedoTests.Run();
+
         Console.WriteLine("PASS: windowless source, two scripts, short press, snapshot retention, target switch, 5-action input, standalone nav, split-root authoring, editor async export, project manager store and auto-reimport");
     }
 

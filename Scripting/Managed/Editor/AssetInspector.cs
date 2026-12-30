@@ -57,6 +57,58 @@ internal sealed class AssetInspector
         suppressContinuous = true;
         Reset();
     }
+
+    internal bool TryUndo()
+    {
+        if (active == null || closing) return false;
+        try
+        {
+            CancelInteraction();
+            if (!active.Undo()) return false;
+            Reset();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    internal bool TryRedo()
+    {
+        if (active == null || closing) return false;
+        try
+        {
+            CancelInteraction();
+            if (!active.Redo()) return false;
+            Reset();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    internal bool TrySave()
+    {
+        if (active == null || closing) return false;
+        try
+        {
+            CancelInteraction();
+            if (!active.Dirty) return false;
+            active.Save();
+            Reset();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
     private long epoch, script;
     internal string Selection => active?.Key ?? unavailable ?? "-";
     internal string Root => active?.Root;

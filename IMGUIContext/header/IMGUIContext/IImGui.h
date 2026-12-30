@@ -151,5 +151,7 @@ namespace imgui_display
 		virtual float ContentRegionWidth() = 0;
 		virtual void FocusWindow(castl::string const& name) = 0;
 		virtual void RequestResetDockLayout() = 0;
+		virtual bool WantTextInput() = 0;
+		virtual bool KeyChordPressed(int32_t glfwKey, bool ctrl, bool shift, bool alt) = 0;
 	};
 }

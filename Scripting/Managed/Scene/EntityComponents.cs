@@ -45,6 +45,14 @@ public sealed partial class Entity
 
     internal SceneComponentData FindComponent(string id) => Components.FirstOrDefault(c => c.Id == id);
 
+    /// <summary>纯数据按 ID 替换/插入/移除单个组件记录（供增量撤销/重做使用，不依赖当前脚本注册表）。</summary>
+    internal void SetRawComponent(string id, SceneComponentData record)
+    {
+        if (string.IsNullOrEmpty(id)) return;
+        var filtered = Components.Where(c => !string.Equals(c.Id, id, StringComparison.Ordinal));
+        InitializeComponents(record == null ? filtered : filtered.Append(record));
+    }
+
     private static SceneComponentCodec Require(string id, SceneComponentRegistry registry) =>
         (registry ?? SceneComponentRegistry.Current).Find(id) ??
         throw new InvalidOperationException($"Unknown component '{id}'.");

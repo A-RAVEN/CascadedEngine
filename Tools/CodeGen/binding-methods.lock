@@ -560,6 +560,8 @@ imgui_display::IImGui	forward	328	live	ContentRegionWidth	ContentRegionWidth	img
 imgui_display::IImGui	forward	336	live	FocusWindow	FocusWindow	imgui_display::IImGui::FocusWindow(const std::basic_string<char> &) -> void
 imgui_display::IImGui	forward	344	live	RequestResetDockLayout	RequestResetDockLayout	imgui_display::IImGui::RequestResetDockLayout() -> void
 imgui_display::IImGui	forward	352	live	InputText	InputText	imgui_display::IImGui::InputText(const std::basic_string<char> &,const std::basic_string<char> &) -> bool
+imgui_display::IImGui	forward	360	live	WantTextInput	WantTextInput	imgui_display::IImGui::WantTextInput() -> bool
+imgui_display::IImGui	forward	368	live	KeyChordPressed	KeyChordPressed	imgui_display::IImGui::KeyChordPressed(int,bool,bool,bool) -> bool
 imgui_display::IImGuiUI	reverse	0	live	OnFrame	OnFrame	imgui_display::IImGuiUI::OnFrame() -> void
 imgui_display::IImGuiUI	reverse	8	live	TakeLastError	TakeLastError	@TakeLastError
 ns1::Device	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode

@@ -143,6 +143,7 @@ namespace Scripting.Managed
             {
                 if (initializing != null)
                 {
+                    Editor.ImGuiEditorShell.ClearUndoForOwner(initializing.Instance);
                     Assets.AssetHotReloadHub.ClearForOwner(initializing.Instance);
                     Assets.AssetTypeCapabilities.ClearForOwner(initializing.Instance);
                 }
@@ -322,6 +323,7 @@ namespace Scripting.Managed
                     Scene.SceneRuntime.Unregister(scene);
                 if (candidate != null)
                 {
+                    Editor.ImGuiEditorShell.ClearUndoForOwner(candidate.Instance);
                     Assets.AssetHotReloadHub.ClearForOwner(candidate.Instance);
                     Assets.AssetTypeCapabilities.ClearForOwner(candidate.Instance);
                 }
@@ -334,6 +336,7 @@ namespace Scripting.Managed
             finally { initializing = null; }
             if (previous != null)
             {
+                Editor.ImGuiEditorShell.ClearUndoForOwner(previous.Instance);
                 Assets.AssetHotReloadHub.ClearForOwner(previous.Instance);
                 Retire(previous);
                 Assets.AssetTypeCapabilities.ClearForOwner(previous.Instance);
@@ -353,6 +356,7 @@ namespace Scripting.Managed
         private static void ShutdownCore()
         {
             if (current == null) return;
+            Editor.ImGuiEditorShell.ClearUndoForOwner(current.Instance);
             Assets.AssetHotReloadHub.ClearAll();
             if (current.Context.IsCollectible) Assets.GeneratedAssetCodec.Activate(null);
             Assets.AssetTypeCapabilities.ClearCustom();

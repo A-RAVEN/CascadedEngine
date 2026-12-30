@@ -1191,6 +1191,20 @@ namespace imgui_display
 		if (m_Context != nullptr) m_Context->RequestResetDockLayout();
 	}
 
+	bool ImGuiBinding::KeyChordPressed(int32_t glfwKey, bool ctrl, bool shift, bool alt)
+	{
+		ImGuiKey const imKey = ImGui_ImplGlfw_KeyToImGuiKey(glfwKey);
+		if (imKey == ImGuiKey_None) return false;
+		ImGuiIO const& io = ImGui::GetIO();
+		bool const ctrlDown = io.KeyCtrl || ImGui::IsKeyDown(ImGuiKey_LeftCtrl) || ImGui::IsKeyDown(ImGuiKey_RightCtrl);
+		bool const shiftDown = io.KeyShift || ImGui::IsKeyDown(ImGuiKey_LeftShift) || ImGui::IsKeyDown(ImGuiKey_RightShift);
+		bool const altDown = io.KeyAlt || ImGui::IsKeyDown(ImGuiKey_LeftAlt) || ImGui::IsKeyDown(ImGuiKey_RightAlt);
+		bool const superDown = io.KeySuper || ImGui::IsKeyDown(ImGuiKey_LeftSuper) || ImGui::IsKeyDown(ImGuiKey_RightSuper);
+		if (superDown || ctrlDown != ctrl || shiftDown != shift || altDown != alt)
+			return false;
+		return ImGui::IsKeyPressed(imKey, false);
+	}
+
 	void ShowExampleAppDockSpace(bool* p_open)
 	{
 		// READ THIS !!!
@@ -1489,6 +1503,7 @@ namespace imgui_display
 					"任会其再务名否命安定所脚至话"
 					"下个交共学拟方时显更机构标校状界着示色译非验"
 					"一不与中为也于产以件位作例保修值做停先入全关兼内册写冲击函切初到前加动包匹单占双取口句另只可号后含启器围图在场型壳复外失始字存实容寸对少就尺尾局层嵌工已布常并底建开异弃式引当录径待必恢戏或打找择按换撤擎收改放数文新旋无是景暂有期未本板柄染根格模止正步没法注浏消添渲游源版独玩理用留登的相确移程空突窗立端符等管类糖纹线组结继绪续编缩缺网置能自节范菜行表视览认记试请读象败资路转辑输过运选通部配重销闭间限除面顶项须默预"
+					"编辑撤销重做复制删除空实体名称变换脚本启用移除缺少"
 					"·—…（）【】《》：；，。？！、";
 				ImFontGlyphRangesBuilder glyphBuilder;
 				glyphBuilder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());

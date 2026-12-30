@@ -121,6 +121,39 @@ namespace Scripting.Managed.Scene
             }
         }
 
+        /// <summary>单实体确定性 UTF-8 JSON 编码（按最新 v5 格式写出，供增量撤销/重做与实体复制使用，避免整场景序列化）。</summary>
+        public static byte[] EncodeEntity(Entity entity)
+        {
+            if (entity == null)
+                throw new ArgumentNullException(nameof(entity));
+            using var buffer = new MemoryStream();
+            using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = false }))
+            {
+                WriteEntity(writer, entity, extended: true);
+            }
+            return buffer.ToArray();
+        }
+
+        /// <summary>单实体 UTF-8 JSON 解码（与 EncodeEntity 对称，还原单个 Entity 全部字段、组件与子场景关联）。</summary>
+        public static Entity DecodeEntity(ReadOnlySpan<byte> utf8Bytes, string sourceName = "<entity>")
+        {
+            if (utf8Bytes.Length >= 3 && utf8Bytes[0] == 0xEF && utf8Bytes[1] == 0xBB && utf8Bytes[2] == 0xBF)
+                utf8Bytes = utf8Bytes[3..];
+            JsonDocument document;
+            try
+            {
+                document = JsonDocument.Parse(utf8Bytes.ToArray());
+            }
+            catch (JsonException ex)
+            {
+                throw Format($"单实体 JSON 语法错误（{sourceName}）：{ex.Message}");
+            }
+            using (document)
+            {
+                return ReadEntity(document.RootElement, 0, sourceName, FormatVersion);
+            }
+        }
+
         // ---- 写 ----
 
         private static void WriteDocument(Utf8JsonWriter writer, Scene scene)

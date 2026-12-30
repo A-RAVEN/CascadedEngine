@@ -20,11 +20,11 @@
 | `resource_management::ResourceImporter` | 4 | `GeneralResources/header/CAResource/ResourceImporter.h` |
 | `resource_management::ResourceImporterProductions` | 3 | `GeneralResources/header/CAResource/ResourceImporter.h` |
 | `cs_script::IResourceRegistry` | 13 | `Interface/ScriptHost/header/ScriptHost/IResourceRegistry.h` |
-| `imgui_display::IImGui` | 37 | `IMGUIContext/header/IMGUIContext/IImGui.h` |
+| `imgui_display::IImGui` | 39 | `IMGUIContext/header/IMGUIContext/IImGui.h` |
 | `imgui_display::IImGuiUI` | 1 | `IMGUIContext/header/IMGUIContext/IImGuiUI.h` |
 | `cef_webview::ICefPanel` | 30 | `CefWebView/header/CefWebView/ICefPanel.h` |
 | `cef_webview::ICefPanelCallback` | 3 | `CefWebView/header/CefWebView/ICefPanel.h` |
-| **合计** | **207** | |
+| **合计** | **209** | |
 
 **谁实现（csharp-reverse-interface-binding 2.3）**：绑定面第一次出现"实现方在托管侧"的接口。主表 105 行**逐行加一列会让既有行的固定列号（`可绑性` / `理由或建议`）全部移位**，判据（`check_bindable_audit.py` 按固定下标读这两列）与人工核对都会更容易读错；所以"谁实现"按接口单列一张表，行级结论仍在主表。**这一列就是本批要求的"谁实现"列**，每个接口恰好一行。
 
@@ -219,6 +219,8 @@
 | `imgui_display::IImGui::ContentRegionWidth` | 无参 → `float` | 无参 → `float` | 无 | 无 | 可绑 | 返回 `ImGui::GetContentRegionAvail().x` | 不失败 |
 | `imgui_display::IImGui::FocusWindow` | `castl::string const&` → `void` | 窗口名 UTF-8 两段 → `void` | 一次（窗口名） | 调用方 | 可绑 | 转发 `ImGui::SetWindowFocus`，按窗口标题置前/聚焦 | 不失败 |
 | `imgui_display::IImGui::RequestResetDockLayout` | 无参 → `void` | 无参 → `void` | 无 | 无 | 可绑 | 请求 C++ `IMGUIContext` 下一帧按默认规则重建 dock 布局，不向 C# 泄露任何 dock 节点 ID | 不失败 |
+| `imgui_display::IImGui::WantTextInput` | 无参 → `bool` | 无参 → `int32` | 无 | 无 | 可绑 | 转发 `ImGui::GetIO().WantTextInput`，供托管侧在输入框编辑期间隔离快捷键 | 不失败 |
+| `imgui_display::IImGui::KeyChordPressed` | `int32_t, bool, bool, bool` → `bool` | `int32` + 三个 `int32` → `int32` | 无 | 无 | 可绑 | 通用组合键查询（GLFW 键码 + 精确 Ctrl/Shift/Alt 修饰键判定，`!superDown`），不耦合具体编辑器命令 | 不失败 |
 | `imgui_display::IImGuiUI::OnFrame` | 无参、`void` 返回（**反向**：C# 实现 `OnFrame()`） | 函数表槽 `void (*OnFrame)(void* user)` + 一个不透明 `user`（第五类形状：一张函数表 + 一个 user） | 无 | 代理分配保活（`GCHandle`，代理析构时 `releaseUser` 释放） | 可绑（反向） | imgui-docking-sceneview D1：C# 实现、C++ 门控新帧路径每帧调一次（主线程，dockspace 之后 Render 之前）；C# 抛异常落代理错误槽，下一次注册线程调用抛 `ReverseBindingError` | 错误码（1012 反向实现异常 / 1005 非注册线程）；下一次调用抛 `cascaded_reverse::ReverseBindingError` |
 | `cef_webview::ICefPanel::Create` | `int32_t, int32_t, castl::string const&` → `bool` | 宽高 `int32` + URL 两段 → `int32` 布尔 | 一次（URL） | 调用方 | 可绑 | cef-realtime-web-panel 3.1/3.3：懒初始化 CEF 并建浏览器（宽高是**首帧前的初始视图尺寸**，随后由 `Resize` 跟随面板内容区）；失败必须返回 false 且 `LastError()` 点名原因，面板显示显式错误态（spec MUST，不许黑图） | 返回 false + `LastError()` 文本 |
 | `cef_webview::ICefPanel::Destroy` | 无参 | `void` | 无 | — | 可绑 | 关浏览器（幂等）；CEF 进程级关闭挂模块 Release（生命周期挂在引擎 Shutdown 上） | 不失败 |

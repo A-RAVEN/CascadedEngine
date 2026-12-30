@@ -971,3 +971,7 @@ dotnet run --project Test/RuntimeUI/RuntimeUiPackageTests/RuntimeUiPackageTests.
 python -O -B Tools/test_check_assets.py
 python -O -B Tools/check_external_project.py --build-dir out/build/x64-relWithDebugInfo
 ```
+
+### 场景级大场景 `O(k)` Undo/Redo 与 Hierarchy 实体编辑回归（`ED-07`）
+
+- `Test/GameInputTests`（`SceneUndoRedoTests`）验证 `IUndoOperation` / `UndoHistory` 双维预算与按 `OwnerInstance` 热重载清理、Gizmo 连续拖拽合并单步 `TransformDeltaOp`、退回保存基线自动归零 `Dirty`、Hierarchy 新建/复制/重命名/删除实体及原子清理与恢复悬空 `transform.parent`、**10,000 实体大场景 `O(1)` 单实体增量压测**（硬断言单步操作数 `= 1`、`EstimatedBytes < 2048` 且未改实体引用零重建）及 Play 期屏蔽守卫；`Tools/check_project_manager.py` 校验 235 个唯一中文 UI 字形全覆盖，双配置静默门禁与双后端真桌面 `--interactive` 门禁覆盖顶部「编辑」菜单、Hierarchy 底部操作栏与 Inspector 实体重命名。

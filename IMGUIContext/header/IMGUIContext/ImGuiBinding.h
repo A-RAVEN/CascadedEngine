@@ -67,6 +67,8 @@ namespace imgui_display
 			if (!name.empty()) ImGui::SetWindowFocus(name.c_str());
 		}
 		void RequestResetDockLayout() override;
+		bool WantTextInput() override { return ImGui::GetIO().WantTextInput; }
+		bool KeyChordPressed(int32_t glfwKey, bool ctrl, bool shift, bool alt) override;
 		void CancelInteraction() { m_Cancelled = true; }
 		void EndInputFrame() { m_Cancelled = false; if (m_Press < 0) CancelPress(); }
 

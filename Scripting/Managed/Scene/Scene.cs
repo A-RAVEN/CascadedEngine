@@ -17,6 +17,110 @@ namespace Scripting.Managed.Scene
         public string AssetGuid;
         public string Name = string.Empty;
         public List<Entity> Entities = new List<Entity>();
+        private Dictionary<string, int> entityIndexCache;
+
+        private void RebuildEntityIndex()
+        {
+            entityIndexCache ??= new Dictionary<string, int>(Entities.Count, StringComparer.Ordinal);
+            entityIndexCache.Clear();
+            for (int i = 0; i < Entities.Count; ++i)
+            {
+                string id = Entities[i]?.Id;
+                if (!string.IsNullOrEmpty(id))
+                    entityIndexCache[id] = i;
+            }
+        }
+
+        /// <summary>均摊 O(1) 按实体 ID 查找下标；每次命中都校验列表槽位，兼容外部直接改写 Entities 列表。</summary>
+        public int FindEntityIndex(string id)
+        {
+            if (string.IsNullOrEmpty(id) || Entities == null || Entities.Count == 0)
+                return -1;
+            if (entityIndexCache != null &&
+                entityIndexCache.TryGetValue(id, out int cached) &&
+                cached >= 0 && cached < Entities.Count &&
+                string.Equals(Entities[cached]?.Id, id, StringComparison.Ordinal))
+            {
+                return cached;
+            }
+            RebuildEntityIndex();
+            return entityIndexCache.TryGetValue(id, out int found) &&
+                   found >= 0 && found < Entities.Count &&
+                   string.Equals(Entities[found]?.Id, id, StringComparison.Ordinal)
+                ? found
+                : -1;
+        }
+
+        /// <summary>均摊 O(1) 按实体 ID 查找实体。</summary>
+        public Entity FindEntity(string id)
+        {
+            int idx = FindEntityIndex(id);
+            return idx >= 0 ? Entities[idx] : null;
+        }
+
+        internal void InsertEntityAt(int index, Entity entity)
+        {
+            ArgumentNullException.ThrowIfNull(entity);
+            int clamped = Math.Clamp(index, 0, Entities.Count);
+            Entities.Insert(clamped, entity);
+            if (entityIndexCache != null)
+            {
+                if (clamped == Entities.Count - 1)
+                {
+                    if (!string.IsNullOrEmpty(entity.Id))
+                        entityIndexCache[entity.Id] = clamped;
+                }
+                else
+                {
+                    // Shift only when inserting mid-list; subsequent misses lazily rebuild if needed.
+                    for (int i = clamped; i < Entities.Count; ++i)
+                    {
+                        string eid = Entities[i]?.Id;
+                        if (!string.IsNullOrEmpty(eid))
+                            entityIndexCache[eid] = i;
+                    }
+                }
+            }
+        }
+
+        internal bool RemoveEntityById(string id, out int removedIndex, out Entity removed)
+        {
+            removedIndex = FindEntityIndex(id);
+            if (removedIndex < 0)
+            {
+                removed = null;
+                return false;
+            }
+            removed = Entities[removedIndex];
+            Entities.RemoveAt(removedIndex);
+            if (entityIndexCache != null)
+            {
+                entityIndexCache.Remove(id);
+                for (int i = removedIndex; i < Entities.Count; ++i)
+                {
+                    string eid = Entities[i]?.Id;
+                    if (!string.IsNullOrEmpty(eid))
+                        entityIndexCache[eid] = i;
+                }
+            }
+            return true;
+        }
+
+        internal bool ReplaceEntityById(string id, Entity replacement)
+        {
+            ArgumentNullException.ThrowIfNull(replacement);
+            int idx = FindEntityIndex(id);
+            if (idx < 0) return false;
+            Entities[idx] = replacement;
+            if (entityIndexCache != null)
+            {
+                if (!string.Equals(id, replacement.Id, StringComparison.Ordinal))
+                    entityIndexCache.Remove(id);
+                if (!string.IsNullOrEmpty(replacement.Id))
+                    entityIndexCache[replacement.Id] = idx;
+            }
+            return true;
+        }
 
         internal Scene Snapshot()
         {
@@ -34,7 +138,10 @@ namespace Scripting.Managed.Scene
         public Entity AddEntity(string name)
         {
             Entity entity = Entity.Create(name);
+            int idx = Entities.Count;
             Entities.Add(entity);
+            if (entityIndexCache != null && !string.IsNullOrEmpty(entity.Id))
+                entityIndexCache[entity.Id] = idx;
             return entity;
         }
     }

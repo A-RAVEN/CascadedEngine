@@ -372,6 +372,11 @@ namespace Scripting.Managed.Editor
             }
         }
 
+        internal static void ClearUndoForOwner(long ownerInstance)
+        {
+            lock (Document) Document.ClearUndoForOwner(ownerInstance);
+        }
+
         private static string CurrentStateKey()
         {
             string rt = s_scene == null ? "0x0" : s_scene.Width + "x" + s_scene.Height;
@@ -393,6 +398,7 @@ namespace Scripting.Managed.Editor
                        (Document.Play.DockedMode ? "docked" : "popup") + "|" + s_gamePreset + "|" +
                        Document.Key + "|" + (Document.Instance?.Entities.Count ?? 0) + "|" +
                        Document.Selection + "|" + (Document.Dirty ? "1" : "0") + "|" +
+                       Document.UndoCount + "|" + Document.RedoCount + "|" +
                        (Document.Play.Busy ? "1" : "0") + "|" + (Document.Play.Paused ? "1" : "0") + "|" +
                        stepIdx + "|" + s_windowConsole + "|" +
                        (Document.PendingConfirm ? "1" : "0") + "|" + (Document.SaveAsOpen ? "1" : "0") + "|" +
@@ -421,6 +427,8 @@ namespace Scripting.Managed.Editor
             string playMode;
             int hasDocument;
             int entityCount;
+            int sceneUndo;
+            int sceneRedo;
             int pendingConfirm;
             int saveAsOpen;
             string confirmSaveRect;
@@ -438,6 +446,8 @@ namespace Scripting.Managed.Editor
                 playMode = Document.Play.DockedMode ? "docked" : "popup";
                 hasDocument = Document.Instance != null ? 1 : 0;
                 entityCount = Document.Instance?.Entities.Count ?? 0;
+                sceneUndo = Document.UndoCount;
+                sceneRedo = Document.RedoCount;
                 pendingConfirm = Document.PendingConfirm ? 1 : 0;
                 saveAsOpen = Document.SaveAsOpen ? 1 : 0;
                 confirmSaveRect = Document.ConfirmSaveRect is { } cs ? ItemRectText(cs) : "-";
@@ -485,6 +495,9 @@ namespace Scripting.Managed.Editor
                 ["scene_play_step_index"] = playStepIndex,
                 ["scene_has_document"] = hasDocument,
                 ["scene_entity_count"] = entityCount,
+                ["scene_entities"] = entityCount,
+                ["scene_undo"] = sceneUndo,
+                ["scene_redo"] = sceneRedo,
                 ["scene_pending_confirm"] = pendingConfirm,
                 ["scene_save_as_open"] = saveAsOpen,
                 ["scene_play_transforms_digest"] = playTransformsDigest,
@@ -968,6 +981,54 @@ namespace Scripting.Managed.Editor
             }
             s_fileMenuWasOpen = fileMenuOpenThisFrame;
 
+            if (s_imgui.BeginMenu("编辑", true))
+            {
+                lock (Document)
+                {
+                    bool locked = Document.Play.Busy || Document.PendingConfirm || Document.SaveAsOpen || Document.SaveSubSceneOpen || s_confirmProjectManager;
+                    bool hasDoc = Document.Instance != null;
+                    bool assetActive = AssetsPanel.Selection != "-";
+                    if (assetActive)
+                    {
+                        if (s_imgui.MenuItem("撤销 (Ctrl+Z)", false, !locked && AssetsPanel.UndoCount > 0))
+                            AssetsPanel.TryUndo();
+                        if (s_imgui.MenuItem("重做 (Ctrl+Y)", false, !locked && AssetsPanel.RedoCount > 0))
+                            AssetsPanel.TryRedo();
+                    }
+                    else
+                    {
+                        string undoTitle = string.IsNullOrEmpty(Document.NextUndoLabel)
+                            ? "撤销 (Ctrl+Z)"
+                            : $"撤销 {Document.NextUndoLabel} (Ctrl+Z)";
+                        string redoTitle = string.IsNullOrEmpty(Document.NextRedoLabel)
+                            ? "重做 (Ctrl+Y)"
+                            : $"重做 {Document.NextRedoLabel} (Ctrl+Y)";
+                        if (s_imgui.MenuItem(undoTitle, false, !locked && hasDoc && Document.UndoCount > 0))
+                            Document.Undo();
+                        if (s_imgui.MenuItem(redoTitle, false, !locked && hasDoc && Document.RedoCount > 0))
+                            Document.Redo();
+                    }
+                    s_imgui.Separator();
+                    bool hasSelection = hasDoc && Document.Selection != "-" && Document.Instance.FindEntity(Document.Selection) != null;
+                    if (s_imgui.MenuItem("新建空实体", false, !locked && hasDoc))
+                    {
+                        Document.CreateEmptyEntity();
+                        AssetsPanel.Deselect();
+                    }
+                    if (s_imgui.MenuItem("复制选中实体 (Ctrl+D)", false, !locked && hasSelection && !assetActive))
+                    {
+                        Document.DuplicateSelectedEntity();
+                        AssetsPanel.Deselect();
+                    }
+                    if (s_imgui.MenuItem("删除选中实体 (Del)", false, !locked && hasSelection && !assetActive))
+                    {
+                        Document.DeleteSelectedEntity();
+                        AssetsPanel.Deselect();
+                    }
+                }
+                s_imgui.EndMenu();
+            }
+
             bool winMenu = s_imgui.BeginMenu("窗口", true);
             s_menuWindowRect = s_imgui.LastItemRect();
             if (winMenu)
@@ -1225,7 +1286,53 @@ namespace Scripting.Managed.Editor
             }
 
             lock (Document) Document.DrawGlobalDialogs(s_imgui, contentRoot);
+            ProcessEditorShortcuts(contentRoot);
             s_draw = 1;
+        }
+
+        private static void ProcessEditorShortcuts(string contentRoot)
+        {
+            if (s_imgui == null || s_imgui.WantTextInput()) return;
+            bool cefFocused = CefPanelHost.HasPanelRect && CefPanelHost.PanelRect.visible &&
+                              (CefPanelHost.PanelRect.navFlags & SceneViewNavFocused) != 0;
+            if (cefFocused) return;
+
+            lock (Document)
+            {
+                if (Document.Play.Busy || Document.PendingConfirm || Document.SaveAsOpen ||
+                    Document.SaveSubSceneOpen || s_confirmProjectManager)
+                    return;
+
+                const int KeyZ = 90;
+                const int KeyY = 89;
+                const int KeyS = 83;
+                const int KeyD = 68;
+                const int KeyDelete = 261;
+
+                bool ctrlZ = s_imgui.KeyChordPressed(KeyZ, true, false, false);
+                bool ctrlY = s_imgui.KeyChordPressed(KeyY, true, false, false) ||
+                             s_imgui.KeyChordPressed(KeyZ, true, true, false);
+                bool ctrlS = s_imgui.KeyChordPressed(KeyS, true, false, false);
+                bool ctrlD = s_imgui.KeyChordPressed(KeyD, true, false, false);
+                bool del = s_imgui.KeyChordPressed(KeyDelete, false, false, false);
+
+                if (!ctrlZ && !ctrlY && !ctrlS && !ctrlD && !del) return;
+
+                if (AssetsPanel.Selection != "-")
+                {
+                    if (ctrlZ) AssetsPanel.TryUndo();
+                    else if (ctrlY) AssetsPanel.TryRedo();
+                    else if (ctrlS) AssetsPanel.TrySave();
+                    return;
+                }
+
+                if (Document.Instance == null) return;
+                if (ctrlZ) Document.Undo();
+                else if (ctrlY) Document.Redo();
+                else if (ctrlS) Document.RequestSave(contentRoot);
+                else if (ctrlD) Document.DuplicateSelectedEntity();
+                else if (del) Document.DeleteSelectedEntity();
+            }
         }
 
         /// <summary>
@@ -1601,6 +1708,8 @@ namespace Scripting.Managed.Editor
                 Append(block, "reference_status", References.Status ?? "-");
                 Append(block, "scene_document", Document.Key);
                 Append(block, "scene_entities", Document.Instance?.Entities.Count ?? 0);
+                Append(block, "scene_undo", Document.UndoCount);
+                Append(block, "scene_redo", Document.RedoCount);
                 Append(block, "scene_selection", Document.Selection);
                 Append(block, "scene_dirty", Document.Dirty ? 1 : 0);
                 Append(block, "scene_play", Document.Play.Busy ? 1 : 0);
