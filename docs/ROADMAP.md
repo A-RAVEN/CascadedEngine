@@ -691,7 +691,7 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | PROJ-01 | [`decouple-external-project-and-engine-sdk`](../openspec/changes/archive/2026-12-30-decouple-external-project-and-engine-sdk/evidence/verification.md) | 已归档 2026-12-30 | 只读自包含 Engine SDK（`sdk/msbuild/Cascaded.Game.{props,targets}`、`Tools/stage_engine_sdk.py`）、三套开箱即用外部工程模板（`Templates/{Empty,2D,3D}`）与 UI/CLI 共用脚手架（`Tools/cascaded_project.py`）、`EditorProject.json` v2 严格解析与路径越界防护、外部未预编工程冷加载与实时 `.cs`/`.slang` 热重载、`CefHost`/`export_standalone` 只读 SDK 零写入保护，以及双配置 `Tools/check_external_project.py` 10/10 与全量双门禁绿过。 |
 | PROJ-02 | [`add-editor-project-manager`](../openspec/changes/archive/2026-12-30-add-editor-project-manager/evidence/verification.md) | 已归档 2026-12-30 | 单二进制双模式内置 ImGui 工程管理器（无参交互或 `--project-manager` 启动、零 CEF 子进程、零 `IImGui` 指纹变化、中文字形 229/229 覆盖零 `?`、`recent_projects.json` 原子持久化与损坏/失效恢复、后台异步新建与构建外部工程、会话环境变量白名单干净进程移交、编辑器 `文件 → 工程管理器...` 切换入口），并通过双配置 `Tools/check_project_manager.py` 静默 + 双后端真桌面 `--interactive` 双门禁与截图目检。 |
 
-#### 已立项（批次 B：资源类型身份策略下放与编辑器通用资源自动重导入/热刷新）
+#### 已归档（批次 B：资源类型身份策略下放与编辑器通用资源自动重导入/热刷新）
 
 > **架构裁定（2026-12-30）**：
 > 1. **类型级身份存储策略（`ASSET-05`）**：将硬编码于 `AssetMeta.cs` 的混合资源身份存储判定下放至 `Scripting.Managed.Assets.AssetTypeCapabilities` 公开契约（`AssetIdentityStorageMode`: `None` / `EmbeddedHeader` / `SidecarMeta` + `AssetIdentityPolicy`），与脚本热重载生命周期联动；内置类型、`[GameAsset]`、可选包与工程统一声明，重命名/复制拦截跨身份策略与跨根目录改后缀，并与 `Tools/check_assets.py` 离线静态校验保持 1:1 对齐（零 C++ 绑定变更）。
@@ -700,7 +700,7 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
 | ASSET-05 | [`declare-asset-identity-storage-per-type`](../openspec/changes/archive/2026-12-30-declare-asset-identity-storage-per-type/evidence/verification.md) | 已归档 2026-12-30 | 公开 `AssetIdentityStorageMode`/`AssetIdentityPolicy` 与单一解析入口 `ResolveIdentityStorage`、自定义扩展名注册与热重载清理、非法组合拦截、违规 `.meta` 显式诊断、`RenameEntry`/`DuplicateEntry` 跨身份策略与 `EmbeddedHeader` 改后缀守卫，以及 `Tools/check_assets.py`（与 `test_check_assets.py`）离线策略对齐与可选 `EditorProject.json` `assetIdentityPolicies` 校验。 |
-| ASSET-07 | [`editor-auto-reimport-and-asset-hot-reload`](../openspec/changes/editor-auto-reimport-and-asset-hot-reload/proposal.md) | ASSET-05a、ASSET-05（已立项） | 编辑器常驻双根监听（`CAResources/` 与 `CAAssets/`）、内置 PNG/OBJ 与可选包 Audio 自动增量重导入（SHA-256 缓存落 `.cascaded/`、只读 SDK 零写入、原子写盘失败保活旧产物与恢复、`I2` 哈希核验安全清理）、资产浏览器自动推送 `assets-changed` 刷新、安全帧边界热重载（Play 期延后、脏 Inspector 保护、`RuntimeUI`/Audio/渲染管线实时刷新）与双配置双门禁全量验收。 |
+| ASSET-07 | [`editor-auto-reimport-and-asset-hot-reload`](../openspec/changes/archive/2026-12-30-editor-auto-reimport-and-asset-hot-reload/evidence/verification.md) | 已归档 2026-12-30 | 编辑器常驻双根监听（`CAResources/` 与 `CAAssets/`）、内置 PNG/OBJ 与可选包 Audio 自动增量重导入（SHA-256 缓存落 `.cascaded/`、只读 SDK 零写入、原子写盘失败保活旧产物与恢复、`I2` 哈希核验安全清理）、资产浏览器自动推送 `assets-changed` 刷新、安全帧边界热重载（Play 期延后、脏 Inspector 保护、`RuntimeUI`/Audio/渲染管线实时刷新）与双配置双门禁全量验收。 |
 
 #### 后续候选 change
 

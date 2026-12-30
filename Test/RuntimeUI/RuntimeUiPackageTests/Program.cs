@@ -27,7 +27,8 @@ internal static class Program
         TestUiAssetCreatorsAndSceneComponentRegistration();
         TestRepeatedCreateDisposeAndPathTraversal();
         TestReviewRegressionsFastClickSiblingWatchDeleteLinkAndExceptions();
-        Console.WriteLine("PASS: RuntimeUiPackageTests (MVVM & two-way slider, ViewportNavigation input isolation, hot-reload & corrupt CSS diagnostics, .rml/.rcss asset creators, ui.document component, repeated Dispose, B2/B4/NB3/NB4 regressions)");
+        TestAssetHotReloadHubPushReload();
+        Console.WriteLine("PASS: RuntimeUiPackageTests (MVVM & two-way slider, ViewportNavigation input isolation, hot-reload & corrupt CSS diagnostics, .rml/.rcss asset creators, ui.document component, repeated Dispose, B2/B4/NB3/NB4 regressions, AssetHotReloadHub push)");
     }
 
     private static void TestMvvmNavigationInputIsolationAndEvents()
@@ -330,6 +331,40 @@ internal static class Program
         finally
         {
             Directory.Delete(parent, true);
+        }
+    }
+
+    private static void TestAssetHotReloadHubPushReload()
+    {
+        string root = TempDir();
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "UI"));
+            string rmlPath = Path.Combine(root, "UI", "PushTest.rml");
+            File.WriteAllText(rmlPath,
+                "<rml><head><style>body, div { display: block; } #box { width: 100px; height: 40px; background-color: #ff2222; }</style></head><body><div id=\"box\">A</div></body></rml>");
+
+            using var ctx = new RuntimeUiContext("pkg_push", root, 320, 180, 1.0f);
+            ctx.LoadDocument("UI/PushTest.rml", showImmediately: true);
+            ctx.Update(0.016);
+            var statsBefore = ctx.GetStats();
+
+            // Modify on disk and push via AssetHotReloadHub WITHOUT calling PollHotReload!
+            File.WriteAllText(rmlPath,
+                "<rml><head><style>body, div { display: block; } #box { width: 220px; height: 90px; background-color: #22cc44; } #extra { width: 50px; height: 20px; background-color: #2244ff; }</style></head><body><div id=\"box\">B</div><div id=\"extra\">C</div></body></rml>");
+            AssetHotReloadHub.PublishOnMainThread(new[] { "UI/PushTest.rml" }, Array.Empty<string>());
+            ctx.Update(0.016);
+            var statsAfter = ctx.GetStats();
+            Require(statsAfter.LoadedDocuments == 1 && statsAfter.LiveGeometries >= statsBefore.LiveGeometries,
+                $"AssetHotReloadHub push reload did not keep document healthy (before={statsBefore.LiveGeometries}, after={statsAfter.LiveGeometries})");
+            // Because AssetHotReloadHub already reloaded the document and rebuilt its watched file stamps,
+            // an immediate PollHotReload must find 0 pending changes (proving push reload actually ran!).
+            Require(ctx.PollHotReload(0.5, pollIntervalSeconds: 0.1) == 0,
+                "Expected PollHotReload to return 0 immediately after AssetHotReloadHub push reload");
+        }
+        finally
+        {
+            Directory.Delete(root, true);
         }
     }
 }

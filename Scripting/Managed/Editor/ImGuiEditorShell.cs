@@ -338,12 +338,52 @@ namespace Scripting.Managed.Editor
             return null;
         }
 
+        internal static bool IsPlayBusy
+        {
+            get
+            {
+                lock (Document) return Document.Play.Busy;
+            }
+        }
+
+        internal static (bool SkippedDirty, string Error) TryReloadExternalGameAsset(string relativePath)
+        {
+            lock (Document)
+            {
+                string assetRoot = ResolveContentRoot();
+                AssetsPanel.TryReloadExternal(assetRoot, relativePath, out bool skippedDirty, out string diagnostic);
+                return (skippedDirty, diagnostic);
+            }
+        }
+
+        internal static bool CanDeleteMirrorProductAndRelease(string relativePath)
+        {
+            lock (Document)
+            {
+                if (Document.Play.Busy) return false;
+                if (AssetsPanel.HasOpenDocumentForKey(relativePath)) return false;
+                var db = Host.GameAssets();
+                if (db != null && db.Registry.HasResource(relativePath))
+                {
+                    if (!db.Registry.ReleaseResource(relativePath)) return false;
+                    Assets.GameResourceReload.Entries.GetOrCreateValue(db.Registry).Remove(relativePath);
+                }
+                return true;
+            }
+        }
+
         private static string CurrentStateKey()
         {
             string rt = s_scene == null ? "0x0" : s_scene.Width + "x" + s_scene.Height;
             string rect = s_hasSceneRect ? RectText(s_lastSceneRect) : "-";
             string gameRt = s_gameTarget == null || !s_gameTarget.Ready ? "0x0" : s_gameTarget.Width + "x" + s_gameTarget.Height;
             string gameRect = s_hasGameRect && s_lastGameRect.visible ? RectText(s_lastGameRect) : "-";
+            var reimp = EditorService.AssetReimporter;
+            string reimpKey = (reimp?.Active == true ? "1" : "0") + "," +
+                              (reimp?.ReimportCount ?? 0) + "," +
+                              (reimp?.SkippedCount ?? 0) + "," +
+                              (reimp?.ErrorCount ?? 0) + "," +
+                              Assets.AssetHotReloadHub.Generation;
             lock (Document)
             {
                 ulong stepIdx = Document.Play.Session?.Simulation.StepIndex ?? 0UL;
@@ -356,7 +396,7 @@ namespace Scripting.Managed.Editor
                        (Document.Play.Busy ? "1" : "0") + "|" + (Document.Play.Paused ? "1" : "0") + "|" +
                        stepIdx + "|" + s_windowConsole + "|" +
                        (Document.PendingConfirm ? "1" : "0") + "|" + (Document.SaveAsOpen ? "1" : "0") + "|" +
-                       (s_fileMenuWasOpen ? "1" : "0");
+                       (s_fileMenuWasOpen ? "1" : "0") + "|" + reimpKey;
             }
         }
 
@@ -464,6 +504,12 @@ namespace Scripting.Managed.Editor
                 ["confirm_cancel_rect"] = confirmCancelRect,
                 ["empty_new_scene_rect"] = emptyNewRect,
                 ["empty_open_default_rect"] = emptyOpenDefaultRect,
+                ["asset_watch_active"] = EditorService.AssetReimporter?.Active == true ? 1 : 0,
+                ["asset_reimport_count"] = EditorService.AssetReimporter?.ReimportCount ?? 0L,
+                ["asset_reimport_skipped"] = EditorService.AssetReimporter?.SkippedCount ?? 0L,
+                ["asset_reimport_errors"] = EditorService.AssetReimporter?.ErrorCount ?? 0L,
+                ["asset_hot_reload_gen"] = Assets.AssetHotReloadHub.Generation,
+                ["asset_last_error"] = EditorService.AssetReimporter?.LastError ?? "-",
             };
         }
 
@@ -1581,6 +1627,12 @@ namespace Scripting.Managed.Editor
             // CEF 资产面板读数（cef-realtime-web-panel 4.2：快照链那组键换血成 CEF 等价物）：
             // 帧计数 / 回调数 / 回调内 p95 / 输入帧号差 / 面板是否显示。详细读数在 `cef_*` 块里。
             Append(block, "shell_asset_display", CefPanelHost.Displayed ? 1 : 0);
+            Append(block, "asset_watch_active", EditorService.AssetReimporter?.Active == true ? 1 : 0);
+            Append(block, "asset_reimport_count", EditorService.AssetReimporter?.ReimportCount ?? 0L);
+            Append(block, "asset_reimport_skipped", EditorService.AssetReimporter?.SkippedCount ?? 0L);
+            Append(block, "asset_reimport_errors", EditorService.AssetReimporter?.ErrorCount ?? 0L);
+            Append(block, "asset_hot_reload_gen", Assets.AssetHotReloadHub.Generation);
+            Append(block, "asset_last_error", Sanitize(EditorService.AssetReimporter?.LastError ?? "-"));
             Append(block, "shell_cef_frame_count", CefPanelHost.FrameCount);
             Append(block, "shell_cef_input_inject_frame", CefPanelHost.InputInjectFrame);
             Append(block, "shell_cef_input_reflect_frame", CefPanelHost.InputReflectFrame);

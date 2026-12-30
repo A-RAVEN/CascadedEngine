@@ -100,6 +100,80 @@ internal sealed class AssetInspector
         Deselect();
     }
 
+    internal bool HasOpenDocumentForKey(string relativeKey)
+    {
+        if (string.IsNullOrWhiteSpace(relativeKey)) return false;
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        foreach (var doc in documents.Values)
+            if (string.Equals(doc.Key, relativeKey, cmp)) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// 外部磁盘修改 [GameAsset] 时的安全热重载：遍历全量 documents（含非激活页签），
+    /// 脏文档或连续拖拽中一律跳过并保留未保存修改；干净文档解除占用后原地重载并按需重选刷新 UI。
+    /// </summary>
+    internal bool TryReloadExternal(string assetRoot, string relativeKey, out bool skippedDirty, out string diagnostic)
+    {
+        skippedDirty = false;
+        diagnostic = null;
+        if (string.IsNullOrWhiteSpace(relativeKey)) return false;
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+        string matchedPath = null;
+        AssetDocument matchedDoc = null;
+        foreach (var kv in documents)
+        {
+            if (string.Equals(kv.Value.Key, relativeKey, cmp))
+            {
+                matchedPath = kv.Key;
+                matchedDoc = kv.Value;
+                break;
+            }
+        }
+
+        if (matchedDoc != null)
+        {
+            if (matchedDoc.Dirty || matchedDoc.ContinuousField != null)
+            {
+                skippedDirty = true;
+                diagnostic = $"外部修改了 {relativeKey}，但该资产在 Inspector 中有未保存修改，已保留当前编辑内容";
+                return false;
+            }
+            bool wasActive = ReferenceEquals(active, matchedDoc);
+            string docRoot = matchedDoc.Root;
+            matchedDoc.Close(discard: true);
+            documents.Remove(matchedPath);
+            if (wasActive) active = null;
+
+            bool reloaded = AssetDatabase.Current.TryReloadGameAssetInPlace(relativeKey, out string err);
+            if (wasActive)
+            {
+                try
+                {
+                    Select(docRoot ?? assetRoot, relativeKey);
+                }
+                catch (Exception ex)
+                {
+                    diagnostic = $"刷新 Inspector 失败（{relativeKey}）：{ex.Message}";
+                    return false;
+                }
+            }
+            if (!reloaded && !string.IsNullOrEmpty(err))
+            {
+                diagnostic = $"重载 {relativeKey} 失败：{err}";
+                return false;
+            }
+            return true;
+        }
+
+        if (AssetDatabase.Current.TryReloadGameAssetInPlace(relativeKey, out string reloadErr))
+            return true;
+        if (!string.IsNullOrEmpty(reloadErr))
+            diagnostic = $"重载 {relativeKey} 失败：{reloadErr}";
+        return false;
+    }
+
     // The caller keeps scene selection, play controls and document changes on the same owner.
     internal bool Draw(IImGui ui, EditorScenePlay play)
     {

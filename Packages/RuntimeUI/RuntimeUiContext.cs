@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
 using Scripting.Managed;
+using Scripting.Managed.Assets;
 
 namespace Cascaded.RuntimeUI;
 
@@ -26,6 +27,7 @@ public sealed class RuntimeUiContext : IDisposable
     private readonly Dictionary<uint, WatchedDocument> watchedDocs = new();
     private readonly List<string> diagnostics = new();
     private readonly string contentRoot;
+    private readonly IDisposable hotReloadSub;
     private nint handle;
     private bool disposed;
     private bool lastLeftDown;
@@ -84,6 +86,54 @@ public sealed class RuntimeUiContext : IDisposable
         }
         if (handle == 0)
             throw new InvalidOperationException($"创建 RuntimeUI 上下文失败：{RuntimeUiNative.ReadUtf8Z(err)}");
+        if (!string.IsNullOrEmpty(this.contentRoot))
+            hotReloadSub = AssetHotReloadHub.Subscribe(OnAssetsReloaded);
+    }
+
+    private void OnAssetsReloaded(AssetReloadEvent ev)
+    {
+        if (ev == null || ev.ChangedAssetPaths.Count == 0 || string.IsNullOrEmpty(contentRoot))
+            return;
+        List<uint> toReload = null;
+        lock (gate)
+        {
+            if (disposed || handle == 0 || watchedDocs.Count == 0) return;
+            foreach (string rel in ev.ChangedAssetPaths)
+            {
+                if (string.IsNullOrWhiteSpace(rel)) continue;
+                if (!rel.EndsWith(".rml", StringComparison.OrdinalIgnoreCase) &&
+                    !rel.EndsWith(".rcss", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                string normRel = rel.Replace('\\', '/').TrimStart('/');
+                string fullChanged = Path.GetFullPath(Path.Combine(contentRoot, normRel.Replace('/', Path.DirectorySeparatorChar)));
+                foreach (var doc in watchedDocs.Values)
+                {
+                    bool matched = string.Equals(doc.RelativePath.Replace('\\', '/').TrimStart('/'), normRel, StringComparison.OrdinalIgnoreCase);
+                    if (!matched)
+                    {
+                        foreach (string w in doc.WatchedFiles)
+                        {
+                            if (string.Equals(Path.GetFullPath(w), fullChanged, StringComparison.OrdinalIgnoreCase))
+                            {
+                                matched = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (matched)
+                    {
+                        toReload ??= new List<uint>();
+                        if (!toReload.Contains(doc.DocId))
+                            toReload.Add(doc.DocId);
+                    }
+                }
+            }
+        }
+        if (toReload != null)
+        {
+            foreach (uint docId in toReload)
+                ReloadDocument(docId);
+        }
     }
 
     private void CheckOpen() => ObjectDisposedException.ThrowIf(disposed || handle == 0, this);
@@ -747,6 +797,7 @@ public sealed class RuntimeUiContext : IDisposable
 
     public void Dispose()
     {
+        hotReloadSub?.Dispose();
         lock (gate)
         {
             if (disposed) return;

@@ -958,3 +958,16 @@ python -O -B Tools/check_project_manager.py --exe out/build/x64-debug/bin/Cascad
 # 2) 真实桌面交互门禁（双后端真前台 SendInput 新建外部 3D 工程并无缝移交进入编辑器；锁屏返回退出码 3）
 python -O -B Tools/check_project_manager.py --interactive --backends vulkan d3d12
 ```
+
+### 类型级资产身份策略与编辑器自动重导入/热重载回归（`ASSET-05`、`ASSET-07`）
+
+- **`ASSET-05`（`AssetIdentityPolicy` + `check_assets.py` 对齐）**：`Test/GameInputTests` 验证 `AssetTypeCapabilities.RegisterIdentityPolicy` / `ResolveIdentityStorage`、脚本热重载清理、非法组合拦截、`RenameEntry`/`DuplicateEntry` 跨身份策略与 `EmbeddedHeader` 改后缀守卫；`Tools/test_check_assets.py` 以 `require()`（`-O` 安全）回归双根目录跨界混放、违规 `.meta`（`.cs`/`.scene`/目录/自定义 `None` 或 `EmbeddedHeader`）、重复/孤儿/损坏 `.meta` 及 `EditorProject.json` `assetIdentityPolicies`。
+- **`ASSET-07`（`EditorAssetReimporter` + `AssetHotReloadHub`）**：`Test/GameInputTests`（`AssetAutoReimportTests`）、`Test/Audio/AudioPackageTests`（`TestAudioAutoReimportAndHotReload`）与 `Test/RuntimeUI/RuntimeUiPackageTests`（`TestAssetHotReloadHubPushReload`）分别覆盖内置 PNG/OBJ 与可选包 Audio/RuntimeUI 自动增量重导入、SHA-256 哈希跳过、坏文件保活与恢复、`.meta` 变更触发、目录/文件改名与 `I2` 哈希校验安全镜像删除（保护手工覆盖产物）、Play 期延后发布、全量 `AssetInspector` 脏文档保护；`Tools/check_external_project.py` 步骤 `[6b/10]` 在外部 `TwoDApp` 与只读 Engine SDK 上端到端验证运行中编辑器实时 PNG/OBJ 自动重导入、同内容跳过、坏文件保活恢复与只读 SDK 零写入。
+
+```powershell
+dotnet run --project Test/GameInputTests/GameInputTests.csproj -p:NuGetAudit=false
+dotnet run --project Test/Audio/AudioPackageTests/AudioPackageTests.csproj -p:NuGetAudit=false
+dotnet run --project Test/RuntimeUI/RuntimeUiPackageTests/RuntimeUiPackageTests.csproj -p:NuGetAudit=false
+python -O -B Tools/test_check_assets.py
+python -O -B Tools/check_external_project.py --build-dir out/build/x64-relWithDebugInfo
+```

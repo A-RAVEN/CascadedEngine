@@ -70,7 +70,8 @@ internal static class Program
         TestAudioSceneWorldPartialStartupAndSnapshotPreservation();
         TestDeviceLifecycleAndRepeatedDispose();
         TestSamplePhysicsSandboxCuesDecodeAndAudible();
-        Console.WriteLine("PASS: AudioPackageTests (CAAU importer & .meta, SoundCue rules, same-frame MaxInstances, partial startup survival, Snapshot preservation, 3D-08 move tracking, 3D-09 sub-scene audio, Play/Pause/Stop isolation, PhysicsSandbox3D real .cue decode & audible level)");
+        TestAudioAutoReimportAndHotReload();
+        Console.WriteLine("PASS: AudioPackageTests (CAAU importer & .meta, SoundCue rules, same-frame MaxInstances, partial startup survival, Snapshot preservation, 3D-08 move tracking, 3D-09 sub-scene audio, Play/Pause/Stop isolation, PhysicsSandbox3D real .cue decode & audible level, AudioAutoReimporter + AssetHotReloadHub)");
     }
 
     private static void TestImporterAndMetaSettings()
@@ -489,6 +490,75 @@ internal static class Program
         finally
         {
             Directory.Delete(tempProducts, true);
+        }
+    }
+
+    private static void TestAudioAutoReimportAndHotReload()
+    {
+        string root = TempDir();
+        string srcRoot = Path.Combine(root, "CAResources");
+        string assetRoot = Path.Combine(root, "CAAssets");
+        Directory.CreateDirectory(srcRoot);
+        Directory.CreateDirectory(assetRoot);
+        try
+        {
+            AudioAutoReimporter.Register();
+            var reimp = AssetTypeCapabilities.FindReimporterForExtension(".wav");
+            Require(reimp != null && reimp.ImporterId == AudioAutoReimporter.Id, "AudioAutoReimporter not registered");
+
+            using var watcher = new Scripting.Managed.Editor.EditorAssetReimporter(srcRoot, assetRoot, debounceMsOverride: 40);
+            string wavPath = Path.Combine(srcRoot, "Audio", "Ping.wav");
+            string audPath = Path.Combine(assetRoot, "Audio", "Ping.aud");
+            WriteWav(wavPath, 48000, 2, 4800, 880f);
+
+            void PumpUntil(Func<bool> pred, int timeoutMs = 6000)
+            {
+                long dl = Environment.TickCount64 + timeoutMs;
+                while (Environment.TickCount64 < dl)
+                {
+                    watcher.FlushMainThread(playBusy: false);
+                    if (pred()) return;
+                    System.Threading.Thread.Sleep(20);
+                }
+            }
+
+            PumpUntil(() => watcher.ReimportCount >= 1 && File.Exists(audPath));
+            Require(File.Exists(audPath), "AudioAutoReimporter did not produce Ping.aud");
+            var hdrStereo = AudioSourceImporter.ReadHeader(audPath);
+            Require(hdrStereo.Channels == 2, $"Expected stereo channels=2, got {hdrStereo.Channels}");
+            byte[] stereoBytes = File.ReadAllBytes(audPath);
+
+            // Corrupt WAV must NOT damage existing Ping.aud (atomic temp write!)
+            File.WriteAllBytes(wavPath, new byte[] { 0x01, 0x02, 0x03, 0x04 });
+            PumpUntil(() => watcher.ErrorCount >= 1);
+            Require(File.ReadAllBytes(audPath).AsSpan().SequenceEqual(stereoBytes), "Corrupt WAV damaged existing Ping.aud");
+
+            // Restore stereo WAV + write .meta with forceMono:true -> reimports as mono (channels=1)!
+            WriteWav(wavPath, 48000, 2, 4800, 880f);
+            File.WriteAllText(AssetMeta.MetaPathFor(wavPath),
+                JsonSerializer.Serialize(new
+                {
+                    formatVersion = 1,
+                    guid = AssetMeta.NewGuid(),
+                    import = new { loadMode = "preload", forceMono = true, targetSampleRate = 48000 }
+                }));
+            PumpUntil(() => watcher.ReimportCount >= 2 && AudioSourceImporter.ReadHeader(audPath).Channels == 1);
+            Require(AudioSourceImporter.ReadHeader(audPath).Channels == 1, "Editing Ping.wav.meta forceMono did not reimport as mono");
+
+            // Verify AudioEngineRuntime + AudioSceneWorld clip invalidation on AssetHotReloadHub push
+            using var rt = new AudioEngineRuntime(AudioDeviceMode.Offline);
+            uint clip1 = rt.LoadClipFromCaau(audPath);
+            Require(clip1 != 0, "LoadClipFromCaau failed");
+            var emptyScene = SceneModel.Create("HotReloadAudio");
+            using var world = new AudioSceneWorld(rt, emptyScene, null, srcRoot, assetRoot);
+            AssetHotReloadHub.PublishOnMainThread(new[] { "Audio/Ping.aud" }, Array.Empty<string>());
+            uint clip2 = rt.LoadClipFromCaau(audPath);
+            Require(clip2 != 0 && clip2 != clip1, $"AudioSceneWorld did not invalidate cached clip on AssetHotReloadHub push (clip1={clip1}, clip2={clip2})");
+        }
+        finally
+        {
+            AudioAutoReimporter.Unregister();
+            Directory.Delete(root, true);
         }
     }
 }

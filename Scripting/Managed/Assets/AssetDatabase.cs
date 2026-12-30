@@ -194,6 +194,42 @@ namespace Scripting.Managed.Assets
         }
 
         // Scene consumers borrow disk data without replacing a shared registry entry.
+        /// <summary>原地热重载已登记的 [GameAsset]（保活 GameResourceSlot 与 AssetHandle 句柄）；若文件未登记则跳过。</summary>
+        internal bool TryReloadGameAssetInPlace(string path, out string error)
+        {
+            error = null;
+            if (string.IsNullOrWhiteSpace(path) || !m_registry.HasResource(path))
+                return false;
+            var entries = GameResourceReload.Entries.GetOrCreateValue(m_registry);
+            if (!entries.TryGetValue(path, out var entry) || !entry.Slot.TryGetTarget(out var slot))
+                return false;
+            if (slot.Editor != null)
+            {
+                error = $"资产正由编辑文档管理：{path}";
+                return false;
+            }
+            try
+            {
+                string fullPath = m_registry.GetResourceFullPath(path);
+                byte[] bytes = ReadAllBytes(path, fullPath);
+                var decoded = GeneratedAssetCodec.Decode(bytes, path, out var codec);
+                if (string.Equals(entry.Type, codec.Id, StringComparison.Ordinal))
+                {
+                    slot.Payload = decoded;
+                    System.Threading.Interlocked.Increment(ref slot.Revision);
+                    return true;
+                }
+                PrepareReplacement(codec.Id, path);
+                AssetFactoryBase.WithPrepared(codec.Id, decoded, () => CreateRegistered(codec.Id, path));
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+        }
+
         /// <summary>读取 CAMH 网格的交错位置、颜色与三角形索引，保留顶点复用关系。</summary>
         public (float[] Vertices, uint[] Indices) ReadIndexedMesh(string path)
         {

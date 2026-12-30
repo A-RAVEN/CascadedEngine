@@ -467,6 +467,117 @@ def main(argv: list[str] | None = None) -> int:
             flush=True,
         )
 
+        # 6b. Live non-code asset auto-reimport & hot-reload (ASSET-07) on external TwoDApp via standalone SDK Editor.
+        def _make_solid_png(r: int, g: int, b: int) -> bytes:
+            def _chunk(ctype: bytes, payload: bytes) -> bytes:
+                crc = zlib.crc32(ctype + payload) & 0xFFFFFFFF
+                return struct.pack(">I", len(payload)) + ctype + payload + struct.pack(">I", crc)
+            ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
+            idat = zlib.compress(bytes([0, r, g, b, 255]))
+            return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", idat) + _chunk(b"IEND", b"")
+
+        reimp_readings = logs_dir / "asset_reimport_readings.txt"
+        reimp_log = logs_dir / "asset_reimport_editor.log"
+        with reimp_log.open("wb") as log_fh:
+            reimp_proc = subprocess.Popen(
+                [str(editor_exe), "--project", str(twod_dir), "--backend", "vulkan", "--headless", "6000"],
+                cwd=projects_root,
+                env=clean_env({
+                    "CASCADED_EDITOR_READINGS_FILE": str(reimp_readings),
+                    "CASCADED_EDITOR_FRAME_DIAGNOSTICS": "1",
+                    "CASCADED_ASSET_WATCH_DEBOUNCE_MS": "50",
+                }),
+                stdout=log_fh,
+                stderr=subprocess.STDOUT,
+            )
+
+            def _wait_reading(pred, timeout_s: float = 30.0) -> dict[str, str]:
+                dl = time.monotonic() + timeout_s
+                last: dict[str, str] = {}
+                while time.monotonic() < dl:
+                    if reimp_proc.poll() is not None:
+                        break
+                    last = parse_readings(reimp_readings)
+                    if pred(last):
+                        return last
+                    time.sleep(0.1)
+                return last
+
+            try:
+                base_r = _wait_reading(lambda r: r.get("asset_watch_active") == "1", 30.0)
+                require(
+                    base_r.get("asset_watch_active") == "1",
+                    f"ASSET-07 watcher not active on external TwoDApp: {base_r}\n{reimp_log.read_text(encoding='utf-8', errors='replace')[-1500:]}",
+                )
+                base_cnt = int(base_r.get("asset_reimport_count", "0") or "0")
+                base_gen = int(base_r.get("asset_hot_reload_gen", "0") or "0")
+
+                # Add valid PNG + OBJ into CAResources/ while editor is running
+                live_png = twod_dir / "CAResources" / "Textures" / "LiveTile.png"
+                live_obj = twod_dir / "CAResources" / "Models" / "LiveTri.obj"
+                live_png.parent.mkdir(parents=True, exist_ok=True)
+                live_obj.parent.mkdir(parents=True, exist_ok=True)
+                red_png = _make_solid_png(220, 40, 30)
+                live_png.write_bytes(red_png)
+                live_obj.write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", encoding="utf-8")
+
+                r1 = _wait_reading(
+                    lambda r: int(r.get("asset_reimport_count", "0") or "0") >= base_cnt + 2
+                    and int(r.get("asset_hot_reload_gen", "0") or "0") > base_gen,
+                    20.0,
+                )
+                require(
+                    int(r1.get("asset_reimport_count", "0") or "0") >= base_cnt + 2
+                    and int(r1.get("asset_hot_reload_gen", "0") or "0") > base_gen,
+                    f"ASSET-07 live PNG/OBJ auto-reimport failed: {r1}",
+                )
+                cnt_after_add = int(r1["asset_reimport_count"])
+                skip_before = int(r1.get("asset_reimport_skipped", "0") or "0")
+
+                # Overwrite with identical PNG -> hash skip (no redundant import)
+                live_png.write_bytes(red_png)
+                r2 = _wait_reading(lambda r: int(r.get("asset_reimport_skipped", "0") or "0") > skip_before, 15.0)
+                require(
+                    int(r2.get("asset_reimport_skipped", "0") or "0") > skip_before
+                    and int(r2.get("asset_reimport_count", "0") or "0") == cnt_after_add,
+                    f"ASSET-07 identical PNG overwrite should skip without reimporting: {r2}",
+                )
+
+                # Overwrite with corrupt PNG -> error counter increments, editor stays alive
+                err_before = int(r2.get("asset_reimport_errors", "0") or "0")
+                live_png.write_bytes(b"\x89PNG\x00\x01")
+                r3 = _wait_reading(lambda r: int(r.get("asset_reimport_errors", "0") or "0") > err_before, 15.0)
+                require(
+                    int(r3.get("asset_reimport_errors", "0") or "0") > err_before
+                    and "LiveTile.png" in r3.get("asset_last_error", ""),
+                    f"ASSET-07 corrupt PNG error not surfaced: {r3}",
+                )
+
+                # Recover with valid green PNG -> count increments & last_error clears
+                live_png.write_bytes(_make_solid_png(30, 210, 60))
+                r4 = _wait_reading(lambda r: int(r.get("asset_reimport_count", "0") or "0") > cnt_after_add, 15.0)
+                require(
+                    int(r4.get("asset_reimport_count", "0") or "0") > cnt_after_add
+                    and r4.get("asset_last_error") == "-",
+                    f"ASSET-07 recovery after corrupt PNG failed: {r4}",
+                )
+            finally:
+                if reimp_proc.poll() is None:
+                    close_pid_windows(reimp_proc.pid)
+                    try:
+                        reimp_proc.wait(timeout=20)
+                    except subprocess.TimeoutExpired:
+                        reimp_proc.kill()
+                        reimp_proc.wait(timeout=5)
+                # Remove temporary live test inputs so subsequent export stays clean
+                shutil.rmtree(twod_dir / "CAResources" / "Textures", ignore_errors=True)
+                shutil.rmtree(twod_dir / "CAResources" / "Models", ignore_errors=True)
+        require(
+            reimp_proc.returncode == 0,
+            f"ASSET-07 editor exited rc={reimp_proc.returncode}:\n{reimp_log.read_text(encoding='utf-8', errors='replace')[-2000:]}",
+        )
+        print("  [6b/10] External TwoDApp live PNG/OBJ auto-reimport, hash-skip & corrupt recovery passed", flush=True)
+
         # 7. Export TwoDApp & ThreeDApp via standalone SDK export_standalone.py and run zero-arg CascadedPlayer.exe!
         exports_root = work_root / "Exports"
         shots_root = work_root / "Shots"

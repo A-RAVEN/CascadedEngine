@@ -21,8 +21,10 @@ namespace Cascaded.Samples.Mesh3D
     internal readonly record struct MeshItem(Entity Source, Matrix4x4 Model, Vector3 Color, string Error = null);
     internal delegate IEnumerable<MeshItem> MeshQuery(Scene snapshot, int generation);
 
-    internal sealed class SceneRenderer(MeshQuery query = null) : IViewportPipeline, IViewportReloadState
+    internal sealed class SceneRenderer : IViewportPipeline, IViewportReloadState
     {
+        private readonly MeshQuery query;
+        private readonly IDisposable hotReloadSub;
         private readonly Dictionary<string, (float[] Vertices, uint[] Indices, Bounds3D LocalBounds)> meshCache = new(StringComparer.Ordinal);
         private static readonly uint[] Triangle = { 0, 1, 2 };
         private readonly EditorSceneCamera camera = new();
@@ -34,6 +36,26 @@ namespace Cascaded.Samples.Mesh3D
         private int GeometryUploads, MeshReads;
         private Vector3 m_ClearColor;
         private string uploadFailure;
+
+        internal SceneRenderer(MeshQuery query = null)
+        {
+            this.query = query;
+            hotReloadSub = AssetHotReloadHub.Subscribe(OnAssetsReloaded);
+        }
+
+        private void OnAssetsReloaded(AssetReloadEvent ev)
+        {
+            if (ev == null) return;
+            foreach (string rel in ev.ChangedAssetPaths.Concat(ev.DeletedAssetPaths))
+            {
+                if (string.IsNullOrWhiteSpace(rel)) continue;
+                if (!rel.EndsWith(".mesh", StringComparison.OrdinalIgnoreCase)) continue;
+                string norm = rel.Replace('\\', '/').TrimStart('/');
+                meshCache.Remove(norm);
+                foreach (string k in meshCache.Keys.Where(k => string.Equals(k, norm, StringComparison.OrdinalIgnoreCase)).ToArray())
+                    meshCache.Remove(k);
+            }
+        }
 
         private sealed record Draw(string Id, string Name, string Shader, string Geometry, float[] Vertices, uint[] Indices,
             Bounds3D LocalBounds, Matrix4x4 Model, Vector4 Tint, Material Binding, bool Overlay = false);
@@ -639,6 +661,7 @@ namespace Cascaded.Samples.Mesh3D
 
         public void Dispose()
         {
+            hotReloadSub?.Dispose();
             ReleaseUnused(new());
             meshCache.Clear();
         }

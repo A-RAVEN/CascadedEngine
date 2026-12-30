@@ -131,24 +131,39 @@ public static class AudioSourceImporter
         string mirrorRel = MirrorAudPath(relativeSourcePath);
         string dstFull = SafeContentPath(productRoot, mirrorRel);
         var settings = settingsOverride ?? ReadImportSettings(srcFull);
+        string parentDir = Path.GetDirectoryName(dstFull);
+        if (!string.IsNullOrEmpty(parentDir))
+            Directory.CreateDirectory(parentDir);
 
-        Span<byte> err = stackalloc byte[512];
-        int rc;
-        fixed (byte* errPtr = err)
+        string tempFull = dstFull + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
         {
-            rc = AudioNative.ca_audio_import_to_caau(
-                srcFull,
-                dstFull,
-                (int)settings.LoadMode,
-                settings.ForceMono ? 1 : 0,
-                settings.TargetSampleRate,
-                settings.LoopStartFrame,
-                settings.LoopEndFrame,
-                errPtr,
-                err.Length);
+            Span<byte> err = stackalloc byte[512];
+            int rc;
+            fixed (byte* errPtr = err)
+            {
+                rc = AudioNative.ca_audio_import_to_caau(
+                    srcFull,
+                    tempFull,
+                    (int)settings.LoadMode,
+                    settings.ForceMono ? 1 : 0,
+                    settings.TargetSampleRate,
+                    settings.LoopStartFrame,
+                    settings.LoopEndFrame,
+                    errPtr,
+                    err.Length);
+            }
+            if (rc != 0)
+                throw new InvalidDataException($"导入音频失败：{relativeSourcePath}（{AudioNative.ReadErrorString(err)}）");
+            // Validate newly written CAAU header before replacing live product.
+            _ = ReadHeader(tempFull);
+            File.Move(tempFull, dstFull, overwrite: true);
         }
-        if (rc != 0)
-            throw new InvalidDataException($"导入音频失败：{relativeSourcePath}（{AudioNative.ReadErrorString(err)}）");
+        catch
+        {
+            try { if (File.Exists(tempFull)) File.Delete(tempFull); } catch { }
+            throw;
+        }
         return mirrorRel;
     }
 

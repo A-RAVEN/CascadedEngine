@@ -37,5 +37,6 @@ public static class AudioSceneComponents
         System.ArgumentNullException.ThrowIfNull(registry);
         if (registry.Find(AudioListenerComponent.ComponentId) == null)
             global::Cascaded.Generated.Cascaded.Audio.SceneComponents.Register(registry);
+        AudioAutoReimporter.Register();
     }
 }

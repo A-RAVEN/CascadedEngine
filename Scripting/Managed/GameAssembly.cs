@@ -141,7 +141,11 @@ namespace Scripting.Managed
             }
             catch (Exception ex)
             {
-                if (initializing != null) Assets.AssetTypeCapabilities.ClearForOwner(initializing.Instance);
+                if (initializing != null)
+                {
+                    Assets.AssetHotReloadHub.ClearForOwner(initializing.Instance);
+                    Assets.AssetTypeCapabilities.ClearForOwner(initializing.Instance);
+                }
                 Retire(initializing);
                 error = $"加载游戏程序集失败 {path}：{ex.GetBaseException().Message}";
                 return false;
@@ -316,8 +320,12 @@ namespace Scripting.Managed
                 var scene = Scene.SceneRuntime.Active;
                 if (scene != null && candidate != null && scene.Activation?.WorkGroup == candidate.Work)
                     Scene.SceneRuntime.Unregister(scene);
+                if (candidate != null)
+                {
+                    Assets.AssetHotReloadHub.ClearForOwner(candidate.Instance);
+                    Assets.AssetTypeCapabilities.ClearForOwner(candidate.Instance);
+                }
                 Retire(candidate);
-                if (candidate != null) Assets.AssetTypeCapabilities.ClearForOwner(candidate.Instance);
                 string detail = ex.Message;
                 var cause = ex.GetBaseException();
                 if (!detail.Contains(cause.Message, StringComparison.Ordinal)) detail += " " + cause.Message;
@@ -326,6 +334,7 @@ namespace Scripting.Managed
             finally { initializing = null; }
             if (previous != null)
             {
+                Assets.AssetHotReloadHub.ClearForOwner(previous.Instance);
                 Retire(previous);
                 Assets.AssetTypeCapabilities.ClearForOwner(previous.Instance);
             }
@@ -344,6 +353,7 @@ namespace Scripting.Managed
         private static void ShutdownCore()
         {
             if (current == null) return;
+            Assets.AssetHotReloadHub.ClearAll();
             if (current.Context.IsCollectible) Assets.GeneratedAssetCodec.Activate(null);
             Assets.AssetTypeCapabilities.ClearCustom();
             Retire(current);

@@ -153,7 +153,10 @@ internal static class Program
         // PROJ-02: ProjectManagerStore persistence, dedup, sort, missing/corrupt recovery, validation & clean handoff env
         VerifyProjectManagerStoreAndHandoff();
 
-        Console.WriteLine("PASS: windowless source, two scripts, short press, snapshot retention, target switch, 5-action input, standalone nav, split-root authoring, editor async export and project manager store");
+        // ASSET-07: EditorAssetReimporter contracts, hash skip, corrupt preservation, I2 protection & Play deferral
+        AssetAutoReimportTests.Run();
+
+        Console.WriteLine("PASS: windowless source, two scripts, short press, snapshot retention, target switch, 5-action input, standalone nav, split-root authoring, editor async export, project manager store and auto-reimport");
     }
 
     private static void VerifySplitRootAssetRouting()

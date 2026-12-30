@@ -208,7 +208,18 @@ namespace Scripting.Managed.Editor
         internal static string ScriptStatus => compiler?.Status ?? compilerError ?? "游戏脚本 · 启动版本";
         private static ProjectShaderSession shaderSession;
         internal static GameScriptCompiler Compiler => compiler;
-        internal static bool AdvanceScripts() => compiler != null && shaderSession.Tick(compiler);
+        private static EditorAssetReimporter assetReimporter;
+        internal static EditorAssetReimporter AssetReimporter => assetReimporter;
+        internal static bool AdvanceScripts()
+        {
+            bool reloaded = compiler != null && shaderSession.Tick(compiler);
+            if (reloaded)
+            {
+                // Newly loaded game assembly may register optional package reimporters (e.g. AudioAutoReimporter).
+                assetReimporter?.RequestFullRescan();
+            }
+            return reloaded;
+        }
 
         // ---- 仅后端模式（imgui-asset-browser 1.1 / design D1）----
         // 门控 `CASCADED_EDITOR_SHELL=off`（默认 on）：HTTP/WS 监听、`list-assets`/`assets-changed` 协议、
@@ -352,10 +363,20 @@ namespace Scripting.Managed.Editor
                     }
                     try
                     {
-                        if (TryResolveContentRoot(out _, out var content, out compilerError))
+                        if (TryResolveContentRoot(out var resRoot, out var content, out compilerError))
                         {
                             shaderSession = new ProjectShaderSession(content, shellBackend.Native);
                             compiler = new GameScriptCompiler(content, shaderSession.Targets, ShouldSkipInitialScriptBuild());
+                            string effAssetRoot = ResolveEffectiveAssetRoot(resRoot, content, out _);
+                            try
+                            {
+                                assetReimporter?.Dispose();
+                                assetReimporter = new EditorAssetReimporter(content, effAssetRoot);
+                            }
+                            catch (Exception rex)
+                            {
+                                Host.LogFromEditor("[资产热重载] 启动双根监听失败：" + rex.Message);
+                            }
                         }
                     }
                     catch (Exception ex) { compilerError = ex.Message; }
@@ -397,6 +418,15 @@ namespace Scripting.Managed.Editor
                 }
                 else if (ImGuiShellEnabled)
                 {
+                    if (assetReimporter != null)
+                    {
+                        assetReimporter.FlushMainThread(
+                            playBusy: ImGuiEditorShell.IsPlayBusy,
+                            onBrowserDirty: RefreshAssetBrowserIfConnected,
+                            reloadGameAsset: ImGuiEditorShell.TryReloadExternalGameAsset,
+                            reloadBinaryAsset: ReloadBinaryAssetIfRegistered,
+                            canDeleteProductAndRelease: ImGuiEditorShell.CanDeleteMirrorProductAndRelease);
+                    }
                     ImGuiEditorShell.Tick();
                 }
                 // 渲染原型：6000ms 没收到同帧回传 → E_WEBCANVAS_NOLINE（断链/缺回传判红）。
@@ -571,6 +601,8 @@ namespace Scripting.Managed.Editor
                 return; // 门控未开 / 已经关过：零行为、幂等
             }
             s_listenerStop = true;
+            assetReimporter?.Dispose();
+            assetReimporter = null;
             compiler?.Dispose();
             compiler = null;
             shaderSession = null;
@@ -1585,6 +1617,33 @@ namespace Scripting.Managed.Editor
         /// 字符）一律在本方法内转 `E_ASSET_ROOT` 回该 requestId —— **绝不让它穿到 Host.Tick 的外层
         /// catch**（那会把异常吞成 s_lastError，客户端收不到 result 而静默挂起）。
         /// </summary>
+        private static void RefreshAssetBrowserIfConnected()
+        {
+            bool hasClients;
+            lock (s_clientsLock) hasClients = s_clients.Count > 0;
+            if (!hasClients && s_lastAssetPaths == null) return;
+            try
+            {
+                List<AssetEntry> assets = EnumerateAssets(out List<string> directories, out _);
+                if (assets != null)
+                {
+                    ImGuiEditorShell.RefreshReferences();
+                    BroadcastAssetsChangedIfNeeded(assets, directories);
+                }
+            }
+            catch (Exception ex)
+            {
+                Host.LogFromEditor("[资产热重载] 刷新资产浏览器列表失败：" + ex.Message);
+            }
+        }
+
+        private static void ReloadBinaryAssetIfRegistered(string relativePath)
+        {
+            var db = Host.GameAssets();
+            if (db == null || !db.Registry.HasResource(relativePath)) return;
+            db.Load(relativePath);
+        }
+
         private static void ExecuteListAssets(EditorClient client, EditorCommand command)
         {
             try

@@ -21,7 +21,8 @@ public sealed class AudioSceneWorld : IDisposable
     private readonly SceneComponentRegistry registry;
     private readonly string contentRoot;
     private readonly string productRoot;
-    private readonly AssetIdentityIndex identityIndex;
+    private AssetIdentityIndex identityIndex;
+    private readonly IDisposable hotReloadSub;
     private readonly Dictionary<string, uint> entityVoices = new(StringComparer.Ordinal);
     private readonly Dictionary<string, float> externalOcclusion = new(StringComparer.Ordinal);
     private readonly List<string> startupErrors = new();
@@ -51,7 +52,33 @@ public sealed class AudioSceneWorld : IDisposable
             : (!string.IsNullOrWhiteSpace(contentRoot) && System.IO.Directory.Exists(contentRoot)
                 ? AssetIdentityIndex.Build(contentRoot)
                 : null);
+        hotReloadSub = AssetHotReloadHub.Subscribe(OnAssetsReloaded);
         StartInitialSources();
+    }
+
+    private void OnAssetsReloaded(AssetReloadEvent ev)
+    {
+        if (disposed || ev == null) return;
+        bool touchedAudio = false;
+        if (!string.IsNullOrWhiteSpace(productRoot))
+        {
+            if (runtime.InvalidateClipsUnder(productRoot, ev.ChangedAssetPaths) > 0) touchedAudio = true;
+            if (runtime.InvalidateClipsUnder(productRoot, ev.DeletedAssetPaths) > 0) touchedAudio = true;
+        }
+        foreach (string rel in ev.ChangedAssetPaths)
+        {
+            if (rel.EndsWith(".cue", StringComparison.OrdinalIgnoreCase) ||
+                rel.EndsWith(".aud", StringComparison.OrdinalIgnoreCase))
+            {
+                touchedAudio = true;
+                break;
+            }
+        }
+        if (touchedAudio && !string.IsNullOrWhiteSpace(productRoot) && System.IO.Directory.Exists(productRoot))
+        {
+            try { identityIndex = AssetIdentityIndex.Build(productRoot); }
+            catch (Exception) { }
+        }
     }
 
     private SoundCueAsset LoadCue(string cueKey, string cueGuid = null)
@@ -209,6 +236,7 @@ public sealed class AudioSceneWorld : IDisposable
     {
         if (disposed) return;
         disposed = true;
+        hotReloadSub?.Dispose();
         foreach (uint vh in entityVoices.Values)
             runtime.StopVoice(vh);
         entityVoices.Clear();

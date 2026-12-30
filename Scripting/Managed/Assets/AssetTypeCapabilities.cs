@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using Scripting.Managed.Assets.Importers;
 using Scripting.Managed.Scene;
 using SceneModel = Scripting.Managed.Scene.Scene;
 
@@ -70,6 +71,7 @@ public static class AssetTypeCapabilities
 {
     private sealed record CustomRegistration(IAssetCreator Creator, long OwnerInstance);
     private sealed record CustomPolicyRegistration(AssetIdentityPolicy Policy, long OwnerInstance);
+    private sealed record CustomReimporterRegistration(ISourceAssetReimporter Reimporter, long OwnerInstance);
 
     private static readonly object Gate = new();
     private static readonly List<IAssetCreator> Builtins = new()
@@ -78,6 +80,15 @@ public static class AssetTypeCapabilities
         new CSharpScriptCreator(),
         new SceneCreator(),
         new ShaderCreator(),
+    };
+    private static readonly List<ISourceAssetReimporter> BuiltinReimporters = new()
+    {
+        new PngAutoReimporter(),
+        new ObjAutoReimporter(),
+    };
+    private static readonly HashSet<string> ReservedCodeExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".cs", ".slang", ".hslang", ".meta",
     };
 
     // Built-in extension -> identity storage & target root policies (1:1 aligned with Tools/check_assets.py).
@@ -88,6 +99,9 @@ public static class AssetTypeCapabilities
 
     private static readonly Dictionary<string, CustomPolicyRegistration> CustomPolicies = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<long, Dictionary<string, AssetIdentityPolicy>> StagedPolicies = new();
+
+    private static readonly Dictionary<string, CustomReimporterRegistration> CustomReimporters = new(StringComparer.Ordinal);
+    private static readonly Dictionary<long, Dictionary<string, ISourceAssetReimporter>> StagedReimporters = new();
 
     private static Dictionary<string, AssetIdentityPolicy> BuildBuiltinPolicies()
     {
@@ -125,6 +139,7 @@ public static class AssetTypeCapabilities
             {
                 Staged.Remove(m_owner);
                 StagedPolicies.Remove(m_owner);
+                StagedReimporters.Remove(m_owner);
             }
         }
     }
@@ -331,6 +346,103 @@ public static class AssetTypeCapabilities
         return AssetIdentityStorageMode.SidecarMeta;
     }
 
+    public static void RegisterReimporter(ISourceAssetReimporter reimporter) =>
+        RegisterReimporterForOwner(reimporter, GameAssembly.AssetAccessInstance);
+
+    internal static void RegisterReimporterForOwner(ISourceAssetReimporter reimporter, long owner)
+    {
+        ArgumentNullException.ThrowIfNull(reimporter);
+        if (string.IsNullOrWhiteSpace(reimporter.ImporterId))
+            throw new ArgumentException("自动重导入器 ImporterId 不能为空", nameof(reimporter));
+        if (reimporter.SourceExtensions == null || reimporter.SourceExtensions.Count == 0)
+            throw new ArgumentException($"自动重导入器 {reimporter.ImporterId} 必须声明至少一个 SourceExtensions", nameof(reimporter));
+        string prodExt = ValidateAndNormalizeExtension(reimporter.ProductExtension, nameof(reimporter));
+        var normExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string rawExt in reimporter.SourceExtensions)
+        {
+            string ext = ValidateAndNormalizeExtension(rawExt, nameof(reimporter));
+            if (ReservedCodeExtensions.Contains(ext))
+                throw new ArgumentException($"自动重导入器 {reimporter.ImporterId} 不允许抢占代码/着色器/元数据后缀：{ext}", nameof(reimporter));
+            if (string.Equals(ext, prodExt, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException($"自动重导入器 {reimporter.ImporterId} 的源后缀与产物后缀不能相同：{ext}", nameof(reimporter));
+            normExts.Add(ext);
+        }
+
+        lock (Gate)
+        {
+            foreach (var b in BuiltinReimporters)
+            {
+                if (string.Equals(b.ImporterId, reimporter.ImporterId, StringComparison.Ordinal))
+                    throw new ArgumentException($"重复注册内置自动重导入器 ImporterId：{reimporter.ImporterId}", nameof(reimporter));
+                foreach (string bext in b.SourceExtensions)
+                    if (normExts.Contains(bext))
+                        throw new ArgumentException($"自动重导入器 {reimporter.ImporterId} 的扩展名 {bext} 与内置导入器 {b.ImporterId} 冲突", nameof(reimporter));
+            }
+
+            if (owner > 0 && StagedReimporters.TryGetValue(owner, out var staged))
+            {
+                if (staged.ContainsKey(reimporter.ImporterId))
+                    throw new ArgumentException($"重复注册自动重导入器 ImporterId：{reimporter.ImporterId}", nameof(reimporter));
+                foreach (var other in staged.Values)
+                    foreach (string oext in other.SourceExtensions)
+                        if (normExts.Contains(oext))
+                            throw new ArgumentException($"自动重导入器 {reimporter.ImporterId} 的扩展名 {oext} 与 {other.ImporterId} 冲突", nameof(reimporter));
+                staged[reimporter.ImporterId] = reimporter;
+                return;
+            }
+
+            if (CustomReimporters.TryGetValue(reimporter.ImporterId, out var existing))
+            {
+                if (existing.Reimporter.GetType() == reimporter.GetType() &&
+                    existing.OwnerInstance == owner)
+                    return; // Idempotent re-registration for same importer in non-staged test context.
+                throw new ArgumentException($"重复注册自动重导入器 ImporterId：{reimporter.ImporterId}", nameof(reimporter));
+            }
+            foreach (var other in CustomReimporters.Values)
+                foreach (string oext in other.Reimporter.SourceExtensions)
+                    if (normExts.Contains(oext))
+                        throw new ArgumentException($"自动重导入器 {reimporter.ImporterId} 的扩展名 {oext} 与已注册导入器 {other.Reimporter.ImporterId} 冲突", nameof(reimporter));
+
+            CustomReimporters[reimporter.ImporterId] = new CustomReimporterRegistration(reimporter, owner);
+        }
+    }
+
+    public static bool UnregisterReimporter(string importerId)
+    {
+        if (string.IsNullOrWhiteSpace(importerId)) return false;
+        lock (Gate) return CustomReimporters.Remove(importerId);
+    }
+
+    public static ISourceAssetReimporter FindReimporterForExtension(string extension)
+    {
+        if (string.IsNullOrWhiteSpace(extension)) return null;
+        string ext = extension.Trim();
+        if (!ext.StartsWith('.')) ext = "." + ext;
+        lock (Gate)
+        {
+            foreach (var b in BuiltinReimporters)
+                foreach (string bext in b.SourceExtensions)
+                    if (string.Equals(bext, ext, StringComparison.OrdinalIgnoreCase))
+                        return b;
+            foreach (var reg in CustomReimporters.Values)
+                foreach (string cext in reg.Reimporter.SourceExtensions)
+                    if (string.Equals(cext, ext, StringComparison.OrdinalIgnoreCase))
+                        return reg.Reimporter;
+        }
+        return null;
+    }
+
+    public static IReadOnlyList<ISourceAssetReimporter> ReimporterSnapshot()
+    {
+        lock (Gate)
+        {
+            var list = new List<ISourceAssetReimporter>(BuiltinReimporters.Count + CustomReimporters.Count);
+            list.AddRange(BuiltinReimporters);
+            list.AddRange(CustomReimporters.Values.Select(v => v.Reimporter).OrderBy(r => r.ImporterId, StringComparer.Ordinal));
+            return list;
+        }
+    }
+
     public static void Register(IAssetCreator creator) => RegisterForOwner(creator, GameAssembly.AssetAccessInstance);
 
     internal static void RegisterForOwner(IAssetCreator creator, long owner)
@@ -410,6 +522,7 @@ public static class AssetTypeCapabilities
         {
             Staged[ownerInstance] = new Dictionary<string, IAssetCreator>(StringComparer.Ordinal);
             StagedPolicies[ownerInstance] = new Dictionary<string, AssetIdentityPolicy>(StringComparer.OrdinalIgnoreCase);
+            StagedReimporters[ownerInstance] = new Dictionary<string, ISourceAssetReimporter>(StringComparer.Ordinal);
         }
         return new StageScope(ownerInstance);
     }
@@ -420,10 +533,12 @@ public static class AssetTypeCapabilities
         {
             Staged.TryGetValue(newOwnerInstance, out var stagedCreators);
             StagedPolicies.TryGetValue(newOwnerInstance, out var stagedPolicies);
+            StagedReimporters.TryGetValue(newOwnerInstance, out var stagedReimporters);
 
             // Validate atomically against surviving custom entries (excluding previousOwnerInstance) BEFORE mutating.
             var survivingCreators = Custom.Where(kv => previousOwnerInstance <= 0 || kv.Value.OwnerInstance != previousOwnerInstance).ToList();
             var survivingPolicies = CustomPolicies.Where(kv => previousOwnerInstance <= 0 || kv.Value.OwnerInstance != previousOwnerInstance).ToList();
+            var survivingReimporters = CustomReimporters.Where(kv => previousOwnerInstance <= 0 || kv.Value.OwnerInstance != previousOwnerInstance).ToList();
 
             if (stagedCreators != null)
             {
@@ -462,6 +577,21 @@ public static class AssetTypeCapabilities
                 }
             }
 
+            if (stagedReimporters != null)
+            {
+                foreach (var kv in stagedReimporters)
+                {
+                    if (survivingReimporters.Any(s => string.Equals(s.Key, kv.Key, StringComparison.Ordinal)))
+                        throw new InvalidOperationException($"激活脚本自动重导入器冲突：{kv.Key}");
+                    foreach (string ext in kv.Value.SourceExtensions)
+                    {
+                        foreach (var sr in survivingReimporters)
+                            if (sr.Value.Reimporter.SourceExtensions.Any(e => string.Equals(e, ext, StringComparison.OrdinalIgnoreCase)))
+                                throw new InvalidOperationException($"激活脚本自动重导入器 {kv.Key} 扩展名 {ext} 与 {sr.Key} 冲突");
+                    }
+                }
+            }
+
             // All validations succeeded — commit atomically.
             if (previousOwnerInstance > 0)
             {
@@ -469,17 +599,23 @@ public static class AssetTypeCapabilities
                     Custom.Remove(key);
                 foreach (string key in CustomPolicies.Where(kv => kv.Value.OwnerInstance == previousOwnerInstance).Select(kv => kv.Key).ToList())
                     CustomPolicies.Remove(key);
+                foreach (string key in CustomReimporters.Where(kv => kv.Value.OwnerInstance == previousOwnerInstance).Select(kv => kv.Key).ToList())
+                    CustomReimporters.Remove(key);
             }
             if (newOwnerInstance > 0)
             {
                 Staged.Remove(newOwnerInstance);
                 StagedPolicies.Remove(newOwnerInstance);
+                StagedReimporters.Remove(newOwnerInstance);
                 if (stagedCreators != null)
                     foreach (var kv in stagedCreators)
                         Custom[kv.Key] = new CustomRegistration(kv.Value, newOwnerInstance);
                 if (stagedPolicies != null)
                     foreach (var kv in stagedPolicies)
                         CustomPolicies[kv.Key] = new CustomPolicyRegistration(kv.Value, newOwnerInstance);
+                if (stagedReimporters != null)
+                    foreach (var kv in stagedReimporters)
+                        CustomReimporters[kv.Key] = new CustomReimporterRegistration(kv.Value, newOwnerInstance);
             }
         }
     }
@@ -497,10 +633,13 @@ public static class AssetTypeCapabilities
         {
             Staged.Remove(ownerInstance);
             StagedPolicies.Remove(ownerInstance);
+            StagedReimporters.Remove(ownerInstance);
             foreach (string key in Custom.Where(kv => kv.Value.OwnerInstance == ownerInstance).Select(kv => kv.Key).ToList())
                 Custom.Remove(key);
             foreach (string key in CustomPolicies.Where(kv => kv.Value.OwnerInstance == ownerInstance).Select(kv => kv.Key).ToList())
                 CustomPolicies.Remove(key);
+            foreach (string key in CustomReimporters.Where(kv => kv.Value.OwnerInstance == ownerInstance).Select(kv => kv.Key).ToList())
+                CustomReimporters.Remove(key);
         }
     }
 
@@ -512,6 +651,8 @@ public static class AssetTypeCapabilities
             Staged.Clear();
             CustomPolicies.Clear();
             StagedPolicies.Clear();
+            CustomReimporters.Clear();
+            StagedReimporters.Clear();
         }
     }
 

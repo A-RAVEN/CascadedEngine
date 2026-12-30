@@ -170,6 +170,41 @@ public sealed class AudioEngineRuntime : IDisposable
         }
     }
 
+    public bool InvalidateClipByPath(string caauFullPath)
+    {
+        if (string.IsNullOrWhiteSpace(caauFullPath)) return false;
+        string canonical;
+        try { canonical = Path.GetFullPath(caauFullPath); }
+        catch (Exception) { return false; }
+        lock (gate)
+        {
+            if (disposed || handle == 0) return false;
+            if (!loadedClips.TryGetValue(canonical, out uint clipId)) return false;
+            loadedClips.Remove(canonical);
+            if (clipId != 0)
+                AudioNative.ca_audio_unload_clip(handle, clipId);
+            return true;
+        }
+    }
+
+    public int InvalidateClipsUnder(string productRoot, IEnumerable<string> relativePaths)
+    {
+        if (string.IsNullOrWhiteSpace(productRoot) || relativePaths == null) return 0;
+        int invalidated = 0;
+        foreach (string rel in relativePaths)
+        {
+            if (string.IsNullOrWhiteSpace(rel) || !rel.EndsWith(".aud", StringComparison.OrdinalIgnoreCase))
+                continue;
+            try
+            {
+                string full = AudioSourceImporter.SafeContentPath(productRoot, rel);
+                if (InvalidateClipByPath(full)) ++invalidated;
+            }
+            catch (ArgumentException) { }
+        }
+        return invalidated;
+    }
+
     public void UnloadClip(uint clipId)
     {
         if (clipId == 0) return;
