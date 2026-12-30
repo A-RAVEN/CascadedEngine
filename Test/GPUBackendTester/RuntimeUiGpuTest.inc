@@ -84,6 +84,21 @@ void TestRuntimeUiGpu(TestContext& ctx)
 	auto f2 = captureFrame(2, "clicked");
 	checkRgba(f2, 145, 120, 225, 255, 110, 175, 0, 25, "button_clicked_orange");
 
-	CA_LOG("TestRuntimeUiGpu PASSED ({}): top-left/bottom-right upright, premul-alpha, scissor+post-scissor recovery, CJK glyphs ({} px), click state transition OK",
+	// Frame 3: RenderToTarget onto offscreen texture (clearTransparent: true) then composited over green background
+	auto f3 = captureFrame(3, "offscreen");
+	checkRgba(f3, 160, 210, 0, 20, 145, 190, 0, 20, "offscreen_bg_green");
+	checkRgba(f3, 40, 40, 225, 255, 0, 25, 0, 25, "offscreen_top_left_red");
+	checkRgba(f3, 280, 200, 0, 25, 0, 25, 225, 255, "offscreen_bottom_right_blue");
+	checkRgba(f3, 145, 120, 225, 255, 110, 175, 0, 25, "offscreen_button_orange");
+	checkRgba(f3, 40, 130, 225, 255, 225, 255, 0, 25, "offscreen_scissor_yellow");
+	checkRgba(f3, 95, 130, 0, 20, 145, 190, 0, 20, "offscreen_outside_scissor_green");
+
+	// Frame 4: document hidden (DrawCmdCount == 0) -> RenderToTarget(clearTransparent: true) MUST clear stale Frame 3 pixels
+	auto f4 = captureFrame(4, "offscreen_empty_clear");
+	checkRgba(f4, 40, 40, 0, 20, 145, 190, 0, 20, "empty_clear_top_left_green");
+	checkRgba(f4, 145, 120, 0, 20, 145, 190, 0, 20, "empty_clear_button_green");
+	checkRgba(f4, 280, 200, 0, 20, 145, 190, 0, 20, "empty_clear_bottom_right_green");
+
+	CA_LOG("TestRuntimeUiGpu PASSED ({}): overlay, premul-alpha, scissor+post-scissor recovery, CJK glyphs ({} px), click state transition, RenderToTarget offscreen & empty-frame clear OK",
 		ctx.backendName.c_str(), glyphBrightPixels);
 }

@@ -234,6 +234,12 @@ def main(argv: list[str] | None = None) -> int:
             timeout=240,
         )
         require(rc == 0, f"stage_engine_sdk.py failed (rc={rc}):\n{out}")
+        # SDK-01: verify staged RuntimeUI default shader & sdk/docs onboarding docs (without unshipped Ecs.md).
+        sdk_runtimeui_shader = sdk_dir / "sdk" / "packages" / "RuntimeUI" / "resources" / "Shaders" / "RuntimeUi.slang"
+        require(sdk_runtimeui_shader.is_file(), f"Missing staged RuntimeUI shader: {sdk_runtimeui_shader}")
+        for doc_name in ("SDK-Quickstart.md", "project-rendering.md", "RuntimeUI.md"):
+            require((sdk_dir / "sdk" / "docs" / doc_name).is_file(), f"Missing staged SDK doc: sdk/docs/{doc_name}")
+        require(not (sdk_dir / "sdk" / "docs" / "Ecs.md").exists(), "Unexpected unshipped sdk/docs/Ecs.md")
         sdk_before = snapshot_directory(sdk_dir)
         print(f"  [1/10] Staged standalone Engine SDK ({len(sdk_before)} entries)", flush=True)
 
@@ -262,6 +268,11 @@ def main(argv: list[str] | None = None) -> int:
             )
             require(rc == 0, f"cascaded_project.py new {name} failed (rc={rc}):\n{out}")
             require(not (pdir / "build.py").exists(), f"{name}: must not contain handwritten build.py")
+            if "RuntimeUI" not in expected_pkgs:
+                require(
+                    not (pdir / "CAResources" / "Shaders" / "RuntimeUi.slang").exists(),
+                    f"{name}: non-RuntimeUI project must not receive CAResources/Shaders/RuntimeUi.slang",
+                )
             csproj_text = (pdir / "Scripting" / "Game" / "Cascaded.Game.csproj").read_text(encoding="utf-8")
             require("..\\..\\..\\.." not in csproj_text, f"{name}: csproj contains repo-relative path")
 
@@ -1002,6 +1013,472 @@ namespace GameScripts
             f"BehaviorApp OnUpdate/OnFixedUpdate/Transform mutation invalid in CascadedPlayer.exe: {destroy_lines[0]}",
         )
         print(f"  [7d/10] SCRIPT-01 external EntityBehavior verified (edit-mode inert + CascadedPlayer.exe live: {destroy_lines[0]})", flush=True)
+
+        # 7e. SDK-01: Pure read-only Engine SDK external RuntimeUI E2E (auto-provisioned default shader, RegisterGraph,
+        #             Chinese HUD + slider/button interaction + BlocksGameplayInput + destroy/recreate single-fire + 960x540 resize)
+        #             on BOTH Vulkan and D3D12 with ZERO engine runtime hooks.
+        ui_dir = projects_root / "UiProbe"
+        rc, out = run_logged(
+            [
+                sys.executable, "-B", str(proj_cli), "new", str(ui_dir),
+                "--name", "UiProbe", "--template", "2d", "--packages", "RuntimeUI",
+            ],
+            cwd=projects_root,
+            env=clean_env(),
+            log_path=logs_dir / "new_UiProbe.log",
+        )
+        require(rc == 0, f"cascaded_project.py new UiProbe failed (rc={rc}):\n{out}")
+        ui_proj_shader = ui_dir / "CAResources" / "Shaders" / "RuntimeUi.slang"
+        require(ui_proj_shader.is_file(), f"UiProbe missing auto-provisioned {ui_proj_shader}")
+        require(
+            ui_proj_shader.read_bytes() == sdk_runtimeui_shader.read_bytes(),
+            "UiProbe auto-provisioned RuntimeUi.slang differs from SDK source shader",
+        )
+
+        ui_assets_dir = ui_dir / "CAAssets" / "UI"
+        ui_assets_dir.mkdir(parents=True, exist_ok=True)
+        (ui_assets_dir / "Hud.rcss").write_text(
+            """body, div, button, input { display: block; }
+body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    font-family: sans-serif;
+    font-size: 16px;
+    color: #ffffff;
+}
+#hud-panel {
+    position: absolute;
+    left: 24px;
+    top: 24px;
+    width: 340px;
+    height: 210px;
+    background-color: rgba(24, 34, 56, 235);
+    border: 2px #58a6ff;
+    pointer-events: auto;
+}
+#hud-title {
+    position: absolute;
+    left: 16px;
+    top: 14px;
+    width: 300px;
+    height: 30px;
+    font-size: 20px;
+    color: #ffffff;
+}
+#hud-val {
+    position: absolute;
+    left: 16px;
+    top: 52px;
+    width: 300px;
+    height: 24px;
+    color: #9be9a8;
+}
+#gain-slider {
+    position: absolute;
+    left: 16px;
+    top: 84px;
+    width: 260px;
+    height: 26px;
+    background-color: #3a4a68;
+    pointer-events: auto;
+}
+#gain-slider sliderbar {
+    display: block;
+    width: 18px;
+    height: 26px;
+    background-color: #ffcc00;
+}
+#reset-btn {
+    position: absolute;
+    left: 16px;
+    top: 128px;
+    width: 120px;
+    height: 38px;
+    background-color: #e05a2b;
+    color: #ffffff;
+    pointer-events: auto;
+}
+""",
+            encoding="utf-8",
+        )
+        (ui_assets_dir / "Hud.rml").write_text(
+            """<rml>
+<head>
+  <link type="text/rcss" href="Hud.rcss" />
+</head>
+<body data-model="hud">
+  <div id="hud-panel">
+    <div id="hud-title">中文控制台</div>
+    <div id="hud-val">{{ value_text }}</div>
+    <input id="gain-slider" type="range" min="0" max="1" step="0.05" data-value="gain" />
+    <button id="reset-btn" data-event-click="reset('btn')">重置</button>
+  </div>
+</body>
+</rml>
+""",
+            encoding="utf-8",
+        )
+
+        (ui_dir / "CAResources" / "Game" / "GameProject.cs").write_text(
+            """using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using Cascaded.RuntimeUI;
+using Scripting.Generated.Bindings;
+using Scripting.Generated.Graph;
+using Scripting.Managed;
+using Gfx = Scripting.Generated.Bindings.GraphicsBackend;
+
+public sealed class GameProject : IGameScript, IProjectRendering
+{
+    public void RegisterPipelines(RenderPipelines registrations)
+    {
+        registrations.RegisterGraph(ViewportPurpose.Preview, () => new UiProbePipeline(false));
+        registrations.RegisterGraph(ViewportPurpose.Game, () => new UiProbePipeline(true));
+    }
+
+    public void OnEngineReady() { }
+    public void OnStart() { }
+    public void OnUpdate(GameUpdateContext update) { }
+}
+
+internal sealed class UiProbePipeline : IViewportPipeline
+{
+    private static readonly float[] QuadVertices =
+    {
+        -0.55f, -0.55f,  0.18f, 0.80f, 0.94f,
+         0.55f, -0.55f,  0.96f, 0.62f, 0.24f,
+         0.55f,  0.55f,  0.34f, 0.88f, 0.56f,
+
+        -0.55f, -0.55f,  0.18f, 0.80f, 0.94f,
+         0.55f,  0.55f,  0.34f, 0.88f, 0.56f,
+        -0.55f,  0.55f,  0.92f, 0.34f, 0.52f,
+    };
+
+    private readonly bool enableHud;
+    private RuntimeUiContext ui;
+    private RuntimeUiDataModel model;
+    private RuntimeUiGpuRenderer renderer;
+    private float gain = 0.50f;
+    private int resetCount;
+    private int renderCount;
+    private readonly List<string> proofLines = new();
+
+    public UiProbePipeline(bool enableHud)
+    {
+        this.enableHud = enableHud;
+    }
+
+    private void CreateUiSession(string contentRoot, uint w, uint h)
+    {
+        DisposeUiSession();
+        if (string.IsNullOrWhiteSpace(contentRoot))
+            throw new InvalidOperationException("UiProbe missing Scene.ContentRoot");
+        gain = 0.50f;
+        resetCount = 0;
+
+        ui = new RuntimeUiContext("uiprobe", contentRoot, (int)w, (int)h, 1.0f);
+        ui.TryLoadDefaultSystemFonts();
+        model = ui.CreateDataModel("hud")
+            .BindFloat("gain", gain, v =>
+            {
+                gain = v;
+                model.SetString("value_text", $"增益 {gain.ToString("0.00", CultureInfo.InvariantCulture)}");
+            })
+            .BindString("value_text", "增益 0.50")
+            .BindAction("reset", _ =>
+            {
+                ++resetCount;
+                gain = 0.50f;
+                model.SetFloat("gain", gain);
+                model.SetString("value_text", "增益 0.50");
+            })
+            .Seal();
+
+        uint doc = ui.LoadDocument("UI/Hud.rml", showImmediately: true);
+        if (doc == 0)
+            throw new InvalidOperationException("UiProbe failed to load UI/Hud.rml");
+        renderer = new RuntimeUiGpuRenderer();
+    }
+
+    private void DisposeUiSession()
+    {
+        renderer?.Dispose();
+        renderer = null;
+        ui?.Dispose();
+        ui = null;
+        model = null;
+    }
+
+    private static ViewportNavigation MakeNav(float x, float y, ViewportNavFlags flags)
+        => new ViewportNavigation(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.016f, x, y, flags);
+
+    private void FlushProof(string path)
+    {
+        if (!string.IsNullOrEmpty(path))
+            File.WriteAllLines(path, proofLines);
+    }
+
+    public bool Render(ViewportFrame frame)
+    {
+        var layout = new VertexInputsDescriptor
+        {
+            stride = 20,
+            attributes = new[]
+            {
+                new VertexAttribute { semanticName = "POSITION", format = VertexInputFormat.eR32G32_SFloat, offset = 0 },
+                new VertexAttribute { semanticName = "COLOR", format = VertexInputFormat.eR32G32B32_SFloat, offset = 8 },
+            },
+        };
+
+        var vbuf = Gfx.BufferHandle.FromName("uiprobe_quad_vertices");
+        frame.Graph
+            .AllocBuffer(vbuf, new Gfx.GPUBufferDescriptor { count = 6, stride = 20 })
+            .ScheduleData(vbuf, MemoryMarshal.AsBytes(QuadVertices.AsSpan()).ToArray(), 0, true);
+
+        var clear = AttachmentConfig.Clear(GraphicsClearValue.ClearColor(0.09f, 0.14f, 0.20f, 1.0f));
+        frame.Graph.Rast(RenderPass.New(frame.Color, clear)
+            .SetShaderInfo(new ShaderInfo { path = "Shaders/Quad2D" })
+            .Batch(DrawCallBatch.New()
+                .VertexStream("quad", layout)
+                .DrawCall(DrawCall.New().SetVertexBuffer("quad", vbuf).Draw(6))));
+
+        if (!enableHud)
+            return true;
+
+        string contentRoot = frame.GetSceneSnapshot()?.ContentRoot;
+        if (ui == null)
+            CreateUiSession(contentRoot, frame.Width, frame.Height);
+        else
+            ui.SetViewport((int)frame.Width, (int)frame.Height, 1.0f);
+
+        ++renderCount;
+        string proofPath = Environment.GetEnvironmentVariable("UIPROBE_PROOF_FILE");
+        if (string.IsNullOrEmpty(proofPath))
+        {
+            var nav = frame.Navigation;
+            ui.FeedViewportNavigation(in nav);
+        }
+        else if (frame.Width == 1280 && frame.Height == 720)
+        {
+            // Slider absolute coords: left=24+16=40, top=24+84=108, width=260, height=26 (mid y=121)
+            // Reset button absolute coords: left=24+16=40, top=24+128=152, width=120, height=38 (center 100,171)
+            if (renderCount == 2)
+            {
+                var emptyNav = MakeNav(900f, 500f, ViewportNavFlags.Hovered | ViewportNavFlags.Focused);
+                ui.FeedViewportNavigation(in emptyNav);
+                ui.Update(0.016);
+                proofLines.Add($"empty_blocks={(ui.BlocksGameplayInput ? 1 : 0)}");
+            }
+            else if (renderCount == 3)
+            {
+                var sDown = MakeNav(170f, 121f, ViewportNavFlags.Hovered | ViewportNavFlags.Focused | ViewportNavFlags.LeftPressed | ViewportNavFlags.LeftDown);
+                ui.FeedViewportNavigation(in sDown);
+                var sDrag = MakeNav(290f, 121f, ViewportNavFlags.Hovered | ViewportNavFlags.Focused | ViewportNavFlags.LeftDown);
+                ui.FeedViewportNavigation(in sDrag);
+                proofLines.Add($"drag_blocks={(ui.BlocksGameplayInput ? 1 : 0)}");
+            }
+            else if (renderCount == 4)
+            {
+                var sUp = MakeNav(290f, 121f, ViewportNavFlags.Hovered | ViewportNavFlags.Focused | ViewportNavFlags.LeftReleased);
+                ui.FeedViewportNavigation(in sUp);
+                ui.Update(0.016);
+                proofLines.Add($"after_drag_gain={gain.ToString("0.00", CultureInfo.InvariantCulture)}");
+                proofLines.Add($"after_drag_text={model.GetString("value_text")}");
+            }
+            else if (renderCount == 5)
+            {
+                var click = MakeNav(100f, 171f, ViewportNavFlags.Hovered | ViewportNavFlags.Focused | ViewportNavFlags.LeftPressed | ViewportNavFlags.LeftReleased);
+                ui.FeedViewportNavigation(in click);
+                ui.Update(0.016);
+                proofLines.Add($"after_reset_gain={gain.ToString("0.00", CultureInfo.InvariantCulture)}");
+                proofLines.Add($"reset_count={resetCount}");
+            }
+            else if (renderCount == 6)
+            {
+                // Simulate Play -> Stop -> Play restart lifecycle
+                CreateUiSession(contentRoot, frame.Width, frame.Height);
+                ui.Update(0.016);
+            }
+            else if (renderCount == 7)
+            {
+                var click = MakeNav(100f, 171f, ViewportNavFlags.Hovered | ViewportNavFlags.Focused | ViewportNavFlags.LeftPressed | ViewportNavFlags.LeftReleased);
+                ui.FeedViewportNavigation(in click);
+                ui.Update(0.016);
+                proofLines.Add($"restart_resets={resetCount}");
+                FlushProof(proofPath);
+            }
+        }
+        else if (frame.Width == 960 && frame.Height == 540)
+        {
+            if (renderCount == 2)
+            {
+                var sDown = MakeNav(170f, 121f, ViewportNavFlags.Hovered | ViewportNavFlags.Focused | ViewportNavFlags.LeftPressed | ViewportNavFlags.LeftDown);
+                ui.FeedViewportNavigation(in sDown);
+                var sDrag = MakeNav(285f, 121f, ViewportNavFlags.Hovered | ViewportNavFlags.Focused | ViewportNavFlags.LeftDown);
+                ui.FeedViewportNavigation(in sDrag);
+                proofLines.Add($"resize_w={frame.Width}");
+                proofLines.Add($"resize_h={frame.Height}");
+                proofLines.Add($"resize_blocks={(ui.BlocksGameplayInput ? 1 : 0)}");
+            }
+            else if (renderCount == 3)
+            {
+                var sUp = MakeNav(285f, 121f, ViewportNavFlags.Hovered | ViewportNavFlags.Focused | ViewportNavFlags.LeftReleased);
+                ui.FeedViewportNavigation(in sUp);
+                ui.Update(0.016);
+                proofLines.Add($"resize_gain={gain.ToString("0.00", CultureInfo.InvariantCulture)}");
+            }
+            else if (renderCount == 4)
+            {
+                var click = MakeNav(100f, 171f, ViewportNavFlags.Hovered | ViewportNavFlags.Focused | ViewportNavFlags.LeftPressed | ViewportNavFlags.LeftReleased);
+                ui.FeedViewportNavigation(in click);
+                ui.Update(0.016);
+                proofLines.Add($"resize_resets={resetCount}");
+                FlushProof(proofPath);
+            }
+        }
+
+        ui.Update(0.016);
+        return renderer.RenderOverlay(frame, ui);
+    }
+
+    public void Dispose()
+    {
+        DisposeUiSession();
+    }
+}
+""",
+            encoding="utf-8",
+        )
+
+        rc, out = run_logged(
+            [sys.executable, "-B", str(proj_cli), "build", str(ui_dir), "--backend", "all"],
+            cwd=projects_root,
+            env=clean_env(),
+            log_path=logs_dir / "build_UiProbe.log",
+            timeout=180,
+        )
+        require(rc == 0, f"UiProbe build failed (rc={rc}):\n{out}")
+        rc, chk_out = run_logged(
+            [sys.executable, "-B", str(assets_cli), "--project", str(ui_dir)],
+            cwd=projects_root,
+            env=clean_env(),
+            log_path=logs_dir / "check_assets_UiProbe.log",
+        )
+        require(rc == 0, f"check_assets.py failed on UiProbe (rc={rc}):\n{chk_out}")
+
+        ui_exp = exports_root / "UiProbe"
+        rc, out = run_logged(
+            [
+                sys.executable, "-B", str(export_cli),
+                "--project", str(ui_dir),
+                "--output", str(ui_exp),
+                "--backend", "all",
+                "--engine-sdk", str(sdk_dir),
+            ],
+            cwd=projects_root,
+            env=clean_env(),
+            log_path=logs_dir / "export_UiProbe.log",
+            timeout=180,
+        )
+        require(rc == 0, f"UiProbe export failed (rc={rc}):\n{out}")
+
+        ui_player = ui_exp / "CascadedPlayer.exe"
+        require(ui_player.is_file(), f"UiProbe export missing {ui_player}")
+        for backend in ("vulkan", "d3d12"):
+            # Invocation 1: pure first-frame screenshot (zero env overrides, zero engine hooks)
+            shot1 = shots_root / f"UiProbe_{backend}_first.png"
+            rc, pout1 = run_logged(
+                [str(ui_player), "--backend", backend, "--headless", "3", "--screenshot", str(shot1)],
+                cwd=ui_exp,
+                env=clean_env(),
+                log_path=logs_dir / f"player_UiProbe_{backend}_1.log",
+                timeout=120,
+            )
+            require(rc == 0, f"UiProbe/{backend} first-frame player failed (rc={rc}):\n{pout1[-2000:]}")
+            require("not mounted" not in pout1 and "RuntimeUI upload failed" not in pout1,
+                    f"UiProbe/{backend} first-frame emitted RuntimeUI error:\n{pout1[-2000:]}")
+            w1, h1, px1 = decode_rgba_png(shot1, f"UiProbe/{backend}/first")
+            require((w1, h1) == (1280, 720), f"UiProbe/{backend} first-frame expected 1280x720, got {w1}x{h1}")
+            # Verify HUD panel background at (330, 50)
+            off_panel = (50 * w1 + 330) * 4
+            pr, pg, pb = px1[off_panel], px1[off_panel + 1], px1[off_panel + 2]
+            require(pr < 55 and pg < 65 and pb > 35 and pb < 95,
+                    f"UiProbe/{backend} HUD panel color unexpected at (330,50): RGB=({pr},{pg},{pb})")
+            # Verify orange reset button background at (145, 175) (right side of 120px button, away from left-aligned CJK text)
+            off_btn = (175 * w1 + 145) * 4
+            br, bg, bb = px1[off_btn], px1[off_btn + 1], px1[off_btn + 2]
+            require(br > 180 and 55 < bg < 130 and bb < 80,
+                    f"UiProbe/{backend} Reset button color unexpected at (145,175): RGB=({br},{bg},{bb})")
+            # Verify Chinese title glyphs inside (36..220, 34..72)
+            cjk_bright = 0
+            for yy in range(34, 72):
+                for xx in range(36, 220):
+                    o = (yy * w1 + xx) * 4
+                    if px1[o] > 180 and px1[o + 1] > 180 and px1[o + 2] > 180:
+                        cjk_bright += 1
+            require(cjk_bright >= 20, f"UiProbe/{backend} Chinese HUD title rendered too few bright pixels: {cjk_bright}")
+            # Verify 2D scene outside HUD (center-right colorful quad inside x=640..950, y=360..540)
+            scene_colors: set[tuple[int, int, int]] = set()
+            for yy in range(360, 540, 8):
+                for xx in range(640, 950, 8):
+                    o = (yy * w1 + xx) * 4
+                    scene_colors.add((px1[o], px1[o + 1], px1[o + 2]))
+            require(len(scene_colors) >= 8, f"UiProbe/{backend} 2D scene outside HUD looks flat: {len(scene_colors)} colors")
+
+            # Invocation 2: slider drag + BlocksGameplayInput + reset + Play->Stop->Play restart single-fire
+            shot2 = shots_root / f"UiProbe_{backend}_interact.png"
+            proof2 = logs_dir / f"uiprobe_proof_{backend}_interact.txt"
+            rc, pout2 = run_logged(
+                [str(ui_player), "--backend", backend, "--headless", "9", "--screenshot", str(shot2)],
+                cwd=ui_exp,
+                env=clean_env({"UIPROBE_PROOF_FILE": str(proof2)}),
+                log_path=logs_dir / f"player_UiProbe_{backend}_2.log",
+                timeout=120,
+            )
+            require(rc == 0, f"UiProbe/{backend} interact player failed (rc={rc}):\n{pout2[-2000:]}")
+            require("not mounted" not in pout2 and "RuntimeUI upload failed" not in pout2,
+                    f"UiProbe/{backend} interact emitted RuntimeUI error:\n{pout2[-2000:]}")
+            kv2 = parse_readings(proof2)
+            require(kv2.get("empty_blocks") == "0", f"UiProbe/{backend} empty area blocked gameplay: {kv2}")
+            require(kv2.get("drag_blocks") == "1", f"UiProbe/{backend} slider drag did not block gameplay: {kv2}")
+            require(float(kv2.get("after_drag_gain", "0")) > 0.70, f"UiProbe/{backend} slider drag gain too low: {kv2}")
+            require(kv2.get("after_drag_text") == f"增益 {kv2.get('after_drag_gain')}" and kv2.get("after_drag_text") != "增益 0.50",
+                    f"UiProbe/{backend} bound text did not update on slider drag: {kv2}")
+            require(kv2.get("after_reset_gain") == "0.50" and kv2.get("reset_count") == "1",
+                    f"UiProbe/{backend} reset click failed: {kv2}")
+            require(kv2.get("restart_resets") == "1",
+                    f"UiProbe/{backend} destroy+recreate reset fired unexpected count: {kv2}")
+
+            # Invocation 3: real 960x540 viewport resize + re-interaction
+            shot3 = shots_root / f"UiProbe_{backend}_resize.png"
+            proof3 = logs_dir / f"uiprobe_proof_{backend}_resize.txt"
+            rc, pout3 = run_logged(
+                [
+                    str(ui_player), "--backend", backend,
+                    "--width", "960", "--height", "540",
+                    "--headless", "6", "--screenshot", str(shot3),
+                ],
+                cwd=ui_exp,
+                env=clean_env({"UIPROBE_PROOF_FILE": str(proof3)}),
+                log_path=logs_dir / f"player_UiProbe_{backend}_3.log",
+                timeout=120,
+            )
+            require(rc == 0, f"UiProbe/{backend} 960x540 resize player failed (rc={rc}):\n{pout3[-2000:]}")
+            w3, h3, _ = decode_rgba_png(shot3, f"UiProbe/{backend}/resize")
+            require((w3, h3) == (960, 540), f"UiProbe/{backend} resize screenshot expected 960x540, got {w3}x{h3}")
+            kv3 = parse_readings(proof3)
+            require(kv3.get("resize_w") == "960" and kv3.get("resize_h") == "540",
+                    f"UiProbe/{backend} resize viewport mismatch: {kv3}")
+            require(kv3.get("resize_blocks") == "1" and float(kv3.get("resize_gain", "0")) > 0.70 and kv3.get("resize_resets") == "1",
+                    f"UiProbe/{backend} post-resize interaction failed: {kv3}")
+
+        print("  [7e/10] SDK-01 external RuntimeUI E2E passed on Vulkan & D3D12 (auto-shader, Chinese HUD, drag/reset/BlocksGameplayInput, restart single-fire, 960x540 resize)", flush=True)
 
         # 8. Negative test cases.
         neg_root = work_root / "Negative"

@@ -8,14 +8,15 @@ Layout produced under <output>:
                          EditorShaders/ + .shader-manifests/, PresentationShaders/ + .shader-manifests/)
   tools/                (cascaded_project.py, export_standalone.py, build_project_shaders.py,
                          check_assets.py, generate_shader_parameters.py, CodeGen/*.py)
-  sdk/
-    msbuild/            (Cascaded.Game.props, Cascaded.Game.targets)
-    managed/            (Scripting.Managed.dll, Cascaded.AssetGenerator.dll)
-    packages/
-      Math3D/           (Cascaded.Math3D.dll)
-      Jolt/             (Cascaded.Jolt.dll, CascadedJoltNative.dll)
-      Audio/            (Cascaded.Audio.dll, CascadedAudioNative.dll)
-      RuntimeUI/        (Cascaded.RuntimeUI.dll, CascadedRuntimeUiNative.dll)
+    sdk/
+      docs/             (SDK-Quickstart.md, project-rendering.md, RuntimeUI.md)
+      msbuild/          (Cascaded.Game.props, Cascaded.Game.targets)
+      managed/          (Scripting.Managed.dll, Cascaded.AssetGenerator.dll)
+      packages/
+        Math3D/         (Cascaded.Math3D.dll)
+        Jolt/           (Cascaded.Jolt.dll, CascadedJoltNative.dll)
+        Audio/          (Cascaded.Audio.dll, CascadedAudioNative.dll)
+        RuntimeUI/      (Cascaded.RuntimeUI.dll, CascadedRuntimeUiNative.dll, resources/Shaders/RuntimeUi.slang)
   templates/
     empty/
     2d/
@@ -195,6 +196,10 @@ def audit_sdk(sdk_root: Path) -> list[str]:
         "sdk/packages/Audio/CascadedAudioNative.dll",
         "sdk/packages/RuntimeUI/Cascaded.RuntimeUI.dll",
         "sdk/packages/RuntimeUI/CascadedRuntimeUiNative.dll",
+        "sdk/packages/RuntimeUI/resources/Shaders/RuntimeUi.slang",
+        "sdk/docs/SDK-Quickstart.md",
+        "sdk/docs/project-rendering.md",
+        "sdk/docs/RuntimeUI.md",
         "templates/empty/EditorProject.json",
         "templates/2d/EditorProject.json",
         "templates/3d/EditorProject.json",
@@ -340,10 +345,24 @@ def main(argv: list[str] | None = None) -> int:
                 shutil.copy2(deps_file, pkg_dst / deps_file.name)
             if pkg in native_dlls:
                 shutil.copy2(native_dlls[pkg], pkg_dst / native_dlls[pkg].name)
+            pkg_res_src = REPO_ROOT / "Packages" / pkg / "Resources"
+            if pkg_res_src.is_dir():
+                copy_tree_filtered(pkg_res_src, pkg_dst / "resources")
 
     # 6. Stage templates/{empty,2d,3d}/
     for src_name, dst_name in (("Empty", "empty"), ("2D", "2d"), ("3D", "3d")):
         copy_tree_filtered(REPO_ROOT / "Templates" / src_name, sdk_out / "templates" / dst_name)
+
+    # 6b. Stage self-contained developer documentation under sdk/docs/
+    docs_out = sdk_out / "sdk" / "docs"
+    docs_out.mkdir(parents=True, exist_ok=True)
+    for src_doc, dst_name in (
+        (REPO_ROOT / "docs" / "sdk-quickstart.md", "SDK-Quickstart.md"),
+        (REPO_ROOT / "docs" / "project-rendering.md", "project-rendering.md"),
+        (REPO_ROOT / "Packages" / "RuntimeUI" / "README.md", "RuntimeUI.md"),
+    ):
+        if src_doc.is_file():
+            shutil.copy2(src_doc, docs_out / dst_name)
 
     # 7. Write sdk-manifest.json
     manifest = {

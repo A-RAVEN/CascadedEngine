@@ -28,7 +28,8 @@ internal static class Program
         TestRepeatedCreateDisposeAndPathTraversal();
         TestReviewRegressionsFastClickSiblingWatchDeleteLinkAndExceptions();
         TestAssetHotReloadHubPushReload();
-        Console.WriteLine("PASS: RuntimeUiPackageTests (MVVM & two-way slider, ViewportNavigation input isolation, hot-reload & corrupt CSS diagnostics, .rml/.rcss asset creators, ui.document component, repeated Dispose, B2/B4/NB3/NB4 regressions, AssetHotReloadHub push)");
+        TestDefaultShaderParityAndRenderToTargetGuards();
+        Console.WriteLine("PASS: RuntimeUiPackageTests (MVVM & two-way slider, ViewportNavigation input isolation, hot-reload & corrupt CSS diagnostics, .rml/.rcss asset creators, ui.document component, repeated Dispose, B2/B4/NB3/NB4 regressions, AssetHotReloadHub push, default shader parity & RenderToTarget guards)");
     }
 
     private static void TestMvvmNavigationInputIsolationAndEvents()
@@ -366,5 +367,46 @@ internal static class Program
         {
             Directory.Delete(root, true);
         }
+    }
+
+    private static void TestDefaultShaderParityAndRenderToTargetGuards()
+    {
+        // Walk up from BaseDirectory to locate repository root containing Packages/RuntimeUI/Resources/Shaders/RuntimeUi.slang
+        DirectoryInfo dir = new(AppContext.BaseDirectory);
+        string pkgShader = null;
+        string sampleShader = null;
+        while (dir != null)
+        {
+            string candidate = Path.Combine(dir.FullName, "Packages", "RuntimeUI", "Resources", "Shaders", "RuntimeUi.slang");
+            if (File.Exists(candidate))
+            {
+                pkgShader = candidate;
+                sampleShader = Path.Combine(dir.FullName, "Samples", "PhysicsSandbox3D", "CAResources", "Shaders", "RuntimeUi.slang");
+                break;
+            }
+            dir = dir.Parent;
+        }
+        Require(pkgShader != null && File.Exists(pkgShader),
+            "Missing single-source-of-truth Packages/RuntimeUI/Resources/Shaders/RuntimeUi.slang");
+        Require(sampleShader != null && File.Exists(sampleShader),
+            "Missing Samples/PhysicsSandbox3D/CAResources/Shaders/RuntimeUi.slang");
+
+        byte[] pkgBytes = File.ReadAllBytes(pkgShader);
+        byte[] sampleBytes = File.ReadAllBytes(sampleShader);
+        Require(pkgBytes.Length > 0, "Packages/RuntimeUI/Resources/Shaders/RuntimeUi.slang must not be empty");
+        Require(pkgBytes.AsSpan().SequenceEqual(sampleBytes),
+            "Packages/RuntimeUI/Resources/Shaders/RuntimeUi.slang and Samples/PhysicsSandbox3D/CAResources/Shaders/RuntimeUi.slang must be byte-identical");
+
+        // Verify null-argument guards on RuntimeUiGpuRenderer public entry points
+        using var renderer = new RuntimeUiGpuRenderer();
+        bool threwFrameOverlay = false;
+        try { renderer.RenderOverlay(null, null); }
+        catch (ArgumentNullException) { threwFrameOverlay = true; }
+        Require(threwFrameOverlay, "RenderOverlay(null, ...) must throw ArgumentNullException");
+
+        bool threwFrameTarget = false;
+        try { renderer.RenderToTarget(null, null, null, 320, 240); }
+        catch (ArgumentNullException) { threwFrameTarget = true; }
+        Require(threwFrameTarget, "RenderToTarget(null, ...) must throw ArgumentNullException");
     }
 }

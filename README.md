@@ -30,6 +30,8 @@ python build.py --config Debug
 | 设计笔记（探索结论，不构成要求） | [`docs/notes/README.md`](docs/notes/README.md) |
 | 生效规范 / 正在做的改动 / 做完的改动 | `openspec/specs/` / `openspec/changes/` / `openspec/changes/archive/` |
 | C# 工程如何绘制游戏和 SceneView | [工程管线 API 与示例](docs/project-rendering.md) |
+| 外部独立工程与只读 Engine SDK 上手 | [Engine SDK 快速上手](docs/sdk-quickstart.md) |
+| 如何使用可选运行时 GUI（RuntimeUI / RmlUi） | [RuntimeUI 接入与 RCSS 速查](Packages/RuntimeUI/README.md) |
 | 如何组合托管游戏模块 | [登记、依赖与会话生命周期](docs/game-modules.md) |
 | 如何使用可选 ECS | [实体、组件查询与移动示例](Packages/Ecs/README.md) |
 | 测试怎么写 | [`docs/testing.md`](docs/testing.md) |

@@ -984,3 +984,17 @@ python -O -B Tools/check_external_project.py --build-dir out/build/x64-relWithDe
 ### 资产浏览器真实图像缩略图回归（`ED-08`）
 
 - `Test/GameInputTests`（`AssetThumbnailTests`）验证 `AssetThumbnails` `.png`/`.jpg`/`.bmp` 原字节直出、含 `+` 文件名经 `EditorService.TryExtractRawQueryParam` 保留原义、`256×128` `CATX` `.tex` 等比箱滤波下采样为精确 `128×64` RGBA8 PNG 像素校验、小图不放大、`ETag` `304` 命中与改盘失效、有界 64 项 LRU 淘汰与清理，以及 `../`/绝对路径/`.cs`/`.scene`/`obj/`/`.cascaded/`/损坏 `.tex`（`422`）/超大 >16 MiB（`413`）/Windows Junction（`403`）安全拦截；`Tools/check_external_project.py` 步骤 `[6b/10]` 在运行中编辑器真机校验 `GET`/`HEAD`/`POST` `/api/thumb`（`200` PNG、`304` ETag、`200` `.tex` PNG、`400`/`403` 穿越、`415` `.cs`、`405` POST），`TestEditorAssetBrowser` 与 `TestCefWebPanel` 验证既有 DOM/CDP 契约零回归。
+
+### 只读 Engine SDK RuntimeUI 默认资源、离屏渲染与双后端外部 E2E 回归（`SDK-01`）
+
+- `Test/RuntimeUI/RuntimeUiPackageTests` 校验 `Packages/RuntimeUI/Resources/Shaders/RuntimeUi.slang` 与 `Samples/PhysicsSandbox3D/CAResources/Shaders/RuntimeUi.slang` 逐字节一致，及 `RuntimeUiGpuRenderer.RenderOverlay` / `RenderToTarget` 空参守卫。
+- `Test/RuntimeUI/RuntimeUiGpuFixture` + `Test/GPUBackendTester` (`TestRuntimeUiGpu`) 在 Vulkan 与 D3D12 双后端（RelWithDebInfo 与 Debug）除覆盖既有 Frame 1–2 叠层与点击外，新增 Frame 3（`RenderToTarget` 渲染至离屏纹理并合成到绿色背景）与 Frame 4（隐藏文档后 `DrawCmdCount == 0` 触发 `clearTransparent: true` 透明清屏，断言零旧帧像素残留）。
+- `Tools/check_external_project.py` 步骤 `[1/10]`、`[2/10]`、`[7e/10]` 在仓库外仅凭只读 Engine SDK 校验 `sdk/packages/RuntimeUI/resources/Shaders/RuntimeUi.slang` 与 `sdk/docs/{SDK-Quickstart.md,project-rendering.md,RuntimeUI.md}` 落位（无未分发 `Ecs.md`）、未选包零污染，以及 `UiProbe`（`--template 2d --packages RuntimeUI`）在 Vulkan 与 D3D12 `CascadedPlayer.exe` 下的首帧场景与中文 HUD 像素、滑块拖动回写、`BlocksGameplayInput` 玩法输入隔离、按钮重置、销毁重建单次触发、`960×540` Resize 再交互与只读 SDK 零写入不变式。
+
+```powershell
+python Test/RuntimeUI/build_gpu_fixture.py --build-dir out/build/x64-relWithDebugInfo
+out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe --backend vulkan --test TestRuntimeUiGpu --headless 1
+out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe --backend d3d12 --test TestRuntimeUiGpu --headless 1
+python -O -B Tools/check_external_project.py --build-dir out/build/x64-relWithDebugInfo
+python -O -B Tools/check_external_project.py --build-dir out/build/x64-debug
+```

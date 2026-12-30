@@ -93,12 +93,31 @@ public sealed class RuntimeUiGpuRenderer : IDisposable
     /// <summary>
     /// 在 frame.Graph 末尾追加一层预乘 Alpha UI 叠层 Pass（保留既有 frame.Color 场景内容）。
     /// 返回是否成功录制（若无可见绘制命令也返回 true）。
+    /// 注意：同一 RuntimeUiGpuRenderer 实例在单次 Render(ViewportFrame) 回调内仅支持录制一次 UI Pass。
     /// </summary>
     public unsafe bool RenderOverlay(ViewportFrame frame, RuntimeUiContext context)
     {
         ArgumentNullException.ThrowIfNull(frame);
+        return RenderToTarget(frame, context, frame.Color, frame.Width, frame.Height, clearTransparent: false);
+    }
+
+    /// <summary>
+    /// 将 UI 渲染至指定的颜色目标 <paramref name="targetColor"/>（支持项目离屏纹理后处理/投影合成）。
+    /// 当 <paramref name="clearTransparent"/> 为 true 时，先将目标清为透明黑 (0,0,0,0)（即使本帧无绘制命令也会清屏，避免残留旧帧像素）。
+    /// 注意：同一 RuntimeUiGpuRenderer 实例在单次 Render(ViewportFrame) 回调内仅支持录制一次 UI Pass。
+    /// </summary>
+    public unsafe bool RenderToTarget(
+        ViewportFrame frame,
+        RuntimeUiContext context,
+        Gfx.ImageHandle targetColor,
+        uint targetWidth,
+        uint targetHeight,
+        bool clearTransparent = true)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
         ArgumentNullException.ThrowIfNull(context);
-        if (disposed || context.IsDisposed || frame.Width == 0 || frame.Height == 0)
+        ArgumentNullException.ThrowIfNull(targetColor);
+        if (disposed || context.IsDisposed || targetWidth == 0 || targetHeight == 0)
             return true;
 
         // If bound to a fresh RuntimeUiContext (e.g. Play -> Stop -> Play), evict prior session's GPU cache cleanly.
@@ -212,8 +231,8 @@ public sealed class RuntimeUiGpuRenderer : IDisposable
 
                 // Stage per-draw uniforms (reusing buffers across frames, only uploading changed slots).
                 uint drawCount = nativeFrame.DrawCmdCount;
-                float invW = 1.0f / frame.Width;
-                float invH = 1.0f / frame.Height;
+                float invW = 1.0f / targetWidth;
+                float invH = 1.0f / targetHeight;
                 var uniformWrites = new List<(CachedUniformBuffer Slot, byte[] Bytes)>();
 
                 for (uint i = 0; i < drawCount; ++i)
@@ -289,9 +308,19 @@ public sealed class RuntimeUiGpuRenderer : IDisposable
                 foreach (var (_, t) in newTexs) t.Dispose();
             }
 
-            if (nativeFrame.DrawCmdCount == 0) return;
+            if (nativeFrame.DrawCmdCount == 0)
+            {
+                if (clearTransparent)
+                {
+                    var clearPass = RenderPass.New(
+                        targetColor,
+                        AttachmentConfig.Clear(GraphicsClearValue.ClearColor(0.0f, 0.0f, 0.0f, 0.0f)));
+                    frame.Graph.Rast(clearPass);
+                }
+                return;
+            }
 
-            // 3. Record premultiplied-alpha overlay RenderPass preserving frame.Color.
+            // 3. Record premultiplied-alpha UI RenderPass targeting targetColor.
             var uiStates = ScriptRenderGraph.CreatePipelineStates();
             uiStates.depthStencilStates.depthTestEnable = false;
             uiStates.depthStencilStates.depthWriteEnable = false;
@@ -306,12 +335,15 @@ public sealed class RuntimeUiGpuRenderer : IDisposable
             blend.colorBlendOp = EBlendOp.eAdd;
             blend.alphaBlendOp = EBlendOp.eAdd;
 
-            var pass = RenderPass.New(frame.Color, AttachmentConfig.Create(EAttachmentLoadOp.eLoad, EAttachmentStoreOp.eStore))
+            var colorConfig = clearTransparent
+                ? AttachmentConfig.Clear(GraphicsClearValue.ClearColor(0.0f, 0.0f, 0.0f, 0.0f))
+                : AttachmentConfig.Create(EAttachmentLoadOp.eLoad, EAttachmentStoreOp.eStore);
+            var pass = RenderPass.New(targetColor, colorConfig)
                 .SetPipelineState(uiStates);
 
             var structs = new List<Gfx.ShaderStruct>((int)nativeFrame.DrawCmdCount);
-            int vpW = (int)frame.Width;
-            int vpH = (int)frame.Height;
+            int vpW = (int)targetWidth;
+            int vpH = (int)targetHeight;
             try
             {
                 for (uint i = 0; i < nativeFrame.DrawCmdCount; ++i)

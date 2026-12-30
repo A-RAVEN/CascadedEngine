@@ -165,6 +165,27 @@ def cmd_new(args: argparse.Namespace) -> int:
             shutil.copy2(src, dst)
         copied += 1
 
+    # Stage optional package default resources (e.g. RuntimeUI Shaders/RuntimeUi.slang) verbatim into CAResources/
+    # without overwriting any existing template files or running placeholder substitution.
+    for pkg in packages:
+        pkg_res_candidates = (
+            sdk_root / "sdk" / "packages" / pkg / "resources",
+            sdk_root / "Packages" / pkg / "Resources",
+        )
+        pkg_res_dir = next((c for c in pkg_res_candidates if c.is_dir()), None)
+        if pkg_res_dir is None:
+            continue
+        for src in sorted(pkg_res_dir.rglob("*")):
+            if src.is_symlink() or not src.is_file():
+                continue
+            rel = src.relative_to(pkg_res_dir)
+            dst = target_dir / "CAResources" / rel
+            if dst.exists():
+                continue
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            copied += 1
+
     print(
         f"PROJECT CREATED: {target_dir} | name={name} | template={template} "
         f"| packages=[{', '.join(packages)}] | files={copied}"
