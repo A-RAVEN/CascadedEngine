@@ -25,11 +25,15 @@ import ctypes.wintypes as wt
 import json
 import os
 import shutil
+import socket
 import struct
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 import zlib
 from pathlib import Path
 
@@ -480,12 +484,16 @@ def main(argv: list[str] | None = None) -> int:
         reimp_log = logs_dir / "asset_reimport_editor.log"
         reimp_tmp = work_root / "reimp_tmp"
         reimp_tmp.mkdir(parents=True, exist_ok=True)
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            reimp_port = sock.getsockname()[1]
         with reimp_log.open("wb") as log_fh:
             reimp_proc = subprocess.Popen(
                 [str(editor_exe), "--project", str(twod_dir), "--backend", "vulkan", "--headless", "6000"],
                 cwd=projects_root,
                 env=clean_env({
                     "CASCADED_TMP_DIR": str(reimp_tmp),
+                    "CASCADED_EDITOR_PORT": str(reimp_port),
                     "CASCADED_EDITOR_READINGS_FILE": str(reimp_readings),
                     "CASCADED_EDITOR_FRAME_DIAGNOSTICS": "1",
                     "CASCADED_ASSET_WATCH_DEBOUNCE_MS": "50",
@@ -541,6 +549,42 @@ def main(argv: list[str] | None = None) -> int:
                 require(live_tex.is_file() and live_tex.read_bytes()[:4] == b"CATX", f"Expected valid CATX at {live_tex}")
                 require(live_mesh.is_file() and live_mesh.read_bytes()[:4] == b"CAMH", f"Expected valid CAMH at {live_mesh}")
                 tex_bytes_v1 = live_tex.read_bytes()
+
+                # ED-08: Live HTTP /api/thumb verification against running EditorService (200 PNG, 304 ETag, HEAD, 200 .tex PNG, 4xx guards)
+                def _thumb_req(rel_path: str, *, method: str = "GET", headers: dict[str, str] | None = None) -> tuple[int, dict[str, str], bytes]:
+                    url = f"http://localhost:{reimp_port}/api/thumb?path={urllib.parse.quote(rel_path, safe='/')}"
+                    req = urllib.request.Request(url, method=method, headers=headers or {})
+                    try:
+                        with urllib.request.urlopen(req, timeout=10) as resp:
+                            return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
+                    except urllib.error.HTTPError as he:
+                        body = he.read() if method != "HEAD" else b""
+                        return he.code, {k.lower(): v for k, v in he.headers.items()}, body
+
+                st_png, hdr_png, body_png = _thumb_req("Textures/LiveTile.png")
+                require(st_png == 200 and body_png == red_png and "image/png" in hdr_png.get("content-type", ""),
+                        f"ED-08 /api/thumb PNG failed: status={st_png} ct={hdr_png.get('content-type')} len={len(body_png)}")
+                etag_png = hdr_png.get("etag", "")
+                require(bool(etag_png), f"ED-08 /api/thumb PNG missing ETag: {hdr_png}")
+
+                st_304, _, body_304 = _thumb_req("Textures/LiveTile.png", headers={"If-None-Match": etag_png})
+                require(st_304 == 304 and len(body_304) == 0, f"ED-08 /api/thumb ETag 304 failed: status={st_304} len={len(body_304)}")
+
+                st_head, hdr_head, body_head = _thumb_req("Textures/LiveTile.png", method="HEAD")
+                require(st_head == 200 and len(body_head) == 0 and int(hdr_head.get("content-length", "0")) == len(red_png),
+                        f"ED-08 /api/thumb HEAD failed: status={st_head} cl={hdr_head.get('content-length')} len={len(body_head)}")
+
+                st_tex, hdr_tex, body_tex = _thumb_req("Textures/LiveTile.tex")
+                require(st_tex == 200 and "image/png" in hdr_tex.get("content-type", "") and body_tex[:8] == b"\x89PNG\r\n\x1a\n",
+                        f"ED-08 /api/thumb CATX .tex failed: status={st_tex} ct={hdr_tex.get('content-type')} hdr={body_tex[:8]!r}")
+
+                st_trav, _, _ = _thumb_req("../EditorProject.json")
+                require(st_trav in (400, 403), f"ED-08 /api/thumb traversal should return 400/403, got {st_trav}")
+                st_cs, _, _ = _thumb_req("Game/GameProject.cs")
+                require(st_cs == 415, f"ED-08 /api/thumb .cs should return 415, got {st_cs}")
+                st_post, _, _ = _thumb_req("Textures/LiveTile.png", method="POST")
+                require(st_post == 405, f"ED-08 /api/thumb POST should return 405, got {st_post}")
+
                 cnt_after_add = int(r1["asset_reimport_count"])
                 skip_before = int(r1.get("asset_reimport_skipped", "0") or "0")
 

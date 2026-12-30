@@ -676,6 +676,10 @@ namespace Scripting.Managed.Editor
             s_lastAssetPaths = null;
             s_lastAssetDirectories = null;
             s_listedAssetCount = s_listedVisibleCount = s_listedOutsideShaders = 0;
+            AssetThumbnails.ClearCache();
+            s_sourceRootCache = null;
+            s_assetRootCache = null;
+            ContentRootCache = null;
             // 原型通道：服务关了就不再接受 spike 消息；读数状态清零（同一进程不会重复跑，但不留脏状态）。
             EditorProtocol.SpikeMessagesEnabled = false;
             SpikeChannel.Reset();
@@ -1767,9 +1771,74 @@ namespace Scripting.Managed.Editor
         /// 工程根 → 内容根 `CAResources`。任一步失败返回 false 并给点名原因；成功时 `resourceRoot` 是
         /// 资源根（shLib 所在）、`contentRoot` 是枚举/详情根。全部在主线程命令执行内做完。
         /// </summary>
+        private static volatile string s_sourceRootCache;
+        private static volatile string s_assetRootCache;
         internal static string ContentRootCache { get; private set; }
-        internal static string AssetRootCache { get; private set; }
-        internal static string SourceRootCache { get; private set; }
+        internal static string AssetRootCache
+        {
+            get => s_assetRootCache;
+            private set => s_assetRootCache = value;
+        }
+        internal static string SourceRootCache
+        {
+            get => s_sourceRootCache;
+            private set => s_sourceRootCache = value;
+        }
+
+        /// <summary>纯托管线程安全解析当前缩略图双根（严禁在 HTTP 后台线程调用原生 IResourceRegistry）。</summary>
+        internal static void ResolveThumbnailRoots(out string sourceRoot, out string assetRoot)
+        {
+            sourceRoot = s_sourceRootCache;
+            assetRoot = s_assetRootCache;
+            if (!string.IsNullOrWhiteSpace(sourceRoot) || !string.IsNullOrWhiteSpace(assetRoot))
+                return;
+            string projectRoot = Environment.GetEnvironmentVariable("CASCADED_EDITOR_PROJECT_ROOT");
+            if (string.IsNullOrWhiteSpace(projectRoot))
+                projectRoot = Environment.GetEnvironmentVariable("CASCADED_MOUNTED_PROJECT_ROOT");
+            if (string.IsNullOrWhiteSpace(projectRoot))
+                return;
+            try
+            {
+                string fullProj = Path.GetFullPath(projectRoot);
+                string candSource = Path.Combine(fullProj, ContentRootName);
+                string candAsset = Path.Combine(fullProj, "CAAssets");
+                if (Directory.Exists(candSource)) sourceRoot = candSource;
+                if (Directory.Exists(candAsset)) assetRoot = candAsset;
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        /// <summary>从原始 URL 查询串提取参数并用 Uri.UnescapeDataString 解码（保留 '+' 原义，避免 QueryString 把 '+' 变为空格）。</summary>
+        internal static bool TryExtractRawQueryParam(string rawQuery, string key, out string value)
+        {
+            value = string.Empty;
+            if (string.IsNullOrEmpty(rawQuery) || string.IsNullOrEmpty(key))
+                return false;
+            ReadOnlySpan<char> span = rawQuery.AsSpan();
+            if (span.Length > 0 && span[0] == '?') span = span[1..];
+            while (!span.IsEmpty)
+            {
+                int amp = span.IndexOf('&');
+                ReadOnlySpan<char> pair = amp >= 0 ? span[..amp] : span;
+                span = amp >= 0 ? span[(amp + 1)..] : ReadOnlySpan<char>.Empty;
+                int eq = pair.IndexOf('=');
+                if (eq < 0) continue;
+                ReadOnlySpan<char> k = pair[..eq];
+                if (!k.Equals(key.AsSpan(), StringComparison.Ordinal)) continue;
+                try
+                {
+                    value = Uri.UnescapeDataString(pair[(eq + 1)..].ToString());
+                    return true;
+                }
+                catch (UriFormatException)
+                {
+                    return false;
+                }
+            }
+            return false;
+        }
 
         internal static bool UsesSplitAssetRoot(string resourceRoot)
         {
@@ -2549,7 +2618,81 @@ namespace Scripting.Managed.Editor
                 AcceptWebSocket(context);
                 return;
             }
+            if (string.Equals(path, "/api/thumb", StringComparison.OrdinalIgnoreCase))
+            {
+                ServeThumbnail(context);
+                return;
+            }
             ServeStatic(context, path);
+        }
+
+        private static void ServeThumbnail(HttpListenerContext context)
+        {
+            try
+            {
+                string method = context.Request.HttpMethod ?? string.Empty;
+                bool isGet = string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase);
+                bool isHead = string.Equals(method, "HEAD", StringComparison.OrdinalIgnoreCase);
+                if (!isGet && !isHead)
+                {
+                    context.Response.StatusCode = 405;
+                    context.Response.Headers["Allow"] = "GET, HEAD";
+                    byte[] msg = Encoding.UTF8.GetBytes("Method Not Allowed");
+                    context.Response.ContentType = "text/plain; charset=utf-8";
+                    context.Response.ContentLength64 = msg.Length;
+                    context.Response.OutputStream.Write(msg, 0, msg.Length);
+                    context.Response.Close();
+                    return;
+                }
+
+                if (!TryExtractRawQueryParam(context.Request.Url?.Query, "path", out string relPath) ||
+                    string.IsNullOrWhiteSpace(relPath))
+                {
+                    WriteThumbnailResponse(context, new ThumbnailResult(400, "text/plain; charset=utf-8",
+                        Encoding.UTF8.GetBytes("Missing path query parameter.")), isHead);
+                    return;
+                }
+
+                ResolveThumbnailRoots(out string sourceRoot, out string assetRoot);
+                string ifNoneMatch = context.Request.Headers["If-None-Match"];
+                var result = AssetThumbnails.Serve(relPath, sourceRoot, assetRoot, ifNoneMatch);
+                WriteThumbnailResponse(context, result, isHead);
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    WriteThumbnailResponse(context, new ThumbnailResult(500, "text/plain; charset=utf-8",
+                        Encoding.UTF8.GetBytes("Thumbnail error: " + ex.Message)), isHead: false);
+                }
+                catch (Exception)
+                {
+                }
+            }
+        }
+
+        private static void WriteThumbnailResponse(HttpListenerContext context, ThumbnailResult result, bool isHead)
+        {
+            var response = context.Response;
+            response.StatusCode = result.StatusCode;
+            response.Headers["Cache-Control"] = "no-cache";
+            if (!string.IsNullOrEmpty(result.ETag))
+                response.Headers["ETag"] = result.ETag;
+
+            if (result.StatusCode == 304)
+            {
+                response.Close();
+                return;
+            }
+
+            response.ContentType = result.ContentType ?? "application/octet-stream";
+            byte[] body = result.Body ?? Array.Empty<byte>();
+            response.ContentLength64 = body.Length;
+            if (!isHead && body.Length > 0)
+            {
+                response.OutputStream.Write(body, 0, body.Length);
+            }
+            response.Close();
         }
 
         private static void AcceptWebSocket(HttpListenerContext context)

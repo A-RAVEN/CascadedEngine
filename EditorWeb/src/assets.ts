@@ -74,6 +74,7 @@ let selectedDirectory = '';
 let currentDirectory = '';
 let filterText = '';
 let viewMode: 'grid' | 'list' = 'grid';
+let thumbRevision = 1;
 const explicitOpen = new Map<string, boolean>();
 
 let sceneEditing = false;
@@ -248,6 +249,12 @@ const SVG_ICONS = {
   ),
 };
 
+const THUMBNAIL_EXT_RE = /\.(png|jpg|jpeg|bmp|tex)$/i;
+
+function isThumbnailPath(path: string): boolean {
+  return THUMBNAIL_EXT_RE.test(path);
+}
+
 function iconSvgFor(entry: AssetEntry): string {
   if (labels[entry.path]) return SVG_ICONS.declared;
   if (entry.kind === 'csharp-source' || /\.cs$/i.test(entry.path)) return SVG_ICONS.csharp;
@@ -255,7 +262,7 @@ function iconSvgFor(entry: AssetEntry): string {
     return SVG_ICONS.shader;
   }
   if (/\.scene$/i.test(entry.path)) return SVG_ICONS.scene;
-  if (/\.(png|jpg|jpeg|tga|bmp|hdr|dds)$/i.test(entry.path)) return SVG_ICONS.image;
+  if (/\.(png|jpg|jpeg|tga|bmp|hdr|dds|tex)$/i.test(entry.path)) return SVG_ICONS.image;
   if (/\.(obj|fbx|gltf|glb|mesh)$/i.test(entry.path)) return SVG_ICONS.mesh;
   return SVG_ICONS.file;
 }
@@ -434,6 +441,26 @@ function renderFile(entry: AssetEntry, fullPath = false): HTMLLIElement {
   const icon = document.createElement('span');
   icon.className = 'tile-icon';
   icon.innerHTML = iconSvgFor(entry);
+  if (isThumbnailPath(entry.path)) {
+    const img = document.createElement('img');
+    img.className = 'tile-thumb';
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.alt = '';
+    img.draggable = false;
+    img.addEventListener('load', () => {
+      if (img.naturalWidth > 0) icon.classList.add('has-thumb');
+    });
+    img.addEventListener('error', () => {
+      icon.classList.remove('has-thumb');
+      img.remove();
+    });
+    img.src = `/api/thumb?path=${encodeURIComponent(entry.path)}&v=${thumbRevision}`;
+    if (img.complete && img.naturalWidth > 0) {
+      icon.classList.add('has-thumb');
+    }
+    icon.appendChild(img);
+  }
 
   const name = document.createElement('span');
   name.className = 'file-name';
@@ -1465,6 +1492,7 @@ function handleResult(message: ResultMessage): void {
 
 function handleEvent(message: EventMessage): void {
   if (message.event !== 'assets-changed') return;
+  thumbRevision++;
   const fields = message.fields as AssetChangedFields;
   countEl.textContent = `资产变化：新增 ${fields.added}、移除 ${fields.removed} 条，重拉中…`;
   if (fields.added === 0 && fields.removed === 0) {
@@ -1564,7 +1592,10 @@ tileScaleInput.addEventListener('input', () => {
   setViewMode(px <= 52 ? 'list' : 'grid');
 });
 
-refreshButton.addEventListener('click', () => requestAssets());
+refreshButton.addEventListener('click', () => {
+  thumbRevision++;
+  requestAssets();
+});
 filterInput.addEventListener('input', () => {
   filterText = filterInput.value;
   renderTree();

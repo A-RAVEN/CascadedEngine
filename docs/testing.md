@@ -980,3 +980,7 @@ python -O -B Tools/check_external_project.py --build-dir out/build/x64-relWithDe
 
 - `Test/GameInputTests`（`EntityBehaviorTests`）验证 `EntityBehavior` / `[EntityScript]` / `[Inspectable]` 6 类字段元数据发现与默认值采样、重复脚本 ID / 缺公有无参构造 / 非 `EntityBehavior` 快速失败、`.scene` v5 纯加法 `"scripts"` 往返与无脚本场景零变更字节兼容、未知脚本与未知字段无损保活、`3D-09` 子场景脚本覆盖同步与回写、`EntityBehaviorHost` 完整生命周期（`OnStart` / `OnUpdate` / 同步 `FixedStepClock.SingleStepRequestCount` 的 `OnFixedUpdate` Pause+Step / 逆序 `OnDestroy`）、单脚本异常隔离与试玩副本隔离、`ScriptDeltaOp` 撤销重做、`builtin.entity-behavior` 模板生成，以及动态可回收程序集 `Retire()` 后 GC 彻底卸载。
 - `Tools/check_external_project.py` 步骤 `[7d/10]` 在外部 `BehaviorApp` 与只读 Engine SDK 上验证挂载 `OrbitProofBehavior` 后：编辑器编辑态零执行、导出便携式 `CascadedPlayer.exe` 后自动执行 `OnStart`/`OnFixedUpdate`/`OnUpdate`/`OnDestroy` 并真实推进实体 `Transform`。
+
+### 资产浏览器真实图像缩略图回归（`ED-08`）
+
+- `Test/GameInputTests`（`AssetThumbnailTests`）验证 `AssetThumbnails` `.png`/`.jpg`/`.bmp` 原字节直出、含 `+` 文件名经 `EditorService.TryExtractRawQueryParam` 保留原义、`256×128` `CATX` `.tex` 等比箱滤波下采样为精确 `128×64` RGBA8 PNG 像素校验、小图不放大、`ETag` `304` 命中与改盘失效、有界 64 项 LRU 淘汰与清理，以及 `../`/绝对路径/`.cs`/`.scene`/`obj/`/`.cascaded/`/损坏 `.tex`（`422`）/超大 >16 MiB（`413`）/Windows Junction（`403`）安全拦截；`Tools/check_external_project.py` 步骤 `[6b/10]` 在运行中编辑器真机校验 `GET`/`HEAD`/`POST` `/api/thumb`（`200` PNG、`304` ETag、`200` `.tex` PNG、`400`/`403` 穿越、`415` `.cs`、`405` POST），`TestEditorAssetBrowser` 与 `TestCefWebPanel` 验证既有 DOM/CDP 契约零回归。

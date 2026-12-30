@@ -162,7 +162,10 @@ internal static class Program
         // SCRIPT-01: EntityBehavior discovery, .scene v5 compat, sub-scene overrides, lifecycle/Pause/Step, Undo/Redo & ALC unload
         EntityBehaviorTests.Run();
 
-        Console.WriteLine("PASS: windowless source, two scripts, short press, snapshot retention, target switch, 5-action input, standalone nav, split-root authoring, editor async export, project manager store, auto-reimport, undo/redo and entity behaviors");
+        // ED-08: Sandboxed image & CATX .tex thumbnail service, ETag 304, LRU cache & query parsing
+        AssetThumbnailTests.Run();
+
+        Console.WriteLine("PASS: windowless source, two scripts, short press, snapshot retention, target switch, 5-action input, standalone nav, split-root authoring, editor async export, project manager store, auto-reimport, undo/redo, entity behaviors and asset thumbnails");
     }
 
     private static void VerifySplitRootAssetRouting()
