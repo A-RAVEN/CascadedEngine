@@ -20,7 +20,7 @@
 
 ### Requirement: 自包含 SDK 接入文档与一致的渲染管线指引
 
-仓库 MUST 提供入口一致的渲染与 RuntimeUI 接入文档：`docs/project-rendering.md` MUST 以 `RegisterGraph`（宿主提交、`frame.Graph`/`frame.Color`/`frame.Device`）为主路径并明确单列旧 `Register` + 手动 `SubmitGraph` 的适用边界；`Packages/RuntimeUI/README.md` MUST 提供从新建工程到导出的一页式可运行中文 HUD 接入示例（含中文字体加载、MVVM 浮点与动作绑定、`FeedViewportNavigation` 返回值与 `IsPointerOverInteractive`/`IsModalOpen` 语义辨析、资源释放与诊断排障表）；根 `README.md` MUST 提供导航入口；`Tools/stage_engine_sdk.py` MUST 将接入文档（`SDK-Quickstart.md`、`project-rendering.md`、`RuntimeUI.md`、`Ecs.md`）打包至 `<SDK>/sdk/docs/` 并由 `audit_sdk()` 校验。
+仓库 MUST 提供入口一致的渲染与 RuntimeUI 接入文档：`docs/project-rendering.md` MUST 以 `RegisterGraph`（宿主提交、`frame.Graph`/`frame.Color`/`frame.Device`）为主路径并明确单列旧 `Register` + 手动 `SubmitGraph` 的适用边界；`Packages/RuntimeUI/README.md` MUST 提供从新建工程到导出的一页式可运行中文 HUD 接入示例（含中文字体加载、MVVM 浮点与动作绑定、`FeedViewportNavigation` 返回值与 `IsPointerOverInteractive`/`ModalOpen`/`BlocksGameplayInput` 语义辨析、资源释放与诊断排障表）；根 `README.md` MUST 提供导航入口；`Tools/stage_engine_sdk.py` MUST 将接入文档（`SDK-Quickstart.md`、`project-rendering.md`、`RuntimeUI.md`）打包至 `<SDK>/sdk/docs/` 并由 `audit_sdk()` 校验。
 
 #### Scenario: 仅持有只读 SDK 目录即可查得完整接入说明
 - **WHEN** 外部开发者或 Agent 在脱离源码仓库的只读 Engine SDK 目录内检查 `sdk/docs/`

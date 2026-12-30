@@ -18,9 +18,9 @@
    - `Tools/cascaded_project.py new` 在用户显式勾选 `RuntimeUI` 时，自动将 `Shaders/RuntimeUi.slang` 复制到新工程 `CAResources/Shaders/RuntimeUi.slang`（不覆盖已有文件；未勾选 `RuntimeUI` 的工程零污染；不新增任何禁止自绘 HUD、内存文档或自定义 Shader 路径的硬性拦截）。
 2. **一页式接入文档与 SDK 自包含 `sdk/docs/`**
    - 更新 `docs/project-rendering.md`：以 `RegisterGraph` 作为推荐主路径并清晰单列旧 `Register` + 手动 `SubmitGraph` 路径的适用边界与限制。
-   - 扩充 `Packages/RuntimeUI/README.md`：补齐从 `cascaded_project.py new --packages RuntimeUI` 到 `CascadedPlayer.exe` 导出的一页式接入步骤（含中文字体、MVVM 浮点与动作绑定、`FeedViewportNavigation` 返回值与 `IsPointerOverInteractive`/`IsModalOpen` 语义辨析、资源释放、常见诊断排查）。
+   - 扩充 `Packages/RuntimeUI/README.md`：补齐从 `cascaded_project.py new --packages RuntimeUI` 到 `CascadedPlayer.exe` 导出的一页式接入步骤（含中文字体、MVVM 浮点与动作绑定、`FeedViewportNavigation` 返回值与 `IsPointerOverInteractive`/`ModalOpen`/`BlocksGameplayInput` 语义辨析、资源释放、常见诊断排查）。
    - 更新根 `README.md` 导航，补齐 `RuntimeUI`、Engine SDK 及可选包文档入口。
-   - `Tools/stage_engine_sdk.py` 组装 `<SDK>/sdk/docs/`（含 `SDK-Quickstart.md`、`project-rendering.md`、`RuntimeUI.md` 等），让只持有发布版 SDK 的外部开发者/Agent 离线即可查阅完整接入指南。
+   - `Tools/stage_engine_sdk.py` 组装 `<SDK>/sdk/docs/`（含 `SDK-Quickstart.md`、`project-rendering.md`、`RuntimeUI.md`），让只持有发布版 SDK 的外部开发者/Agent 离线即可查阅完整接入指南。
 3. **`RuntimeUiGpuRenderer` 离屏目标重载（纯加法兼容）**
    - 保留 `RenderOverlay(ViewportFrame, RuntimeUiContext)` 签名与行为不变，新增 `RenderToTarget(ViewportFrame frame, RuntimeUiContext context, ImageHandle targetColor, uint targetWidth, uint targetHeight, bool clearTransparent = true)`，支持将 UI 渲染至项目自建离屏纹理以供后续后处理/投影合成。
 4. **纯只读 SDK 外部工程双后端端到端真机验收**
