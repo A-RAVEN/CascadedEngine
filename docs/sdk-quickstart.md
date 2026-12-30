@@ -62,5 +62,5 @@ python "$sdk/tools/export_standalone.py" --project "$project" --output "$export"
 - **`Jolt`**：基于 JoltPhysics 的 3D 刚体物理与空间查询（自动传递启用 `Math3D`）。
 - **`Audio`**：基于 miniaudio 的混音、`.aud`/`.cue` 播放与 3D 空间音效。
 - **`RuntimeUI`**：基于 RmlUi 6.0 + FreeType 的保留模式运行时 HUD/菜单与 MVVM 数据绑定；选包新建工程时自动带入默认着色器 `CAResources/Shaders/RuntimeUi.slang`。
-  - 详细渲染管线接入见同目录 [`project-rendering.md`](project-rendering.md)
-  - 详细中文 HUD、滑块、输入与离屏合成教程见同目录 [`RuntimeUI.md`](RuntimeUI.md)
+  - 详细渲染管线接入见同目录 `project-rendering.md`
+  - 详细中文 HUD、滑块、输入与离屏合成教程见同目录 `RuntimeUI.md`（源仓库位置 `Packages/RuntimeUI/README.md`）

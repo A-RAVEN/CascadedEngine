@@ -51,3 +51,11 @@
 | `python Tools/check_editor_launcher.py --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe` | `PASS` (Vulkan & D3D12 clean-env quiet gate, 0 lingering processes, 0 temp leaks) |
 | `python Tools/check_editor_launcher.py --exe out/build/x64-debug/bin/CascadedEditor.exe` | `PASS` (Vulkan & D3D12 clean-env quiet gate) |
 | `python Tools/check_editor_launcher.py --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe --interactive` | `PASS` on `['vulkan', 'd3d12']` (all 11 interactive checks incl. DPI, maximize/minimize/resize, SendInput pick/gizmo/camera, docked Game Play with RuntimeUI HUD, asset browser; visually inspected `01_initial.png`, `07_game_docked_after.png` Vulkan & D3D12, `10_unity_asset_browser_maximized.png`) |
+
+## 6. Dual Independent Review Remediation
+
+- Both independent reviewers (`dad518ec` & `d48f6e1d`) caught 3 documentation issues on commit `af156917` (all runtime, GPU, SDK staging, and adversarial tests passed):
+  1. `Packages/RuntimeUI/README.md` (`FeedViewportNavigation(in frame.Navigation)` → `CS8156` compile error on property): fixed to `FeedViewportNavigation(frame.Navigation)` and verified verbatim C# snippet compiles with 0 warnings / 0 errors against staged SDK.
+  2. `Packages/RuntimeUI/README.md` (`ui.GetStats()` `DrawCalls` → actual field `LastDrawCount` / `LoadedDocuments`): fixed to match `RuntimeUiStats`.
+  3. `docs/sdk-quickstart.md` (relative link `[RuntimeUI.md](RuntimeUI.md)` broken in source repo): switched to inline code `RuntimeUI.md` with source-repo path note (0 broken links in both source repo and staged `sdk/docs/`).
+

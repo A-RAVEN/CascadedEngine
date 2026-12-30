@@ -160,7 +160,7 @@ namespace GameScripts
 
             // 2. 同步视口尺寸 → 转发统一视口输入 → 推进 RmlUi 布局与事件队列
             ui.SetViewport((int)frame.Width, (int)frame.Height);
-            bool escTriggered = ui.FeedViewportNavigation(in frame.Navigation);
+            bool escTriggered = ui.FeedViewportNavigation(frame.Navigation);
             if (escTriggered)
                 ui.ModalOpen = !ui.ModalOpen;
 
@@ -199,7 +199,7 @@ python "$sdk/tools/export_standalone.py" --project "$project" --output "$export"
 
 ## 2. 输入路由语义与玩法隔离
 
-- `bool escPressed = ui.FeedViewportNavigation(in frame.Navigation)`：将引擎统一视口导航结构体中的指针移动、左键按下/释放、滚轮与 `Esc` 边沿转发给 RmlUi。**其布尔返回值仅代表本帧是否触发了 `Esc`（`CancelPressed`）**，**不是**“所有鼠标事件是否被 UI 消费”。
+- `bool escPressed = ui.FeedViewportNavigation(frame.Navigation)`：将引擎统一视口导航结构体中的指针移动、左键按下/释放、滚轮与 `Esc` 边沿转发给 RmlUi（因 `frame.Navigation` 是按值返回的属性，调用处请勿额外写 `in` 修饰符）。**其布尔返回值仅代表本帧是否触发了 `Esc`（`CancelPressed`）**，**不是**“所有鼠标事件是否被 UI 消费”。
 - 玩法输入/相机隔离应使用：
   - `ui.IsPointerOverInteractive`：当前鼠标是否落在 `pointer-events: auto` 的非穿透 UI 控件上；
   - `ui.ModalOpen`：由业务层维护的模态菜单开关；
@@ -230,7 +230,7 @@ if (!uiRenderer.RenderToTarget(frame, ui, offscreenHandle, uiWidth, uiHeight, cl
 | --- | --- | --- |
 | 编译找不到 `Cascaded.RuntimeUI` | `EditorProject.json` / `.csproj` 未启用 `RuntimeUI` 包 | 使用 `--packages RuntimeUI` 新建，或在 `<CascadedPackages>` 加入 `RuntimeUI` |
 | `RenderOverlay` 返回 `false`，日志报 `RuntimeUI shader 'Shaders/RuntimeUi' is not mounted.` | 工程 `CAResources/Shaders/RuntimeUi.slang` 缺失或未用 `--backend all` 编译对应后端 `.shLib` | 从 `<SDK>/sdk/packages/RuntimeUI/resources/Shaders/RuntimeUi.slang` 复制到 `CAResources/Shaders/` 后重跑 `cascaded_project.py build --backend all` |
-| 画面只有底层场景、看不到 UI 且无报错 | 业务代码捕获了 `LoadDocument` 异常后静默跳过，或 `.rml` 未放在 `CAAssets/` 下 | 打印 `ui.Diagnostics` 与 `ui.GetStats()`（`DrawCalls`），确认 `.rml`/`.rcss` 位于 `CAAssets/` |
+| 画面只有底层场景、看不到 UI 且无报错 | 业务代码捕获了 `LoadDocument` 异常后静默跳过，或 `.rml` 未放在 `CAAssets/` 下 | 打印 `ui.Diagnostics` 与 `ui.GetStats()`（`LastDrawCount` / `LoadedDocuments`），确认 `.rml`/`.rcss` 位于 `CAAssets/` |
 | 中文显示空白或方块 | 未调用 `TryLoadDefaultSystemFonts()` / `LoadFontFace(...)`，或 RCSS 未设置 `font-family: sans-serif;` | 在 `LoadDocument` 之前加载字体并在 `body` 指定 `font-family: sans-serif;` |
 | 控件看得到但点不动/拖不动 | 未调用 `FeedViewportNavigation`、未调用 `ui.Update(dt)`、或 `body` 与面板均为 `pointer-events: none` | 核对帧顺序：`SetViewport` → `FeedViewportNavigation` → `Update` → `RenderOverlay`，并将交互容器设为 `pointer-events: auto` |
 
