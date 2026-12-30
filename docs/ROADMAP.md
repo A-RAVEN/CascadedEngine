@@ -733,13 +733,23 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | --- | --- | --- | --- |
 | ED-09 | [`2026-12-30-add-editor-hierarchy-inspector-and-console`](../openspec/changes/archive/2026-12-30-add-editor-hierarchy-inspector-and-console/evidence/verification.md) | ED-07、SCRIPT-01、3D-09（**已归档**） | 通用 `IImGui` 拖放/缩进原语（方法锁仅增 4 槽至 603，双配置双后端实测 UTF-8/空载荷拖放投递与缩进位移）与 363 汉字 + `⚠` 静态全覆盖；`SceneTransformMath`/`SceneParentLinks` 规范 `"ParentId"` 契约、原子迁移、`v99` 只读与剪切/`NaN` 拒绝、专用托管路由防绕过造环与删除父实体原子清理；`SceneInstancing` 全引用闭包撤销、写盘失败回滚与跨实例外链+局部变换双防线拦截；迭代式树形拖拽 Hierarchy（兼容 `PhysicsSandbox3D` 父子行序）与搜索折叠恢复；Inspector 增删改 `Parent`/`Camera`/`MeshRenderer` 与纯数据增量撤销（含连续编辑合并与 GUID 同步）；512 条有界结构化 `Console`（UTF-16 代理对安全截断，稳态 `0.3~0.9 B/帧`）；维度无关 `ViewportFrame.Snap` 增量吸附与真实 Preview 消费；双配置构建、全量回归与双后端真桌面 `--interactive` 双门禁全绿。 |
 
+#### 已立项（源-产强绑定、无源只读直通与资产缓存服）
+
+> **背景与架构裁定（2026-12-31）**：
+> 承接 `3D-08`、`ASSET-05a`、`ASSET-05` 与 `ASSET-07`，面向稀疏检出与中大型团队资产服务器协作，**不采用源-产断连模式**，而是在工程根目录建立可入库的 `<project>/AssetArtifacts.json`（不污染 `CAResources/`、`CAAssets/` 与独立发布包），以确定性 `(platform, assetGuid, importHash)` 绑定源素材与导入产物；提供公开 `IArtifactCacheBackend`（内置文件系统/共享盘 + 标准 HTTP 缓存与参考服务端 `Tools/artifact_cache_server.py`，全量拉取强制校验 `productSha256`，严禁明文密钥入库）；打通无源稀疏检出全链路（`Editor/Main.cpp`、`EditorService`、`EditorAssetReimporter`、`AssetIdentityIndex`、`check_assets.py`、`CascadedPlayer`），并升级资产浏览器在保持 `{ path, kind }` 列表契约前提下于 `asset-details` 展示源-产状态、支持无源 `.mesh` 放置及只读重导提示（零 C++ 绑定/方法锁改动）。
+
+| 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
+| --- | --- | --- | --- |
+| ASSET-06 | [`decouple-source-files-and-artifact-cache`](../openspec/changes/decouple-source-files-and-artifact-cache/proposal.md) | 3D-08、ASSET-05、ASSET-07（已立项） | 工程根 `AssetArtifacts.json` 强绑定清单（严格机器产物所有权、UTF-8 码点序与 C#/Python 逐字节一致 `importHash`）与统一 GUID 权威（后补 `.meta` 复用、1:1 逻辑合并、冲突 `E_ARTIFACT_GUID_MISMATCH` 拒覆写）；可插拔 `IArtifactCacheBackend`（共享目录 + 真实 HTTP `artifact_cache_server.py` 鉴权/`409` 防投毒/冷 L1 读穿命中/强制哈希+长度验签/L1 坏块回退 L2/离线降级 + 拒明文密钥 `E_INSECURE_CACHE_CONFIG`）；稀疏无源工程全链路解耦（`Editor/Main.cpp`、`ProjectManager`、`EditorService`、真实 GUID 消费链 Scene/AssetRef/Audio/独立导出、`EditorAssetReimporter` 启动自动水合与 `I2` 实时删除同步清清单防重启复活、`cascaded_project.py sync-artifacts`、`check_assets.py --verify-artifact-hashes`、保留原生运行时资产与预编程序集/着色器且 `CascadedPlayer` 零清单）；资产浏览器 `{ path, kind }` 零回归 + 后端 `AssetAuthoring` 只读产物及父目录守卫 + `asset-details`（含 `product-missing` 合法例外）+ 异步 `reimport-artifact`/`sync-artifact` 与无源 `.mesh` `add-mesh`，及双配置构建与全量双门禁全绿。 |
+
 #### 后续候选 change
 
 下表为排期建议，尚未创建 OpenSpec 工件。前置列标明可以并行的部分。
 
 | 方向 | 编号与候选名 | 前置 | 预期结果 |
 | --- | --- | --- | --- |
-| 源-产强绑定与无源直通缓存服 | ASSET-06 `decouple-source-files-and-artifact-cache` | 3D-08、ASSET-05（可先于多端发布推进） | 面向中大型团队与资产服务器协作，**不采用源文件与导入产物断连的孤立模式**，而是建立统一的「源-产强绑定 + 源文件可缺省（仅产物只读直通）+ 远程 DDC/产物缓存服」管线（统一覆盖音频 `.aud`、贴图 `.tex`、模型 `.mesh` 等外部导入型资产）：① 本地含源文件时按 `assetGuid` + 逻辑路径 + `sourceHash/importHash` 自动增量重导并可推送产物至资产缓存服；② 程序/策划/QA 稀疏检出跳过大体积源素材目录时，导入器与运行时不因缺源文件报错，而是按逻辑资产身份直接命中本地 `CAAssets/` 或从资产服务器按 `(assetGuid, importHash, platform)` 拉取导入产物运行与预览；③ 资产浏览器统一展示逻辑资产并标记「本地含源 / 仅产物只读」状态，仅在修改导入设置或重导时提示拉取源文件。 |
+| 编辑器进阶关卡效率 | ED-10 `add-editor-multi-select-asset-drop-and-prefs` | ED-09 | 资产浏览器跨面板拖拽直接实例化 `.scene`/`.mesh`/`.obj` 至 Hierarchy/SceneView、Hierarchy 多选批量操作与单步 `O(k)` 撤销、编辑器偏好（吸附步进/相机速度/Console 过滤/布局）持久化至 `.cascaded/editor_prefs.json`。 |
+| 编辑器发布配置与裁剪 | PKG-02 `add-publish-settings-and-asset-pruning` | PKG-01、ASSET-06 | 编辑器内置「发布设置」对话框（启动场景/窗口标题/分辨率/目标后端/打包进度）与基于引用闭包裁剪未引用资产的独立打包。 |
 
 **优先跑通试玩。** 资源身份和 Prefab 依次推进，这条线可与物理和角色控制并行，首个手工摆放的关卡无需等待两者。沙盒可玩后，按内容需要分别立项骨骼与动画采样、蒙皮接入、空间音频和运行时 UI。蒙皮与图形开发线共同核对接口。阶段 7 用同一工程验证独立发布。
 
