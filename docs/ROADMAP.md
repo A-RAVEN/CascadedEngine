@@ -715,6 +715,15 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | SCRIPT-01 | [`add-entity-script-behaviors`](../openspec/changes/archive/2026-12-30-add-entity-script-behaviors/evidence/verification.md) | 已归档 2026-12-30 | `EntityBehavior` 公开基类与版本隔离自动发现（零 ALC 泄漏）、`.scene` v5 纯加法 `"scripts"` 序列化（无脚本字节兼容、未知脚本保活、`3D-09` 子场景覆盖联动）、`FixedStepClock.SingleStepRequestCount` 与 `EntityBehaviorHost` 编辑器试玩/独立播放器统一调度（含 Pause/Step、单脚本异常隔离与编辑态零执行）、Inspector「脚本」面板（联动 `ED-07` `ScriptDeltaOp` 撤销栈）与 `builtin.entity-behavior` 模板，通过双配置 `check_external_project.py`（`BehaviorApp` + `CascadedPlayer.exe`）与双门禁全绿。 |
 | ED-08 | [`add-asset-browser-image-thumbnails`](../openspec/changes/archive/2026-12-30-add-asset-browser-image-thumbnails/evidence/verification.md) | 已归档 2026-12-30 | 本机受限只读 `GET`/`HEAD /api/thumb`（纯托管线程安全读取缓存双根、零后台线程原生调用、严格路径穿越/符号链接/受限目录/非图像后缀拦截、`.png`/`.jpg`/`.bmp` 直出与 `CATX` `.tex` ≤ 128px 等比箱滤波下采样 PNG 编码、`ETag` `304` 与有界 64 项 LRU 缓存）、`EditorWeb` 网格/列表懒加载 `img.tile-thumb`（`draggable=false` + `pointer-events: none` 不干扰拖放、损坏自动回退 SVG、`assets-changed` 联动刷新），及 `AssetThumbnailTests`、`TestCefWebPanel`、双配置实时 HTTP 校验与双门禁全绿。 |
 
+#### 已立项（SDK 交付体验打磨：RuntimeUI 默认资源、自包含文档与外部双后端真交互闭环）
+
+> **背景与架构裁定（2026-12-30，依据外部 Demo 审查反馈）**：
+> 外部开发者仅凭只读 Engine SDK 启用 `Packages/RuntimeUI` 时，面临默认着色器未随 SDK 分发、渲染文档新旧入口冲突（`Register` vs `RegisterGraph`）、SDK 内缺少自包含接入文档，以及外部工程验收仅检 DLL 未检真画面与真交互四处盲区。本项不破坏包隔离、不引入任何对自绘 HUD 或内存文档的误拦截，以纯加法方式打通“仅凭只读 SDK 新建 → 渲染中文按钮/滑块 HUD → 双后端 `CascadedPlayer.exe` 交互与离屏后处理合成”闭环。
+
+| 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
+| --- | --- | --- | --- |
+| SDK-01 | [`polish-runtimeui-sdk-and-onboarding`](../openspec/changes/polish-runtimeui-sdk-and-onboarding/proposal.md) | PROJ-01、UI-01（已立项） | `Packages/RuntimeUI/Resources/Shaders/RuntimeUi.slang` 单一真相源随只读 SDK 分发并在 `cascaded_project.py new --packages RuntimeUI` 自动落位（未选包零污染）；统一 `docs/project-rendering.md`（`RegisterGraph` 主路径）、扩充一页式 `Packages/RuntimeUI/README.md` 与 SDK 快速上手说明并随 SDK 打包至 `sdk/docs/`；`RuntimeUiGpuRenderer.RenderToTarget` 离屏目标渲染重载；以及 `check_external_project.py` 在仓库外仅用只读 SDK 完成 Vulkan & D3D12 双后端中文按钮/滑块 HUD 首帧像素、拖动回写、Resize 与会话重启端到端验收。 |
+
 #### 后续候选 change
 
 下表为排期建议，尚未创建 OpenSpec 工件。前置列标明可以并行的部分。
