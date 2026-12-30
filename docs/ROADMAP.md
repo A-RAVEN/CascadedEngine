@@ -702,6 +702,19 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | ASSET-05 | [`declare-asset-identity-storage-per-type`](../openspec/changes/archive/2026-12-30-declare-asset-identity-storage-per-type/evidence/verification.md) | 已归档 2026-12-30 | 公开 `AssetIdentityStorageMode`/`AssetIdentityPolicy` 与单一解析入口 `ResolveIdentityStorage`、自定义扩展名注册与热重载清理、非法组合拦截、违规 `.meta` 显式诊断、`RenameEntry`/`DuplicateEntry` 跨身份策略与 `EmbeddedHeader` 改后缀守卫，以及 `Tools/check_assets.py`（与 `test_check_assets.py`）离线策略对齐与可选 `EditorProject.json` `assetIdentityPolicies` 校验。 |
 | ASSET-07 | [`editor-auto-reimport-and-asset-hot-reload`](../openspec/changes/archive/2026-12-30-editor-auto-reimport-and-asset-hot-reload/evidence/verification.md) | 已归档 2026-12-30 | 编辑器常驻双根监听（`CAResources/` 与 `CAAssets/`）、内置 PNG/OBJ 与可选包 Audio 自动增量重导入（SHA-256 缓存落 `.cascaded/`、只读 SDK 零写入、原子写盘失败保活旧产物与恢复、`I2` 哈希核验安全清理）、资产浏览器自动推送 `assets-changed` 刷新、安全帧边界热重载（Play 期延后、脏 Inspector 保护、`RuntimeUI`/Audio/渲染管线实时刷新）与双配置双门禁全量验收。 |
 
+#### 已立项（批次 C：编辑器关卡搭建核心体验 —— 场景 Undo/Redo、实体行为脚本与资产缩略图）
+
+> **架构裁定（2026-12-30）**：
+> 1. **大场景 `O(k)` 可扩展增量事务 Undo/Redo 与 Hierarchy 实体编辑（`ED-07`）**：在 `IImGui` 仅新增两个纯 ImGui 通用原语（`WantTextInput()` 与 `KeyChordPressed(...)`，零编辑器业务耦合）；托管层提供领域无关的公开 `IUndoOperation` / `UndoHistory` 事务栈（步数 + 内存预算双维裁剪、保存基线归零 `Dirty`、`OwnerInstance` 归属清理防热重载 ALC 泄漏）与细粒度纯数据内置 Delta（`TransformDeltaOp` 零 JSON ~96B、`EntityNameDeltaOp`、`ComponentDeltaOp` 单组件差分、`EntityLifecycleOp` 单实体增删，配合 `Scene` `O(1)` ID 索引确保万级实体大场景单步微秒级不重编整场景），补齐顶部「编辑」菜单、Hierarchy 空实体新建/复制/删除（原子清悬空父引用）、Inspector 重命名与焦点路由快捷键（`AssetInspector` 激活时 `Ctrl+Z/Y/S` 自动路由至资产文档）。
+> 2. **实体级可挂载 C# 行为脚本（`SCRIPT-01`）**：在 `Scripting.Managed.Scene` 新增公开 `EntityBehavior`（`OnStart` / `OnUpdate` / `OnFixedUpdate` / `OnDestroy`）与 `[EntityScript]` / `[Inspectable]`，`.scene` v5 以纯加法可选 `"scripts"` 数组序列化（无脚本时零字节变更、未知脚本无损保活、联动 `3D-09` 子场景覆盖与 `ED-07` `ScriptDeltaOp` 单脚本增量撤销），由 `GameScriptVersion` 自动发现并隔离换代（零 ALC 泄漏），`EntityBehaviorHost` 在编辑器 Play 试玩副本与独立播放器 `CascadedPlayer.exe` 中统一调度，Inspector 提供「脚本」挂载与字段编辑面板。
+> 3. **资产浏览器真实图像缩略图（`ED-08`）**：复用 `EditorService` 本机 HTTP 服务提供严格路径/扩展名/符号链接沙箱隔离的 `GET /api/thumb`（直出 `.png`/`.jpg`/`.bmp`，`CATX` `.tex` 解码下采样 ≤ 128px 编码 PNG，带 ETag `304` 与有界 LRU 缓存），`EditorWeb` 懒加载渲染、失败优雅回退既有 SVG 并随 `assets-changed` 自动刷新版本，零 C++ 改动且 100% 保持既有 DOM 契约。
+
+| 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
+| --- | --- | --- | --- |
+| ED-07 | [`add-scene-undo-redo-and-hierarchy-editing`](../openspec/changes/add-scene-undo-redo-and-hierarchy-editing/proposal.md) | ED-03、3D-07、3D-09（已立项） | 通用 `IImGui` 输入原语（`WantTextInput` / `KeyChordPressed`）、公开 `IUndoOperation` / `UndoHistory` 双维预算事务栈与 `O(k)` 细粒度场景 Delta（万级实体单实体压测零整场景重建、Gizmo 合并单步、退回保存基线清 `Dirty`、热重载按属主清理）、顶部「编辑」菜单、Hierarchy 新建/复制/删除实体（原子清悬空父引用）、Inspector 实体重命名与焦点路由快捷键，及双配置双门禁全绿。 |
+| SCRIPT-01 | [`add-entity-script-behaviors`](../openspec/changes/add-entity-script-behaviors/proposal.md) | ED-07、PKG-01（已立项） | `EntityBehavior` 公开基类与版本隔离自动发现（零 ALC 泄漏）、`.scene` v5 纯加法 `"scripts"` 序列化与未知脚本保活、编辑器试玩（含 Pause/Step、单脚本异常隔离与编辑文档隔离）及 `CascadedPlayer.exe` 统一调度、Inspector「脚本」面板（联动 `ED-07` 撤销栈）与内置行为脚本模板。 |
+| ED-08 | [`add-asset-browser-image-thumbnails`](../openspec/changes/add-asset-browser-image-thumbnails/proposal.md) | ED-06、ASSET-07（已立项） | 本机受限只读 `/api/thumb`（严格越界/非图像/符号链接拦截、`.png`/`.jpg`/`.bmp` 直出与 `CATX` `.tex` ≤ 128px PNG 编码、ETag `304`）、资产浏览器网格/列表懒加载真实缩略图与损坏自动回退 SVG、`assets-changed` 联动刷新，及 `12/12` 无头套件与双门禁全绿。 |
+
 #### 后续候选 change
 
 下表为排期建议，尚未创建 OpenSpec 工件。前置列标明可以并行的部分。
