@@ -699,7 +699,7 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
-| ASSET-05 | [`declare-asset-identity-storage-per-type`](../openspec/changes/declare-asset-identity-storage-per-type/proposal.md) | 3D-08、ASSET-05a（已立项） | 公开 `AssetIdentityStorageMode`/`AssetIdentityPolicy` 与单一解析入口 `ResolveIdentityStorage`、自定义扩展名注册与热重载清理、非法组合拦截、违规 `.meta` 显式诊断、`RenameEntry`/`DuplicateEntry` 跨身份策略改后缀守卫，以及 `Tools/check_assets.py` 离线策略对齐与可选 `EditorProject.json` `assetIdentityPolicies` 校验。 |
+| ASSET-05 | [`declare-asset-identity-storage-per-type`](../openspec/changes/archive/2026-12-30-declare-asset-identity-storage-per-type/evidence/verification.md) | 已归档 2026-12-30 | 公开 `AssetIdentityStorageMode`/`AssetIdentityPolicy` 与单一解析入口 `ResolveIdentityStorage`、自定义扩展名注册与热重载清理、非法组合拦截、违规 `.meta` 显式诊断、`RenameEntry`/`DuplicateEntry` 跨身份策略与 `EmbeddedHeader` 改后缀守卫，以及 `Tools/check_assets.py`（与 `test_check_assets.py`）离线策略对齐与可选 `EditorProject.json` `assetIdentityPolicies` 校验。 |
 | ASSET-07 | [`editor-auto-reimport-and-asset-hot-reload`](../openspec/changes/editor-auto-reimport-and-asset-hot-reload/proposal.md) | ASSET-05a、ASSET-05（已立项） | 编辑器常驻双根监听（`CAResources/` 与 `CAAssets/`）、内置 PNG/OBJ 与可选包 Audio 自动增量重导入（SHA-256 缓存落 `.cascaded/`、只读 SDK 零写入、原子写盘失败保活旧产物与恢复、`I2` 哈希核验安全清理）、资产浏览器自动推送 `assets-changed` 刷新、安全帧边界热重载（Play 期延后、脏 Inspector 保护、`RuntimeUI`/Audio/渲染管线实时刷新）与双配置双门禁全量验收。 |
 
 #### 后续候选 change

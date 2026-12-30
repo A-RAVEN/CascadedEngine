@@ -58,13 +58,23 @@ public sealed class AssetIdentityIndex
         m_conflicts = duplicates.ToDictionary(d => d.Guid, d => d.Paths, StringComparer.OrdinalIgnoreCase);
     }
 
-    public static AssetIdentityIndex Build(string contentRoot)
+    private static AssetTargetRoot? InferRootHint(string fullRoot, AssetTargetRoot? explicitHint)
+    {
+        if (explicitHint.HasValue) return explicitHint;
+        string leaf = Path.GetFileName(fullRoot);
+        if (string.Equals(leaf, "CAAssets", StringComparison.OrdinalIgnoreCase)) return AssetTargetRoot.RuntimeAssets;
+        if (string.Equals(leaf, "CAResources", StringComparison.OrdinalIgnoreCase)) return AssetTargetRoot.SourceFiles;
+        return null;
+    }
+
+    public static AssetIdentityIndex Build(string contentRoot, AssetTargetRoot? rootHint = null)
     {
         if (string.IsNullOrWhiteSpace(contentRoot) || !Directory.Exists(contentRoot))
             throw new DirectoryNotFoundException($"内容根不存在：{contentRoot}");
         string fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(contentRoot));
         if ((File.GetAttributes(fullRoot) & FileAttributes.ReparsePoint) != 0)
             throw new IOException($"不支持链接内容根：{fullRoot}");
+        AssetTargetRoot? effectiveHint = InferRootHint(fullRoot, rootHint);
 
         var regularFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var metaFiles = new List<(string RelMeta, string FullMeta)>();
@@ -124,6 +134,15 @@ public sealed class AssetIdentityIndex
                 orphanMetas.Add(relMeta);
                 continue;
             }
+            string targetFull = regularFiles[exactTarget];
+            var targetMode = AssetTypeCapabilities.ResolveIdentityStorage(exactTarget, targetFull, effectiveHint);
+            if (targetMode != AssetIdentityStorageMode.SidecarMeta)
+            {
+                malformedMetas.Add(new AssetMalformedMeta(
+                    relMeta,
+                    $"该资源类型不允许旁路 .meta（{exactTarget} 策略={targetMode}）"));
+                continue;
+            }
             if (!AssetMeta.TryReadSidecarGuid(fullMeta, out string guid, out string err))
             {
                 malformedMetas.Add(new AssetMalformedMeta(relMeta, err ?? "非法 .meta"));
@@ -136,13 +155,14 @@ public sealed class AssetIdentityIndex
         {
             string rel = kv.Key;
             string full = kv.Value;
-            if (rel.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) continue;
+            if (AssetTypeCapabilities.ResolveIdentityStorage(rel, full, effectiveHint) != AssetIdentityStorageMode.EmbeddedHeader)
+                continue;
             try
             {
                 var info = new FileInfo(full);
                 if (info.Length <= 2 || info.Length > 16 * 1024 * 1024) continue;
                 using var fs = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                Span<byte> peek = stackalloc byte[8];
+                Span<byte> peek = stackalloc byte[16];
                 int n = fs.Read(peek);
                 if (n <= 0 || !AssetMeta.LooksLikeJsonObject(peek[..n])) continue;
                 fs.Position = 0;
@@ -298,19 +318,20 @@ public sealed class AssetIdentityIndex
 
     /// <summary>
     /// 显式确保单个资产拥有稳定身份：
-    /// 自有结构化资产写顶层 JSON "assetGuid"（绝不建 .meta），外部原生资产写旁路 .meta。
+    /// 严格按 AssetTypeCapabilities.ResolveIdentityStorage 分发（EmbeddedHeader 写文件头、SidecarMeta 写 .meta、None 拒绝）。
     /// </summary>
-    public static string EnsureIdentity(string contentRoot, string relativePath)
+    public static string EnsureIdentity(string contentRoot, string relativePath, AssetTargetRoot? rootHint = null)
     {
         if (string.IsNullOrWhiteSpace(relativePath))
             throw new ArgumentException("相对路径不能为空", nameof(relativePath));
+        string fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(contentRoot));
         string full = AssetDatabase.AuthoringPath(contentRoot, relativePath);
         if (!File.Exists(full))
             throw new FileNotFoundException($"找不到要登记身份的资产：{relativePath}", full);
-        if (AssetMeta.IsMetaPath(relativePath) || relativePath.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException($"不支持为此类型生成资产 GUID：{relativePath}");
 
-        if (AssetMeta.IsEngineStructuredAsset(relativePath, full))
+        AssetTargetRoot? effectiveHint = InferRootHint(fullRoot, rootHint);
+        var mode = AssetTypeCapabilities.ResolveIdentityStorage(relativePath, full, effectiveHint);
+        if (mode == AssetIdentityStorageMode.EmbeddedHeader)
         {
             byte[] bytes = File.ReadAllBytes(full);
             if (AssetMeta.TryReadHeaderGuid(bytes, out string existing, out _))
@@ -333,8 +354,8 @@ public sealed class AssetIdentityIndex
             return fresh;
         }
 
-        if (!AssetMeta.CanHaveSidecarMeta(relativePath, full))
-            throw new InvalidOperationException($"不支持为受限路径生成资产 GUID：{relativePath}");
+        if (mode != AssetIdentityStorageMode.SidecarMeta)
+            throw new InvalidOperationException($"不支持为此类型生成资产 GUID（策略={mode}）：{relativePath}");
 
         string metaFull = AssetMeta.MetaPathFor(full);
         if (File.Exists(metaFull) && AssetMeta.TryReadSidecarGuid(metaFull, out string metaGuid, out _))
@@ -342,14 +363,15 @@ public sealed class AssetIdentityIndex
         return AssetMeta.WriteSidecarMeta(full);
     }
 
-    /// <summary>显式为内容根内全部支持资产批量补齐稳定身份（跳过目录、.cs、.meta、obj/bin 与重解析点）。</summary>
-    public static int EnsureAllIdentities(string contentRoot)
+    /// <summary>显式为内容根内全部支持资产批量补齐稳定身份（按策略契约分发，跳过 None 与重解析点）。</summary>
+    public static int EnsureAllIdentities(string contentRoot, AssetTargetRoot? rootHint = null)
     {
         string fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(contentRoot));
         if (!Directory.Exists(fullRoot))
             throw new DirectoryNotFoundException($"内容根不存在：{contentRoot}");
+        AssetTargetRoot? effectiveHint = InferRootHint(fullRoot, rootHint);
         int created = 0;
-        var index = Build(fullRoot);
+        var index = Build(fullRoot, effectiveHint);
         var pending = new Stack<string>();
         pending.Push(fullRoot);
         while (pending.Count > 0)
@@ -366,12 +388,11 @@ public sealed class AssetIdentityIndex
             {
                 if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) continue;
                 string rel = Path.GetRelativePath(fullRoot, file).Replace('\\', '/');
-                if (AssetMeta.IsMetaPath(rel) || AssetMeta.IsRestrictedSegmentPath(rel) ||
-                    rel.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) continue;
                 if (index.TryGetGuid(rel, out _)) continue;
-                if (AssetMeta.IsEngineStructuredAsset(rel, file) || AssetMeta.CanHaveSidecarMeta(rel, file))
+                var mode = AssetTypeCapabilities.ResolveIdentityStorage(rel, file, effectiveHint);
+                if (mode is AssetIdentityStorageMode.EmbeddedHeader or AssetIdentityStorageMode.SidecarMeta)
                 {
-                    EnsureIdentity(fullRoot, rel);
+                    EnsureIdentity(fullRoot, rel, effectiveHint);
                     created++;
                 }
             }

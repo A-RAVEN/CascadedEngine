@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text;
 using Scripting.Managed.Scene;
@@ -13,6 +14,22 @@ public enum AssetTargetRoot
     SourceFiles = 1,
 }
 
+public enum AssetIdentityStorageMode
+{
+    /// <summary>不分配资产 GUID（目录、.cs 源码、.meta、机器产物及非身份运行时文件）。</summary>
+    None = 0,
+    /// <summary>引擎自有结构化文本资产，在顶层 JSON 文件头内嵌 "assetGuid"，严禁生成旁路 .meta。</summary>
+    EmbeddedHeader = 1,
+    /// <summary>外部原生源文件，通过同目录旁路 &lt;file&gt;.meta 存储稳定 GUID（仅允许位于 SourceFiles 根）。</summary>
+    SidecarMeta = 2,
+}
+
+public sealed record AssetIdentityPolicy(
+    string Extension,
+    AssetIdentityStorageMode Storage,
+    AssetTargetRoot TargetRoot,
+    string DisplayName = null);
+
 public sealed record AssetCreatorDescriptor(
     string TypeId,
     string Menu,
@@ -21,7 +38,8 @@ public sealed record AssetCreatorDescriptor(
     string Extension,
     string DefaultName,
     bool IsDirectory = false,
-    AssetTargetRoot TargetRoot = AssetTargetRoot.RuntimeAssets)
+    AssetTargetRoot TargetRoot = AssetTargetRoot.RuntimeAssets,
+    AssetIdentityStorageMode? IdentityStorage = null)
 {
     public AssetCreatorDescriptor(
         string TypeId,
@@ -31,7 +49,7 @@ public sealed record AssetCreatorDescriptor(
         string Extension,
         string DefaultName,
         bool IsDirectory)
-        : this(TypeId, Menu, Category, Icon, Extension, DefaultName, IsDirectory, AssetTargetRoot.RuntimeAssets)
+        : this(TypeId, Menu, Category, Icon, Extension, DefaultName, IsDirectory, AssetTargetRoot.RuntimeAssets, null)
     {
     }
 }
@@ -51,6 +69,7 @@ public interface IAssetCreator
 public static class AssetTypeCapabilities
 {
     private sealed record CustomRegistration(IAssetCreator Creator, long OwnerInstance);
+    private sealed record CustomPolicyRegistration(AssetIdentityPolicy Policy, long OwnerInstance);
 
     private static readonly object Gate = new();
     private static readonly List<IAssetCreator> Builtins = new()
@@ -60,8 +79,38 @@ public static class AssetTypeCapabilities
         new SceneCreator(),
         new ShaderCreator(),
     };
+
+    // Built-in extension -> identity storage & target root policies (1:1 aligned with Tools/check_assets.py).
+    private static readonly Dictionary<string, AssetIdentityPolicy> BuiltinPolicies = BuildBuiltinPolicies();
+
     private static readonly Dictionary<string, CustomRegistration> Custom = new(StringComparer.Ordinal);
     private static readonly Dictionary<long, Dictionary<string, IAssetCreator>> Staged = new();
+
+    private static readonly Dictionary<string, CustomPolicyRegistration> CustomPolicies = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<long, Dictionary<string, AssetIdentityPolicy>> StagedPolicies = new();
+
+    private static Dictionary<string, AssetIdentityPolicy> BuildBuiltinPolicies()
+    {
+        var map = new Dictionary<string, AssetIdentityPolicy>(StringComparer.OrdinalIgnoreCase);
+        void Add(AssetIdentityStorageMode storage, AssetTargetRoot root, params string[] exts)
+        {
+            foreach (string ext in exts)
+                map[ext] = new AssetIdentityPolicy(ext, storage, root);
+        }
+
+        Add(AssetIdentityStorageMode.EmbeddedHeader, AssetTargetRoot.RuntimeAssets,
+            ".scene", ".mat", ".cue", ".mix");
+        Add(AssetIdentityStorageMode.SidecarMeta, AssetTargetRoot.SourceFiles,
+            ".png", ".jpg", ".jpeg", ".tga", ".bmp",
+            ".obj", ".fbx", ".gltf", ".glb",
+            ".slang", ".hslang",
+            ".wav", ".ogg", ".mp3", ".flac");
+        Add(AssetIdentityStorageMode.None, AssetTargetRoot.SourceFiles,
+            ".cs");
+        Add(AssetIdentityStorageMode.None, AssetTargetRoot.RuntimeAssets,
+            ".rml", ".rcss", ".shlib", ".aud", ".tex", ".mesh", ".res", ".ttf", ".ttc", ".otf");
+        return map;
+    }
 
     private sealed class StageScope : IDisposable
     {
@@ -72,7 +121,11 @@ public static class AssetTypeCapabilities
         {
             if (m_disposed) return;
             m_disposed = true;
-            lock (Gate) Staged.Remove(m_owner);
+            lock (Gate)
+            {
+                Staged.Remove(m_owner);
+                StagedPolicies.Remove(m_owner);
+            }
         }
     }
 
@@ -100,6 +153,184 @@ public static class AssetTypeCapabilities
         return !CSharpKeywords.Contains(name);
     }
 
+    private static string ValidateAndNormalizeExtension(string extension, string paramName)
+    {
+        if (string.IsNullOrWhiteSpace(extension))
+            throw new ArgumentException("扩展名不能为空", paramName);
+        string ext = extension.Trim().ToLowerInvariant();
+        if (!ext.StartsWith('.') || ext.Length < 2 ||
+            ext.IndexOfAny(new[] { '/', '\\', ' ', ':', '*', '?', '"', '<', '>', '|' }) >= 0)
+            throw new ArgumentException($"非法扩展名：{extension}", paramName);
+        if (ext == AssetMeta.MetaExtension)
+            throw new ArgumentException("不允许为内部 .meta 后缀注册资源策略", paramName);
+        return ext;
+    }
+
+    private static void ValidatePolicyCombination(AssetIdentityPolicy policy, string paramName)
+    {
+        if (policy.Storage == AssetIdentityStorageMode.SidecarMeta && policy.TargetRoot != AssetTargetRoot.SourceFiles)
+            throw new ArgumentException(
+                $"非法身份策略组合（{policy.Extension}）：SidecarMeta 只能用于 SourceFiles（CAResources），禁止用于 RuntimeAssets（CAAssets）",
+                paramName);
+        if (policy.Storage == AssetIdentityStorageMode.EmbeddedHeader && policy.TargetRoot != AssetTargetRoot.RuntimeAssets)
+            throw new ArgumentException(
+                $"非法身份策略组合（{policy.Extension}）：EmbeddedHeader 只能用于 RuntimeAssets（CAAssets），禁止用于 SourceFiles（CAResources）",
+                paramName);
+    }
+
+    private static bool PolicyMatches(AssetIdentityPolicy a, AssetIdentityPolicy b) =>
+        a.Storage == b.Storage && a.TargetRoot == b.TargetRoot;
+
+    private static AssetIdentityPolicy DeriveCreatorPolicy(AssetCreatorDescriptor d)
+    {
+        if (d.IsDirectory) return null;
+        string ext = ValidateAndNormalizeExtension(d.Extension, nameof(d));
+        AssetIdentityStorageMode storage = d.IdentityStorage ?? (d.TargetRoot == AssetTargetRoot.SourceFiles
+            ? (ext == ".cs" ? AssetIdentityStorageMode.None : AssetIdentityStorageMode.SidecarMeta)
+            : (ext == ".scene" ? AssetIdentityStorageMode.EmbeddedHeader : AssetIdentityStorageMode.None));
+        var policy = new AssetIdentityPolicy(ext, storage, d.TargetRoot, d.Menu);
+        ValidatePolicyCombination(policy, nameof(d));
+        return policy;
+    }
+
+    public static void RegisterIdentityPolicy(AssetIdentityPolicy policy) =>
+        RegisterIdentityPolicyForOwner(policy, GameAssembly.AssetAccessInstance);
+
+    internal static void RegisterIdentityPolicyForOwner(AssetIdentityPolicy policy, long owner)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        string ext = ValidateAndNormalizeExtension(policy.Extension, nameof(policy));
+        var normalized = policy with { Extension = ext };
+        ValidatePolicyCombination(normalized, nameof(policy));
+
+        lock (Gate)
+        {
+            if (BuiltinPolicies.TryGetValue(ext, out var builtin))
+            {
+                if (PolicyMatches(builtin, normalized)) return;
+                throw new ArgumentException(
+                    $"不能覆盖内置扩展名 {ext} 的身份策略（内置={builtin.Storage}/{builtin.TargetRoot}，请求={normalized.Storage}/{normalized.TargetRoot}）",
+                    nameof(policy));
+            }
+            if (owner > 0 && StagedPolicies.TryGetValue(owner, out var staged))
+            {
+                if (staged.TryGetValue(ext, out var existingStaged))
+                {
+                    if (PolicyMatches(existingStaged, normalized)) return;
+                    throw new ArgumentException($"同一程序集重复声明冲突的扩展名身份策略：{ext}", nameof(policy));
+                }
+                if (Staged.TryGetValue(owner, out var stagedCreators))
+                {
+                    foreach (var c in stagedCreators.Values)
+                    {
+                        var cp = DeriveCreatorPolicy(c.Descriptor);
+                        if (cp != null && string.Equals(cp.Extension, ext, StringComparison.OrdinalIgnoreCase) && !PolicyMatches(cp, normalized))
+                            throw new ArgumentException($"扩展名 {ext} 身份策略与已暂存创建器 {c.Descriptor.TypeId} 冲突", nameof(policy));
+                    }
+                }
+                staged[ext] = normalized;
+                return;
+            }
+            if (CustomPolicies.TryGetValue(ext, out var existingCustom))
+            {
+                if (PolicyMatches(existingCustom.Policy, normalized)) return;
+                throw new ArgumentException($"扩展名 {ext} 已存在冲突的身份策略", nameof(policy));
+            }
+            foreach (var reg in Custom.Values)
+            {
+                var cp = DeriveCreatorPolicy(reg.Creator.Descriptor);
+                if (cp != null && string.Equals(cp.Extension, ext, StringComparison.OrdinalIgnoreCase) && !PolicyMatches(cp, normalized))
+                    throw new ArgumentException($"扩展名 {ext} 身份策略与已注册创建器 {reg.Creator.Descriptor.TypeId} 冲突", nameof(policy));
+            }
+            CustomPolicies[ext] = new CustomPolicyRegistration(normalized, owner);
+        }
+    }
+
+    public static bool UnregisterIdentityPolicy(string extension)
+    {
+        if (string.IsNullOrWhiteSpace(extension)) return false;
+        string ext = extension.Trim().ToLowerInvariant();
+        lock (Gate) return CustomPolicies.Remove(ext);
+    }
+
+    public static IReadOnlyList<AssetIdentityPolicy> IdentityPolicySnapshot()
+    {
+        lock (Gate)
+        {
+            var merged = new Dictionary<string, AssetIdentityPolicy>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in BuiltinPolicies) merged[kv.Key] = kv.Value;
+            foreach (var reg in Custom.Values)
+            {
+                var cp = DeriveCreatorPolicy(reg.Creator.Descriptor);
+                if (cp != null && !merged.ContainsKey(cp.Extension))
+                    merged[cp.Extension] = cp;
+            }
+            foreach (var kv in CustomPolicies) merged[kv.Key] = kv.Value.Policy;
+            return merged.Values.OrderBy(p => p.Extension, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+    }
+
+    public static bool TryResolvePolicy(string relativePath, out AssetIdentityPolicy policy)
+    {
+        policy = null;
+        if (string.IsNullOrWhiteSpace(relativePath)) return false;
+        string ext = Path.GetExtension(relativePath);
+        if (string.IsNullOrEmpty(ext)) return false;
+        ext = ext.ToLowerInvariant();
+
+        lock (Gate)
+        {
+            if (BuiltinPolicies.TryGetValue(ext, out policy)) return true;
+            if (CustomPolicies.TryGetValue(ext, out var customPol))
+            {
+                policy = customPol.Policy;
+                return true;
+            }
+            foreach (var reg in Custom.Values)
+            {
+                if (!reg.Creator.Descriptor.IsDirectory &&
+                    string.Equals(reg.Creator.Descriptor.Extension, ext, StringComparison.OrdinalIgnoreCase))
+                {
+                    policy = DeriveCreatorPolicy(reg.Creator.Descriptor);
+                    return policy != null;
+                }
+            }
+        }
+        if (GeneratedAssetCodec.HasRegisteredExtension(ext))
+        {
+            policy = new AssetIdentityPolicy(ext, AssetIdentityStorageMode.EmbeddedHeader, AssetTargetRoot.RuntimeAssets);
+            return true;
+        }
+        return false;
+    }
+
+    public static AssetTargetRoot? ResolveTargetRoot(string relativePath) =>
+        TryResolvePolicy(relativePath, out var pol) ? pol.TargetRoot : null;
+
+    public static AssetIdentityStorageMode ResolveIdentityStorage(
+        string relativePath,
+        string fullPath = null,
+        AssetTargetRoot? rootHint = null)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath)) return AssetIdentityStorageMode.None;
+        if (AssetMeta.IsMetaPath(relativePath) || AssetMeta.IsRestrictedSegmentPath(relativePath))
+            return AssetIdentityStorageMode.None;
+        if (!string.IsNullOrEmpty(fullPath) && Directory.Exists(fullPath))
+            return AssetIdentityStorageMode.None;
+
+        if (TryResolvePolicy(relativePath, out var policy))
+            return policy.Storage;
+
+        // Unregistered extension fallback: inspect JSON envelope safely (size + 16-byte peek guard).
+        if (!string.IsNullOrEmpty(fullPath) && AssetMeta.FileHasGeneratedAssetEnvelope(fullPath))
+            return AssetIdentityStorageMode.EmbeddedHeader;
+
+        if (rootHint == AssetTargetRoot.RuntimeAssets)
+            return AssetIdentityStorageMode.None;
+
+        return AssetIdentityStorageMode.SidecarMeta;
+    }
+
     public static void Register(IAssetCreator creator) => RegisterForOwner(creator, GameAssembly.AssetAccessInstance);
 
     internal static void RegisterForOwner(IAssetCreator creator, long owner)
@@ -112,6 +343,7 @@ public static class AssetTypeCapabilities
             throw new ArgumentException($"创建器 {d.TypeId} 的 Menu 不能为空", nameof(creator));
         if (string.IsNullOrWhiteSpace(d.DefaultName))
             throw new ArgumentException($"创建器 {d.TypeId} 的 DefaultName 不能为空", nameof(creator));
+        AssetIdentityPolicy derivedPolicy = null;
         if (d.IsDirectory)
         {
             if (!string.IsNullOrEmpty(d.Extension))
@@ -119,23 +351,53 @@ public static class AssetTypeCapabilities
         }
         else
         {
-            if (string.IsNullOrWhiteSpace(d.Extension) || !d.Extension.StartsWith('.') || d.Extension.Length < 2 ||
-                d.Extension.IndexOfAny(new[] { '/', '\\', ' ', ':', '*', '?', '"', '<', '>', '|' }) >= 0)
-                throw new ArgumentException($"创建器 {d.TypeId} 的 Extension 非法：{d.Extension}", nameof(creator));
+            derivedPolicy = DeriveCreatorPolicy(d);
         }
+
         lock (Gate)
         {
             if (Builtins.Any(b => string.Equals(b.Descriptor.TypeId, d.TypeId, StringComparison.Ordinal)))
                 throw new ArgumentException($"重复注册的资产创建器 TypeId：{d.TypeId}", nameof(creator));
+
+            if (derivedPolicy != null && BuiltinPolicies.TryGetValue(derivedPolicy.Extension, out var builtinPol) &&
+                !PolicyMatches(builtinPol, derivedPolicy))
+            {
+                throw new ArgumentException(
+                    $"创建器 {d.TypeId} 声明的扩展名 {derivedPolicy.Extension} 身份策略（{derivedPolicy.Storage}/{derivedPolicy.TargetRoot}）与内置策略（{builtinPol.Storage}/{builtinPol.TargetRoot}）冲突",
+                    nameof(creator));
+            }
+
             if (owner > 0 && Staged.TryGetValue(owner, out var staged))
             {
                 if (staged.ContainsKey(d.TypeId))
                     throw new ArgumentException($"重复注册的资产创建器 TypeId：{d.TypeId}", nameof(creator));
+                if (derivedPolicy != null)
+                {
+                    if (StagedPolicies.TryGetValue(owner, out var sp) && sp.TryGetValue(derivedPolicy.Extension, out var exSp) && !PolicyMatches(exSp, derivedPolicy))
+                        throw new ArgumentException($"创建器 {d.TypeId} 扩展名 {derivedPolicy.Extension} 身份策略与已暂存策略冲突", nameof(creator));
+                    foreach (var other in staged.Values)
+                    {
+                        var op = DeriveCreatorPolicy(other.Descriptor);
+                        if (op != null && string.Equals(op.Extension, derivedPolicy.Extension, StringComparison.OrdinalIgnoreCase) && !PolicyMatches(op, derivedPolicy))
+                            throw new ArgumentException($"创建器 {d.TypeId} 扩展名 {derivedPolicy.Extension} 身份策略与 {other.Descriptor.TypeId} 冲突", nameof(creator));
+                    }
+                }
                 staged[d.TypeId] = creator;
                 return;
             }
             if (Custom.ContainsKey(d.TypeId))
                 throw new ArgumentException($"重复注册的资产创建器 TypeId：{d.TypeId}", nameof(creator));
+            if (derivedPolicy != null)
+            {
+                if (CustomPolicies.TryGetValue(derivedPolicy.Extension, out var cp) && !PolicyMatches(cp.Policy, derivedPolicy))
+                    throw new ArgumentException($"创建器 {d.TypeId} 扩展名 {derivedPolicy.Extension} 身份策略与已注册策略冲突", nameof(creator));
+                foreach (var other in Custom.Values)
+                {
+                    var op = DeriveCreatorPolicy(other.Creator.Descriptor);
+                    if (op != null && string.Equals(op.Extension, derivedPolicy.Extension, StringComparison.OrdinalIgnoreCase) && !PolicyMatches(op, derivedPolicy))
+                        throw new ArgumentException($"创建器 {d.TypeId} 扩展名 {derivedPolicy.Extension} 身份策略与 {other.Creator.Descriptor.TypeId} 冲突", nameof(creator));
+                }
+            }
             Custom[d.TypeId] = new CustomRegistration(creator, owner);
         }
     }
@@ -147,6 +409,7 @@ public static class AssetTypeCapabilities
         lock (Gate)
         {
             Staged[ownerInstance] = new Dictionary<string, IAssetCreator>(StringComparer.Ordinal);
+            StagedPolicies[ownerInstance] = new Dictionary<string, AssetIdentityPolicy>(StringComparer.OrdinalIgnoreCase);
         }
         return new StageScope(ownerInstance);
     }
@@ -155,23 +418,68 @@ public static class AssetTypeCapabilities
     {
         lock (Gate)
         {
+            Staged.TryGetValue(newOwnerInstance, out var stagedCreators);
+            StagedPolicies.TryGetValue(newOwnerInstance, out var stagedPolicies);
+
+            // Validate atomically against surviving custom entries (excluding previousOwnerInstance) BEFORE mutating.
+            var survivingCreators = Custom.Where(kv => previousOwnerInstance <= 0 || kv.Value.OwnerInstance != previousOwnerInstance).ToList();
+            var survivingPolicies = CustomPolicies.Where(kv => previousOwnerInstance <= 0 || kv.Value.OwnerInstance != previousOwnerInstance).ToList();
+
+            if (stagedCreators != null)
+            {
+                foreach (var kv in stagedCreators)
+                {
+                    if (survivingCreators.Any(s => string.Equals(s.Key, kv.Key, StringComparison.Ordinal)))
+                        throw new InvalidOperationException($"激活脚本资产创建器冲突：{kv.Key}");
+                    var dp = DeriveCreatorPolicy(kv.Value.Descriptor);
+                    if (dp != null)
+                    {
+                        foreach (var sp in survivingPolicies)
+                            if (string.Equals(sp.Key, dp.Extension, StringComparison.OrdinalIgnoreCase) && !PolicyMatches(sp.Value.Policy, dp))
+                                throw new InvalidOperationException($"激活脚本资产创建器 {kv.Key} 扩展名 {dp.Extension} 身份策略冲突");
+                        foreach (var sc in survivingCreators)
+                        {
+                            var op = DeriveCreatorPolicy(sc.Value.Creator.Descriptor);
+                            if (op != null && string.Equals(op.Extension, dp.Extension, StringComparison.OrdinalIgnoreCase) && !PolicyMatches(op, dp))
+                                throw new InvalidOperationException($"激活脚本资产创建器 {kv.Key} 扩展名 {dp.Extension} 与 {sc.Key} 身份策略冲突");
+                        }
+                    }
+                }
+            }
+            if (stagedPolicies != null)
+            {
+                foreach (var kv in stagedPolicies)
+                {
+                    foreach (var sp in survivingPolicies)
+                        if (string.Equals(sp.Key, kv.Key, StringComparison.OrdinalIgnoreCase) && !PolicyMatches(sp.Value.Policy, kv.Value))
+                            throw new InvalidOperationException($"激活脚本扩展名身份策略冲突：{kv.Key}");
+                    foreach (var sc in survivingCreators)
+                    {
+                        var op = DeriveCreatorPolicy(sc.Value.Creator.Descriptor);
+                        if (op != null && string.Equals(op.Extension, kv.Key, StringComparison.OrdinalIgnoreCase) && !PolicyMatches(op, kv.Value))
+                            throw new InvalidOperationException($"激活脚本扩展名身份策略 {kv.Key} 与创建器 {sc.Key} 冲突");
+                    }
+                }
+            }
+
+            // All validations succeeded — commit atomically.
             if (previousOwnerInstance > 0)
             {
-                var oldKeys = Custom.Where(kv => kv.Value.OwnerInstance == previousOwnerInstance).Select(kv => kv.Key).ToList();
-                foreach (string key in oldKeys) Custom.Remove(key);
+                foreach (string key in Custom.Where(kv => kv.Value.OwnerInstance == previousOwnerInstance).Select(kv => kv.Key).ToList())
+                    Custom.Remove(key);
+                foreach (string key in CustomPolicies.Where(kv => kv.Value.OwnerInstance == previousOwnerInstance).Select(kv => kv.Key).ToList())
+                    CustomPolicies.Remove(key);
             }
-            if (newOwnerInstance > 0 && Staged.TryGetValue(newOwnerInstance, out var staged))
+            if (newOwnerInstance > 0)
             {
                 Staged.Remove(newOwnerInstance);
-                foreach (var kv in staged)
-                {
-                    if (Custom.ContainsKey(kv.Key))
-                        throw new InvalidOperationException($"激活脚本资产创建器冲突：{kv.Key}");
-                }
-                foreach (var kv in staged)
-                {
-                    Custom[kv.Key] = new CustomRegistration(kv.Value, newOwnerInstance);
-                }
+                StagedPolicies.Remove(newOwnerInstance);
+                if (stagedCreators != null)
+                    foreach (var kv in stagedCreators)
+                        Custom[kv.Key] = new CustomRegistration(kv.Value, newOwnerInstance);
+                if (stagedPolicies != null)
+                    foreach (var kv in stagedPolicies)
+                        CustomPolicies[kv.Key] = new CustomPolicyRegistration(kv.Value, newOwnerInstance);
             }
         }
     }
@@ -188,8 +496,11 @@ public static class AssetTypeCapabilities
         lock (Gate)
         {
             Staged.Remove(ownerInstance);
-            var toRemove = Custom.Where(kv => kv.Value.OwnerInstance == ownerInstance).Select(kv => kv.Key).ToList();
-            foreach (string key in toRemove) Custom.Remove(key);
+            StagedPolicies.Remove(ownerInstance);
+            foreach (string key in Custom.Where(kv => kv.Value.OwnerInstance == ownerInstance).Select(kv => kv.Key).ToList())
+                Custom.Remove(key);
+            foreach (string key in CustomPolicies.Where(kv => kv.Value.OwnerInstance == ownerInstance).Select(kv => kv.Key).ToList())
+                CustomPolicies.Remove(key);
         }
     }
 
@@ -199,6 +510,8 @@ public static class AssetTypeCapabilities
         {
             Custom.Clear();
             Staged.Clear();
+            CustomPolicies.Clear();
+            StagedPolicies.Clear();
         }
     }
 
@@ -263,7 +576,8 @@ public static class AssetTypeCapabilities
             Extension: ".cs",
             DefaultName: "NewScript",
             IsDirectory: false,
-            TargetRoot: AssetTargetRoot.SourceFiles);
+            TargetRoot: AssetTargetRoot.SourceFiles,
+            IdentityStorage: AssetIdentityStorageMode.None);
 
         public byte[] CreateContent(AssetCreationContext context)
         {
@@ -289,8 +603,6 @@ public static class AssetTypeCapabilities
 
     private sealed class SceneCreator : IAssetCreator
     {
-        private static readonly UTF8Encoding Utf8NoBom = new(false);
-
         public AssetCreatorDescriptor Descriptor { get; } = new(
             TypeId: "builtin.scene",
             Menu: "场景",
@@ -298,7 +610,9 @@ public static class AssetTypeCapabilities
             Icon: "scene",
             Extension: ".scene",
             DefaultName: "NewScene",
-            IsDirectory: false);
+            IsDirectory: false,
+            TargetRoot: AssetTargetRoot.RuntimeAssets,
+            IdentityStorage: AssetIdentityStorageMode.EmbeddedHeader);
 
         public byte[] CreateContent(AssetCreationContext context)
         {
@@ -320,7 +634,8 @@ public static class AssetTypeCapabilities
             Extension: ".slang",
             DefaultName: "NewShader",
             IsDirectory: false,
-            TargetRoot: AssetTargetRoot.SourceFiles);
+            TargetRoot: AssetTargetRoot.SourceFiles,
+            IdentityStorage: AssetIdentityStorageMode.SidecarMeta);
 
         public byte[] CreateContent(AssetCreationContext context)
         {

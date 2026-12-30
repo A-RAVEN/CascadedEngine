@@ -238,6 +238,34 @@ public sealed partial class AssetDatabase
         }
     }
 
+    private static void ValidateExtensionChange(string oldKey, string sourceFullPath, string newKey, AssetTargetRoot? rootHint = null)
+    {
+        string oldExt = Path.GetExtension(oldKey);
+        string newExt = Path.GetExtension(newKey);
+        if (string.Equals(oldExt, newExt, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var oldMode = AssetTypeCapabilities.ResolveIdentityStorage(oldKey, sourceFullPath, rootHint);
+        var newMode = AssetTypeCapabilities.ResolveIdentityStorage(newKey, null, rootHint);
+        if (oldMode == AssetIdentityStorageMode.EmbeddedHeader)
+        {
+            throw new ArgumentException(
+                $"禁止更改结构化资产 {oldKey} 的文件后缀（{oldExt} -> {newExt}），避免破坏编解码器与文件头身份语义");
+        }
+        if (oldMode != newMode)
+        {
+            throw new ArgumentException(
+                $"禁止通过改后缀跨身份存储策略变更资产类型：{oldKey}（{oldMode}）-> {newKey}（{newMode}）");
+        }
+        if (AssetTypeCapabilities.TryResolvePolicy(oldKey, out var oldPol) &&
+            AssetTypeCapabilities.TryResolvePolicy(newKey, out var newPol) &&
+            oldPol.TargetRoot != newPol.TargetRoot)
+        {
+            throw new ArgumentException(
+                $"禁止通过改后缀跨根目录归属变更资产类型：{oldKey}（{oldPol.TargetRoot}）-> {newKey}（{newPol.TargetRoot}）");
+        }
+    }
+
     internal static string RenameEntry(string contentRoot, string relativePath, string newName,
         string resourceRoot = null, Func<string, bool> hasRegistered = null, Action<string> releaseRegistered = null)
     {
@@ -269,6 +297,9 @@ public sealed partial class AssetDatabase
             string newKey = parentRel.Length == 0 ? finalName : parentRel + "/" + finalName;
             if (string.Equals(oldKey, newKey, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 throw new ArgumentException("新名称与原名称相同");
+
+            if (isFile)
+                ValidateExtensionChange(oldKey, source, newKey);
 
             string dest = AuthoringPath(contentRoot, newKey);
             if (File.Exists(dest) || Directory.Exists(dest))
@@ -531,6 +562,8 @@ public sealed partial class AssetDatabase
             var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
             if (string.Equals(oldKey, newKey, cmp))
                 throw new ArgumentException("副本名称不能与原文件相同");
+
+            ValidateExtensionChange(oldKey, source, newKey);
 
             string dest = AuthoringPath(contentRoot, newKey);
             if (File.Exists(dest) || Directory.Exists(dest))

@@ -55,7 +55,9 @@ public static class UiAssetCreators
             Icon: "code",
             Extension: ".rml",
             DefaultName: "NewScreen",
-            IsDirectory: false);
+            IsDirectory: false,
+            TargetRoot: AssetTargetRoot.RuntimeAssets,
+            IdentityStorage: AssetIdentityStorageMode.None);
 
         public byte[] CreateContent(AssetCreationContext context)
         {
@@ -86,7 +88,9 @@ public static class UiAssetCreators
             Icon: "code",
             Extension: ".rcss",
             DefaultName: "NewStyle",
-            IsDirectory: false);
+            IsDirectory: false,
+            TargetRoot: AssetTargetRoot.RuntimeAssets,
+            IdentityStorage: AssetIdentityStorageMode.None);
 
         public byte[] CreateContent(AssetCreationContext context)
         {

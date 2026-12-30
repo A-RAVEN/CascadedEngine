@@ -25,18 +25,108 @@ from pathlib import Path
 
 RESTRICTED_SEGMENTS = {"obj", "bin"}
 META_EXT = ".meta"
+INVALID_EXT_CHARS = set('/\\ :*?"<>|')
 
-RUNTIME_ONLY_EXTS = {
-    ".scene", ".cue", ".mix", ".mat", ".rml", ".rcss",
-    ".aud", ".tex", ".mesh", ".shlib",
-}
-SOURCE_ONLY_EXTS = {
-    ".cs", ".slang", ".hslang",
-    ".wav", ".ogg", ".mp3", ".flac",
-    ".png", ".jpg", ".jpeg", ".tga", ".bmp",
-    ".obj", ".fbx", ".gltf", ".glb",
+# 1:1 aligned with Scripting.Managed.Assets.AssetTypeCapabilities.BuiltinPolicies
+DEFAULT_IDENTITY_POLICIES: dict[str, tuple[str, str]] = {
+    # EmbeddedHeader + RuntimeAssets (CAAssets)
+    ".scene": ("embeddedHeader", "assets"),
+    ".mat": ("embeddedHeader", "assets"),
+    ".cue": ("embeddedHeader", "assets"),
+    ".mix": ("embeddedHeader", "assets"),
+    # SidecarMeta + SourceFiles (CAResources)
+    ".png": ("sidecarMeta", "source"),
+    ".jpg": ("sidecarMeta", "source"),
+    ".jpeg": ("sidecarMeta", "source"),
+    ".tga": ("sidecarMeta", "source"),
+    ".bmp": ("sidecarMeta", "source"),
+    ".obj": ("sidecarMeta", "source"),
+    ".fbx": ("sidecarMeta", "source"),
+    ".gltf": ("sidecarMeta", "source"),
+    ".glb": ("sidecarMeta", "source"),
+    ".slang": ("sidecarMeta", "source"),
+    ".hslang": ("sidecarMeta", "source"),
+    ".wav": ("sidecarMeta", "source"),
+    ".ogg": ("sidecarMeta", "source"),
+    ".mp3": ("sidecarMeta", "source"),
+    ".flac": ("sidecarMeta", "source"),
+    # None + SourceFiles (CAResources)
+    ".cs": ("none", "source"),
+    # None + RuntimeAssets (CAAssets)
+    ".rml": ("none", "assets"),
+    ".rcss": ("none", "assets"),
+    ".shlib": ("none", "assets"),
+    ".aud": ("none", "assets"),
+    ".tex": ("none", "assets"),
+    ".mesh": ("none", "assets"),
+    ".res": ("none", "assets"),
+    ".ttf": ("none", "assets"),
+    ".ttc": ("none", "assets"),
+    ".otf": ("none", "assets"),
 }
 BINARY_PRODUCT_EXTS = {".shlib", ".aud", ".tex", ".mesh", ".res"}
+
+
+def load_effective_identity_policies(project_root: Path) -> tuple[dict[str, tuple[str, str]], list[str]]:
+    policies = dict(DEFAULT_IDENTITY_POLICIES)
+    errors: list[str] = []
+    manifest_path = project_root / "EditorProject.json"
+    if not manifest_path.is_file():
+        return policies, errors
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return policies, errors
+    if not isinstance(manifest, dict) or "assetIdentityPolicies" not in manifest:
+        return policies, errors
+
+    raw_list = manifest["assetIdentityPolicies"]
+    if not isinstance(raw_list, list):
+        errors.append("E_INVALID_IDENTITY_POLICY: EditorProject.json 'assetIdentityPolicies' must be a JSON array")
+        return policies, errors
+
+    seen_custom: dict[str, tuple[str, str]] = {}
+    for idx, entry in enumerate(raw_list):
+        if not isinstance(entry, dict):
+            errors.append(f"E_INVALID_IDENTITY_POLICY: assetIdentityPolicies[{idx}] must be an object")
+            continue
+        raw_ext = entry.get("extension")
+        storage = entry.get("storage")
+        target_root = entry.get("targetRoot")
+        if not isinstance(raw_ext, str) or not raw_ext.strip():
+            errors.append(f"E_INVALID_IDENTITY_POLICY: assetIdentityPolicies[{idx}] missing valid 'extension'")
+            continue
+        ext = raw_ext.strip().lower()
+        if not ext.startswith(".") or len(ext) < 2 or any(ch in INVALID_EXT_CHARS for ch in ext) or ext == META_EXT:
+            errors.append(f"E_INVALID_IDENTITY_POLICY: illegal extension '{raw_ext}'")
+            continue
+        if storage not in ("none", "embeddedHeader", "sidecarMeta"):
+            errors.append(f"E_INVALID_IDENTITY_POLICY: extension '{ext}' has invalid storage={storage!r}")
+            continue
+        if target_root not in ("assets", "source"):
+            errors.append(f"E_INVALID_IDENTITY_POLICY: extension '{ext}' has invalid targetRoot={target_root!r}")
+            continue
+        if storage == "sidecarMeta" and target_root != "source":
+            errors.append(f"E_INVALID_IDENTITY_POLICY: extension '{ext}' cannot use sidecarMeta with targetRoot='assets'")
+            continue
+        if storage == "embeddedHeader" and target_root != "assets":
+            errors.append(f"E_INVALID_IDENTITY_POLICY: extension '{ext}' cannot use embeddedHeader with targetRoot='source'")
+            continue
+
+        pair = (storage, target_root)
+        if ext in DEFAULT_IDENTITY_POLICIES and DEFAULT_IDENTITY_POLICIES[ext] != pair:
+            errors.append(
+                f"E_INVALID_IDENTITY_POLICY: extension '{ext}' conflicts with built-in policy "
+                f"{DEFAULT_IDENTITY_POLICIES[ext]} vs {pair}"
+            )
+            continue
+        if ext in seen_custom and seen_custom[ext] != pair:
+            errors.append(f"E_INVALID_IDENTITY_POLICY: duplicate conflicting custom policy for '{ext}'")
+            continue
+        seen_custom[ext] = pair
+        policies[ext] = pair
+
+    return policies, errors
 
 
 def is_valid_uuid(raw: object) -> str | None:
@@ -131,13 +221,18 @@ def validate_project(project_root: Path) -> tuple[list[str], dict[str, int]]:
     if not source_root.is_dir() and not asset_root.is_dir():
         return [f"E_MISSING_ROOT: neither CAAssets nor CAResources exists under: {project_root}"], {}
 
+    policies, policy_errors = load_effective_identity_policies(project_root)
+    errors.extend(policy_errors)
+    runtime_only_exts = {ext for ext, (_, root) in policies.items() if root == "assets"}
+    source_only_exts = {ext for ext, (_, root) in policies.items() if root == "source"}
+
     src_files, src_metas = _walk_root(source_root)
     asset_files, asset_metas = _walk_root(asset_root)
 
-    # 1. Strict separation boundary checks
+    # 1. Strict separation boundary checks (including custom assetIdentityPolicies targetRoot)
     for rel in sorted(src_files):
         ext = Path(rel).suffix.lower()
-        if ext in RUNTIME_ONLY_EXTS:
+        if ext in runtime_only_exts:
             errors.append(
                 f"E_BOUNDARY_SOURCE_HAS_RUNTIME_ASSET: CAResources/{rel} "
                 f"(runtime asset '{ext}' must live under CAAssets/, not CAResources/)"
@@ -145,7 +240,7 @@ def validate_project(project_root: Path) -> tuple[list[str], dict[str, int]]:
 
     for rel in sorted(asset_files):
         ext = Path(rel).suffix.lower()
-        if ext in SOURCE_ONLY_EXTS:
+        if ext in source_only_exts:
             errors.append(
                 f"E_BOUNDARY_ASSETS_HAS_SOURCE_FILE: CAAssets/{rel} "
                 f"(pure source file '{ext}' must live under CAResources/, not CAAssets/)"
@@ -170,8 +265,13 @@ def validate_project(project_root: Path) -> tuple[list[str], dict[str, int]]:
         if target_canon is None:
             errors.append(f"E_ORPHAN_META: CAResources/{rel_meta} (target '{target_rel_raw}' missing)")
             continue
-        if target_canon.lower().endswith(".cs"):
-            errors.append(f"E_DISALLOWED_META: CAResources/{rel_meta} (.cs scripts must not have sidecar .meta)")
+        target_ext = Path(target_canon).suffix.lower()
+        pol = policies.get(target_ext)
+        if pol is not None and pol[0] != "sidecarMeta":
+            errors.append(
+                f"E_DISALLOWED_META: CAResources/{rel_meta} "
+                f"(type '{target_ext}' declares storage='{pol[0]}' and must not have sidecar .meta)"
+            )
             continue
         try:
             data = json.loads(full_meta.read_text(encoding="utf-8-sig"))
@@ -194,7 +294,8 @@ def validate_project(project_root: Path) -> tuple[list[str], dict[str, int]]:
     # 3. Parse structured JSON runtime assets under CAAssets
     for rel, fp in sorted(asset_files.items()):
         ext = Path(rel).suffix.lower()
-        if ext in BINARY_PRODUCT_EXTS or not looks_like_json_object(fp):
+        pol = policies.get(ext)
+        if ext in BINARY_PRODUCT_EXTS or (pol is not None and pol[0] == "none") or not looks_like_json_object(fp):
             continue
         try:
             doc = json.loads(fp.read_text(encoding="utf-8-sig"))

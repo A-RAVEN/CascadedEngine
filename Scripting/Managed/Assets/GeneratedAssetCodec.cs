@@ -87,6 +87,29 @@ public abstract class GeneratedAssetCodec
         }
     }
 
+    internal static bool HasRegisteredExtension(string normalizedExtension)
+    {
+        if (string.IsNullOrEmpty(normalizedExtension)) return false;
+        lock (Catalog)
+        {
+            foreach (var c in Catalog.Values)
+            {
+                if (c.Extension != null && string.Equals(c.Extension, normalizedExtension, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            var scoped = staged ?? active;
+            if (scoped != null)
+            {
+                foreach (var c in scoped.Values)
+                {
+                    if (c.Extension != null && string.Equals(c.Extension, normalizedExtension, StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
+            }
+            return false;
+        }
+    }
+
     private static long generation;
     internal static (string Generation, GeneratedAssetCodec[] Items, string[] Extensions) MenuSnapshot()
     {

@@ -133,12 +133,15 @@ namespace Scripting.Managed
             {
                 initializing = new GameScriptVersion(path, Editor.EditorService.Enabled);
                 using var registration = Assets.GeneratedAssetCodec.Stage(initializing.Context.IsCollectible ? initializing.Codecs : null);
+                using var capabilityStage = Assets.AssetTypeCapabilities.Stage(initializing.Instance);
                 initializing.Instantiate(initializing.Discover(path));
+                Assets.AssetTypeCapabilities.ActivateStage(initializing.Instance, 0);
                 current = initializing;
                 if (current.Context.IsCollectible) Assets.GeneratedAssetCodec.Activate(current.Codecs);
             }
             catch (Exception ex)
             {
+                if (initializing != null) Assets.AssetTypeCapabilities.ClearForOwner(initializing.Instance);
                 Retire(initializing);
                 error = $"加载游戏程序集失败 {path}：{ex.GetBaseException().Message}";
                 return false;

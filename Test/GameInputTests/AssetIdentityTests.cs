@@ -179,12 +179,141 @@ internal static class AssetIdentityTests
             Require(loadedV1.AssetGuid == v1Guid && loadedV1.Entities.Count == 1,
                 "EnsureIdentity on legacy v1 .scene must upgrade to loadable v5");
             Require(!File.Exists(v1File + ".meta"), "Upgraded v1 .scene must not create sidecar .meta");
+
+            // 9. ASSET-05: Per-type identity policy contracts, Stage/ActivateStage/ClearForOwner, disallowed .meta & extension-change guards.
+            VerifyAssetIdentityPoliciesAndGuards(Require, root, products);
         }
         finally
         {
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
             if (Directory.Exists(products)) Directory.Delete(products, recursive: true);
         }
-        Console.WriteLine("PASS: AssetIdentityTests (Godot hybrid identity, move/rename/duplicate, dual-write refs, fallback, conflict & orphan guards)");
+        Console.WriteLine("PASS: AssetIdentityTests (Godot hybrid identity, ASSET-05 per-type policies, guards, move/rename/duplicate, dual-write refs)");
+    }
+
+    private sealed class DummyCreator : IAssetCreator
+    {
+        public AssetCreatorDescriptor Descriptor { get; }
+        public DummyCreator(AssetCreatorDescriptor desc) => Descriptor = desc;
+        public byte[] CreateContent(AssetCreationContext context) => Encoding.UTF8.GetBytes("{}");
+    }
+
+    private static void VerifyAssetIdentityPoliciesAndGuards(Action<bool, string> Require, string root, string products)
+    {
+        // 9a. Built-in policies match ASSET-05a / offline table 1:1
+        Require(AssetTypeCapabilities.ResolveIdentityStorage("Scenes/A.scene") == AssetIdentityStorageMode.EmbeddedHeader, "builtin .scene EmbeddedHeader");
+        Require(AssetTypeCapabilities.ResolveIdentityStorage("Materials/A.mat") == AssetIdentityStorageMode.EmbeddedHeader, "builtin .mat EmbeddedHeader");
+        Require(AssetTypeCapabilities.ResolveIdentityStorage("Audio/A.cue") == AssetIdentityStorageMode.EmbeddedHeader, "builtin .cue EmbeddedHeader");
+        Require(AssetTypeCapabilities.ResolveIdentityStorage("Audio/A.mix") == AssetIdentityStorageMode.EmbeddedHeader, "builtin .mix EmbeddedHeader");
+        Require(AssetTypeCapabilities.ResolveIdentityStorage("Textures/A.png") == AssetIdentityStorageMode.SidecarMeta, "builtin .png SidecarMeta");
+        Require(AssetTypeCapabilities.ResolveIdentityStorage("Shaders/A.slang") == AssetIdentityStorageMode.SidecarMeta, "builtin .slang SidecarMeta");
+        Require(AssetTypeCapabilities.ResolveIdentityStorage("Audio/A.wav") == AssetIdentityStorageMode.SidecarMeta, "builtin .wav SidecarMeta");
+        Require(AssetTypeCapabilities.ResolveIdentityStorage("Game/A.cs") == AssetIdentityStorageMode.None, "builtin .cs None");
+        Require(AssetTypeCapabilities.ResolveIdentityStorage("UI/A.rml") == AssetIdentityStorageMode.None, "builtin .rml None");
+        Require(AssetTypeCapabilities.ResolveIdentityStorage("UI/A.rcss") == AssetIdentityStorageMode.None, "builtin .rcss None");
+        Require(AssetTypeCapabilities.ResolveIdentityStorage("Audio/A.aud") == AssetIdentityStorageMode.None, "builtin .aud None");
+        Require(AssetTypeCapabilities.ResolveIdentityStorage("Unknown/A.xyz", null, AssetTargetRoot.RuntimeAssets) == AssetIdentityStorageMode.None, "unknown in CAAssets -> None");
+        Require(AssetTypeCapabilities.ResolveIdentityStorage("Unknown/A.xyz", null, AssetTargetRoot.SourceFiles) == AssetIdentityStorageMode.SidecarMeta, "unknown in CAResources -> SidecarMeta");
+
+        // 9b. Overload resolution check (6/7/8/9 args without CS0121)
+        _ = new AssetCreatorDescriptor("t.6", "M6", "C", "i", ".t6", "N6");
+        _ = new AssetCreatorDescriptor("t.7", "M7", "C", "i", ".t7", "N7", false);
+        _ = new AssetCreatorDescriptor("t.8", "M8", "C", "i", ".t8", "N8", TargetRoot: AssetTargetRoot.SourceFiles);
+        _ = new AssetCreatorDescriptor("t.9", "M9", "C", "i", ".t9", "N9", false, AssetTargetRoot.RuntimeAssets, AssetIdentityStorageMode.EmbeddedHeader);
+
+        // 9c. Reject illegal combinations and built-in conflicts
+        bool threwCombo1 = false;
+        try { AssetTypeCapabilities.RegisterIdentityPolicy(new AssetIdentityPolicy(".bad1", AssetIdentityStorageMode.SidecarMeta, AssetTargetRoot.RuntimeAssets)); }
+        catch (ArgumentException) { threwCombo1 = true; }
+        Require(threwCombo1, "SidecarMeta + RuntimeAssets must throw");
+
+        bool threwCombo2 = false;
+        try { AssetTypeCapabilities.RegisterIdentityPolicy(new AssetIdentityPolicy(".bad2", AssetIdentityStorageMode.EmbeddedHeader, AssetTargetRoot.SourceFiles)); }
+        catch (ArgumentException) { threwCombo2 = true; }
+        Require(threwCombo2, "EmbeddedHeader + SourceFiles must throw");
+
+        bool threwOverride = false;
+        try { AssetTypeCapabilities.RegisterIdentityPolicy(new AssetIdentityPolicy(".scene", AssetIdentityStorageMode.SidecarMeta, AssetTargetRoot.SourceFiles)); }
+        catch (ArgumentException) { threwOverride = true; }
+        Require(threwOverride, "Overriding built-in .scene must throw");
+
+        // 9d. Stage / ActivateStage / ClearForOwner hot-reload lifecycle + shared-extension creators
+        using (AssetTypeCapabilities.Stage(101))
+        {
+            AssetTypeCapabilities.RegisterIdentityPolicyForOwner(
+                new AssetIdentityPolicy(".dlg", AssetIdentityStorageMode.EmbeddedHeader, AssetTargetRoot.RuntimeAssets), 101);
+            AssetTypeCapabilities.RegisterForOwner(new DummyCreator(
+                new AssetCreatorDescriptor("custom.dlg1", "Dialog 1", "Story", "code", ".dlg", "Dlg1", false, AssetTargetRoot.RuntimeAssets, AssetIdentityStorageMode.EmbeddedHeader)), 101);
+            AssetTypeCapabilities.RegisterForOwner(new DummyCreator(
+                new AssetCreatorDescriptor("custom.dlg2", "Dialog 2", "Story", "code", ".dlg", "Dlg2", false, AssetTargetRoot.RuntimeAssets, AssetIdentityStorageMode.EmbeddedHeader)), 101);
+            AssetTypeCapabilities.ActivateStage(101, 0);
+        }
+        Require(AssetTypeCapabilities.ResolveIdentityStorage("Story/Intro.dlg") == AssetIdentityStorageMode.EmbeddedHeader, "staged custom .dlg active");
+        Require(AssetTypeCapabilities.Unregister("custom.dlg1"), "unregister first shared-ext creator");
+        Require(AssetTypeCapabilities.ResolveIdentityStorage("Story/Intro.dlg") == AssetIdentityStorageMode.EmbeddedHeader, "shared-ext policy survives unregister of 1 of 2 creators");
+
+        // Reload to owner 102 re-declaring same .dlg (must NOT conflict with retiring owner 101!)
+        using (AssetTypeCapabilities.Stage(102))
+        {
+            AssetTypeCapabilities.RegisterIdentityPolicyForOwner(
+                new AssetIdentityPolicy(".dlg", AssetIdentityStorageMode.EmbeddedHeader, AssetTargetRoot.RuntimeAssets), 102);
+            AssetTypeCapabilities.ActivateStage(102, 101);
+        }
+        Require(AssetTypeCapabilities.ResolveIdentityStorage("Story/Intro.dlg") == AssetIdentityStorageMode.EmbeddedHeader, "reloaded owner 102 .dlg active");
+        AssetTypeCapabilities.ClearForOwner(102);
+        Require(AssetTypeCapabilities.ResolveIdentityStorage("Story/Intro.dlg", null, AssetTargetRoot.RuntimeAssets) == AssetIdentityStorageMode.None, "cleared owner 102 reverts .dlg to fallback");
+
+        // 9e. Disallowed .meta beside non-SidecarMeta files (.cs, .rml, .scene) flagged in MalformedMetas & NOT indexed
+        var splitProj = Directory.CreateDirectory(Path.Combine(root, "SplitPolicyCheck"));
+        var splitSrc = Directory.CreateDirectory(Path.Combine(splitProj.FullName, "CAResources")).FullName;
+        var splitAssets = Directory.CreateDirectory(Path.Combine(splitProj.FullName, "CAAssets")).FullName;
+        File.WriteAllText(Path.Combine(splitSrc, "Logic.cs"), "class Logic {}");
+        AssetMeta.WriteSidecarMeta(Path.Combine(splitSrc, "Logic.cs"), AssetMeta.NewGuid());
+        File.WriteAllText(Path.Combine(splitAssets, "Hud.rml"), "<rml/>");
+        AssetMeta.WriteSidecarMeta(Path.Combine(splitAssets, "Hud.rml"), AssetMeta.NewGuid());
+
+        var srcIdx = AssetIdentityIndex.Build(splitSrc);
+        Require(!srcIdx.TryGetGuid("Logic.cs", out _), "disallowed Logic.cs.meta must not be indexed");
+        Require(srcIdx.MalformedMetas.Any(m => m.MetaPath == "Logic.cs.meta"), "disallowed Logic.cs.meta reported in MalformedMetas");
+        var assetIdx = AssetIdentityIndex.Build(splitAssets);
+        Require(!assetIdx.TryGetGuid("Hud.rml", out _), "disallowed Hud.rml.meta must not be indexed");
+        Require(assetIdx.MalformedMetas.Any(m => m.MetaPath == "Hud.rml.meta"), "disallowed Hud.rml.meta reported in MalformedMetas");
+
+        // 9f. Extension-change guards in RenameEntry & DuplicateEntry
+        string pngPath = Path.Combine(splitSrc, "Sky.jpeg");
+        File.WriteAllBytes(pngPath, new byte[] { 0xFF, 0xD8, 0xFF });
+        string skyGuid = AssetIdentityIndex.EnsureIdentity(splitSrc, "Sky.jpeg");
+        // Same-policy extension change (.jpeg -> .jpg) MUST succeed & preserve GUID
+        string renamedJpg = AssetDatabase.RenameEntry(splitSrc, "Sky.jpeg", "Sky.jpg", products);
+        Require(renamedJpg == "Sky.jpg" && File.Exists(Path.Combine(splitSrc, "Sky.jpg.meta")), "same-policy .jpeg -> .jpg allowed with .meta sync");
+        Require(AssetMeta.TryReadSidecarGuid(Path.Combine(splitSrc, "Sky.jpg.meta"), out string afterJpgGuid, out _) && afterJpgGuid == skyGuid, "GUID preserved on .jpeg -> .jpg");
+
+        // Cross-policy extension change (.jpg -> .cs) MUST be rejected and preserve original file & .meta
+        bool threwPngToCs = false;
+        try { AssetDatabase.RenameEntry(splitSrc, "Sky.jpg", "Sky.cs", products); }
+        catch (ArgumentException) { threwPngToCs = true; }
+        Require(threwPngToCs && File.Exists(Path.Combine(splitSrc, "Sky.jpg")) && File.Exists(Path.Combine(splitSrc, "Sky.jpg.meta")) && !File.Exists(Path.Combine(splitSrc, "Sky.cs")),
+            "cross-policy .jpg -> .cs rename must throw and keep original intact");
+
+        bool threwDupToCs = false;
+        try { AssetDatabase.DuplicateEntry(splitSrc, "Sky.jpg", "SkyDup.cs", products); }
+        catch (ArgumentException) { threwDupToCs = true; }
+        Require(threwDupToCs && !File.Exists(Path.Combine(splitSrc, "SkyDup.cs")), "cross-policy .jpg -> .cs duplicate must throw");
+
+        // No-extension file -> .cs / .scene MUST be rejected
+        File.WriteAllText(Path.Combine(splitSrc, "README"), "hello");
+        bool threwNoExt = false;
+        try { AssetDatabase.RenameEntry(splitSrc, "README", "README.cs", products); }
+        catch (ArgumentException) { threwNoExt = true; }
+        Require(threwNoExt && File.Exists(Path.Combine(splitSrc, "README")), "no-ext -> .cs rename must throw");
+
+        // EmbeddedHeader (.scene) changing extension even to another EmbeddedHeader (.mat) MUST be rejected
+        string scFile = Path.Combine(splitAssets, "Demo.scene");
+        File.WriteAllText(scFile, "{\"formatVersion\":5,\"assetGuid\":\"" + AssetMeta.NewGuid() + "\",\"scene\":{\"name\":\"Demo\",\"entities\":[]}}");
+        bool threwSceneToMat = false;
+        try { AssetDatabase.RenameEntry(splitAssets, "Demo.scene", "Demo.mat", products); }
+        catch (ArgumentException) { threwSceneToMat = true; }
+        Require(threwSceneToMat && File.Exists(scFile) && !File.Exists(Path.Combine(splitAssets, "Demo.mat")),
+            "EmbeddedHeader .scene -> .mat extension change must throw");
     }
 }

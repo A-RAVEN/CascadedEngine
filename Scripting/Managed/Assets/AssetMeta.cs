@@ -53,35 +53,40 @@ public static class AssetMeta
         return false;
     }
 
-    /// <summary>判断文件是否为引擎自有结构化 JSON 资产（.scene 或带 type/version/data 头的 [GameAsset]）。</summary>
-    public static bool IsEngineStructuredAsset(string relativePath, string fullPath = null)
+    /// <summary>判断文件是否为引擎自有结构化 JSON 资产（统一委派至 AssetTypeCapabilities 策略契约）。</summary>
+    public static bool IsEngineStructuredAsset(string relativePath, string fullPath = null) =>
+        AssetTypeCapabilities.ResolveIdentityStorage(relativePath, fullPath) == AssetIdentityStorageMode.EmbeddedHeader;
+
+    /// <summary>判断文件是否允许旁路 .meta 身份文件（统一委派至 AssetTypeCapabilities 策略契约）。</summary>
+    public static bool CanHaveSidecarMeta(string relativePath, string fullPath = null) =>
+        AssetTypeCapabilities.ResolveIdentityStorage(relativePath, fullPath) == AssetIdentityStorageMode.SidecarMeta;
+
+    internal static bool FileHasGeneratedAssetEnvelope(string fullPath)
     {
-        if (string.IsNullOrEmpty(relativePath)) return false;
-        if (relativePath.EndsWith(".scene", StringComparison.OrdinalIgnoreCase)) return true;
-        if (relativePath.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || IsMetaPath(relativePath))
-            return false;
         if (string.IsNullOrEmpty(fullPath) || !File.Exists(fullPath)) return false;
         try
         {
             var info = new FileInfo(fullPath);
             if (info.Length <= 2 || info.Length > 16 * 1024 * 1024) return false;
-            byte[] bytes = File.ReadAllBytes(fullPath);
-            return HasGeneratedAssetEnvelope(bytes);
+            using var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            Span<byte> peek = stackalloc byte[16];
+            int peeked = fs.Read(peek);
+            if (peeked <= 0 || !LooksLikeJsonObject(peek[..peeked])) return false;
+            fs.Position = 0;
+            byte[] bytes = new byte[info.Length];
+            int read = 0;
+            while (read < bytes.Length)
+            {
+                int c = fs.Read(bytes, read, bytes.Length - read);
+                if (c == 0) break;
+                read += c;
+            }
+            return HasGeneratedAssetEnvelope(bytes.AsSpan(0, read));
         }
         catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
         {
             return false;
         }
-    }
-
-    public static bool CanHaveSidecarMeta(string relativePath, string fullPath = null)
-    {
-        if (string.IsNullOrWhiteSpace(relativePath)) return false;
-        if (IsMetaPath(relativePath) || IsRestrictedSegmentPath(relativePath)) return false;
-        if (relativePath.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) return false;
-        if (IsEngineStructuredAsset(relativePath, fullPath)) return false;
-        if (!string.IsNullOrEmpty(fullPath) && Directory.Exists(fullPath)) return false;
-        return true;
     }
 
     internal static bool HasGeneratedAssetEnvelope(ReadOnlySpan<byte> bytes)
