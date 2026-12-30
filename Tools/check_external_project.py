@@ -992,10 +992,14 @@ namespace GameScripts
         )
         destroy_lines = [ln for ln in proof_lines if ln.startswith("DESTROY:")]
         require(len(destroy_lines) == 1, f"BehaviorApp missing OnDestroy proof line: {proof_lines}")
-        # Verify updates >= 1 and Transform.Position.x moved positively by StepX
+        # Parse DESTROY:updates=<n>:fixed=<m>:x=<f> numerically so substring traps cannot mask regressions.
+        kv = dict(part.split("=", 1) for part in destroy_lines[0].split(":")[1:] if "=" in part)
+        beh_updates = int(kv.get("updates", "0"))
+        beh_fixed = int(kv.get("fixed", "0"))
+        beh_x = float(kv.get("x", "0"))
         require(
-            "updates=0" not in destroy_lines[0] and "x=0" not in destroy_lines[0],
-            f"BehaviorApp OnUpdate/Transform mutation did not run in CascadedPlayer.exe: {destroy_lines}",
+            beh_updates >= 1 and beh_fixed >= 1 and beh_x > 0.0,
+            f"BehaviorApp OnUpdate/OnFixedUpdate/Transform mutation invalid in CascadedPlayer.exe: {destroy_lines[0]}",
         )
         print(f"  [7d/10] SCRIPT-01 external EntityBehavior verified (edit-mode inert + CascadedPlayer.exe live: {destroy_lines[0]})", flush=True)
 

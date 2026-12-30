@@ -223,14 +223,16 @@ public sealed class UndoHistory
         for (int i = m_steps.Count - 1; i >= 0; --i)
         {
             if (m_steps[i].OwnerInstance != ownerInstance) continue;
+            if (m_savedCursor >= 0 &&
+                ((i >= m_cursor && i < m_savedCursor) || (i >= m_savedCursor && i < m_cursor)))
+            {
+                touchedSaved = true;
+            }
             m_totalBytes -= m_steps[i].EstimatedBytes;
             m_steps.RemoveAt(i);
             ++removed;
             if (i < m_cursor) --m_cursor;
-            if (m_savedCursor > i)
-                --m_savedCursor;
-            else if (m_savedCursor == i + 1)
-                touchedSaved = true;
+            if (m_savedCursor > i) --m_savedCursor;
         }
         if (touchedSaved)
             m_savedCursor = -1;

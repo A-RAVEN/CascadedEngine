@@ -230,7 +230,10 @@ public sealed class EntityScriptFieldDescriptor
                     if (m_enumType != null && element.ValueKind == JsonValueKind.String)
                     {
                         string name = element.GetString();
-                        if (!string.IsNullOrEmpty(name) && Enum.TryParse(m_enumType, name, ignoreCase: false, out object parsed))
+                        if (!string.IsNullOrEmpty(name) &&
+                            Options.Contains(name, StringComparer.Ordinal) &&
+                            Enum.TryParse(m_enumType, name, ignoreCase: false, out object parsed) &&
+                            Enum.IsDefined(m_enumType, parsed))
                         {
                             value = parsed;
                             return true;

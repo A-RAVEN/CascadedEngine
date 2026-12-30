@@ -62,29 +62,25 @@ internal static class AssetThumbnails
         if (!TryClassifyExtension(normalized, out string contentType, out bool isTex))
             return ErrorResult(415, "Unsupported thumbnail extension.");
 
-        string owningRoot = SelectOwningRoot(isTex, sourceRoot, assetRoot);
-        if (string.IsNullOrWhiteSpace(owningRoot) || !Directory.Exists(owningRoot))
+        GetCandidateRoots(isTex, sourceRoot, assetRoot, out string primaryRoot, out string secondaryRoot);
+        if (string.IsNullOrEmpty(primaryRoot))
             return ErrorResult(404, "Asset root is not available.");
 
-        string fullRoot;
-        string fullPath;
-        try
+        int confinementStatus = ResolveConfinedFile(primaryRoot, normalized, out string fullPath);
+        if (confinementStatus == 404 && !string.IsNullOrEmpty(secondaryRoot))
         {
-            fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(owningRoot));
-            fullPath = Path.GetFullPath(Path.Combine(fullRoot, normalized.Replace('/', Path.DirectorySeparatorChar)));
+            confinementStatus = ResolveConfinedFile(secondaryRoot, normalized, out fullPath);
         }
-        catch (Exception)
-        {
-            return ErrorResult(400, "Invalid path.");
-        }
-
-        string rootPrefix = fullRoot + Path.DirectorySeparatorChar;
-        if (!fullPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
-            return ErrorResult(403, "Path escapes asset root.");
-
-        int confinementStatus = CheckReparsePointsAndExistence(fullRoot, fullPath);
         if (confinementStatus != 200)
-            return ErrorResult(confinementStatus, confinementStatus == 403 ? "Symlink/reparse point is not allowed." : "Thumbnail source not found.");
+        {
+            string msg = confinementStatus switch
+            {
+                400 => "Invalid path.",
+                403 => "Path escape or symlink/reparse point is not allowed.",
+                _ => "Thumbnail source not found.",
+            };
+            return ErrorResult(confinementStatus, msg);
+        }
 
         FileInfo info;
         try
@@ -238,30 +234,73 @@ internal static class AssetThumbnails
         }
     }
 
-    private static string SelectOwningRoot(bool isTex, string sourceRoot, string assetRoot)
+    private static void GetCandidateRoots(
+        bool isTex,
+        string sourceRoot,
+        string assetRoot,
+        out string primaryRoot,
+        out string secondaryRoot)
     {
         bool hasSource = !string.IsNullOrWhiteSpace(sourceRoot) && Directory.Exists(sourceRoot);
         bool hasAsset = !string.IsNullOrWhiteSpace(assetRoot) && Directory.Exists(assetRoot);
-        if (isTex)
-            return hasAsset ? assetRoot : (hasSource ? sourceRoot : string.Empty);
-        return hasSource ? sourceRoot : (hasAsset ? assetRoot : string.Empty);
+        string first = isTex ? (hasAsset ? assetRoot : null) : (hasSource ? sourceRoot : null);
+        string second = isTex ? (hasSource ? sourceRoot : null) : (hasAsset ? assetRoot : null);
+        if (string.IsNullOrEmpty(first))
+        {
+            primaryRoot = second ?? string.Empty;
+            secondaryRoot = string.Empty;
+            return;
+        }
+        primaryRoot = first;
+        if (!string.IsNullOrEmpty(second))
+        {
+            string fullFirst = Path.TrimEndingDirectorySeparator(Path.GetFullPath(first));
+            string fullSecond = Path.TrimEndingDirectorySeparator(Path.GetFullPath(second));
+            secondaryRoot = string.Equals(fullFirst, fullSecond, StringComparison.OrdinalIgnoreCase)
+                ? string.Empty
+                : second;
+        }
+        else
+        {
+            secondaryRoot = string.Empty;
+        }
+    }
+
+    private static int ResolveConfinedFile(string root, string normalized, out string fullPath)
+    {
+        fullPath = string.Empty;
+        string fullRoot;
+        try
+        {
+            fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+            fullPath = Path.GetFullPath(Path.Combine(fullRoot, normalized.Replace('/', Path.DirectorySeparatorChar)));
+        }
+        catch (Exception)
+        {
+            return 400;
+        }
+        string rootPrefix = fullRoot + Path.DirectorySeparatorChar;
+        if (!fullPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+            return 403;
+        return CheckReparsePointsAndExistence(fullRoot, fullPath);
     }
 
     private static int CheckReparsePointsAndExistence(string fullRoot, string fullPath)
     {
         try
         {
-            // Inspect parent chain from fullPath's parent up to fullRoot BEFORE touching file contents.
+            // Inspect every directory strictly inside fullRoot BEFORE touching file contents.
+            // Stop at fullRoot itself so workspaces hosted under a symlink/OneDrive mount remain readable.
             string dir = Path.GetDirectoryName(fullPath);
             while (!string.IsNullOrEmpty(dir))
             {
+                if (string.Equals(Path.TrimEndingDirectorySeparator(dir), fullRoot, StringComparison.OrdinalIgnoreCase))
+                    break;
                 if (Directory.Exists(dir))
                 {
                     if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
                         return 403;
                 }
-                if (string.Equals(Path.TrimEndingDirectorySeparator(dir), fullRoot, StringComparison.OrdinalIgnoreCase))
-                    break;
                 string parent = Path.GetDirectoryName(dir);
                 if (string.Equals(parent, dir, StringComparison.OrdinalIgnoreCase))
                     break;

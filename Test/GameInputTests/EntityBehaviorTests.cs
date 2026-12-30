@@ -396,11 +396,39 @@ internal static class EntityBehaviorTests
         Require(s_events.Count(e => e.StartsWith($"fixed:{moverEntity.Id}:", StringComparison.Ordinal)) == 3,
             "Step replayed on subsequent paused frame");
 
-        // Shutdown -> reverse creation order OnDestroy (peer before spinner; BrokenBehavior destroy exception isolated)
+        // Regression m1: FixedStepClock.Reset() followed immediately by RequestSingleStep() between frames MUST fire 1 OnFixedUpdate!
+        sim.Reset();
+        sim.Paused = true;
+        sim.RequestSingleStep();
+        var uPostReset = MakeUpdate(0.04);
+        sim.Advance(0.04);
+        host.StepFrame(uPostReset);
+        Require(s_events.Count(e => e.StartsWith($"fixed:{moverEntity.Id}:", StringComparison.Ordinal)) == 4,
+            "Reset() + RequestSingleStep() between frames dropped OnFixedUpdate");
+
+        // Regression B1: Removing a live behavior while the scene also contains an unknown script MUST still trigger OnDestroy (no zombies)!
+        var unknownEnt = playCopy.AddEntity("HasUnknown");
+        using (var unkDoc = JsonDocument.Parse("{}"))
+            unknownEnt.SetRawScript("game.unknown.missing", new EntityScriptData("game.unknown.missing", true, unkDoc.RootElement));
+        moverEntity.RemoveScript("test.peer");
+        host.StepFrame(MakeUpdate(0.016));
+        Require(s_events.Contains($"destroy:{moverEntity.Id}:peer"),
+            "Removing behavior while scene contains an unknown script failed to trigger OnDestroy (zombie behavior)");
+
+        // Regression m2: Undefined numeric string for enum field MUST be rejected (preserve default instead of invalid enum cast)
+        using (var badEnumDoc = JsonDocument.Parse("{\"Mode\":\"99999\"}"))
+        {
+            var badEnumData = new EntityScriptData("test.spinner", true, badEnumDoc.RootElement);
+            var badInst = (SpinnerBehavior)reg.Find("test.spinner").CreateInstance(badEnumData);
+            Require(Enum.IsDefined(typeof(SpinAxisMode), badInst.Mode) && badInst.Mode == SpinAxisMode.WorldY,
+                $"Undefined numeric enum string '99999' must be rejected, got {badInst.Mode}");
+        }
+
+        // Shutdown -> remaining spinner destroyed cleanly (peer was already destroyed when removed above)
         host.Shutdown();
         var destroys = s_events.Where(e => e.StartsWith("destroy:", StringComparison.Ordinal)).ToList();
         Require(destroys.Count == 2 && destroys[0] == $"destroy:{moverEntity.Id}:peer" && destroys[1] == $"destroy:{moverEntity.Id}:spinner",
-            "OnDestroy did not run in reverse creation order: " + string.Join(", ", destroys));
+            "OnDestroy order/count mismatch: " + string.Join(", ", destroys));
     }
 
     private static void VerifyScriptDeltaUndoRedoAndCreator()

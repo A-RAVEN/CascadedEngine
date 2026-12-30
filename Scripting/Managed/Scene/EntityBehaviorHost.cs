@@ -30,6 +30,8 @@ internal sealed class EntityBehaviorHost
     private readonly HashSet<(string EntityId, string ScriptId)> m_failedInstantiations = new();
     private readonly FixedStepClock m_fixedClock = new();
     private ulong m_lastSingleStepRequestCount;
+    private ulong m_lastResetGeneration;
+    private bool m_hasSyncedClock;
 
     internal int ExceptionCount { get; private set; }
     internal string LastExceptionMessage { get; private set; }
@@ -147,6 +149,8 @@ internal sealed class EntityBehaviorHost
         m_failedInstantiations.Clear();
         m_fixedClock.Reset();
         m_lastSingleStepRequestCount = 0;
+        m_lastResetGeneration = 0;
+        m_hasSyncedClock = false;
     }
 
     private void SyncAttachments()
@@ -169,9 +173,13 @@ internal sealed class EntityBehaviorHost
                     var scriptData = scripts[sIdx];
                     if (scriptData == null || !scriptData.Enabled) continue;
                     var key = (entity.Id, scriptData.Id);
-                    liveKeys.Add(key);
 
-                    if (m_lookup.ContainsKey(key) || m_failedInstantiations.Contains(key))
+                    if (m_lookup.ContainsKey(key))
+                    {
+                        liveKeys.Add(key);
+                        continue;
+                    }
+                    if (m_failedInstantiations.Contains(key))
                         continue;
 
                     var descriptor = registry?.Find(scriptData.Id);
@@ -195,6 +203,7 @@ internal sealed class EntityBehaviorHost
                         };
                         m_entries.Add(entry);
                         m_lookup[key] = entry;
+                        liveKeys.Add(key);
                     }
                     catch (Exception ex)
                     {
@@ -205,19 +214,17 @@ internal sealed class EntityBehaviorHost
             }
         }
 
-        // Destroy any behaviors whose entity or script attachment was removed during Play (reverse order).
-        if (m_entries.Count > liveKeys.Count)
+        // Destroy any behaviors whose entity or script attachment was removed/disabled during Play (reverse order).
+        // Always scan active entries so unknown or failed-instantiation scripts elsewhere in the scene never mask removal.
+        for (int i = m_entries.Count - 1; i >= 0; --i)
         {
-            for (int i = m_entries.Count - 1; i >= 0; --i)
+            var entry = m_entries[i];
+            var key = (entry.EntityId, entry.ScriptId);
+            if (!liveKeys.Contains(key))
             {
-                var entry = m_entries[i];
-                var key = (entry.EntityId, entry.ScriptId);
-                if (!liveKeys.Contains(key))
-                {
-                    DestroyEntry(entry);
-                    m_lookup.Remove(key);
-                    m_entries.RemoveAt(i);
-                }
+                DestroyEntry(entry);
+                m_lookup.Remove(key);
+                m_entries.RemoveAt(i);
             }
         }
     }
@@ -227,6 +234,18 @@ internal sealed class EntityBehaviorHost
         var sim = update.Simulation;
         if (sim != null)
         {
+            if (!m_hasSyncedClock)
+            {
+                m_hasSyncedClock = true;
+                m_lastResetGeneration = sim.ResetGeneration;
+            }
+            else if (sim.ResetGeneration != m_lastResetGeneration || sim.SingleStepRequestCount < m_lastSingleStepRequestCount)
+            {
+                m_fixedClock.Reset();
+                m_lastSingleStepRequestCount = 0;
+                m_lastResetGeneration = sim.ResetGeneration;
+            }
+
             m_fixedClock.FixedDeltaSeconds = sim.FixedDeltaSeconds;
             m_fixedClock.MaxSubStepsPerFrame = sim.MaxSubStepsPerFrame;
             m_fixedClock.MaxFrameDeltaSeconds = sim.MaxFrameDeltaSeconds;
@@ -234,11 +253,6 @@ internal sealed class EntityBehaviorHost
             m_fixedClock.Paused = sim.Paused;
 
             ulong currentReqCount = sim.SingleStepRequestCount;
-            if (currentReqCount < m_lastSingleStepRequestCount)
-            {
-                m_fixedClock.Reset();
-                m_lastSingleStepRequestCount = 0;
-            }
             while (m_lastSingleStepRequestCount < currentReqCount)
             {
                 ++m_lastSingleStepRequestCount;

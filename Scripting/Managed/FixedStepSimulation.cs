@@ -98,6 +98,8 @@ public sealed class FixedStepClock
     /// without mutating or racing against the primary clock.
     /// </summary>
     public ulong SingleStepRequestCount { get; private set; }
+    /// <summary>Monotonically incremented on every Reset() so auxiliary clocks never miss a Reset()+RequestSingleStep() pair.</summary>
+    public ulong ResetGeneration { get; private set; }
     public double Accumulator { get; private set; }
     public double Alpha => Math.Clamp(Accumulator / fixedDeltaSeconds, 0.0, 1.0);
     public ulong StepIndex { get; private set; }
@@ -117,6 +119,7 @@ public sealed class FixedStepClock
     {
         PendingSingleSteps = 0;
         SingleStepRequestCount = 0;
+        ++ResetGeneration;
         Accumulator = 0.0;
         StepIndex = 0;
         ElapsedFixedTime = 0.0;

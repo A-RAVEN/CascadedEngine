@@ -204,7 +204,41 @@ internal static class AssetThumbnailTests
                     var jRes = AssetThumbnails.Serve("Textures/LinkOut/Leak.png", srcRoot, assetRoot);
                     Require(jRes.StatusCode == 403, $"Expected 403 for junction reparse point, got {jRes.StatusCode}");
                 }
+
+                // Regression m3: A workspace/root directory that is ITSELF a junction must still serve normal files inside it
+                string rootJunction = Path.Combine(tempRoot, "RootMountLink");
+                using var proc2 = Process.Start(new ProcessStartInfo
+                {
+                    FileName = "cmd.exe",
+                    Arguments = $"/c mklink /J \"{rootJunction}\" \"{srcRoot}\"",
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                });
+                proc2?.WaitForExit(5000);
+                try
+                {
+                    if (Directory.Exists(rootJunction))
+                    {
+                        var mountedRes = AssetThumbnails.Serve("Textures/Photo.jpg", rootJunction, assetRoot);
+                        Require(mountedRes.StatusCode == 200, $"Junctioned workspace root itself must be readable, got {mountedRes.StatusCode}");
+                    }
+                }
+                finally
+                {
+                    if (Directory.Exists(rootJunction))
+                    {
+                        try { Directory.Delete(rootJunction, recursive: false); } catch { }
+                    }
+                }
             }
+
+            // Regression M3: Split-root fallback serves .png located in CAAssets and .tex located in CAResources
+            File.WriteAllBytes(Path.Combine(assetRoot, "Textures", "OnlyInAssets.png"), pngBytes);
+            File.WriteAllBytes(Path.Combine(srcRoot, "Textures", "OnlyInSource.tex"), smallTex.Serialize());
+            Require(AssetThumbnails.Serve("Textures/OnlyInAssets.png", srcRoot, assetRoot).StatusCode == 200,
+                "Split-root fallback failed for .png in CAAssets");
+            Require(AssetThumbnails.Serve("Textures/OnlyInSource.tex", srcRoot, assetRoot).StatusCode == 200,
+                "Split-root fallback failed for .tex in CAResources");
 
             // 5. Bounded LRU cache stays <= 64 entries and ClearCache() empties it
             AssetThumbnails.ClearCache();

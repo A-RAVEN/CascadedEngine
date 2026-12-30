@@ -635,6 +635,8 @@ internal sealed class EditorSceneDocument
 
         if (phase == TransformEditPhase.Preview)
         {
+            if (previewEditEntityId != null && previewEditEntityId != entityId)
+                CancelActivePreviewEditIfAny();
             if (previewEditEntityId != entityId)
             {
                 previewEditEntityId = entityId;
@@ -652,11 +654,14 @@ internal sealed class EditorSceneDocument
             return true;
         }
 
-        // Commit: coalesce entire Gizmo drag into 1 TransformDeltaOp
-        var beforePos = previewEditEntityId == entityId ? preEditPosition : t.Position;
-        var beforeRot = previewEditEntityId == entityId ? preEditRotation : t.Rotation;
-        var beforeScl = previewEditEntityId == entityId ? preEditScale : t.Scale;
-        var beforeOv = previewEditEntityId == entityId ? (preEditOverrides ?? Array.Empty<string>()) : SceneUndoHelpers.SnapshotOverrides(entity);
+        // Commit: cancel any unrelated stale preview first, then coalesce matching Gizmo drag into 1 TransformDeltaOp
+        if (previewEditEntityId != null && previewEditEntityId != entityId)
+            CancelActivePreviewEditIfAny();
+        bool hadMatchingPreview = previewEditEntityId == entityId;
+        var beforePos = hadMatchingPreview ? preEditPosition : t.Position;
+        var beforeRot = hadMatchingPreview ? preEditRotation : t.Rotation;
+        var beforeScl = hadMatchingPreview ? preEditScale : t.Scale;
+        var beforeOv = hadMatchingPreview ? (preEditOverrides ?? Array.Empty<string>()) : SceneUndoHelpers.SnapshotOverrides(entity);
         bool posChanged = beforePos.x != position.x || beforePos.y != position.y || beforePos.z != position.z;
         bool rotChanged = beforeRot.x != rotation.x || beforeRot.y != rotation.y || beforeRot.z != rotation.z;
         bool sclChanged = beforeScl.x != scale.x || beforeScl.y != scale.y || beforeScl.z != scale.z;
@@ -667,7 +672,7 @@ internal sealed class EditorSceneDocument
         preEditOverrides = null;
         if (!posChanged && !rotChanged && !sclChanged)
         {
-            dirty = preEditDirty;
+            if (hadMatchingPreview) dirty = preEditDirty;
             error = null;
             return true;
         }

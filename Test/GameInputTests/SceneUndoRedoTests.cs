@@ -209,6 +209,63 @@ internal static class SceneUndoRedoTests
         int evicted = customHistory.ClearForOwner(301);
         Require(evicted == 1 && customHistory.UndoCount == 1, $"ClearForOwner(301) expected 1 evicted / 1 remaining, got {evicted}/{customHistory.UndoCount}");
 
+        // Regression M1: ClearForOwner must invalidate saved baseline whenever an evicted custom step lies
+        // between m_cursor and m_savedCursor (both unsaved-above-saved AND undone-below-saved cases)!
+        var dirtyAfterEvict = new UndoHistory();
+        dirtyAfterEvict.Reset(atSavedBaseline: true);
+        dirtyAfterEvict.Record("builtin", new LargePayloadOp(64), ownerInstanceOverride: 0);
+        dirtyAfterEvict.MarkSaved();
+        dirtyAfterEvict.Record("custom-unsaved", new CustomTerrainBrushOp(customState, 35, 42), ownerInstanceOverride: 401);
+        Require(!dirtyAfterEvict.IsAtSavedBaseline, "Expected dirty before ClearForOwner (unsaved custom op)");
+        Require(dirtyAfterEvict.ClearForOwner(401) == 1 && !dirtyAfterEvict.IsAtSavedBaseline,
+            "ClearForOwner(401) must NOT flip unsaved doc back to IsAtSavedBaseline=true");
+
+        var undoneEvict = new UndoHistory();
+        undoneEvict.Reset(atSavedBaseline: true);
+        undoneEvict.Record("custom-saved", new CustomTerrainBrushOp(customState, 42, 50), ownerInstanceOverride: 402);
+        undoneEvict.MarkSaved();
+        Require(undoneEvict.TryUndo(out _) && !undoneEvict.IsAtSavedBaseline, "Expected dirty after undoing saved custom op");
+        Require(undoneEvict.ClearForOwner(402) == 1 && !undoneEvict.IsAtSavedBaseline,
+            "ClearForOwner(402) must NOT flip undone-custom doc back to IsAtSavedBaseline=true");
+
+        // Clean baseline MUST remain clean when evicting an already-saved custom step (cursor == savedCursor).
+        var cleanEvict = new UndoHistory();
+        cleanEvict.Reset(atSavedBaseline: true);
+        cleanEvict.Record("custom-clean", new CustomTerrainBrushOp(customState, 0, 1), ownerInstanceOverride: 403);
+        cleanEvict.MarkSaved();
+        Require(cleanEvict.ClearForOwner(403) == 1 && cleanEvict.IsAtSavedBaseline,
+            "ClearForOwner(403) should preserve IsAtSavedBaseline=true when already at saved baseline");
+
+        // Regression M2: ApplyPreviewTransformEdit no-op Commit must NOT clear existing Dirty; switching Preview A->B must revert A!
+        var m2Scene = SceneModel.Create("PreviewGuards");
+        var entA = m2Scene.AddEntity("EntA");
+        var entB = m2Scene.AddEntity("EntB");
+        var m2Doc = new EditorSceneDocument(m2Scene);
+        m2Doc.MarkSavedBaselineForTesting();
+        m2Doc.ApplyPreviewTransformEdit(entA.Id, TransformEditPhase.Commit,
+            SceneValues.Vec(5f, 0f, 0f), entA.Transform.Rotation, entA.Transform.Scale);
+        Require(m2Doc.Dirty, "Expected m2Doc dirty after commit");
+        // No-op Commit without prior Preview on already-dirty doc must preserve Dirty=true!
+        m2Doc.ApplyPreviewTransformEdit(entA.Id, TransformEditPhase.Commit,
+            entA.Transform.Position, entA.Transform.Rotation, entA.Transform.Scale);
+        Require(m2Doc.Dirty, "No-op Commit without Preview wiped Dirty to false");
+        // Preview A then switch directly to Preview B then Cancel B -> A MUST be reverted cleanly!
+        m2Doc.MarkSavedBaselineForTesting();
+        m2Doc.ApplyPreviewTransformEdit(entA.Id, TransformEditPhase.Preview,
+            SceneValues.Vec(50f, 0f, 0f), entA.Transform.Rotation, entA.Transform.Scale);
+        m2Doc.ApplyPreviewTransformEdit(entB.Id, TransformEditPhase.Preview,
+            SceneValues.Vec(99f, 0f, 0f), entB.Transform.Rotation, entB.Transform.Scale);
+        m2Doc.ApplyPreviewTransformEdit(entB.Id, TransformEditPhase.Cancel,
+            entB.Transform.Position, entB.Transform.Rotation, entB.Transform.Scale);
+        Require(MathF.Abs(entA.Transform.Position.x - 5f) < 1e-4f && MathF.Abs(entB.Transform.Position.x) < 1e-4f && !m2Doc.Dirty,
+            $"Preview A->B switch leaked stale A preview (A.x={entA.Transform.Position.x}, B.x={entB.Transform.Position.x}, dirty={m2Doc.Dirty})");
+
+        // Modal dialog guard (SaveAsOpen) blocks Undo/Redo and Hierarchy mutations cleanly
+        m2Doc.OpenSaveAsDialog("root");
+        Require(m2Doc.SaveAsOpen, "Expected SaveAsOpen=true");
+        Require(!m2Doc.Undo() && !m2Doc.Redo() && m2Doc.CreateEmptyEntity("NoModal") == null,
+            "SaveAs modal must block Undo/Redo and entity creation");
+
         // Dual-budget eviction: > 100 steps AND memory budget cap
         var bounded = new UndoHistory(maxSteps: 100, maxEstimatedBytes: 2048);
         bounded.Reset(atSavedBaseline: true);
