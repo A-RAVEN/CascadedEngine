@@ -179,7 +179,7 @@
 
 **[复审遗留问题](#复审遗留问题)** ImGui 多视口/初始化失败退出清理（B5）与旧 `shLib-v2` 纹理布局迁移保护（B6）均已归档；针对真实桌面交互与对抗复审暴露的运行时缺陷与验收体系漏洞，两项 P0 顺序专项已全部完成并归档：**ED-01** [`2026-12-27-harden-editor-responsiveness-and-acceptance`](../openspec/changes/archive/2026-12-27-harden-editor-responsiveness-and-acceptance/evidence/verification.md) → **ED-02** [`2026-12-27-rebuild-editor-product-acceptance-and-governance`](../openspec/changes/archive/2026-12-27-rebuild-editor-product-acceptance-and-governance/evidence/verification.md)。
 
-**[3D 游戏与编辑器（视口编辑、物理核心链、项目侧沙盒与独立编辑器入口已全部归档）](#3d-游戏与编辑器)** 路线 B 组合一、视口编辑与空间基础 4 项（`3D-01`、`3D-01b`、`3D-05`、`3D-06`）、物理与角色控制 4 项（`3D-10`～`3D-13`）及交互可视化与独立编辑器闭环 3 项已全部按顺序归档：**3D-07** [`2026-12-27-edit-transforms-with-gizmos`](../openspec/changes/archive/2026-12-27-edit-transforms-with-gizmos/evidence/verification.md) → **3D-14** [`2026-12-27-build-third-person-sandbox`](../openspec/changes/archive/2026-12-27-build-third-person-sandbox/evidence/verification.md) → **3D-15** [`2026-12-27-add-standalone-editor-launcher`](../openspec/changes/archive/2026-12-27-add-standalone-editor-launcher/evidence/verification.md)。**[图形接口与性能](#通用性能插桩)** 已交付 P0 至 P3a，P4 与 P5 已升级纳入批次 E 立项。**[多线程与任务调度](#多线程与任务调度)** 已完成原生调度（T0～T2）、C++/C# 异步接口（T3a～T5）及真实负载验证（T6～T10b）。
+**[3D 游戏与编辑器（视口编辑、物理核心链、项目侧沙盒与独立编辑器入口已全部归档）](#3d-游戏与编辑器)** 路线 B 组合一、视口编辑与空间基础 4 项（`3D-01`、`3D-01b`、`3D-05`、`3D-06`）、物理与角色控制 4 项（`3D-10`～`3D-13`）及交互可视化与独立编辑器闭环 3 项已全部按顺序归档：**3D-07** [`2026-12-27-edit-transforms-with-gizmos`](../openspec/changes/archive/2026-12-27-edit-transforms-with-gizmos/evidence/verification.md) → **3D-14** [`2026-12-27-build-third-person-sandbox`](../openspec/changes/archive/2026-12-27-build-third-person-sandbox/evidence/verification.md) → **3D-15** [`2026-12-27-add-standalone-editor-launcher`](../openspec/changes/archive/2026-12-27-add-standalone-editor-launcher/evidence/verification.md)。**[图形接口与性能](#通用性能插桩)** 已全部交付 P0 至 P5（含内置可装卸 `Profiler_Builtin.dll` 与双后端 GPU 计时关联，2027-01-01 归档）。**[多线程与任务调度](#多线程与任务调度)** 已完成原生调度（T0～T2）、C++/C# 异步接口（T3a～T5）及真实负载验证（T6～T10b）。
 
 ### 全仓专项审计与整改
 
@@ -381,7 +381,7 @@ GM-01 基线中，同为 80,000 B 的数据，D3D12 一千个 Buffer 分配 65,5
 
 ### 通用性能插桩
 
-**目标是让同一份 C++ 和 C# 插桩能在不同后端上使用。** 宿主在启动时选用一个采集后端，也可以不加载。业务模块不依赖分析器、编辑器或图形设备。P0–P3a 已交付，内置可装卸后端（P4）与双后端 GPU 计时关联（P5）已纳入批次 E 立项。
+**目标是让同一份 C++ 和 C# 插桩能在不同后端上使用。** 宿主在启动时选用一个采集后端，也可以不加载。业务模块不依赖分析器、编辑器或图形设备。P0–P5 已全部交付归档（含独立可装卸 `Profiler_Builtin.dll` 与双后端 GPU 计时关联）。
 
 | 顺序 | 优先级 | OpenSpec change | 状态与交付目标 |
 |---|---|---|---|
@@ -390,8 +390,8 @@ GM-01 基线中，同为 80,000 B 的数据，D3D12 一千个 Buffer 分配 65,5
 | P2 | 高 | `integrate-tracy-profiler` | 已归档（2026-12-16）。可选 Tracy 0.12.2 接管任务及双后端 CPU 区间。旧 Timer 已移除，原提交诊断与 NVTX 仍可独立使用。 |
 | P3 | 高 | `generate-managed-profiler-bindings` | 已归档（2026-12-16）。通过 CodeGen 接入 C#，验证停采零跨界、热路径零托管分配、跨语言异常与脚本重载。 |
 | P3a | 高 | `add-tracy-profile-cli` | 已归档。通过命令行录制 Vulkan 和 D3D12 空场景，离线统计 CPU 帧间隔、定位长帧、对比两份轨迹。支持 JSON 和可选的 P95 预算，详见[网页手册](design.html#profiler-cli)。 |
-| P4 | 高 | `add-builtin-profiler-capture` | 已立项（批次 E，升级为独立可装卸 `Profiler_Builtin.dll` 动态模块 + 离线 CLI/HTML + 编辑器可选薄控制入口）。 |
-| P5 | 高 | `correlate-gpu-graph-timings` | 已立项（批次 E，按执行级主键关联 CPU 与双后端显式 GPU 计时、可选时钟校准与诚实多时间域展示，普通 `ExecuteGraph` 零开销）。 |
+| P4 | 高 | `add-builtin-profiler-capture` | 已归档（2027-01-01，见 [`verification.md`](../openspec/changes/archive/2027-01-01-add-builtin-profiler-capture/evidence/verification.md)）。独立可装卸 `Profiler_Builtin.dll`、`CAPF` v1.0 离线 CLI/HTML、`CascadedPlayer --profile-out` 与编辑器可选 `IProfilerControl` 薄入口全部交付并通过双门禁与双复审。 |
+| P5 | 高 | `correlate-gpu-graph-timings` | 已归档（2027-01-01，见 [`verification.md`](../openspec/changes/archive/2027-01-01-correlate-gpu-graph-timings/evidence/verification.md)）。双后端可选时钟校准（D3D12 + Vulkan `VK_KHR_calibrated_timestamps`）、宿主门控 `CAPF` v1.1 执行级 GPU 计时关联与诚实多时间域展示全部交付，普通 `ExecuteGraph` 保持零开销。 |
 
 P0 至 P3 已交付。P2、P3 和 P4 都以 P1 为基础，托管工程和内置采集不要求安装 Tracy。P5 扩展 P4 的报告，普通 ExecuteGraph 保持 H6 的回收策略，不增加 GPU 计时查询或等待。帧标记只用于分析分组。
 
@@ -764,9 +764,9 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
-| PKG-03 | [`split-managed-runtime-editor-and-assembly-pruning`](../openspec/changes/split-managed-runtime-editor-and-assembly-pruning/proposal.md) | PKG-02、PROJ-01（已立项） | 纯运行时 `Scripting.Managed.dll` 与单向依赖 `Scripting.Editor.dll` 编译期及物理硬拆分（零 WebView2 泄漏、零锁文件变更、缺包 fail-closed）；`EditorProject.json` `"publish"` 与 `export_standalone.py` 的 `profile` / `excludeAssemblies` / `includeModules` / `excludeModules` 规则；纯 Python 标准库三通道静态依赖审计（PE + ECMA-335 `AssemblyRef`/`ModuleRef` + `.deps.json`）拦截误删依赖与损坏元数据；双配置构建、全量测试与双门禁全绿。 |
-| P4 | [`add-builtin-profiler-capture`](../openspec/changes/add-builtin-profiler-capture/proposal.md) | PKG-03、P1、P3（已立项） | 独立可装卸 `Profiler_Builtin.dll`（反复装载/排空/`FreeLibrary` 后 `GetModuleHandleW == nullptr`、排空超时保活）；无 `FrameMark` 多线程有界无锁压测与分类丢弃计数；`CAPF` v1.0 与 `Tools/profiler_cli.py` 手算复算及 `--strict` 诊断；零外链 BigInt XSS 安全离线 HTML；`Scripting.Editor.dll` 可选 `IProfilerControl` 薄入口（模块存在/缺失双态验证）；`release` 零携带 / `development` `--profile-out` 验证与双门禁全绿。 |
-| P5 | [`correlate-gpu-graph-timings`](../openspec/changes/correlate-gpu-graph-timings/proposal.md) | P4、gpu-graph-timing（已立项） | 非纯虚可选 `GetBackendIdentity()` / `SampleClockCalibration()`（D3D12 + Vulkan 可选校准扩展，零新增 PE 导出、普通 `ExecuteGraph` 零改动）；执行级复合主键关联 `ExecuteGraphTimed` + `IGPUGraphTiming` 深拷贝（重名/重排/逆序/晚到/重复/超预算全覆盖）；`CAPF` v1.1 向后兼容 v1.0、CLI/HTML 诚实分轨与有效校准投影；双后端三组对照、`check_gpu_timing.py`、`check_interface_encapsulation.py` 与全量静默门禁全绿。 |
+| PKG-03 | [`2027-01-01-split-managed-runtime-editor-and-assembly-pruning`](../openspec/changes/archive/2027-01-01-split-managed-runtime-editor-and-assembly-pruning/evidence/verification.md) | 已归档（2027-01-01） | 纯运行时 `Scripting.Managed.dll` 与单向依赖 `Scripting.Editor.dll` 硬拆分（零 WebView2 泄漏、零锁变更、缺包 fail-closed）；`profile` / `excludeAssemblies` / `includeModules` / `excludeModules` 规则；三通道静态依赖审计（PE + ECMA-335 + `.deps.json`）；双配置构建、双复审与双门禁全绿。 |
+| P4 | [`2027-01-01-add-builtin-profiler-capture`](../openspec/changes/archive/2027-01-01-add-builtin-profiler-capture/evidence/verification.md) | 已归档（2027-01-01） | 独立可装卸 `Profiler_Builtin.dll`（反复装载/排空/`FreeLibrary` 后 `GetModuleHandleW == nullptr`、排空超时保活）；多线程有界无锁压测；`CAPF` v1.0 与 `Tools/profiler_cli.py`；零外链 BigInt XSS 安全离线 HTML；`IProfilerControl` 薄入口与 `development` `--profile-out`；双复审与双门禁全绿。 |
+| P5 | [`2027-01-01-correlate-gpu-graph-timings`](../openspec/changes/archive/2027-01-01-correlate-gpu-graph-timings/evidence/verification.md) | 已归档（2027-01-01） | 非纯虚可选 `GetBackendIdentity()` / `SampleClockCalibration()`（D3D12 + Vulkan 实测硬件校准 `valid=True`，零新增 PE 导出、普通 `ExecuteGraph` 零改动）；执行级复合主键与宿主门控防卸载后访问；`CAPF` v1.1 与诚实多时间域展示；双后端三组对照、双复审与双门禁全绿。 |
 
 #### 后续候选 change
 

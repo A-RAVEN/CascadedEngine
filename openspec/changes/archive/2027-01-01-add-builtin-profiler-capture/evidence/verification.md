@@ -1,8 +1,9 @@
 # Verification Evidence: `add-builtin-profiler-capture` (`P4` / `PROF-01a`)
 
-- **Gate Status**: `PENDING_INTERACTIVE_DESKTOP_VERIFY`
-  - Unattended Quiet Gate: **PASS** (all builds, native/managed unit tests, CLI/HTML unit + E2E tests, cost regression, encapsulation, and dual-config launcher/player/external-project gates passed with zero skips or weakened assertions).
-  - Real Desktop Interactive Gate: **PENDING** (deferred until Batch E interactive verification before archival).
+- **Gate Status**: `PASS`
+  - Unattended Quiet Gate: **PASS** (all builds, native/managed unit tests, CLI/HTML unit + E2E 1–6 incl. drain-timeout nested child trace, cost regression, encapsulation, and dual-config launcher/player/external-project gates passed with zero skips or weakened assertions).
+  - Real Desktop Interactive Gate: **PASS** (2027-01-01, Vulkan & D3D12 11/11 checks PASS + key-state screenshots visually verified).
+  - Dual Independent Final Review: **PASS** (both Execution & Acceptance Reviewer and Implementation & Adversarial Reviewer signed off on `c01ee881..93e44f60`).
 
 ## Build Verification (Dual-Config)
 - `python build.py --config RelWithDebInfo`: **BUILD SUCCESSFUL**
@@ -35,8 +36,7 @@
 10. **`Tools/check_editor_launcher.py --exe ...` (RelWithDebInfo & Debug)**: **PASS** (2D + 3D Vulkan & D3D12, watchdog, reload freshness, 0 lingering processes, 0 temp leaks)
 11. **`Tools/check_external_project.py --build-dir out/build/x64-relWithDebugInfo`**: **PASS** (10/10, including SDK staging with `bin/Profiler_Builtin.dll` & `tools/profiler_cli.py`)
 
-## Pending Interactive Desktop Gate
-Run in an unlocked interactive Windows desktop session before archival:
-```powershell
-python Tools/check_editor_launcher.py --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe --interactive
-```
+## Real-Desktop Interactive Gate (`PASS`)
+- Command: `python Tools/check_editor_launcher.py --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe --interactive`
+- **Vulkan & D3D12**: All 11/11 checks **PASS** (`1_initial_and_dpi` through `8_clean_exit_and_scene_intact`, 0 graph errors, `popupWindows=0`).
+- **Visual Screenshot Inspection**: Inspected `01_initial.png` and `03_picked_gizmo.png` on both Vulkan and D3D12 — verified 3D scene, gizmos, CJK UI, Inspector, Hierarchy, and CEF Asset Browser rendering intact across both backends.

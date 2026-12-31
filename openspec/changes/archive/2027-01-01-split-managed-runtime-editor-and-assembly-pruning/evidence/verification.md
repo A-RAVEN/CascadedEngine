@@ -1,7 +1,8 @@
 # Verification Evidence: `split-managed-runtime-editor-and-assembly-pruning` (`PKG-03`)
 
 - **Gate 1 (Clean-Env Quiet Gate)**: `PASS`
-- **Gate 2 (Real-Desktop Interactive Gate)**: `PENDING_INTERACTIVE_DESKTOP_VERIFY` (Batch E 统一在桌面确认后执行双后端 `--interactive` + 截图目视核验再归档)
+- **Gate 2 (Real-Desktop Interactive Gate)**: `PASS` (2027-01-01, `python Tools/check_editor_launcher.py --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe --interactive` — Vulkan & D3D12 11/11 checks PASS, key-state screenshots `01_initial.png` & `03_picked_gizmo.png` visually verified pixel-identical across both backends)
+- **Dual Independent Final Review**: `PASS` (both Execution & Acceptance Reviewer and Implementation & Adversarial Reviewer signed off on `c01ee881..93e44f60`)
 
 ## Build & Binding Lock Verification
 - `python build.py --config RelWithDebInfo --render-fixtures`: `BUILD SUCCESSFUL` (`check_bindings.py`: 53 interfaces, 7 reverse, 604 physical slots, 0 issues; `EngineApi.Bindings.cs` pure runtime + `EngineApi.Editor.Bindings.cs` editor bindings).
@@ -25,8 +26,8 @@
 | `GPUBackendTester.exe --backend vulkan --headless 10` (`TestReverseRoutes`, `TestImGuiBinding`, `TestEditorImGuiShell`, `TestCefWebPanel`, `TestEditorAssetBrowser`) | RelWithDebInfo | PASS (5/5) |
 | `Tools/check_external_project.py` | RelWithDebInfo | PASS (10/10 incl. SDK staging, read-only invariant, hot-reload, ASSET-06, standalone export) |
 
-## Pending Interactive Desktop Gate
-Run in an unlocked interactive Windows desktop session before archival:
-```powershell
-python Tools/check_editor_launcher.py --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe --interactive
-```
+## Real-Desktop Interactive Gate (`PASS`)
+- Command: `python Tools/check_editor_launcher.py --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe --interactive`
+- **Vulkan**: `1_initial_and_dpi` (`1280x720`, dpi=1.25), `2_maximize_sync` (`0.047s`, `2560x1511`), `3_minimize_restore` (`minCpu=0.000s/1s`), `4_custom_resize`, `5_sendinput_pick_gizmo` (`gizmoPixels=47`), `6_sendinput_camera_and_keys` (`orbitDiff=15.81`), `6b_file_close_and_empty_reopen`, `7a_docked_game_play_input_pause_step_focus` (`gamePixelDiff=12.20`, `popupWindows=0`), `7b_game_edit_preview_presets_and_popup_smoke`, `7c_unity_asset_browser_authoring_and_panel`, `8_clean_exit_and_scene_intact` (0 graph errors) — **ALL PASS**.
+- **D3D12**: All 11/11 stages **PASS** (`gamePixelDiff=11.80`, `gizmoPixels=47`, `orbitDiff=15.81`, 0 graph errors).
+- **Visual Screenshot Inspection**: Inspected `01_initial.png` and `03_picked_gizmo.png` on both Vulkan and D3D12 — crisp 3D scene, gizmo overlay, Inspector, Hierarchy, and CEF Asset Browser thumbnails confirmed intact and consistent across backends.

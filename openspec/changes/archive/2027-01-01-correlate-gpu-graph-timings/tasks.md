@@ -14,4 +14,4 @@
 
 - [x] 3.1 [US1-2] 扩展 `Tools/test_profiler_cli.py` 与原生测试覆盖确定性纯 CPU v1.0 兼容、有效校准/过期校准/不覆盖校准投影、同图重复提交、重名重排 Pass、逆序消费、释放后留存、重复/晚到/跨会话/超预算与重叠并发队列不求和。
 - [x] 3.2 [US3] 在 `Test/GPUBackendTester/` 新增双后端（Vulkan & D3D12）三组对照用例（关闭 / 仅 CPU / 显式 GPU 计时关联），验证普通 `ExecuteGraph` 像素、提交、查询计数（0）与同步策略完全不变，实测双后端真实 `ExecuteGraphTimed` 关联输出与硬件校准能力如实报告。
-- [ ] 3.3 [US1-3] 前台执行 `python build.py --config RelWithDebInfo` 与 `python build.py --config Debug`（验证 `BUILD SUCCESSFUL` 与 `check_bindings.py` 0 问题），运行全量静默门禁（`Tools/check_gpu_timing.py`、`Tools/check_interface_encapsulation.py` 双配置、`ProfilerTests`、`test_profiler_cli.py`、`GPUBackendTester` 双后端回归、`check_standalone_player.py`、`check_editor_launcher.py` 双配置），整理证据与文档后归档。
+- [x] 3.3 [US1-3] 前台执行 `python build.py --config RelWithDebInfo` 与 `python build.py --config Debug`（验证 `BUILD SUCCESSFUL` 与 `check_bindings.py` 0 问题），运行全量静默门禁（`Tools/check_gpu_timing.py`、`Tools/check_interface_encapsulation.py` 双配置、`ProfilerTests`、`test_profiler_cli.py`、`GPUBackendTester` 双后端回归、`check_standalone_player.py`、`check_editor_launcher.py` 双配置），整理证据与文档后归档。

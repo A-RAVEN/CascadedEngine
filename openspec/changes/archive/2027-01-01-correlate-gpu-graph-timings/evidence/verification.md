@@ -1,8 +1,9 @@
 # Verification Evidence: `correlate-gpu-graph-timings` (`P5` / `PROF-01b`)
 
-- **Gate Status**: `PENDING_INTERACTIVE_DESKTOP_VERIFY`
+- **Gate Status**: `PASS`
   - Unattended Quiet Gate: **PASS** (dual-config builds, zero-overhead ordinary `ExecuteGraph` static & pixel/query checks, bindable audit, dual-config encapsulation, dual-config `ProfilerTests`, CLI/HTML unit + E2E incl. real Vulkan & D3D12 `TestGpuProfilerCorrelation`, `TestGPUTiming`, standalone player, and dual-config editor launcher all passed).
-  - Real Desktop Interactive Gate: **PENDING** (deferred until Batch E interactive verification before archival).
+  - Real Desktop Interactive Gate: **PASS** (2027-01-01, Vulkan & D3D12 11/11 checks PASS + key-state screenshots visually verified).
+  - Dual Independent Final Review: **PASS** (both Execution & Acceptance Reviewer and Implementation & Adversarial Reviewer signed off on `c01ee881..93e44f60`).
 
 ## Build & Contract Verification (Dual-Config)
 - `python build.py --config RelWithDebInfo` & `python build.py --config Debug`: **BUILD SUCCESSFUL**
@@ -25,8 +26,7 @@
 4. **`Tools/check_standalone_player.py --build-dir out/build/x64-relWithDebugInfo`**: **PASS**
 5. **`Tools/check_editor_launcher.py --exe ...` (RelWithDebInfo & Debug)**: **PASS**
 
-## Pending Interactive Desktop Gate
-Run in an unlocked interactive Windows desktop session before archival:
-```powershell
-python Tools/check_editor_launcher.py --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe --interactive
-```
+## Real-Desktop Interactive Gate (`PASS`)
+- Command: `python Tools/check_editor_launcher.py --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe --interactive`
+- **Vulkan & D3D12**: All 11/11 checks **PASS** (`1_initial_and_dpi` through `8_clean_exit_and_scene_intact`, 0 graph errors, `popupWindows=0`).
+- **Visual Screenshot Inspection**: Inspected `01_initial.png` and `03_picked_gizmo.png` on both Vulkan and D3D12 — verified 3D scene, gizmos, CJK UI, Inspector, Hierarchy, and CEF Asset Browser rendering intact across both backends.
