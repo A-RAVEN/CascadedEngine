@@ -49,8 +49,17 @@ public readonly record struct ViewportNavigation(
     float MoveRight, float MoveUp, float MoveForward,
     float DeltaSeconds,
     float PointerX, float PointerY,
-    ViewportNavFlags Flags)
+    ViewportNavFlags Flags,
+    float CameraSpeed = 1.0f)
 {
+    public const float MinCameraSpeed = 0.25f;
+    public const float MaxCameraSpeed = 20.0f;
+    /// <summary>Normalizes the editor preview camera speed multiplier to [0.25, 20.0]; non-finite falls back to 1.0.</summary>
+    public static float NormalizeCameraSpeed(float speed) =>
+        float.IsFinite(speed) ? Math.Clamp(speed, MinCameraSpeed, MaxCameraSpeed) : 1.0f;
+    /// <summary>Only the Preview viewport honors the editor camera speed preference; Game always stays at 1.0.</summary>
+    public static float CameraSpeedFor(ViewportPurpose purpose, float speed) =>
+        purpose == ViewportPurpose.Preview ? NormalizeCameraSpeed(speed) : 1.0f;
     public bool Hovered => (Flags & ViewportNavFlags.Hovered) != 0;
     public bool Focused => (Flags & ViewportNavFlags.Focused) != 0;
     public bool RightHeld => (Flags & ViewportNavFlags.RightHeld) != 0;
@@ -247,7 +256,7 @@ public sealed class ViewportFrame
 
     internal ViewportFrame(RenderViewport viewport, ScriptRenderTarget target, uint width, uint height,
         Func<SceneModel> snapshot, int generation, SceneViewRect navigation, string selectedEntityId = null,
-        ViewportSnapSettings snap = default)
+        ViewportSnapSettings snap = default, float cameraSpeed = 1.0f)
     {
         Owner = viewport;
         Id = viewport.Id;
@@ -268,7 +277,8 @@ public sealed class ViewportFrame
             navigation.moveRight, navigation.moveUp, navigation.moveForward,
             navigation.deltaSeconds,
             navigation.pointerX, navigation.pointerY,
-            (ViewportNavFlags)navigation.navFlags);
+            (ViewportNavFlags)navigation.navFlags,
+            ViewportNavigation.CameraSpeedFor(viewport.Purpose, cameraSpeed));
     }
 
     // The game receives guarded aliases only. The underlying lease and image belong to the host.
@@ -471,7 +481,7 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
         Func<SceneModel> snapshot = null, int generation = 0, SceneViewRect navigation = default,
         string selectedEntityId = null, Action<string> onSelectionRequested = null,
         Action<string, TransformEditPhase, float3, float3, float3> onTransformEditRequested = null,
-        ViewportSnapSettings snap = default)
+        ViewportSnapSettings snap = default, float cameraSpeed = 1.0f)
     {
         lock (GameAssembly.RenderGate)
         {
@@ -497,7 +507,7 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
             {
                 var pipeline = GameAssembly.Rendering?.Instance(this);
                 if (pipeline == null) return false;
-                var frame = new ViewportFrame(this, target, width, height, snapshot, generation, navigation, selectedEntityId, snap);
+                var frame = new ViewportFrame(this, target, width, height, snapshot, generation, navigation, selectedEntityId, snap, cameraSpeed);
                 ActiveFrame = frame;
                 bool completed = GameAssembly.Rendering.Automatic(Purpose)
                     ? RenderAutomatic(pipeline, frame) : pipeline.Render(frame);

@@ -1062,6 +1062,8 @@ def run_interactive_backend(
     env["CASCADED_EDITOR_AGENT"] = "1"
     env["CASCADED_EDITOR_PORT"] = str(port)
     env["CASCADED_EDITOR_READINGS_FILE"] = str(readings_file)
+    # Isolate interactive runs from previous editor preference files so every round starts clean.
+    env["CASCADED_EDITOR_NO_PREFS"] = "1"
     # Keep CASCADED_EDITOR_FRAME_DIAGNOSTICS and CASCADED_CEF_CDP_PORT unset -> CDP stays OFF!
 
     orig_cursor = get_cursor_pos()

@@ -35,6 +35,9 @@ namespace Scripting.Managed
         internal const string CheckboxLabel = "勾选我";
         internal const string TextContent = "绑定测试文本";
 
+        // Pure modifier bitmask has only Ctrl(1) | Shift(2) | Alt(4) defined; anything else is an FFI boundary defect.
+        internal static bool IsKeyModifiersInRange(uint value) => value <= 7u;
+
         private static IImGui s_imgui;
         private static bool s_bindFailed;
         private static string s_bindError = string.Empty;
@@ -74,10 +77,12 @@ namespace Scripting.Managed
             if (s_imgui == null)
             {
                 line = $"tick={s_tick} bound=0 begin=0 button=0 checkbox=0 checkboxValue={(s_checkboxValue ? 1 : 0)}" +
-                       $" instance=0 error={Sanitize(s_bindError)}";
+                       $" instance=0 keyModifiers=0 keyModifiersValid=1 error={Sanitize(s_bindError)}";
             }
             else
             {
+                uint keyModifiers = s_imgui.KeyModifiers();
+                bool keyModifiersValid = IsKeyModifiersInRange(keyModifiers);
                 string item = Environment.GetEnvironmentVariable(ItemVariable) ?? string.Empty;
                 bool begin = s_imgui.Begin(WindowTitle, 0);
                 bool button = false;
@@ -157,7 +162,7 @@ namespace Scripting.Managed
                 }
                 line = $"tick={s_tick} bound=1 begin={(begin ? 1 : 0)} button={(button ? 1 : 0)}" +
                        $" checkbox={(checkbox ? 1 : 0)} checkboxValue={(s_checkboxValue ? 1 : 0)}" +
-                       $" instance={(long)s_instance:X} item={item}{dragExtra}";
+                       $" instance={(long)s_instance:X} keyModifiers={keyModifiers} keyModifiersValid={(keyModifiersValid ? 1 : 0)} item={item}{dragExtra}";
             }
 
             try

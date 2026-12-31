@@ -141,7 +141,10 @@ internal static class AssetAuthoring
             case "drag":
                 if (generation != command.Generation || !ImGuiEditorShell.EmbeddedAssetPanel)
                     throw new InvalidOperationException("未启用或失效的拖动");
-                return ImGuiEditorShell.Drag(client, command, PickRoot(command.DetailPath));
+                // Preserve the asset's ACTUAL owning root (CAAssets for .scene/.mesh, CAResources for .obj in split-root projects);
+                // ImGuiEditorShell.Drag pairs it with project identity for the cross-panel ticket handshake.
+                string dragOwnerRoot = PickRoot(command.DetailPath);
+                return ImGuiEditorShell.Drag(client, command, dragOwnerRoot);
             case "select":
                 if (command.Sequence <= client.AssetSequence || generation != command.Generation)
                     throw new InvalidOperationException("资产选择已过期");

@@ -7,32 +7,61 @@ using Scripting.Managed.Assets;
 
 namespace Scripting.Managed.Editor;
 
+/// <summary>Single released cross-panel asset drop carrying the actual owning asset root (split-root compatible).</summary>
+internal sealed class ReleasedAssetDrop
+{
+    internal ReleasedAssetDrop(string assetRoot, string path)
+    {
+        AssetRoot = assetRoot ?? string.Empty;
+        Path = path ?? string.Empty;
+    }
+
+    internal string AssetRoot { get; }
+    internal string Path { get; }
+}
+
 // A browser request cannot itself assign a value. Only the matching release frame may consume it.
 internal sealed class ReferenceDrag
 {
     private long serial;
-    private string root, target, path, ticket;
+    private string root, target, path, ticket, assetRoot;
     private long sequence;
     private EditorClient client;
     internal bool Armed { get; private set; }
 
-    internal string Frame(long input, string currentRoot, string currentTarget)
+    internal string Frame(long input, string currentRoot, string currentTarget) =>
+        FrameDrop(input, currentRoot, currentTarget)?.Path;
+
+    /// <summary>
+    /// Advances the single per-frame gesture state machine. Returns a non-null drop only on the release
+    /// frame matching the armed ticket, preserving the owning asset root captured when the request was made.
+    /// </summary>
+    internal ReleasedAssetDrop FrameDrop(long input, string currentRoot, string currentTarget)
     {
         if (input == serial && input > 0 && currentRoot == root && currentTarget == target) return null;
-        string drop = Armed && input == -serial && input < 0 && currentRoot == root &&
+        string dropPath = Armed && input == -serial && input < 0 && currentRoot == root &&
             currentTarget == target && client is { Closed: false } ? path : null;
+        string dropRoot = assetRoot;
         Armed = false;
-        ticket = path = null;
+        ticket = path = assetRoot = null;
         client = null;
         // A change of target during a held gesture invalidates even a delayed start.
         if (input > 0 && Math.Abs(serial) == input) serial = -input;
         else serial = input > 0 ? input : 0;
         root = currentRoot;
         target = currentTarget;
-        return drop;
+        if (dropPath == null) return null;
+        return new ReleasedAssetDrop(dropRoot ?? currentRoot, dropPath);
     }
 
-    internal string Request(EditorClient sender, string project, string source, string gesture, string echo)
+    internal string Request(EditorClient sender, string project, string source, string gesture, string echo) =>
+        RequestAsset(sender, project, project, source, gesture, echo);
+
+    /// <summary>
+    /// Ticket handshake for a browser drag. Project identity validates staleness while <paramref name="ownerRoot"/>
+    /// records the asset's real owning root (CAAssets or CAResources in split-root projects).
+    /// </summary>
+    internal string RequestAsset(EditorClient sender, string project, string ownerRoot, string source, string gesture, string echo)
     {
         if (serial <= 0 || target == null || root == null || project != root || sender.Closed ||
             !long.TryParse(gesture, NumberStyles.None, CultureInfo.InvariantCulture, out var id) || id <= 0)
@@ -43,6 +72,7 @@ internal sealed class ReferenceDrag
             sender.LastGesture = sequence = id;
             client = sender;
             path = source;
+            assetRoot = string.IsNullOrWhiteSpace(ownerRoot) ? project : ownerRoot;
             return ticket = Guid.NewGuid().ToString("N");
         }
         if (sender != client || echo != ticket || id != sequence || path != source || Armed)
@@ -52,10 +82,49 @@ internal sealed class ReferenceDrag
     }
 }
 
+/// <summary>
+/// Frame-top unified asset drop session: advances EmbeddedPress exactly once per frame using project identity
+/// plus document target identity, keeping gestures alive even when the Inspector panel is hidden.
+/// </summary>
+internal sealed class AssetDropSession
+{
+    private ReleasedAssetDrop pending;
+    internal ReferenceDrag Drag { get; } = new();
+    internal ReleasedAssetDrop Pending => pending;
+    internal bool HasPending => pending != null;
+
+    internal ReleasedAssetDrop Advance(long embeddedPress, string projectIdentity, string targetIdentity)
+    {
+        pending = Drag.FrameDrop(embeddedPress, projectIdentity, targetIdentity);
+        return pending;
+    }
+
+    internal string RequestTicket(EditorClient client, string projectIdentity, string ownerRoot,
+        string source, string gesture, string echo) =>
+        Drag.RequestAsset(client, projectIdentity, ownerRoot, source, gesture, echo);
+
+    internal ReleasedAssetDrop ConsumePending()
+    {
+        var result = pending;
+        pending = null;
+        return result;
+    }
+
+    internal string ConsumePendingPathForHover(bool hovered) =>
+        hovered ? ConsumePending()?.Path : null;
+
+    internal void Reset()
+    {
+        pending = null;
+        Drag.Frame(0, null, null);
+    }
+}
+
 internal sealed class ReferenceFields
 {
-    internal readonly ReferenceDrag Drag = new();
-    private string root, target, drop, picker, errorField;
+    internal readonly AssetDropSession Session = new();
+    internal ReferenceDrag Drag => Session.Drag;
+    private string root, target, picker, errorField;
     private IReadOnlyList<string> choices;
     private readonly Dictionary<string, (string Key, string Error)> diagnostics = new();
     internal string Error { get; private set; }
@@ -66,6 +135,10 @@ internal sealed class ReferenceFields
 
     internal void Invalidate() => diagnostics.Clear();
 
+    /// <summary>
+    /// Resets field-local interaction state. Does not advance or cancel the unified asset drop session:
+    /// hiding the Inspector only stops field consumption while cross-panel gestures stay alive.
+    /// </summary>
     internal void Begin(IImGui ui, string contentRoot, string identity)
     {
         if (root != contentRoot || target != identity)
@@ -78,8 +151,12 @@ internal sealed class ReferenceFields
         }
         Status = null;
         Hovered = false;
-        drop = Drag.Frame(ui?.EmbeddedPress() ?? 0, root, target);
     }
+
+    /// <summary>Reference fields have priority over Hierarchy/SceneView: only a hovered field consumes the pending drop.</summary>
+    internal string ConsumeDropWhenHovered(bool hovered) => Session.ConsumePendingPathForHover(hovered);
+
+    internal void ResetSession() => Session.Reset();
 
     private static (string Key, string Guid) ParseRefJson(JsonElement current)
     {
@@ -132,11 +209,10 @@ internal sealed class ReferenceFields
         if (ui.ItemHovered())
         {
             Hovered = true;
-            if (drop != null)
+            string dropped = ConsumeDropWhenHovered(true);
+            if (dropped != null)
             {
-                string source = drop;
-                drop = null;
-                Assign(source);
+                Assign(dropped);
                 open = false;
             }
         }

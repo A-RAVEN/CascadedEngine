@@ -79,7 +79,9 @@ namespace Scripting.Managed.Editor
         {
             lock (Document)
             {
-                string ticket = References.Drag.Request(client, root, command.DetailPath, command.Gesture, command.Ticket);
+                string projectIdentity = ResolveProjectIdentity(root);
+                string ticket = References.Session.RequestTicket(
+                    client, projectIdentity, root, command.DetailPath, command.Gesture, command.Ticket);
                 return new { ticket };
             }
         }
@@ -239,7 +241,7 @@ namespace Scripting.Managed.Editor
             int generation = observeLivePlay ? Scene.SceneRuntime.Generation : Document.Generation;
             return preview.Draw(s_scene.Target, (uint)s_scene.Width, (uint)s_scene.Height, out error,
                 Snapshot, generation, Document.Play.Busy ? default : s_lastSceneRect, selected, onSelect, onTransformEdit,
-                CurrentSnapSettings);
+                CurrentSnapSettings, s_sceneCameraSpeed);
         }
         private static bool s_initialized;
         private static bool s_active;
@@ -294,6 +296,9 @@ namespace Scripting.Managed.Editor
         private static ItemRect? s_consoleCollapseRect;
         private static bool s_snapEnabled;
         private static int s_snapPresetIndex = 1; // 0=0.25, 1=0.5, 2=1.0
+        private static float s_sceneCameraSpeed = 1.0f;
+        private static EditorPreferencesStore s_preferences;
+        private static string s_preferencesProjectRoot = string.Empty;
         private static readonly float[] s_snapTranslatePresets = { 0.25f, 0.5f, 1.0f };
         private static readonly float[] s_snapRotatePresets = { 5.0f, 15.0f, 45.0f };
         private static readonly float[] s_snapScalePresets = { 0.05f, 0.1f, 0.25f };
@@ -742,6 +747,11 @@ namespace Scripting.Managed.Editor
             s_shutdown = true;
             s_initialSceneAttempted = false;
             s_initialSceneError = string.Empty;
+            SyncPreferencesFromUi();
+            s_preferences?.Flush();
+            s_preferences = null;
+            s_preferencesProjectRoot = string.Empty;
+            s_sceneCameraSpeed = 1.0f;
             s_showSceneView = s_showGameView = s_showHierarchy = s_showInspector = s_showAssetBrowser = s_showConsole = true;
             s_focusGameFrames = 0;
             s_gamePreset = 0;
@@ -775,7 +785,7 @@ namespace Scripting.Managed.Editor
             EditorConsoleLog.Global.Clear();
             Environment.SetEnvironmentVariable("CASCADED_EDITOR_UI_HANDLE", null);
             FinishPlay();
-            lock (Document) { References.Begin(null, null, null); AssetsPanel.Shutdown(); }
+            lock (Document) { References.Begin(null, null, null); References.ResetSession(); AssetsPanel.Shutdown(); }
             // 资产面板：CEF 关浏览器 + CDP 断开（读数 cef_closed/cef_browser_closed 由面板自己写）。
             CefPanelHost.Shutdown();
             s_shutdownCleanup = CefPanelHost.Active ? "cef-shutdown-partial" : "cef-closed";
@@ -842,6 +852,107 @@ namespace Scripting.Managed.Editor
                     return Path.GetDirectoryName(trimmed);
             }
             return null;
+        }
+
+        private static string ResolveProjectIdentity(string root)
+        {
+            string projectRoot = ResolveEditorProjectRoot(root);
+            if (!string.IsNullOrWhiteSpace(projectRoot))
+            {
+                try { return Path.TrimEndingDirectorySeparator(Path.GetFullPath(projectRoot)); }
+                catch (Exception) { return projectRoot; }
+            }
+            if (string.IsNullOrWhiteSpace(root)) return string.Empty;
+            try { return Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)); }
+            catch (Exception) { return root; }
+        }
+
+        private static void EnsurePreferencesLoaded(string contentRoot)
+        {
+            string projectRoot = ResolveEditorProjectRoot(contentRoot);
+            if (string.IsNullOrWhiteSpace(projectRoot) || !Directory.Exists(projectRoot)) return;
+            string normalized;
+            try { normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(projectRoot)); }
+            catch (Exception) { return; }
+            if (s_preferences != null &&
+                string.Equals(s_preferencesProjectRoot, normalized, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                return;
+            s_preferences?.Flush();
+            s_preferencesProjectRoot = normalized;
+            s_preferences = EditorPreferencesStore.Open(normalized);
+            var data = s_preferences.Current;
+            s_snapEnabled = data.SnapEnabled;
+            s_snapPresetIndex = Math.Clamp(data.SnapPresetIndex, 0, s_snapTranslatePresets.Length - 1);
+            s_sceneCameraSpeed = ViewportNavigation.NormalizeCameraSpeed(data.SceneCameraSpeed);
+            s_consoleShowInfo = data.ConsoleShowInfo;
+            s_consoleShowWarn = data.ConsoleShowWarn;
+            s_consoleShowError = data.ConsoleShowError;
+            s_consoleCollapse = data.ConsoleCollapse;
+            s_consoleFilter = data.ConsoleFilter ?? string.Empty;
+            lock (Document) Document.KeepWorldOnReparent = data.KeepWorldOnReparent;
+            s_showSceneView = data.ShowSceneView;
+            s_showGameView = data.ShowGameView;
+            s_showHierarchy = data.ShowHierarchy;
+            s_showInspector = data.ShowInspector;
+            s_showAssetBrowser = data.ShowAssetBrowser;
+            s_showConsole = data.ShowConsole;
+            if (!string.IsNullOrEmpty(s_preferences.LastWarning))
+            {
+                string warning = "编辑器偏好已安全降级：" + s_preferences.LastWarning;
+                EditorConsoleLog.Global.Record(EditorLogLevel.Warning, "Prefs", warning);
+                Host.LogFromEditor("[偏好] " + warning);
+            }
+        }
+
+        private static EditorPreferencesData CapturePreferences()
+        {
+            bool keepWorld;
+            lock (Document) keepWorld = Document.KeepWorldOnReparent;
+            return new EditorPreferencesData
+            {
+                SchemaVersion = EditorPreferencesData.CurrentSchemaVersion,
+                SnapEnabled = s_snapEnabled,
+                SnapPresetIndex = Math.Clamp(s_snapPresetIndex, 0, s_snapTranslatePresets.Length - 1),
+                SceneCameraSpeed = ViewportNavigation.NormalizeCameraSpeed(s_sceneCameraSpeed),
+                ConsoleShowInfo = s_consoleShowInfo,
+                ConsoleShowWarn = s_consoleShowWarn,
+                ConsoleShowError = s_consoleShowError,
+                ConsoleCollapse = s_consoleCollapse,
+                ConsoleFilter = s_consoleFilter ?? string.Empty,
+                KeepWorldOnReparent = keepWorld,
+                ShowSceneView = s_showSceneView,
+                ShowGameView = s_showGameView,
+                ShowHierarchy = s_showHierarchy,
+                ShowInspector = s_showInspector,
+                ShowAssetBrowser = s_showAssetBrowser,
+                ShowConsole = s_showConsole,
+            };
+        }
+
+        private static void SyncPreferencesFromUi()
+        {
+            if (s_preferences == null) return;
+            long now = Environment.TickCount64;
+            s_preferences.Update(CapturePreferences(), now);
+            s_preferences.Tick(now);
+        }
+
+        /// <summary>
+        /// Routes a released cross-panel asset drop that was not consumed by a hovered Inspector reference field.
+        /// Priority: hovered Hierarchy entity row -> Hierarchy root drop area / SceneView viewport.
+        /// </summary>
+        internal static bool RouteReleasedAssetDrop(ReleasedAssetDrop drop, string hoveredEntityId,
+            bool hierarchyRootHovered, bool sceneViewHovered)
+        {
+            if (drop == null) return false;
+            bool hasRowTarget = !string.IsNullOrWhiteSpace(hoveredEntityId);
+            if (!hasRowTarget && !hierarchyRootHovered && !sceneViewHovered) return false;
+            lock (Document)
+            {
+                bool accepted = Document.DropAssetFromBrowser(drop.AssetRoot, drop.Path, hasRowTarget ? hoveredEntityId : null);
+                if (accepted) AssetsPanel.Deselect();
+                return accepted;
+            }
         }
 
         private static void StartStandaloneExportAsync()
@@ -1247,7 +1358,9 @@ namespace Scripting.Managed.Editor
                             Document.Redo();
                     }
                     s_imgui.Separator();
-                    bool hasSelection = hasDoc && Document.Selection != "-" && Document.Instance.FindEntity(Document.Selection) != null;
+                    Document.PruneSelection();
+                    bool hasSelection = hasDoc && (Document.SelectedIds.Count > 0 ||
+                        (Document.Selection != "-" && Document.Instance.FindEntity(Document.Selection) != null));
                     if (s_imgui.MenuItem("新建空实体", false, !locked && hasDoc))
                     {
                         Document.CreateEmptyEntity();
@@ -1255,12 +1368,12 @@ namespace Scripting.Managed.Editor
                     }
                     if (s_imgui.MenuItem("复制选中实体 (Ctrl+D)", false, !locked && hasSelection && !assetActive))
                     {
-                        Document.DuplicateSelectedEntity();
+                        Document.DuplicateSelectedEntities();
                         AssetsPanel.Deselect();
                     }
                     if (s_imgui.MenuItem("删除选中实体 (Del)", false, !locked && hasSelection && !assetActive))
                     {
-                        Document.DeleteSelectedEntity();
+                        Document.DeleteSelectedEntities();
                         AssetsPanel.Deselect();
                     }
                 }
@@ -1621,6 +1734,11 @@ namespace Scripting.Managed.Editor
                     bool clickStepPreset = s_imgui.Button($"步进:{stepText}##ToolbarSnapStep");
                     s_toolbarSnapStepRect = s_imgui.LastItemRect();
                     if (clickStepPreset) s_snapPresetIndex = (s_snapPresetIndex + 1) % s_snapTranslatePresets.Length;
+
+                    s_imgui.SameLine();
+                    float editedSpeed = s_imgui.SliderFloat("速度##ToolbarCamSpeed", s_sceneCameraSpeed, 0.25f, 20.0f);
+                    if (float.IsFinite(editedSpeed))
+                        s_sceneCameraSpeed = ViewportNavigation.NormalizeCameraSpeed(editedSpeed);
                 }
             }
             s_imgui.EndTopBar();
@@ -1636,7 +1754,13 @@ namespace Scripting.Managed.Editor
             }
             TryOpenInitialScene();
             string contentRoot = ResolveContentRoot();
+            EnsurePreferencesLoaded(contentRoot);
             string defaultScene = Environment.GetEnvironmentVariable("CASCADED_EDITOR_INITIAL_SCENE");
+            // Frame-top single EmbeddedPress advance: project identity + document generation keep gestures alive across panels
+            // (including while the Inspector is hidden). Released drops are consumed later at the end of the frame.
+            string dropProjectIdentity = ResolveProjectIdentity(contentRoot);
+            string dropTargetIdentity = $"{GameAssembly.Instance}:{Document.Generation}";
+            References.Session.Advance(s_imgui.EmbeddedPress(), dropProjectIdentity, dropTargetIdentity);
             DrawMainMenuBar(contentRoot);
             DrawToolbar();
             DrawProjectManagerConfirmIfNeeded(contentRoot);
@@ -1647,9 +1771,17 @@ namespace Scripting.Managed.Editor
                 --s_focusGameFrames;
             }
 
+            string dropHoverEntity = null;
+            bool dropHoverRoot = false;
+            bool sceneDropHovered = false;
             using (Profiler.Scope("Editor.SceneView"))
             {
-                if (s_showSceneView) lock (Document) DrawSceneView(contentRoot, defaultScene);
+                if (s_showSceneView)
+                {
+                    lock (Document) DrawSceneView(contentRoot, defaultScene);
+                    sceneDropHovered = s_hasSceneRect && s_lastSceneRect.visible &&
+                        (s_lastSceneRect.navFlags & 1u) != 0;
+                }
                 else s_windowSceneView = 0;
             }
             using (Profiler.Scope("Editor.GameView"))
@@ -1672,7 +1804,12 @@ namespace Scripting.Managed.Editor
             {
                 if (s_imgui.Begin(HierarchyWindow, 0))
                 {
-                    lock (Document) Document.DrawHierarchy(s_imgui, AssetsPanel.Deselect, contentRoot, defaultScene);
+                    lock (Document)
+                    {
+                        Document.DrawHierarchy(s_imgui, AssetsPanel.Deselect, contentRoot, defaultScene);
+                        dropHoverEntity = Document.HierarchyDropHoveredEntityId;
+                        dropHoverRoot = Document.HierarchyRootDropHovered;
+                    }
                 }
                 s_imgui.End();
                 s_windowHierarchy = 1;
@@ -1771,8 +1908,13 @@ namespace Scripting.Managed.Editor
                 s_windowInspector = 0;
             }
 
+            var unreleasedDrop = References.Session.ConsumePending();
+            if (unreleasedDrop != null)
+                RouteReleasedAssetDrop(unreleasedDrop, dropHoverEntity, dropHoverRoot, sceneDropHovered);
+
             lock (Document) Document.DrawGlobalDialogs(s_imgui, contentRoot);
             ProcessEditorShortcuts(contentRoot);
+            SyncPreferencesFromUi();
             s_draw = 1;
         }
 
@@ -1816,8 +1958,8 @@ namespace Scripting.Managed.Editor
                 if (ctrlZ) Document.Undo();
                 else if (ctrlY) Document.Redo();
                 else if (ctrlS) Document.RequestSave(contentRoot);
-                else if (ctrlD) Document.DuplicateSelectedEntity();
-                else if (del) Document.DeleteSelectedEntity();
+                else if (ctrlD) Document.DuplicateSelectedEntities();
+                else if (del) Document.DeleteSelectedEntities();
             }
         }
 

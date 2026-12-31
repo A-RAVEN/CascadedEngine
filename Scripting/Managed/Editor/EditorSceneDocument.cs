@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using Scripting.Generated.Bindings.GraphicsBackend;
 using Scripting.Generated.Bindings.ImguiDisplay;
 using Scripting.Managed.Assets;
 using Scripting.Managed.Assets.Importers;
@@ -23,6 +24,10 @@ internal sealed class EditorSceneDocument
     private const int FloatingDialogFlags = 32 | 64 | 1024;
 
     private string root, key, selection, error, nextRoot, nextKey;
+    private readonly List<string> selectedOrder = new();
+    private readonly HashSet<string> selectedSet = new(StringComparer.Ordinal);
+    private string selectionAnchor;
+    private float batchOffsetX, batchOffsetY, batchOffsetZ;
     private bool dirty, pending;
     private PendingActionKind pendingKind = PendingActionKind.None;
     private bool saveAsOpen;
@@ -85,6 +90,11 @@ internal sealed class EditorSceneDocument
     internal bool HasSavedKey => !string.IsNullOrEmpty(key);
     internal string Root => root;
     internal string Selection => selection ?? "-";
+    internal IReadOnlyList<string> SelectedIds => selectedOrder;
+    internal string SelectionAnchor => selectionAnchor;
+    internal bool IsSelected(string entityId) => !string.IsNullOrEmpty(entityId) && selectedSet.Contains(entityId);
+    internal string HierarchyDropHoveredEntityId { get; private set; }
+    internal bool HierarchyRootDropHovered { get; private set; }
     internal bool Dirty => dirty;
     internal bool PendingConfirm => pending;
     internal bool SaveAsOpen => saveAsOpen;
@@ -96,7 +106,7 @@ internal sealed class EditorSceneDocument
     internal ItemRect? FirstHierarchyFoldRect { get; private set; }
     internal bool FirstHierarchyFoldCollapsed { get; private set; }
     internal ItemRect? InspectorKeepWorldRect { get; private set; }
-    internal bool KeepWorldOnReparent => keepWorldOnReparent;
+    internal bool KeepWorldOnReparent { get => keepWorldOnReparent; set => keepWorldOnReparent = value; }
     internal string HierarchyFilter { get => hierarchyFilter; set => hierarchyFilter = value ?? string.Empty; }
     internal bool IsHierarchyCollapsed(string entityId) => !string.IsNullOrEmpty(entityId) && collapsedHierarchyIds.Contains(entityId);
     internal void SetHierarchyCollapsed(string entityId, bool collapsed)
@@ -104,6 +114,147 @@ internal sealed class EditorSceneDocument
         if (string.IsNullOrEmpty(entityId)) return;
         if (collapsed) collapsedHierarchyIds.Add(entityId);
         else collapsedHierarchyIds.Remove(entityId);
+    }
+
+    private bool EntityExists(string entityId) =>
+        !string.IsNullOrEmpty(entityId) && Instance != null && Instance.FindEntity(entityId) != null;
+
+    internal void SetSingleSelection(string entityId)
+    {
+        string id = EntityExists(entityId) ? entityId : null;
+        selectedOrder.Clear();
+        selectedSet.Clear();
+        if (id != null)
+        {
+            selectedOrder.Add(id);
+            selectedSet.Add(id);
+        }
+        selection = id;
+        selectionAnchor = id;
+    }
+
+    internal void ClearSelection() => SetSingleSelection(null);
+
+    /// <summary>Removes stale IDs from the selection set (run after Undo/Redo, scene switches or mutations).</summary>
+    internal void PruneSelection()
+    {
+        for (int i = selectedOrder.Count - 1; i >= 0; --i)
+        {
+            string id = selectedOrder[i];
+            if (!EntityExists(id))
+            {
+                selectedOrder.RemoveAt(i);
+                selectedSet.Remove(id);
+            }
+        }
+        selectedSet.Clear();
+        foreach (string id in selectedOrder) selectedSet.Add(id);
+        if (!string.IsNullOrEmpty(selection) && selectedSet.Contains(selection))
+        {
+            // primary stays inside the surviving set
+        }
+        else if (EntityExists(selection))
+        {
+            selectedOrder.Add(selection);
+            selectedSet.Add(selection);
+        }
+        else
+        {
+            selection = selectedOrder.Count > 0 ? selectedOrder[^1] : null;
+        }
+        if (string.IsNullOrEmpty(selectionAnchor) || !EntityExists(selectionAnchor))
+            selectionAnchor = selection;
+    }
+
+    internal static List<string> GetTopLevelSelectedRoots(SceneModel scene, IReadOnlyCollection<string> ids)
+    {
+        var result = new List<string>();
+        if (scene == null || ids == null || ids.Count == 0) return result;
+        var selected = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string id in ids)
+            if (!string.IsNullOrEmpty(id) && scene.FindEntity(id) != null)
+                selected.Add(id);
+        if (selected.Count == 0) return result;
+        var snapshot = SceneParentLinks.BuildHierarchySnapshot(scene);
+        foreach (var entity in scene.Entities)
+        {
+            if (entity == null || !selected.Contains(entity.Id)) continue;
+            bool hasSelectedAncestor = false;
+            var visited = new HashSet<string>(StringComparer.Ordinal) { entity.Id };
+            string cursor = entity.Id;
+            while (snapshot.EffectiveParentByChild.TryGetValue(cursor, out string parent) &&
+                   !string.IsNullOrEmpty(parent))
+            {
+                if (selected.Contains(parent))
+                {
+                    hasSelectedAncestor = true;
+                    break;
+                }
+                if (!visited.Add(parent)) break;
+                cursor = parent;
+            }
+            if (!hasSelectedAncestor) result.Add(entity.Id);
+        }
+        return result;
+    }
+
+    internal void ApplyHierarchyClick(string entityId, uint modifiers)
+    {
+        if (!EntityExists(entityId)) return;
+        uint mods = modifiers & 7u;
+        bool ctrl = (mods & 1u) != 0;
+        bool shift = (mods & 2u) != 0;
+        if (shift)
+        {
+            var rows = ComputeHierarchyDisplayRows();
+            int clickedIndex = -1;
+            int anchorIndex = -1;
+            for (int i = 0; i < rows.Count; ++i)
+            {
+                string id = rows[i].Entity?.Id;
+                if (string.Equals(id, entityId, StringComparison.Ordinal)) clickedIndex = i;
+                if (!string.IsNullOrEmpty(selectionAnchor) &&
+                    string.Equals(id, selectionAnchor, StringComparison.Ordinal)) anchorIndex = i;
+            }
+            if (clickedIndex < 0) return;
+            if (anchorIndex < 0)
+            {
+                SetSingleSelection(entityId);
+                return;
+            }
+            int lo = Math.Min(anchorIndex, clickedIndex);
+            int hi = Math.Max(anchorIndex, clickedIndex);
+            selectedOrder.Clear();
+            selectedSet.Clear();
+            for (int i = lo; i <= hi; ++i)
+            {
+                string id = rows[i].Entity.Id;
+                selectedOrder.Add(id);
+                selectedSet.Add(id);
+            }
+            selection = entityId;
+            // Keep selectionAnchor unchanged so repeated Shift+Click adjusts the range continuously.
+            return;
+        }
+        if (ctrl)
+        {
+            if (selectedSet.Contains(entityId))
+            {
+                selectedSet.Remove(entityId);
+                selectedOrder.Remove(entityId);
+                if (string.Equals(selection, entityId, StringComparison.Ordinal))
+                    selection = selectedOrder.Count > 0 ? selectedOrder[^1] : null;
+            }
+            else
+            {
+                selectedOrder.Add(entityId);
+                selectedSet.Add(entityId);
+                selection = entityId;
+            }
+            selectionAnchor = entityId;
+            return;
+        }
+        SetSingleSelection(entityId);
     }
 
     internal List<(Entity Entity, int Depth)> ComputeHierarchyDisplayRows()
@@ -191,7 +342,7 @@ internal sealed class EditorSceneDocument
                     var e = created[i];
                     ops.Add(new EntityLifecycleOp(GetScene, OnHistoryMutationApplied, e.Id, startIndex + i, null, SceneCodec.EncodeEntity(e)));
                 }
-                selection = created[0].Id;
+                SetSingleSelection(created[0].Id);
                 RecordTransaction("实例化子场景", ops, beforeSel);
             }
             error = null;
@@ -225,7 +376,7 @@ internal sealed class EditorSceneDocument
         int meshIdx = Instance.Entities.Count;
         Entity entity = Instance.AddEntity(Path.GetFileNameWithoutExtension(path));
         entity.MeshRenderer = renderer;
-        selection = entity.Id;
+        SetSingleSelection(entity.Id);
         RecordTransaction("添加网格", new IUndoOperation[]
         {
             new EntityLifecycleOp(GetScene, OnHistoryMutationApplied, entity.Id, meshIdx, null, SceneCodec.EncodeEntity(entity))
@@ -346,6 +497,7 @@ internal sealed class EditorSceneDocument
             root = newRoot;
             key = null;
             selection = error = previewEditEntityId = null;
+            ClearSelection();
             preEditOverrides = null;
             dirty = true;
             pending = preEditDirty = saveAsOpen = pendingAfterSaveAs = saveSubSceneOpen = false;
@@ -386,6 +538,7 @@ internal sealed class EditorSceneDocument
         root = kind == PendingActionKind.Open ? newRoot : null;
         key = kind == PendingActionKind.Open ? newKey : null;
         selection = error = previewEditEntityId = null;
+        ClearSelection();
         preEditOverrides = null;
         dirty = pending = preEditDirty = saveAsOpen = pendingAfterSaveAs = saveSubSceneOpen = false;
         saveSubSceneEntityId = null;
@@ -472,9 +625,10 @@ internal sealed class EditorSceneDocument
         CancelActivePreviewEditIfAny();
         if (!history.TryUndo(out var step))
             return false;
-        selection = step.BeforeSelection != null && Instance.FindEntity(step.BeforeSelection) != null
+        SetSingleSelection(step.BeforeSelection != null && Instance.FindEntity(step.BeforeSelection) != null
             ? step.BeforeSelection
-            : null;
+            : null);
+        PruneSelection();
         dirty = !history.IsAtSavedBaseline;
         error = null;
         return true;
@@ -487,9 +641,10 @@ internal sealed class EditorSceneDocument
         CancelActivePreviewEditIfAny();
         if (!history.TryRedo(out var step))
             return false;
-        selection = step.AfterSelection != null && Instance.FindEntity(step.AfterSelection) != null
+        SetSingleSelection(step.AfterSelection != null && Instance.FindEntity(step.AfterSelection) != null
             ? step.AfterSelection
-            : null;
+            : null);
+        PruneSelection();
         dirty = !history.IsAtSavedBaseline;
         error = null;
         return true;
@@ -534,7 +689,7 @@ internal sealed class EditorSceneDocument
         string name = GenerateUniqueEntityName(preferredName);
         int idx = Instance.Entities.Count;
         var entity = Instance.AddEntity(name);
-        selection = entity.Id;
+        SetSingleSelection(entity.Id);
         componentInspector.Reset();
         scriptInspector.Reset();
         RecordTransaction("新建空实体", new IUndoOperation[]
@@ -561,7 +716,7 @@ internal sealed class EditorSceneDocument
 
         int insertIdx = srcIdx + 1;
         Instance.InsertEntityAt(insertIdx, clone);
-        selection = clone.Id;
+        SetSingleSelection(clone.Id);
         componentInspector.Reset();
         scriptInspector.Reset();
         RecordTransaction("复制实体", new IUndoOperation[]
@@ -608,9 +763,546 @@ internal sealed class EditorSceneDocument
         selection = Instance.Entities.Count == 0
             ? null
             : Instance.Entities[Math.Min(removedIdx, Instance.Entities.Count - 1)]?.Id;
+        SetSingleSelection(selection);
         componentInspector.Reset();
         scriptInspector.Reset();
         RecordTransaction("删除实体", ops, beforeSel);
+        return true;
+    }
+
+    private sealed class ReparentPlan
+    {
+        internal Entity Entity;
+        internal string NormParent;
+        internal SceneComponentData BeforeComp;
+        internal SceneComponentData AfterComp;
+        internal string CurrentParent;
+        internal float3 BeforePos, BeforeRot, BeforeScale;
+        internal float3 AfterPos, AfterRot, AfterScale;
+        internal string[] BeforeOverrides;
+        internal bool Unchanged;
+    }
+
+    private static bool SameFloat3(float3 a, float3 b) => a.x == b.x && a.y == b.y && a.z == b.z;
+
+    private bool RejectDrop(string message)
+    {
+        error = message;
+        if (!string.IsNullOrWhiteSpace(message))
+            EditorConsoleLog.Global.Record(EditorLogLevel.Warning, "Scene", message);
+        return false;
+    }
+
+    private void RollbackAddedEntities(IReadOnlyList<Entity> created)
+    {
+        if (Instance == null || created == null) return;
+        for (int i = created.Count - 1; i >= 0; --i)
+        {
+            var entity = created[i];
+            if (entity != null) Instance.RemoveEntityById(entity.Id, out _, out _);
+        }
+    }
+
+    /// <summary>Stage-1 pure validation/planning for reparenting one entity (no scene mutation).</summary>
+    private bool TryPlanReparent(Entity entity, string normParent, bool keepWorldTransform, out ReparentPlan plan)
+    {
+        plan = null;
+        if (Instance == null || entity == null) return false;
+        if (!SceneParentLinks.CanEditParentComponent(entity, SceneComponentRegistry.Active, out string editErr))
+        {
+            ReportError(editErr);
+            return false;
+        }
+        var beforeComp = entity.FindComponent(SceneParentLinks.ComponentId);
+        string currentParent = SceneParentLinks.ReadParentId(entity);
+        bool sameParent = string.Equals(currentParent, normParent, StringComparison.Ordinal) &&
+            ((string.IsNullOrEmpty(normParent) && beforeComp == null) ||
+             (!string.IsNullOrEmpty(normParent) && beforeComp != null));
+        entity.Transform ??= Transform.Identity();
+        var beforePos = entity.Transform.Position;
+        var beforeRot = entity.Transform.Rotation;
+        var beforeScale = entity.Transform.Scale;
+        var afterPos = beforePos;
+        var afterRot = beforeRot;
+        var afterScale = beforeScale;
+        if (keepWorldTransform && !sameParent)
+        {
+            if (!SceneTransformMath.TryComputeLocalTransformForReparent(
+                    Instance, entity.Id, normParent,
+                    out afterPos, out afterRot, out afterScale, out string mathErr))
+            {
+                ReportError(mathErr);
+                return false;
+            }
+        }
+        SceneComponentData afterComp;
+        try
+        {
+            afterComp = string.IsNullOrEmpty(normParent)
+                ? null
+                : SceneParentLinks.CreateOrUpdateParentComponent(entity, normParent, SceneComponentRegistry.Active);
+        }
+        catch (Exception ex)
+        {
+            ReportError(ex.Message);
+            return false;
+        }
+        plan = new ReparentPlan
+        {
+            Entity = entity,
+            NormParent = normParent,
+            BeforeComp = beforeComp,
+            AfterComp = afterComp,
+            CurrentParent = currentParent,
+            BeforePos = beforePos,
+            BeforeRot = beforeRot,
+            BeforeScale = beforeScale,
+            AfterPos = afterPos,
+            AfterRot = afterRot,
+            AfterScale = afterScale,
+            BeforeOverrides = SceneUndoHelpers.SnapshotOverrides(entity),
+            Unchanged = sameParent,
+        };
+        return true;
+    }
+
+    /// <summary>Stage-2 applies a validated reparent plan and returns its O(1) delta undo op.</summary>
+    private ReparentDeltaOp ApplyReparentPlanAndCreateOp(ReparentPlan plan)
+    {
+        var entity = plan.Entity;
+        entity.Transform ??= Transform.Identity();
+        entity.SetRawComponent(SceneParentLinks.ComponentId, plan.AfterComp);
+        entity.Transform.Position = plan.AfterPos;
+        entity.Transform.Rotation = plan.AfterRot;
+        entity.Transform.Scale = plan.AfterScale;
+        if (entity.SceneInstance != null)
+        {
+            if (plan.AfterComp == null)
+                SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.ComponentRemoved(SceneParentLinks.ComponentId));
+            else
+                SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.Component(SceneParentLinks.ComponentId));
+            if (!SameFloat3(plan.BeforePos, plan.AfterPos))
+                SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.TransformPosition);
+            if (!SameFloat3(plan.BeforeRot, plan.AfterRot))
+                SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.TransformRotation);
+            if (!SameFloat3(plan.BeforeScale, plan.AfterScale))
+                SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.TransformScale);
+        }
+        string[] afterOverrides = SceneUndoHelpers.SnapshotOverrides(entity);
+        return new ReparentDeltaOp(
+            GetScene, OnHistoryMutationApplied, entity.Id,
+            plan.BeforeComp, plan.BeforePos, plan.BeforeRot, plan.BeforeScale, plan.BeforeOverrides,
+            plan.AfterComp, plan.AfterPos, plan.AfterRot, plan.AfterScale, afterOverrides);
+    }
+
+    private string ResolveAssetsRootForMeshRead(string assetRoot)
+    {
+        string trimmed = Path.TrimEndingDirectorySeparator(Path.GetFullPath(assetRoot));
+        if (string.Equals(Path.GetFileName(trimmed), "CAResources", StringComparison.OrdinalIgnoreCase))
+        {
+            string parent = Path.GetDirectoryName(trimmed);
+            if (!string.IsNullOrEmpty(parent))
+            {
+                string sibling = Path.Combine(parent, "CAAssets");
+                if (Directory.Exists(sibling)) return sibling;
+            }
+        }
+        return trimmed;
+    }
+
+    /// <summary>
+    /// Drops an asset-browser asset onto the Hierarchy or SceneView. Supports .scene (with cycle guard and
+    /// optional parent attach preserving SyncScene overrides), .mesh (incl. sourceless artifacts, MeshGuid filled)
+    /// and split-root .obj. Each accepted drop is one atomic UndoHistory transaction; unsupported/blocked drops
+    /// leave entities, history and Dirty untouched.
+    /// </summary>
+    internal bool DropAssetFromBrowser(string assetRoot, string assetPath, string targetParentId)
+    {
+        if (Instance == null) return RejectDrop("请先打开场景");
+        if (Play.Busy) return RejectDrop("试玩期间不可拖放实例化资产");
+        if (pending || saveAsOpen || saveSubSceneOpen)
+            return RejectDrop("当前有未完成的场景操作，暂不可拖放实例化资产");
+        if (string.IsNullOrWhiteSpace(assetRoot) || !Directory.Exists(assetRoot))
+            return RejectDrop("资产根不可用：" + (assetRoot ?? string.Empty));
+        if (string.IsNullOrWhiteSpace(assetPath) || !MeshRenderer.ValidMeshPath(assetPath))
+            return RejectDrop("非法资产路径：" + (assetPath ?? string.Empty));
+        string normPath = assetPath.Trim().Replace('\\', '/');
+        string ext = Path.GetExtension(normPath).ToLowerInvariant();
+        if (ext != ".scene" && ext != ".mesh" && ext != ".obj")
+            return RejectDrop("不支持直接拖放实例化该资产类型：" + normPath);
+        string normParent = SceneParentLinks.NormalizeParentId(targetParentId);
+        if (!string.IsNullOrEmpty(normParent) && Instance.FindEntity(normParent) == null)
+            return RejectDrop("目标父实体不存在：" + normParent);
+        if (ext == ".scene") return DropSceneAsset(assetRoot, normPath, normParent);
+        return DropMeshAsset(assetRoot, normPath, ext == ".obj", normParent);
+    }
+
+    private bool DropSceneAsset(string assetRoot, string normPath, string normParent)
+    {
+        string full;
+        try { full = AssetDatabase.ContentPath(assetRoot, normPath); }
+        catch (Exception ex) { return RejectDrop("非法场景路径：" + ex.Message); }
+        if (!File.Exists(full)) return RejectDrop("找不到拖放的场景文件：" + normPath);
+        SceneModel sourceScene;
+        try { sourceScene = SceneCodec.Load(full); }
+        catch (Exception ex) { return RejectDrop("读取子场景失败：" + ex.Message); }
+        int startIndex = Instance.Entities.Count;
+        string beforeSel = selection;
+        IReadOnlyList<Entity> created;
+        try
+        {
+            created = SceneInstancing.Instantiate(
+                Instance, sourceScene, normPath, rootOffset: null,
+                contentRoot: assetRoot, index: null, targetScenePath: key);
+        }
+        catch (Exception ex) { return RejectDrop(ex.Message); }
+        if (created.Count == 0)
+        {
+            RollbackAddedEntities(created);
+            return RejectDrop("子场景不包含可实例化实体：" + normPath);
+        }
+        var createdIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var e in created) if (e != null) createdIds.Add(e.Id);
+        var roots = new List<Entity>();
+        foreach (var e in created)
+        {
+            if (e == null) continue;
+            string pid = SceneParentLinks.ReadParentId(e);
+            if (string.IsNullOrEmpty(pid) || !createdIds.Contains(pid)) roots.Add(e);
+        }
+        // Compute every parent attach plan BEFORE mutating the new entities; any failure rolls back cleanly.
+        var plans = new List<ReparentPlan>();
+        if (!string.IsNullOrEmpty(normParent))
+        {
+            foreach (var root in roots)
+            {
+                if (!TryPlanReparent(root, normParent, keepWorldOnReparent, out var plan))
+                {
+                    RollbackAddedEntities(created);
+                    return false;
+                }
+                plans.Add(plan);
+            }
+        }
+        CancelActivePreviewEditIfAny();
+        var ops = new List<IUndoOperation>(created.Count);
+        foreach (var plan in plans) ApplyReparentPlanAndCreateOp(plan);
+        for (int i = 0; i < created.Count; ++i)
+            ops.Add(new EntityLifecycleOp(GetScene, OnHistoryMutationApplied, created[i].Id, startIndex + i, null, SceneCodec.EncodeEntity(created[i])));
+        componentInspector.Reset();
+        scriptInspector.Reset();
+        SetSingleSelection(roots.Count > 0 ? roots[0].Id : created[0].Id);
+        RecordTransaction("拖放实例化子场景", ops, beforeSel);
+        return true;
+    }
+
+    private bool DropMeshAsset(string assetRoot, string normPath, bool isObjSource, string normParent)
+    {
+        string full;
+        try { full = AssetDatabase.ContentPath(assetRoot, normPath); }
+        catch (Exception ex) { return RejectDrop("非法网格路径：" + ex.Message); }
+        if (!File.Exists(full)) return RejectDrop("找不到拖放的网格资产：" + normPath);
+        string mesh = isObjSource
+            ? SourceImporterEnvironment.MirrorPath(normPath, ".obj", ".mesh")
+            : normPath;
+        if (!MeshRenderer.ValidMeshPath(mesh))
+            return RejectDrop("非法网格产物路径：" + mesh);
+        string assetsRoot = ResolveAssetsRootForMeshRead(assetRoot);
+        try
+        {
+            if (AssetDatabase.TryGetCurrent(out var currentDb))
+            {
+                currentDb.ReadMeshTriangles(mesh);
+            }
+            else if (isObjSource)
+            {
+                string meshFull = AssetDatabase.ContentPath(assetsRoot, mesh);
+                if (!File.Exists(meshFull))
+                    return RejectDrop("找不到 .obj 对应的镜像网格产物：" + mesh);
+                Mesh.ExpandTriangles(Mesh.Parse(File.ReadAllBytes(meshFull), mesh), mesh);
+            }
+            else
+            {
+                Mesh.ExpandTriangles(Mesh.Parse(File.ReadAllBytes(full), mesh), mesh);
+            }
+        }
+        catch (Exception ex) { return RejectDrop("网格读取失败：" + ex.Message); }
+        MeshRenderer renderer;
+        try { renderer = GameAssembly.CreateEditorMesh(mesh); }
+        catch (Exception ex) { return RejectDrop("无法创建网格渲染组件：" + ex.Message); }
+        string meshGuid = TryLookupArtifactGuid(assetsRoot, mesh);
+        if (!string.IsNullOrEmpty(meshGuid) && string.IsNullOrEmpty(renderer.MeshGuid))
+            renderer.MeshGuid = meshGuid;
+        int meshIdx = Instance.Entities.Count;
+        string beforeSel = selection;
+        CancelActivePreviewEditIfAny();
+        Entity entity = Instance.AddEntity(Path.GetFileNameWithoutExtension(normPath));
+        entity.MeshRenderer = renderer;
+        if (!string.IsNullOrEmpty(normParent))
+        {
+            if (!TryPlanReparent(entity, normParent, keepWorldOnReparent, out var plan))
+            {
+                Instance.RemoveEntityById(entity.Id, out _, out _);
+                return false;
+            }
+            ApplyReparentPlanAndCreateOp(plan);
+        }
+        componentInspector.Reset();
+        scriptInspector.Reset();
+        SetSingleSelection(entity.Id);
+        RecordTransaction("拖放实例化网格", new IUndoOperation[]
+        {
+            new EntityLifecycleOp(GetScene, OnHistoryMutationApplied, entity.Id, meshIdx, null, SceneCodec.EncodeEntity(entity))
+        }, beforeSel);
+        return true;
+    }
+
+    internal bool DeleteSelectedEntities()
+    {
+        if (Instance == null || Play.Busy || pending || saveAsOpen || saveSubSceneOpen)
+            return false;
+        PruneSelection();
+        var ids = new List<string>(selectedOrder);
+        if (ids.Count == 0) return false;
+        if (ids.Count == 1) return DeleteSelectedEntity();
+        foreach (string id in ids)
+            if (Instance.FindEntity(id) == null) return false;
+        CancelActivePreviewEditIfAny();
+        string beforeSel = selection;
+        var deleteSet = new HashSet<string>(ids, StringComparer.Ordinal);
+        var ops = new List<IUndoOperation>();
+        // Clean dangling transform.parent on surviving children inside the same atomic transaction.
+        foreach (var candidate in Instance.Entities)
+        {
+            if (candidate == null || deleteSet.Contains(candidate.Id)) continue;
+            var parentComp = candidate.FindComponent(SceneParentLinks.ComponentId);
+            if (parentComp == null) continue;
+            string pid = SceneParentLinks.ReadParentId(candidate);
+            if (!string.IsNullOrEmpty(pid) && deleteSet.Contains(pid))
+            {
+                string[] beforeOv = SceneUndoHelpers.SnapshotOverrides(candidate);
+                candidate.SetRawComponent(SceneParentLinks.ComponentId, null);
+                SceneInstancing.MarkOverride(candidate, SceneInstanceOverrides.ComponentRemoved(SceneParentLinks.ComponentId));
+                string[] afterOv = SceneUndoHelpers.SnapshotOverrides(candidate);
+                ops.Add(new ComponentDeltaOp(GetScene, OnHistoryMutationApplied, candidate.Id, SceneParentLinks.ComponentId, parentComp, beforeOv, null, afterOv));
+            }
+        }
+        var removed = new List<(string Id, int Index, byte[] Bytes)>();
+        for (int i = Instance.Entities.Count - 1; i >= 0; --i)
+        {
+            var e = Instance.Entities[i];
+            if (e != null && deleteSet.Contains(e.Id))
+                removed.Add((e.Id, i, SceneCodec.EncodeEntity(e)));
+        }
+        int minRemovedIdx = Instance.Entities.Count;
+        foreach (var item in removed)
+        {
+            Instance.RemoveEntityById(item.Id, out int removedIdx, out _);
+            if (item.Index < minRemovedIdx) minRemovedIdx = item.Index;
+            ops.Add(new EntityLifecycleOp(GetScene, OnHistoryMutationApplied, item.Id, item.Index, item.Bytes, null));
+        }
+        string fallback = Instance.Entities.Count == 0
+            ? null
+            : Instance.Entities[Math.Min(minRemovedIdx >= 0 ? minRemovedIdx : 0, Instance.Entities.Count - 1)]?.Id;
+        SetSingleSelection(fallback);
+        componentInspector.Reset();
+        scriptInspector.Reset();
+        RecordTransaction("批量删除实体", ops, beforeSel);
+        return true;
+    }
+
+    private string GenerateUniqueEntityNameWithSet(string baseName, HashSet<string> existing)
+    {
+        string clean = string.IsNullOrWhiteSpace(baseName) ? "Entity" : baseName.Trim();
+        if (!existing.Contains(clean)) return clean;
+        for (int n = 2; n < 1000000; ++n)
+        {
+            string cand = $"{clean} ({n})";
+            if (!existing.Contains(cand)) return cand;
+        }
+        return clean + "_" + Guid.NewGuid().ToString("N")[..6];
+    }
+
+    internal bool DuplicateSelectedEntities()
+    {
+        if (Instance == null || Play.Busy || pending || saveAsOpen || saveSubSceneOpen)
+            return false;
+        PruneSelection();
+        var selectedNow = new List<string>(selectedOrder);
+        if (selectedNow.Count == 0) return false;
+        if (selectedNow.Count == 1) return DuplicateSelectedEntity() != null;
+        var topRoots = GetTopLevelSelectedRoots(Instance, selectedNow);
+        if (topRoots.Count == 0) return false;
+        CancelActivePreviewEditIfAny();
+        string beforeSel = selection;
+        var topRootSet = new HashSet<string>(topRoots, StringComparer.Ordinal);
+        var snapshot = SceneParentLinks.BuildHierarchySnapshot(Instance);
+        var cloneSet = new HashSet<string>(StringComparer.Ordinal);
+        var stack = new Stack<string>();
+        foreach (string rootId in topRoots) stack.Push(rootId);
+        while (stack.Count > 0)
+        {
+            string current = stack.Pop();
+            if (!cloneSet.Add(current)) continue;
+            if (snapshot.ChildrenByParent.TryGetValue(current, out var children))
+                for (int i = children.Count - 1; i >= 0; --i)
+                    if (children[i] != null) stack.Push(children[i].Id);
+        }
+        var sources = new List<Entity>();
+        foreach (var e in Instance.Entities)
+            if (e != null && cloneSet.Contains(e.Id)) sources.Add(e);
+        if (sources.Count == 0) return false;
+        var idMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var src in sources) idMap[src.Id] = Guid.NewGuid().ToString("D");
+        var originalParents = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var src in sources) originalParents[src.Id] = SceneParentLinks.ReadParentId(src);
+        var extraNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var e in Instance.Entities)
+            if (!string.IsNullOrEmpty(e?.Name)) extraNames.Add(e.Name);
+        int startIndex = Instance.Entities.Count;
+        var clones = new List<Entity>(sources.Count);
+        foreach (var src in sources)
+        {
+            var clone = SceneCodec.DecodeEntity(SceneCodec.EncodeEntity(src), src.Id);
+            clone.Id = idMap[src.Id];
+            string baseName = (string.IsNullOrWhiteSpace(src.Name) ? "Entity" : src.Name) +
+                (topRootSet.Contains(src.Id) ? " Copy" : string.Empty);
+            clone.Name = GenerateUniqueEntityNameWithSet(baseName, extraNames);
+            extraNames.Add(clone.Name);
+            clone.SceneInstance = null;
+            string parentId = originalParents[src.Id];
+            if (!string.IsNullOrEmpty(parentId) && idMap.TryGetValue(parentId, out string mappedParent))
+            {
+                var comp = SceneParentLinks.CreateOrUpdateParentComponent(clone, mappedParent, SceneComponentRegistry.Active);
+                clone.SetRawComponent(SceneParentLinks.ComponentId, comp);
+            }
+            clones.Add(clone);
+        }
+        var ops = new List<IUndoOperation>(clones.Count);
+        for (int i = 0; i < clones.Count; ++i)
+        {
+            var clone = clones[i];
+            int idx = startIndex + i;
+            Instance.InsertEntityAt(idx, clone);
+            ops.Add(new EntityLifecycleOp(GetScene, OnHistoryMutationApplied, clone.Id, idx, null, SceneCodec.EncodeEntity(clone)));
+        }
+        selectedOrder.Clear();
+        selectedSet.Clear();
+        foreach (var clone in clones)
+        {
+            selectedOrder.Add(clone.Id);
+            selectedSet.Add(clone.Id);
+        }
+        string primary = topRoots.Count > 0 && idMap.TryGetValue(topRoots[0], out string firstClone) ? firstClone : clones[0].Id;
+        selection = primary;
+        selectionAnchor = primary;
+        componentInspector.Reset();
+        scriptInspector.Reset();
+        RecordTransaction("批量复制实体", ops, beforeSel);
+        return true;
+    }
+
+    internal bool ReparentEntities(IReadOnlyList<string> ids, string targetParentId, bool keepWorldTransform = true)
+    {
+        if (Instance == null || Play.Busy || pending || saveAsOpen || saveSubSceneOpen)
+            return false;
+        if (ids == null || ids.Count == 0) return false;
+        var unique = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string raw in ids)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                ReportError("实体 ID 不能为空");
+                return false;
+            }
+            string id = raw.Trim();
+            if (Instance.FindEntity(id) == null)
+            {
+                ReportError("实体不存在：" + id);
+                return false;
+            }
+            if (seen.Add(id)) unique.Add(id);
+        }
+        if (unique.Count == 0) return false;
+        var topRoots = GetTopLevelSelectedRoots(Instance, unique);
+        if (topRoots.Count == 0) return false;
+        if (topRoots.Count == 1) return ReparentEntity(topRoots[0], targetParentId, keepWorldTransform);
+        string normParent = SceneParentLinks.NormalizeParentId(targetParentId);
+        if (!string.IsNullOrEmpty(normParent) && Instance.FindEntity(normParent) == null)
+        {
+            ReportError($"目标父实体不存在：{normParent}");
+            return false;
+        }
+        var movingSet = new HashSet<string>(topRoots, StringComparer.Ordinal);
+        if (!string.IsNullOrEmpty(normParent) && movingSet.Contains(normParent))
+        {
+            ReportError("不能将实体挂到选中实体或其自身下（会形成父子环路）。");
+            return false;
+        }
+        // Stage 1: validate every entity (cycle + TRS shear) without mutating anything.
+        var plans = new List<ReparentPlan>(topRoots.Count);
+        foreach (string id in topRoots)
+        {
+            if (SceneParentLinks.WouldCreateCycle(Instance, id, normParent))
+            {
+                ReportError("不能将实体挂到自身或其后代下（会形成父子环路）。");
+                return false;
+            }
+            if (!TryPlanReparent(Instance.FindEntity(id), normParent, keepWorldTransform, out var plan))
+                return false;
+            plans.Add(plan);
+        }
+        bool anyChange = false;
+        foreach (var plan in plans)
+            if (!plan.Unchanged) anyChange = true;
+        if (!anyChange) return false;
+        CancelActivePreviewEditIfAny();
+        var ops = new List<IUndoOperation>(plans.Count);
+        foreach (var plan in plans) ops.Add(ApplyReparentPlanAndCreateOp(plan));
+        choosingParent = false;
+        ClearError();
+        RecordTransaction(string.IsNullOrEmpty(normParent) ? "批量脱离父级" : "批量调整父子层级", ops);
+        return true;
+    }
+
+    internal bool ApplyBatchPositionOffset(float dx, float dy, float dz)
+    {
+        if (Instance == null || Play.Busy || pending || saveAsOpen || saveSubSceneOpen)
+            return false;
+        if (!float.IsFinite(dx) || !float.IsFinite(dy) || !float.IsFinite(dz))
+        {
+            ReportError("批量位移必须为有限数值");
+            return false;
+        }
+        PruneSelection();
+        var ids = new List<string>(selectedOrder);
+        if (ids.Count == 0) return false;
+        if (dx == 0f && dy == 0f && dz == 0f) return false;
+        CancelActivePreviewEditIfAny();
+        var ops = new List<IUndoOperation>(ids.Count);
+        foreach (string id in ids)
+        {
+            var entity = Instance.FindEntity(id);
+            if (entity == null) continue;
+            entity.Transform ??= Transform.Identity();
+            var beforePos = entity.Transform.Position;
+            var rot = entity.Transform.Rotation;
+            var scl = entity.Transform.Scale;
+            string[] beforeOv = SceneUndoHelpers.SnapshotOverrides(entity);
+            var nextPos = SceneValues.Vec(beforePos.x + dx, beforePos.y + dy, beforePos.z + dz);
+            entity.Transform.Position = nextPos;
+            if (entity.SceneInstance != null)
+                SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.TransformPosition);
+            string[] afterOv = SceneUndoHelpers.SnapshotOverrides(entity);
+            ops.Add(new TransformDeltaOp(GetScene, OnHistoryMutationApplied, id,
+                beforePos, rot, scl, beforeOv,
+                nextPos, rot, scl, afterOv));
+        }
+        if (ops.Count == 0) return false;
+        componentInspector.Reset();
+        scriptInspector.Reset();
+        RecordTransaction("批量偏移实体", ops);
         return true;
     }
 
@@ -1158,12 +1850,12 @@ internal sealed class EditorSceneDocument
         history.BreakMergeChain();
         if (string.IsNullOrWhiteSpace(entityId))
         {
-            selection = null;
+            ClearSelection();
             return true;
         }
         var entity = Instance.FindEntity(entityId);
         if (entity == null) return false;
-        selection = entity.Id;
+        SetSingleSelection(entity.Id);
         onSelected?.Invoke();
         return true;
     }
@@ -1394,6 +2086,8 @@ internal sealed class EditorSceneDocument
         EmptyOpenDefaultRect = null;
         FirstHierarchyFoldRect = null;
         FirstHierarchyFoldCollapsed = false;
+        HierarchyDropHoveredEntityId = null;
+        HierarchyRootDropHovered = false;
         if (Instance == null)
         {
             ui.Text("当前未打开场景");
@@ -1486,11 +2180,14 @@ internal sealed class EditorSceneDocument
                     : tree.ConflictEntityIds.Contains(entity.Id) ? " [冲突]"
                     : string.Empty;
 
-                if (ui.Selectable((entity.Name ?? string.Empty) + suffix + "##" + entity.Id, entity.Id == selection) && !pending && !Play.Busy)
+                bool clickedRow = ui.Selectable((entity.Name ?? string.Empty) + suffix + "##" + entity.Id, IsSelected(entity.Id));
+                if (ui.ItemHovered() && !locked)
+                    HierarchyDropHoveredEntityId = entity.Id;
+                if (clickedRow && !pending && !Play.Busy)
                 {
                     CancelActivePreviewEditIfAny();
                     history.BreakMergeChain();
-                    selection = entity.Id;
+                    ApplyHierarchyClick(entity.Id, ui.KeyModifiers());
                     choosingParent = false;
                     addingMeshRenderer = false;
                     meshDraftEntityId = null;
@@ -1526,6 +2223,7 @@ internal sealed class EditorSceneDocument
         if (!locked)
         {
             ui.Selectable((anyDragging ? "[释放设为根级]" : "拖到此处设为根级") + "##HierarchyDropRoot", false);
+            if (ui.ItemHovered()) HierarchyRootDropHovered = true;
             if (ui.AcceptDragDropTextTarget(EntityDragType))
             {
                 string draggedId = ui.AcceptedText();
@@ -1534,7 +2232,8 @@ internal sealed class EditorSceneDocument
             }
         }
 
-        bool hasSelection = !string.IsNullOrEmpty(selection) && Instance.FindEntity(selection) != null;
+        PruneSelection();
+        bool hasSelection = selectedSet.Count > 0 || (!string.IsNullOrEmpty(selection) && Instance.FindEntity(selection) != null);
         ui.BeginDisabled(locked);
         if (ui.Button("+ 空实体##HierarchyCreate"))
         {
@@ -1546,13 +2245,13 @@ internal sealed class EditorSceneDocument
         ui.BeginDisabled(locked || !hasSelection);
         if (ui.Button("复制##HierarchyDup"))
         {
-            DuplicateSelectedEntity();
+            DuplicateSelectedEntities();
             selected();
         }
         ui.SameLine();
         if (ui.Button("删除##HierarchyDel"))
         {
-            DeleteSelectedEntity();
+            DeleteSelectedEntities();
             selected();
         }
         ui.EndDisabled();
@@ -1568,7 +2267,13 @@ internal sealed class EditorSceneDocument
 
         if (pendingReparent is { } drop)
         {
-            if (ReparentEntity(drop.ChildId, drop.TargetParentId, keepWorldOnReparent))
+            if (IsSelected(drop.ChildId) && selectedSet.Count > 1)
+            {
+                var roots = GetTopLevelSelectedRoots(Instance, selectedOrder);
+                if (roots.Count > 0 && ReparentEntities(roots, drop.TargetParentId, keepWorldOnReparent))
+                    selected();
+            }
+            else if (ReparentEntity(drop.ChildId, drop.TargetParentId, keepWorldOnReparent))
                 selected();
         }
     }
@@ -1585,11 +2290,24 @@ internal sealed class EditorSceneDocument
                 return;
             }
             ui.Text(Key + (dirty ? " *" : ""));
+            PruneSelection();
             if (Play.Busy)
             {
+                if (selectedSet.Count > 1)
+                {
+                    ui.SeparatorText($"已选中 {selectedSet.Count} 个实体");
+                    ui.Text("试玩中只读");
+                }
                 var playEntity = Instance.FindEntity(selection);
                 ComponentInspector.DrawReadOnly(ui, playEntity);
                 ScriptInspector.DrawReadOnly(ui, playEntity);
+                return;
+            }
+            if (selectedSet.Count > 1)
+            {
+                DrawMultiSelectionInspector(ui);
+                if (error != null) ui.Text(error);
+                if (Play.Error != null) ui.Text(Play.Error);
                 return;
             }
             var selected = Instance.FindEntity(selection);
@@ -1690,6 +2408,34 @@ internal sealed class EditorSceneDocument
         catch (Exception ex) { ReportError(ex.Message); }
         if (error != null) ui.Text(error);
         if (Play.Error != null) ui.Text(Play.Error);
+    }
+
+    private void DrawMultiSelectionInspector(IImGui ui)
+    {
+        ui.SeparatorText($"已选中 {selectedSet.Count} 个实体");
+        ui.Text("批量位移偏移 (Δ)");
+        batchOffsetX = ui.InputFloat("ΔX##BatchOffsetX", batchOffsetX);
+        batchOffsetY = ui.InputFloat("ΔY##BatchOffsetY", batchOffsetY);
+        batchOffsetZ = ui.InputFloat("ΔZ##BatchOffsetZ", batchOffsetZ);
+        if (ui.Button("应用偏移##BatchApplyOffset"))
+        {
+            if (ApplyBatchPositionOffset(batchOffsetX, batchOffsetY, batchOffsetZ))
+            {
+                batchOffsetX = 0f;
+                batchOffsetY = 0f;
+                batchOffsetZ = 0f;
+            }
+        }
+        if (ui.Button("批量复制##BatchDup"))
+            DuplicateSelectedEntities();
+        ui.SameLine();
+        if (ui.Button("批量删除##BatchDel"))
+            DeleteSelectedEntities();
+        if (ui.Button("移至根级##BatchToRoot"))
+        {
+            var roots = GetTopLevelSelectedRoots(Instance, selectedOrder);
+            if (roots.Count > 0) ReparentEntities(roots, string.Empty, keepWorldOnReparent);
+        }
     }
 
     private void DrawParentSection(IImGui ui, Entity selected)

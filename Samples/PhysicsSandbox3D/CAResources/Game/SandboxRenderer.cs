@@ -214,7 +214,7 @@ internal sealed class SandboxRenderer(SandboxProject project) : IViewportPipelin
                 nav.Wheel,
                 nav.MoveRight, nav.MoveUp, nav.MoveForward,
                 nav.DeltaSeconds,
-                nav.RightHeld, nav.FastModifier, nav.SlowModifier, nav.FrameSelectedPressed), frame.Height);
+                nav.RightHeld, nav.FastModifier, nav.SlowModifier, nav.FrameSelectedPressed, nav.CameraSpeed), frame.Height);
 
             var viewMat = previewCamera.ViewMatrix();
             viewProjection = CameraProjection3D.CreateViewProjection(

@@ -183,10 +183,11 @@ def verify_cjk_glyph_coverage() -> int:
         REPO_ROOT / "Scripting" / "Managed" / "Editor" / "ScriptInspector.cs",
         REPO_ROOT / "Scripting" / "Managed" / "Editor" / "EditorConsoleLog.cs",
         REPO_ROOT / "Scripting" / "Managed" / "Editor" / "EditorPublishSettings.cs",
+        REPO_ROOT / "Scripting" / "Managed" / "Editor" / "EditorPreferences.cs",
         REPO_ROOT / "Scripting" / "Managed" / "Scene" / "SceneParentLinks.cs",
         REPO_ROOT / "Scripting" / "Managed" / "Scene" / "SceneTransformMath.cs",
     ]
-    required_symbols = {"⚠"}
+    required_symbols = {"⚠", "Δ"}
     missing: list[str] = []
     total_cjk: set[str] = set()
     for src_path in checked_files:

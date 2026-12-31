@@ -86,6 +86,7 @@ internal sealed class EditorSceneCamera
             nav.RightHeld,
             nav.FastModifier,
             nav.SlowModifier,
-            nav.FrameSelectedPressed), height);
+            nav.FrameSelectedPressed,
+            nav.CameraSpeed), height);
     }
 }

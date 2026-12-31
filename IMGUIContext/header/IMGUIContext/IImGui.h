@@ -56,6 +56,11 @@ namespace imgui_display
 	inline constexpr uint32_t kSceneViewNavToolRotate = 1u << 12;
 	inline constexpr uint32_t kSceneViewNavToolScale = 1u << 13;
 
+	inline constexpr uint32_t kKeyModNone = 0u;
+	inline constexpr uint32_t kKeyModCtrl = 1u << 0;
+	inline constexpr uint32_t kKeyModShift = 1u << 1;
+	inline constexpr uint32_t kKeyModAlt = 1u << 2;
+
 	struct SceneViewRect
 	{
 		float x;
@@ -157,5 +162,6 @@ namespace imgui_display
 		virtual bool AcceptDragDropTextTarget(castl::string const& payloadType) = 0;
 		virtual void Indent(float width) = 0;
 		virtual void Unindent(float width) = 0;
+		virtual uint32_t KeyModifiers() = 0;
 	};
 }

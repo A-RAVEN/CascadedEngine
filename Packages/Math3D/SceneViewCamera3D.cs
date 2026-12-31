@@ -57,7 +57,8 @@ public readonly record struct CameraNavigationInput(
     bool RightHeld,
     bool Fast,
     bool Slow,
-    bool FrameSelected);
+    bool FrameSelected,
+    float SpeedMultiplier = 1f);
 
 /// <summary>
 /// Unity-style free SceneView 3D camera controller built strictly on Space3D conventions:
@@ -162,7 +163,11 @@ public sealed class SceneViewCamera3D
             float dt = (float.IsFinite(input.DeltaSeconds) && input.DeltaSeconds > 0f)
                 ? MathF.Min(input.DeltaSeconds, MaxDeltaSeconds) : 0f;
             float mult = input.Fast ? FastMultiplier : input.Slow ? SlowMultiplier : 1f;
-            eye += move * (FlySpeed * mult * dt);
+            // Editor preview camera-speed preference multiplies the FINAL translation speed,
+            // never the normalized input axis (so >1.0 speeds are not clamped away).
+            float speedMult = float.IsFinite(input.SpeedMultiplier)
+                ? Math.Clamp(input.SpeedMultiplier, 0.25f, 20f) : 1f;
+            eye += move * (FlySpeed * mult * speedMult * dt);
 
             Center = eye + forward * Distance;
         }

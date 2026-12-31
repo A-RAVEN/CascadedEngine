@@ -104,6 +104,18 @@ namespace imgui_display
 		{
 			if (std::isfinite(width) && width > 0.0f) ImGui::Unindent(width);
 		}
+		uint32_t KeyModifiers() override
+		{
+			ImGuiIO const& io = ImGui::GetIO();
+			uint32_t mods = kKeyModNone;
+			if (io.KeyCtrl || ImGui::IsKeyDown(ImGuiKey_LeftCtrl) || ImGui::IsKeyDown(ImGuiKey_RightCtrl))
+				mods |= kKeyModCtrl;
+			if (io.KeyShift || ImGui::IsKeyDown(ImGuiKey_LeftShift) || ImGui::IsKeyDown(ImGuiKey_RightShift))
+				mods |= kKeyModShift;
+			if (io.KeyAlt || ImGui::IsKeyDown(ImGuiKey_LeftAlt) || ImGui::IsKeyDown(ImGuiKey_RightAlt))
+				mods |= kKeyModAlt;
+			return mods;
+		}
 		void CancelInteraction() { m_Cancelled = true; }
 		void EndInputFrame() { m_Cancelled = false; if (m_Press < 0) CancelPress(); }
 

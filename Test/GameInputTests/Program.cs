@@ -179,6 +179,9 @@ internal static class Program
         // PKG-02: EditorPublishSettings validation/atomic save/CLI args, EXPORT_PROGRESS parsing & concurrent reentry
         EditorPublishSettingsTests.Run();
 
+        // ED-10: cross-panel asset drop routing, Hierarchy multi-select + atomic O(k) batch ops, editor prefs & camera speed
+        EditorMultiSelectDropPrefsTests.Run();
+
         Console.WriteLine("PASS: windowless source, two scripts, short press, snapshot retention, target switch, 5-action input, standalone nav, split-root authoring, editor async export, project manager store, auto-reimport, undo/redo, entity behaviors, asset thumbnails and ED-09 level authoring");
     }
 

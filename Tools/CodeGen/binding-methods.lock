@@ -566,6 +566,7 @@ imgui_display::IImGui	forward	376	live	BeginDragDropTextSource	BeginDragDropText
 imgui_display::IImGui	forward	384	live	AcceptDragDropTextTarget	AcceptDragDropTextTarget	imgui_display::IImGui::AcceptDragDropTextTarget(const std::basic_string<char> &) -> bool
 imgui_display::IImGui	forward	392	live	Indent	Indent	imgui_display::IImGui::Indent(float) -> void
 imgui_display::IImGui	forward	400	live	Unindent	Unindent	imgui_display::IImGui::Unindent(float) -> void
+imgui_display::IImGui	forward	408	live	KeyModifiers	KeyModifiers	imgui_display::IImGui::KeyModifiers() -> unsigned int
 imgui_display::IImGuiUI	reverse	0	live	OnFrame	OnFrame	imgui_display::IImGuiUI::OnFrame() -> void
 imgui_display::IImGuiUI	reverse	8	live	TakeLastError	TakeLastError	@TakeLastError
 ns1::Device	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode
