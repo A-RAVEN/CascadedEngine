@@ -742,14 +742,26 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | --- | --- | --- | --- |
 | ASSET-06 | [`decouple-source-files-and-artifact-cache`](../openspec/changes/archive/2026-12-31-decouple-source-files-and-artifact-cache/evidence/verification.md) | 已归档 2026-12-31 | 工程根 `AssetArtifacts.json` 强绑定清单（严格机器产物所有权、UTF-8 码点序与 C#/Python 逐字节一致 `importHash`）与统一 GUID 权威（后补 `.meta` 复用、1:1 逻辑合并、冲突 `E_ARTIFACT_GUID_MISMATCH` 拒覆写）；可插拔 `IArtifactCacheBackend`（共享目录 + 真实 HTTP `artifact_cache_server.py` 鉴权/`409` 防投毒/冷 L1 读穿命中/强制哈希+长度验签/L1 坏块回退 L2/离线降级 + 拒明文密钥 `E_INSECURE_CACHE_CONFIG`）；稀疏无源工程全链路解耦（`Editor/Main.cpp`、`ProjectManager`、`EditorService`、真实 GUID 消费链 Scene/AssetRef/Audio/独立导出、`EditorAssetReimporter` 启动自动水合与 `I2` 实时删除同步清清单防重启复活、`cascaded_project.py sync-artifacts`、`check_assets.py --verify-artifact-hashes`、保留原生运行时资产与预编程序集/着色器且 `CascadedPlayer` 零清单）；资产浏览器 `{ path, kind }` 零回归 + 后端 `AssetAuthoring` 只读产物及父目录守卫 + `asset-details`（含 `product-missing` 合法例外）+ 异步 `reimport-artifact`/`sync-artifact` 与无源 `.mesh` `add-mesh`，及双配置构建、全量双门禁与双独立复审全绿。 |
 
+#### 已立项（批次 D：编辑器发布设置与资产裁剪 + 编辑器进阶关卡效率）
+
+> **背景与架构裁定（2026-12-31）**：
+> 承接 `PKG-01`、`ASSET-06` 与 `ED-09`，并行补齐“独立发布可配置/可瘦身”与“日常搭场景高频效率”两块底座能力：
+> 1. **编辑器内置发布设置与引用闭包裁剪（`PKG-02`）**：零 C++ 绑定改动；在 `EditorProject.json` 新增纯加法 `"publish"` 节并与 CLI 参数统一优先级和路径/非导出非空目录/Junction 安全校验；`Tools/export_standalone.py` 基于入口场景、`includedScenes`、`alwaysInclude`、项目资产身份策略与 `ASSET-06` GUID 索引执行只读 BFS 引用闭包裁剪（覆盖 `.scene`/`.mat`/自定义 `[GameAsset]`/`.cue`/`.mix`/`.rml`/`.rcss`）并输出 `EXPORT_PROGRESS` 流式进度与 `--report-json` 裁剪报告；编辑器内置「发布设置与打包...」弹窗非阻塞展示进度与瘦身对比；`Player/Main.cpp` 与 `Host.cs`/`GameSession.cs` 配合向后兼容可选 `windowTitle` 与无边框 `fullscreen`（`--headless` 忽略全屏）。
+> 2. **跨面板拖放实例化、Hierarchy 多选批量撤销与偏好持久化（`ED-10`）**：`IImGui` 仅新增 1 个纯 Dear ImGui 原语 `KeyModifiers()`（`binding-methods.lock` 603 → 604，零编辑器语义）；复用既有 `asset-authoring` `drag` + `EmbeddedPress()` 票据通道支持分根与单根工程从资产浏览器拖放 `.scene`（带实例覆盖持久化）/无源 `.mesh`/`.obj` 至 Hierarchy/SceneView（保持 Inspector `ReferenceFields` 高优先级零回归）；Hierarchy 支持 `Ctrl`/`Shift` 多选与单步 `O(k)` 原子批量删除/复制/改父（全批先验环与 TRS 剪切）/批量位移；新增 dirty-only 防抖原子 `<project>/.cascaded/editor_prefs.json` 偏好持久化（未修改零写入、损坏/Junction 安全降级、`CASCADED_EDITOR_NO_PREFS=1` 隔离）。
+
+| 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
+| --- | --- | --- | --- |
+| PKG-02 | [`add-publish-settings-and-asset-pruning`](../openspec/changes/add-publish-settings-and-asset-pruning/proposal.md) | PKG-01、ASSET-06（已立项） | `EditorProject.json` `"publish"` 节无损持久化与 C#/Python 统一安全校验；`Tools/export_standalone.py --prune-assets` 确定性引用闭包裁剪（联动 `ASSET-06` GUID 索引、防环终止、缺失种子 fail-closed、零清单/零源污染、`--report-json` 统计报告）；`Player/Main.cpp` 可选 `windowTitle`/`fullscreen`（`--headless` 安全忽略）；编辑器「发布设置与打包...」弹窗与流式进度反馈（零 C++ 绑定改动、中文全字形覆盖）；双配置构建、端到端裁剪后 `CascadedPlayer.exe` 双后端渲染与双门禁全绿。 |
+| ED-10 | [`add-editor-multi-select-asset-drop-and-prefs`](../openspec/changes/add-editor-multi-select-asset-drop-and-prefs/proposal.md) | ED-09（已立项） | 纯 ImGui 原语 `IImGui::KeyModifiers()`（方法锁 603 → 604，零耦合）；资产浏览器跨面板拖放 `.scene`/无源 `.mesh`（双写 `MeshGuid`）/ `.obj` 至 Hierarchy 行、根投放区或 SceneView 单步可撤销实例化（且 `ReferenceFields` 字段拖放零回归）；Hierarchy `Ctrl`/`Shift` 多选与单步 `O(k)` 原子批量删除/顶层去重复制/全批先验改父/多选批量位移；dirty-only 防抖原子 `<project>/.cascaded/editor_prefs.json`（吸附/相机速度/Console 过滤/改父保持位姿/面板显隐，未修改零写入、损坏与 Junction 安全降级）；双配置构建、全量静态字形覆盖与双门禁全绿。 |
+
 #### 后续候选 change
 
 下表为排期建议，尚未创建 OpenSpec 工件。前置列标明可以并行的部分。
 
 | 方向 | 编号与候选名 | 前置 | 预期结果 |
 | --- | --- | --- | --- |
-| 编辑器进阶关卡效率 | ED-10 `add-editor-multi-select-asset-drop-and-prefs` | ED-09 | 资产浏览器跨面板拖拽直接实例化 `.scene`/`.mesh`/`.obj` 至 Hierarchy/SceneView、Hierarchy 多选批量操作与单步 `O(k)` 撤销、编辑器偏好（吸附步进/相机速度/Console 过滤/布局）持久化至 `.cascaded/editor_prefs.json`。 |
-| 编辑器发布配置与裁剪 | PKG-02 `add-publish-settings-and-asset-pruning` | PKG-01、ASSET-06 | 编辑器内置「发布设置」对话框（启动场景/窗口标题/分辨率/目标后端/打包进度）与基于引用闭包裁剪未引用资产的独立打包。 |
+| 资产与内容管线扩展 | ASSET-08（待立项） | ASSET-06 | 按实际项目需要扩展更多外部源格式导入器（如 glTF/GLB 或贴图压缩）与材质参数可视化编辑。 |
+| 玩法与渲染内容层 | GAME-01（待立项） | ED-10、PKG-02 | 按内容需求排期通用光照/阴影、骨骼动画采样与蒙皮、空间音频及手柄/输入重绑定。 |
 
 **优先跑通试玩。** 资源身份和 Prefab 依次推进，这条线可与物理和角色控制并行，首个手工摆放的关卡无需等待两者。沙盒可玩后，按内容需要分别立项骨骼与动画采样、蒙皮接入、空间音频和运行时 UI。蒙皮与图形开发线共同核对接口。阶段 7 用同一工程验证独立发布。
 
