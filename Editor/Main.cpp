@@ -2,6 +2,9 @@
 #include <shellapi.h>
 
 #include <CACore/CAModuleManager.h>
+#include <Profiler/BuiltinHost.h>
+#include <Profiler/Profiler.h>
+#include <ScriptHost/IProfilerControl.h>
 #include <CascadedTemp.h>
 #include <DebugUtils.h>
 #include <CAResource/ResourceImportingSystem.h>
@@ -28,6 +31,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <unordered_set>
@@ -36,6 +40,256 @@
 namespace
 {
 namespace fs = std::filesystem;
+
+std::wstring Utf8ToWide(std::string const& text);
+fs::path PathFromUtf8(std::string const& text);
+std::string PathToUtf8(fs::path const& path);
+std::wstring EnvTextW(wchar_t const* name);
+
+// Out-of-frame safe editor profiler controller (P4 D5):
+// StopCapture closes admission immediately inside ImGui OnFrame and queues Drain/seal/HTML/unload
+// for the main loop frame boundary so Editor.OnFrame scope never self-deadlocks Drain.
+class EditorProfilerControl final : public cs_script::IProfilerControl
+{
+public:
+	EditorProfilerControl(caprof::IRuntime* runtime, fs::path exeDir, fs::path defaultOutDir)
+		: m_runtime(runtime), m_exeDir(std::move(exeDir)), m_defaultOutDir(std::move(defaultOutDir))
+	{
+	}
+
+	~EditorProfilerControl() override
+	{
+		ShutdownAndFlush();
+	}
+
+	bool IsAvailable() const override
+	{
+		return caprof::BuiltinProfilerHost::IsDllAvailable(caprof::BuiltinProfilerHost::DefaultDllPath(m_exeDir));
+	}
+
+	bool StartCapture(castl::string const& outputPath, uint64_t maxBytes) override
+	{
+		JoinHtmlWorker();
+		std::lock_guard<std::mutex> lock(m_mutex);
+		if (m_host.IsActive() || m_pendingStop)
+		{
+			m_lastError = "Profiler capture is already active or draining";
+			return false;
+		}
+		fs::path const dllPath = caprof::BuiltinProfilerHost::DefaultDllPath(m_exeDir);
+		if (!caprof::BuiltinProfilerHost::IsDllAvailable(dllPath))
+		{
+			m_state = "error";
+			m_lastError = "Profiler_Builtin.dll is not installed";
+			return false;
+		}
+
+		std::string targetCapf = outputPath;
+		if (targetCapf.empty())
+		{
+			auto const ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+				std::chrono::system_clock::now().time_since_epoch()).count();
+			fs::path p = m_defaultOutDir / ("capture_" + std::to_string(ms) + ".capf");
+			targetCapf = PathToUtf8(p);
+		}
+
+		CAProfilerBuiltinBudget budget{};
+		budget.structSize = sizeof(budget);
+		budget.maxBytes = maxBytes ? maxBytes : (16ull * 1024ull * 1024ull);
+
+		std::string err;
+		if (!m_host.Start(m_runtime, dllPath, &budget, err))
+		{
+			m_state = "error";
+			m_lastError = err;
+			return false;
+		}
+		m_capfPath = targetCapf;
+		m_htmlPath.clear();
+		m_lastError.clear();
+		m_lastStats = {};
+		m_state = "recording";
+		return true;
+	}
+
+	bool StopCapture(uint32_t timeoutMs) override
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		if (!m_host.IsActive())
+		{
+			m_lastError = "No active profiler capture";
+			return false;
+		}
+		m_host.RequestStopAdmissionOnly();
+		m_pendingStop = true;
+		m_pendingTimeoutMs = timeoutMs ? timeoutMs : 3000u;
+		m_state = "draining";
+		return true;
+	}
+
+	castl::string StatusJson() const override
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		CAProfilerBuiltinStats st = m_lastStats;
+		if (m_host.IsActive())
+		{
+			m_host.QueryLiveStats(st);
+		}
+		uint64_t const totalDrops =
+			st.dropThreadBudget + st.dropBufferFull + st.dropStackOverflow +
+			st.dropMarkerBudget + st.dropAsyncBudget + st.dropIncompleteParent;
+		auto esc = [](std::string const& s) {
+			std::string out;
+			out.reserve(s.size() + 8);
+			for (unsigned char c : s)
+			{
+				if (c == '\\') out += "\\\\";
+				else if (c == '"') out += "\\\"";
+				else if (c == '\n') out += "\\n";
+				else if (c == '\r') out += "\\r";
+				else if (c < 0x20) out += ' ';
+				else out.push_back(static_cast<char>(c));
+			}
+			return out;
+		};
+		std::string json = "{";
+		json += "\"available\":" + std::string(IsAvailable() ? "true" : "false");
+		json += ",\"state\":\"" + esc(m_state) + "\"";
+		json += ",\"capfPath\":\"" + esc(m_capfPath) + "\"";
+		json += ",\"htmlPath\":\"" + esc(m_htmlPath) + "\"";
+		json += ",\"usedBytes\":" + std::to_string(st.usedBytes);
+		json += ",\"maxBytes\":" + std::to_string(st.maxBytes);
+		json += ",\"zoneCount\":" + std::to_string(st.zoneCount);
+		json += ",\"totalDrops\":" + std::to_string(totalDrops);
+		json += ",\"drainedCleanly\":" + std::string(st.drainedCleanly ? "true" : "false");
+		json += ",\"lastError\":\"" + esc(m_lastError) + "\"";
+		json += "}";
+		return json;
+	}
+
+	void FlushPendingStopOutOfFrame()
+	{
+		std::string capfPath;
+		uint32_t timeoutMs = 3000u;
+		{
+			std::lock_guard<std::mutex> lock(m_mutex);
+			if (!m_pendingStop) return;
+			m_pendingStop = false;
+			capfPath = m_capfPath;
+			timeoutMs = m_pendingTimeoutMs;
+		}
+		CAProfilerBuiltinStats stats{};
+		std::string err;
+		bool const ok = m_host.StopAndUnload(capfPath, timeoutMs, &stats, err);
+		{
+			std::lock_guard<std::mutex> lock(m_mutex);
+			m_lastStats = stats;
+			if (!ok)
+			{
+				m_state = "error";
+				m_lastError = err;
+				return;
+			}
+			m_state = "idle";
+			m_lastError.clear();
+		}
+
+		// Launch offline HTML export asynchronously via Tools/profiler_cli.py when available.
+		fs::path cliPath = LocateProfilerCli();
+		if (!cliPath.empty() && !capfPath.empty())
+		{
+			fs::path htmlOut = PathFromUtf8(capfPath);
+			htmlOut.replace_extension(L".html");
+			std::string htmlOutUtf8 = PathToUtf8(htmlOut);
+			JoinHtmlWorker();
+			m_htmlWorker = std::thread([this, cliPath, capfPath, htmlOutUtf8]() {
+				std::wstring cmd = L"python -B \"" + cliPath.wstring() + L"\" html \"" +
+					Utf8ToWide(capfPath) + L"\" --output \"" + Utf8ToWide(htmlOutUtf8) + L"\"";
+				STARTUPINFOW si{};
+				si.cb = sizeof(si);
+				si.dwFlags = STARTF_USESHOWWINDOW;
+				si.wShowWindow = SW_HIDE;
+				PROCESS_INFORMATION pi{};
+				std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
+				cmdBuf.push_back(L'\0');
+				if (::CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE,
+					CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
+				{
+					::WaitForSingleObject(pi.hProcess, 30000);
+					DWORD exitCode = 1;
+					::GetExitCodeProcess(pi.hProcess, &exitCode);
+					::CloseHandle(pi.hThread);
+					::CloseHandle(pi.hProcess);
+					std::lock_guard<std::mutex> lock(m_mutex);
+					if (exitCode == 0)
+					{
+						m_htmlPath = htmlOutUtf8;
+					}
+					else if (m_lastError.empty())
+					{
+						m_lastError = "profiler_cli.py html exited with code " + std::to_string(exitCode);
+					}
+				}
+			});
+		}
+	}
+
+	void ShutdownAndFlush()
+	{
+		{
+			std::lock_guard<std::mutex> lock(m_mutex);
+			if (m_host.IsActive() && !m_pendingStop)
+			{
+				m_host.RequestStopAdmissionOnly();
+				m_pendingStop = true;
+				m_pendingTimeoutMs = 3000u;
+			}
+		}
+		FlushPendingStopOutOfFrame();
+		JoinHtmlWorker();
+	}
+
+private:
+	void JoinHtmlWorker()
+	{
+		if (m_htmlWorker.joinable()) m_htmlWorker.join();
+	}
+
+	fs::path LocateProfilerCli() const
+	{
+		std::error_code ec;
+		if (fs::path p = m_exeDir.parent_path() / L"tools" / L"profiler_cli.py"; fs::is_regular_file(p, ec))
+			return p;
+		if (std::wstring sdk = EnvTextW(L"CASCADED_ENGINE_SDK"); !sdk.empty())
+		{
+			if (fs::path p = fs::path(sdk) / L"tools" / L"profiler_cli.py"; fs::is_regular_file(p, ec))
+				return p;
+		}
+		fs::path cur = m_exeDir;
+		for (int i = 0; i < 6; ++i)
+		{
+			if (fs::path p = cur / L"Tools" / L"profiler_cli.py"; fs::is_regular_file(p, ec))
+				return p;
+			if (!cur.has_parent_path() || cur.parent_path() == cur) break;
+			cur = cur.parent_path();
+		}
+		return {};
+	}
+
+	caprof::IRuntime* m_runtime = nullptr;
+	fs::path m_exeDir;
+	fs::path m_defaultOutDir;
+	caprof::BuiltinProfilerHost m_host;
+	mutable std::mutex m_mutex;
+	std::string m_state = "idle";
+	std::string m_capfPath;
+	std::string m_htmlPath;
+	std::string m_lastError;
+	bool m_pendingStop = false;
+	uint32_t m_pendingTimeoutMs = 3000u;
+	CAProfilerBuiltinStats m_lastStats{};
+	std::thread m_htmlWorker;
+};
 
 struct EditorOptions
 {
@@ -1421,6 +1675,7 @@ int main(int argc, char** argv)
 	{
 		cacore::CAModuleManager moduleManager;
 		cacore::IModuleManager* pModuleManager = &moduleManager;
+		CA_ADD_MODULE(pModuleManager, ProfilerRuntime);
 		CA_ADD_MODULE(pModuleManager, ThreadManager);
 		if (opt.backend == "d3d12")
 		{
@@ -1443,6 +1698,30 @@ int main(int argc, char** argv)
 		}
 
 		pModuleManager->LinkModules();
+
+		auto* pProfilerRuntime = pModuleManager->GetInstance<caprof::IRuntime>();
+		caprof::Bind(pProfilerRuntime);
+		fs::path defaultProfDir;
+		if (opt.projectManager)
+		{
+			try
+			{
+				defaultProfDir = cacore::CascadedTemp::Root() / L"profiles";
+			}
+			catch (...)
+			{
+				std::error_code profEc;
+				fs::path const localApp = EnvTextW(L"LOCALAPPDATA");
+				defaultProfDir = !localApp.empty()
+					? (localApp / L"CascadedEngine" / L"profiles")
+					: (fs::temp_directory_path(profEc) / L"CascadedEngine" / L"profiles");
+			}
+		}
+		else
+		{
+			defaultProfDir = projectRoot / L".cascaded" / L"profiles";
+		}
+		EditorProfilerControl profilerControl(pProfilerRuntime, exeDir, defaultProfDir);
 
 		auto* pThreadManager = pModuleManager->GetInstance<thread_management::CThreadManager>();
 		auto* pBackend = pModuleManager->GetInstance<graphics_backend::CRenderBackend>();
@@ -1522,6 +1801,7 @@ int main(int argc, char** argv)
 
 		pScriptHost->SetInterfaceInstance(kBindingInterfaceIdcawindow__IWindow, "Window", window.get());
 		pScriptHost->SetInterfaceInstance(kBindingInterfaceIdcawindow__IWindowSystem, "WindowSystem_GLFW", pWindowSystem);
+		pScriptHost->SetInterfaceInstance(kBindingInterfaceIdcs_script__IProfilerControl, nullptr, &profilerControl);
 
 		{
 			auto scheduler = pThreadManager->NewScheduler();
@@ -1692,6 +1972,7 @@ int main(int argc, char** argv)
 
 			++renderedFrames;
 			if (callbackBound) ++boundFrames;
+			profilerControl.FlushPendingStopOutOfFrame();
 
 			double const totalMs = toMs(t0, t5);
 			bool const modalResize = modalTracker.sawModalThisFrame || modalTracker.inModalLoop;
@@ -1749,7 +2030,10 @@ int main(int argc, char** argv)
 		}
 		pImGui->SetFrameCallback(nullptr);
 		pBackend->WaitIdle();
+		profilerControl.ShutdownAndFlush();
+		pScriptHost->SetInterfaceInstance(kBindingInterfaceIdcs_script__IProfilerControl, nullptr, nullptr);
 		pScriptHost->Shutdown();
+		caprof::Bind(nullptr);
 		pImGui->Release();
 		window.reset();
 		std::cout << std::fixed << std::setprecision(2)

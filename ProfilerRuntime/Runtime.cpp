@@ -4,7 +4,6 @@
 #include <cstdio>
 #include <map>
 #include <mutex>
-#include <set>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -43,12 +42,19 @@ namespace caprof
     {
         // High word is the open generation, low word counts admitted calls and live tokens.
         // A single CAS prevents a late entrant from retaining a backend after Stop + Drain.
+        // Preallocated fixed-capacity lock-free async activity slot table (P4 D2):
+        // zero heap allocation and zero global blocking mutex on BeginAsync / EndAsync.
+        static constexpr uint32_t kAsyncSlotCount = 8192u;
+        static constexpr uint32_t kAsyncSlotMask = kAsyncSlotCount - 1u;
+        static constexpr uint64_t kAsyncSlotIndexMask = 0xFFFFull;
+
         std::atomic<uint64_t> gate{0};
         std::atomic<uint32_t> capabilities{0}, markerCount{0};
-        std::mutex control, registration, activities;
+        std::atomic<uint32_t> asyncCursor{0};
+        std::array<std::atomic<uint64_t>, kAsyncSlotCount> asyncSlots{};
+        std::mutex control, registration;
         std::map<Descriptor, MarkerId> markers;
         size_t bytes = 0;
-        std::set<Token> async;
         IBackend* backend = nullptr;
         StateCallback observer = nullptr;
         void* context = nullptr;
@@ -118,6 +124,9 @@ namespace caprof
             markers.clear();
             markerCount = 0;
             bytes = 0;
+            asyncCursor.store(0, std::memory_order_relaxed);
+            for (auto& slot : asyncSlots)
+                slot.store(0, std::memory_order_relaxed);
             backend = selected;
             capabilities = backend->Capabilities();
             gate = uint64_t(nextGeneration.fetch_add(1)) << 32;
@@ -221,23 +230,38 @@ namespace caprof
             Lease lease(*this, uint32_t(id >> 32));
             if (!lease.valid(id, Async)) return 0;
             Dispatch guard;
-            const auto token = nextToken.fetch_add(1);
-            std::lock_guard lock(activities);
-            async.insert(token);
-            if (!backend->BeginAsync(id, token))
+            const uint32_t start = asyncCursor.fetch_add(1, std::memory_order_relaxed) & kAsyncSlotMask;
+            const uint64_t seq = nextToken.fetch_add(1, std::memory_order_relaxed);
+            for (uint32_t probe = 0; probe < kAsyncSlotCount; ++probe)
             {
-                async.erase(token);
-                return 0;
+                const uint32_t idx = (start + probe) & kAsyncSlotMask;
+                const Token token = (seq << 16) | uint64_t(idx + 1u);
+                uint64_t expected = 0;
+                if (asyncSlots[idx].compare_exchange_strong(
+                        expected, token, std::memory_order_acq_rel, std::memory_order_relaxed))
+                {
+                    if (!backend->BeginAsync(id, token))
+                    {
+                        asyncSlots[idx].store(0, std::memory_order_release);
+                        return 0;
+                    }
+                    lease.held = false;
+                    return token;
+                }
             }
-            lease.held = false;
-            return token;
+            return 0;
         }
         bool EndAsync(Token token) override
         {
             if (!token || emitting) return false;
+            const uint64_t encodedSlot = token & kAsyncSlotIndexMask;
+            if (encodedSlot == 0 || encodedSlot > kAsyncSlotCount) return false;
+            const uint32_t idx = static_cast<uint32_t>(encodedSlot - 1u);
+            uint64_t expected = token;
+            if (!asyncSlots[idx].compare_exchange_strong(
+                    expected, 0, std::memory_order_acq_rel, std::memory_order_relaxed))
             {
-                std::lock_guard lock(activities);
-                if (!async.erase(token)) return false;
+                return false;
             }
             Dispatch guard;
             backend->EndAsync(token);

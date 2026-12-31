@@ -1240,10 +1240,16 @@ namespace thread_management
             ProfileWorkerName();
 #endif
             TaskNode* node = nullptr;
+            while (!node)
             {
+#if CA_PROFILE_ENABLED
+                bool const profilingWait = (caprof::Active() != nullptr);
+#else
+                bool const profilingWait = false;
+#endif
                 CA_PROFILE_SCOPE("Worker queue wait");
                 castl::unique_lock lock(m_WorkerMutex);
-                m_WorkerConditionalVariable.wait(lock, [&] {
+                auto ready = [&] {
                     if (!m_OwningManager->IsRunning() ||
                         (scheduler ? scheduler->IsFinished() : m_Stop))
                         return true;
@@ -1264,7 +1270,21 @@ namespace thread_management
                         task_latency::WorkerIdle(g_ThreadLocalData.threadIndex, true);
 #endif
                     return false;
-                });
+                };
+                if (!profilingWait)
+                {
+                    m_WorkerConditionalVariable.wait(lock, ready);
+                    break;
+                }
+                while (!m_WorkerConditionalVariable.wait_for(lock, std::chrono::milliseconds(5), ready))
+                {
+#if CA_PROFILE_ENABLED
+                    if (caprof::Active() == nullptr)
+                        break;
+#endif
+                }
+                if (node || !m_OwningManager->IsRunning() || (scheduler ? scheduler->IsFinished() : m_Stop))
+                    break;
             }
             if (!node)
                 return;

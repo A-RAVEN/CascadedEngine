@@ -1,5 +1,8 @@
 add_executable(ProfilerTests Main.cpp Clipped.cpp)
 target_link_libraries(ProfilerTests PRIVATE ProfilerRuntime)
+if(CA_BUILD_PROFILER_BUILTIN)
+    add_dependencies(ProfilerTests Profiler_Builtin)
+endif()
 set_source_files_properties(Clipped.cpp PROPERTIES COMPILE_DEFINITIONS CA_PROFILE_ENABLED=0)
 
 foreach(plugin IN ITEMS A B)

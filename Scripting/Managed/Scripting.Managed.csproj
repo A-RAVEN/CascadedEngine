@@ -30,7 +30,7 @@
 
   <ItemGroup>
     <CascadedBindingFile Include="$(CascadedBindingDir)\*.Bindings.cs"
-                         Exclude="$(CascadedBindingDir)\imgui_display__*.Bindings.cs;$(CascadedBindingDir)\cef_webview__*.Bindings.cs;$(CascadedBindingDir)\EngineApi.Editor.Bindings.cs" />
+                         Exclude="$(CascadedBindingDir)\imgui_display__*.Bindings.cs;$(CascadedBindingDir)\cef_webview__*.Bindings.cs;$(CascadedBindingDir)\cs_script__IProfilerControl.Bindings.cs;$(CascadedBindingDir)\EngineApi.Editor.Bindings.cs" />
   </ItemGroup>
 
   <Target Name="CascadedCheckBindings" BeforeTargets="BeforeCompile">

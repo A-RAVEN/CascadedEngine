@@ -56,6 +56,7 @@ add_dependencies(${PROJECT_NAME}
     CAGeneralReourceSystem
     CSharpHost
     CefWebView
+    Profiler_Builtin
     EditorShaderLibraries
     PresentationShaderLibraries
 )

@@ -24,7 +24,8 @@
 | `imgui_display::IImGuiUI` | 1 | `IMGUIContext/header/IMGUIContext/IImGuiUI.h` |
 | `cef_webview::ICefPanel` | 30 | `CefWebView/header/CefWebView/ICefPanel.h` |
 | `cef_webview::ICefPanelCallback` | 3 | `CefWebView/header/CefWebView/ICefPanel.h` |
-| **合计** | **214** | |
+| `cs_script::IProfilerControl` | 4 | `Interface/ScriptHost/header/ScriptHost/IProfilerControl.h` |
+| **合计** | **218** | |
 
 **谁实现（csharp-reverse-interface-binding 2.3）**：绑定面第一次出现"实现方在托管侧"的接口。主表 105 行**逐行加一列会让既有行的固定列号（`可绑性` / `理由或建议`）全部移位**，判据（`check_bindable_audit.py` 按固定下标读这两列）与人工核对都会更容易读错；所以"谁实现"按接口单列一张表，行级结论仍在主表。**这一列就是本批要求的"谁实现"列**，每个接口恰好一行。
 
@@ -40,6 +41,7 @@
 | `imgui_display::IImGuiUI` | **托管侧（C#）** | 反向：`ImGuiUIBase` 抽象基类 + `imgui_display__IImGuiUIProxy` 代理 + 注册 glue | C# 覆写 `void OnFrame()`；C++ 门控新帧路径每帧调一次（主线程，dockspace 之后 Render 之前），C++ 用反向函数表的 `ResolveImpl(句柄)` 取代理后经 `IMGUIContext::SetFrameCallback` 注入 |
 | `cef_webview::ICefPanel` | **引擎（C++）** | 正向：`IDisposable` 表面类 + `cef_webview__ICefPanelApi_v2` 函数表 | C# 只调、不实现；`CefPanel` 在 CefWebView 模块里实现（CEF 宿主 + 后端帧落点 + 原生鼠标输入），link 阶段经 `SetInterfaceInstance` 登记成默认实例（编号 17） |
 | `cef_webview::ICefPanelCallback` | **托管侧（C#）** | 反向：`ICefPanelCallbackBase` 抽象基类 + `cef_webview__ICefPanelCallbackProxy` 代理 + 注册 glue | C# 覆写 `OnFrameReady` / `OnLoadEnd` / `OnConsoleMessage`；C# 用生成的 `Create` 拿强句柄交给 `ICefPanel::SetCallback`（编号 16），CefWebView 每帧 `Pump` 末尾经宿主 `ResolveReverseInterface` 解出代理再回调（主线程） |
+| `cs_script::IProfilerControl` | **引擎（C++ 编辑器宿主）** | 正向：`IDisposable` 表面类 + `cs_script__IProfilerControlApi_v2` 函数表 | C# 仅在 `Scripting.Editor.dll` 中调用，不进入纯运行时 `Scripting.Managed.dll`；`Editor/Main.cpp` 实现并在帧外执行排空/落盘/卸载 |
 
 
 **列定义**：`拷贝` = 该调用是否需要一次额外的内存拷贝（视图与按值不算）；`谁分配` = 过界内存的分配方（调用方给缓冲区 / 投影层分配 + 配对释放 / 引擎持有 + 只读视图 / `—` 表示不过界内存）；`可绑性` = `可绑` / `需快路` / `不可绑`；`不可绑` 必须在"理由或建议"列给出理由与建议。
@@ -260,6 +262,10 @@
 | `cef_webview::ICefPanelCallback::OnFrameReady` | `int32_t frameIndex`（**反向**：C# 实现） | 函数表槽 `void (*)(void* user, int32 frameIndex)` + 一个不透明 `user` | 无 | 代理分配保活（`GCHandle`） | 可绑（反向） | design D3：一帧被成功拷进后端纹理时回调（主线程、`Pump` 内）；C# 异常落代理错误槽 | 错误码（1012 / 1005） |
 | `cef_webview::ICefPanelCallback::OnLoadEnd` | `int32_t httpStatus`（**反向**） | 同上（`int32` 参数） | 无 | 代理分配保活 | 可绑（反向） | 主框架加载结束（file:// 为 0） | 错误码（1012 / 1005） |
 | `cef_webview::ICefPanelCallback::OnConsoleMessage` | 无参（**反向**） | 函数表槽 `void (*)(void* user)` | 无 | 代理分配保活 | 可绑（反向） | 页面 console 消息到达的通知；文本走 `ICefPanel::LastConsoleMessage()`（反向参数位置不收字符串，见 3.1 实测） | 错误码（1012 / 1005） |
+| `cs_script::IProfilerControl::IsAvailable` | 返回 `bool` | `int32` | 无 | — | 可绑 | 探测 `Profiler_Builtin.dll` 是否存在并可装载 | 不失败 |
+| `cs_script::IProfilerControl::StartCapture` | `castl::string const&` + `uint64_t` → `bool` | UTF-8 字符串视图 + `uint64` → `int32` | 无 | — | 可绑 | 动态装载 `Profiler_Builtin.dll` 并开启内置性能采集会话 | 返回 false（状态 JSON 记录原因） |
+| `cs_script::IProfilerControl::StopCapture` | `uint32_t` → `bool` | `uint32` → `int32` | 无 | — | 可绑 | 仅关闭准入并入队帧外停采请求，避免 `Editor.OnFrame` 自锁 | 返回 false（状态 JSON 记录原因） |
+| `cs_script::IProfilerControl::StatusJson` | 返回 `castl::string` | 两段式（`Len` + `Copy`） | 一次 | 调用方给缓冲区 | 可绑 | 返回当前采集状态、输出路径、丢失计数与诊断 JSON | 不失败 |
 
 ## 汇总：不可绑清单（RA-11 移除测试专用空钩）
 

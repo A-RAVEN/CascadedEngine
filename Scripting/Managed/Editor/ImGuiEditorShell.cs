@@ -329,6 +329,11 @@ namespace Scripting.Managed.Editor
         private static volatile string s_exportReportSummary = string.Empty;
         private static volatile string s_exportLastOutputDir = string.Empty;
         private static bool s_publishDialogOpen;
+        private static bool s_profilerWindowOpen;
+        private static Scripting.Generated.Bindings.CsScript.IProfilerControl s_profilerControl;
+        private static bool s_profilerControlProbed;
+        private static bool s_profilerSelfTestStarted;
+        private static bool s_profilerSelfTestStopped;
         private static EditorPublishSettings s_publishDraft;
         private static string s_publishDialogProjectRoot = string.Empty;
         private static string s_publishDialogError = string.Empty;
@@ -779,6 +784,15 @@ namespace Scripting.Managed.Editor
             s_snapPresetIndex = 1;
             s_consoleShowInfo = s_consoleShowWarn = s_consoleShowError = true;
             s_consoleCollapse = true;
+            if (s_profilerControl != null)
+            {
+                s_profilerControl.Dispose();
+                s_profilerControl = null;
+            }
+            s_profilerControlProbed = false;
+            s_profilerSelfTestStarted = false;
+            s_profilerSelfTestStopped = false;
+            s_profilerWindowOpen = false;
             s_consoleFilter = string.Empty;
             s_lastLoggedScriptStatus = string.Empty;
             s_lastLoggedShaderStatus = string.Empty;
@@ -1436,6 +1450,11 @@ namespace Scripting.Managed.Editor
                     s_showSceneView = s_showGameView = s_showHierarchy = s_showInspector = s_showAssetBrowser = s_showConsole = true;
                     s_imgui.RequestResetDockLayout();
                 }
+                s_imgui.Separator();
+                if (s_imgui.MenuItem("性能采集...", s_profilerWindowOpen, true))
+                {
+                    s_profilerWindowOpen = !s_profilerWindowOpen;
+                }
                 s_imgui.EndMenu();
             }
             s_imgui.EndMainMenuBar();
@@ -1739,6 +1758,144 @@ namespace Scripting.Managed.Editor
             s_imgui.End();
         }
 
+        private static Scripting.Generated.Bindings.CsScript.IProfilerControl EnsureProfilerControl()
+        {
+            if (s_profilerControlProbed) return s_profilerControl;
+            s_profilerControlProbed = true;
+            EngineApiMirror* api = Host.EngineApi();
+            if (api == null) return null;
+            try
+            {
+                uint id = EngineApiBindings.CsScript__ProfilerControlInterfaceId;
+                uint size = api->GetInterfaceApi(id, null, EngineApiBindings.TableVersion, 0, null, null);
+                if (size == 0) return null;
+                byte* table = stackalloc byte[(int)size];
+                void* inst = null;
+                uint written = api->GetInterfaceApi(id, null, EngineApiBindings.TableVersion, size, table, &inst);
+                if (written != size || inst == null) return null;
+                Scripting.Generated.Bindings.CsScript.IProfilerControlBindings.Bind(table);
+                s_profilerControl = new Scripting.Generated.Bindings.CsScript.IProfilerControl(
+                    new Scripting.Generated.Bindings.CsScript.IProfilerControlLease { Self = inst });
+            }
+            catch (Exception ex)
+            {
+                Host.LogFromEditor("[性能采集] 绑定控制面失败：" + ex.Message);
+                s_profilerControl = null;
+            }
+            return s_profilerControl;
+        }
+
+        private static void TickProfilerSelfTest()
+        {
+            string testOut = Environment.GetEnvironmentVariable("CASCADED_EDITOR_PROFILER_SELF_TEST");
+            if (string.IsNullOrWhiteSpace(testOut)) return;
+            var ctrl = EnsureProfilerControl();
+            if (ctrl == null) return;
+            if (!s_profilerSelfTestStarted && s_frame >= 2)
+            {
+                s_profilerSelfTestStarted = true;
+                bool ok = ctrl.StartCapture(testOut.Trim(), 0);
+                Host.LogFromEditor($"[性能采集自检] StartCapture={ok} path={testOut.Trim()}");
+            }
+            else if (s_profilerSelfTestStarted && !s_profilerSelfTestStopped && s_frame >= 6)
+            {
+                s_profilerSelfTestStopped = true;
+                bool ok = ctrl.StopCapture(3000);
+                Host.LogFromEditor($"[性能采集自检] StopCapture={ok}");
+            }
+        }
+
+        private static void DrawProfilerWindowIfNeeded()
+        {
+            if (!s_profilerWindowOpen || s_imgui == null) return;
+            if (!s_imgui.Begin("性能采集##ProfilerPanel", PublishDialogFlags))
+            {
+                s_imgui.End();
+                s_profilerWindowOpen = false;
+                return;
+            }
+            var ctrl = EnsureProfilerControl();
+            bool available = ctrl != null && ctrl.IsAvailable();
+            if (!available)
+            {
+                s_imgui.TextWrapped("未安装 Profiler_Builtin 模块");
+                s_imgui.BeginDisabled(true);
+                s_imgui.Button("开始录制##ProfStartDisabled");
+                s_imgui.SameLine();
+                s_imgui.Button("停止并生成报告##ProfStopDisabled");
+                s_imgui.EndDisabled();
+            }
+            else
+            {
+                string statusText = ctrl.StatusJson();
+                string state = "idle";
+                string capfPath = string.Empty;
+                string htmlPath = string.Empty;
+                string lastErr = string.Empty;
+                long zones = 0, drops = 0, usedBytes = 0, maxBytes = 0;
+                try
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(statusText);
+                    var r = doc.RootElement;
+                    if (r.TryGetProperty("state", out var el) && el.ValueKind == System.Text.Json.JsonValueKind.String) state = el.GetString() ?? "idle";
+                    if (r.TryGetProperty("capfPath", out el) && el.ValueKind == System.Text.Json.JsonValueKind.String) capfPath = el.GetString() ?? string.Empty;
+                    if (r.TryGetProperty("htmlPath", out el) && el.ValueKind == System.Text.Json.JsonValueKind.String) htmlPath = el.GetString() ?? string.Empty;
+                    if (r.TryGetProperty("lastError", out el) && el.ValueKind == System.Text.Json.JsonValueKind.String) lastErr = el.GetString() ?? string.Empty;
+                    if (r.TryGetProperty("zoneCount", out el) && el.TryGetInt64(out long z)) zones = z;
+                    if (r.TryGetProperty("totalDrops", out el) && el.TryGetInt64(out long d)) drops = d;
+                    if (r.TryGetProperty("usedBytes", out el) && el.TryGetInt64(out long u)) usedBytes = u;
+                    if (r.TryGetProperty("maxBytes", out el) && el.TryGetInt64(out long m)) maxBytes = m;
+                }
+                catch (Exception) { }
+
+                bool recording = string.Equals(state, "recording", StringComparison.Ordinal);
+                bool draining = string.Equals(state, "draining", StringComparison.Ordinal);
+                s_imgui.Text($"状态: {state} | 区间: {zones} | 丢弃: {drops} | 缓冲: {usedBytes / 1024} / {maxBytes / 1024} KB");
+
+                s_imgui.BeginDisabled(recording || draining);
+                if (s_imgui.Button("开始录制##ProfStart"))
+                {
+                    if (!ctrl.StartCapture(string.Empty, 0))
+                        Host.LogFromEditor("[性能采集] 启动失败：" + ctrl.StatusJson());
+                }
+                s_imgui.EndDisabled();
+                s_imgui.SameLine();
+                s_imgui.BeginDisabled(!recording);
+                if (s_imgui.Button("停止并生成报告##ProfStop"))
+                {
+                    ctrl.StopCapture(3000);
+                }
+                s_imgui.EndDisabled();
+
+                if (!string.IsNullOrEmpty(capfPath))
+                    s_imgui.TextWrapped("采集文件: " + capfPath);
+                if (!string.IsNullOrEmpty(htmlPath))
+                {
+                    s_imgui.TextWrapped("报告文件: " + htmlPath);
+                    if (File.Exists(htmlPath) && s_imgui.Button("打开报告##ProfOpenHtml"))
+                    {
+                        try
+                        {
+                            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                            {
+                                FileName = htmlPath,
+                                UseShellExecute = true,
+                            });
+                        }
+                        catch (Exception ex)
+                        {
+                            Host.LogFromEditor("[性能采集] 打开报告失败：" + ex.Message);
+                        }
+                    }
+                }
+                if (!string.IsNullOrEmpty(lastErr))
+                    s_imgui.TextWrapped("错误: " + lastErr);
+            }
+            s_imgui.SameLine();
+            if (s_imgui.Button("关闭##ProfClose")) s_profilerWindowOpen = false;
+            s_imgui.End();
+        }
+
         private static void DrawToolbar()
         {
             s_toolbarPlayRect = null;
@@ -1832,6 +1989,8 @@ namespace Scripting.Managed.Editor
             DrawToolbar();
             DrawProjectManagerConfirmIfNeeded(contentRoot);
             DrawPublishSettingsDialogIfNeeded(contentRoot);
+            DrawProfilerWindowIfNeeded();
+            TickProfilerSelfTest();
             if (s_focusGameFrames > 0)
             {
                 s_imgui.FocusWindow(GameViewWindow);

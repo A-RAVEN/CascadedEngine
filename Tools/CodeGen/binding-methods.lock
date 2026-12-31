@@ -396,6 +396,17 @@ cs_script::IProfilerApi	forward	88	live	BeginAsync	BeginAsync	cs_script::IProfil
 cs_script::IProfilerApi	forward	96	live	EndAsync	EndAsync	cs_script::IProfilerApi::EndAsync(unsigned long long) -> bool
 cs_script::IProfilerApi	forward	104	live	ResolveTargetHandle	ResolveTargetHandle	@ResolveTargetHandle
 cs_script::IProfilerApi	forward	112	live	ReleaseTargetHandle	ReleaseTargetHandle	@ReleaseTargetHandle
+cs_script::IProfilerControl	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode
+cs_script::IProfilerControl	forward	16	live	LastErrorText	LastErrorText	@LastErrorText
+cs_script::IProfilerControl	forward	24	live	ResolveHandle	ResolveHandle	@ResolveHandle
+cs_script::IProfilerControl	forward	32	live	ReleaseHandle	ReleaseHandle	@ReleaseHandle
+cs_script::IProfilerControl	forward	40	live	IsAvailable	IsAvailable	cs_script::IProfilerControl::IsAvailable() const -> bool
+cs_script::IProfilerControl	forward	48	live	StartCapture	StartCapture	cs_script::IProfilerControl::StartCapture(const std::basic_string<char> &,unsigned long long) -> bool
+cs_script::IProfilerControl	forward	56	live	StopCapture	StopCapture	cs_script::IProfilerControl::StopCapture(unsigned int) -> bool
+cs_script::IProfilerControl	forward	64	live	StatusJson	StatusJsonLen	cs_script::IProfilerControl::StatusJson() const -> std::basic_string<char>
+cs_script::IProfilerControl	forward	72	live	StatusJson	CopyStatusJson	cs_script::IProfilerControl::StatusJson() const -> std::basic_string<char>
+cs_script::IProfilerControl	forward	80	live	ResolveTargetHandle	ResolveTargetHandle	@ResolveTargetHandle
+cs_script::IProfilerControl	forward	88	live	ReleaseTargetHandle	ReleaseTargetHandle	@ReleaseTargetHandle
 cs_script::IResourceRegistry	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode
 cs_script::IResourceRegistry	forward	16	live	LastErrorText	LastErrorText	@LastErrorText
 cs_script::IResourceRegistry	forward	24	live	ResolveHandle	ResolveHandle	@ResolveHandle

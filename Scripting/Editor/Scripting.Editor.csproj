@@ -32,6 +32,7 @@
   <ItemGroup>
     <CascadedEditorBindingFile Include="$(CascadedBindingDir)\imgui_display__*.Bindings.cs" />
     <CascadedEditorBindingFile Include="$(CascadedBindingDir)\cef_webview__*.Bindings.cs" />
+    <CascadedEditorBindingFile Include="$(CascadedBindingDir)\cs_script__IProfilerControl.Bindings.cs" />
     <CascadedEditorBindingFile Include="$(CascadedBindingDir)\EngineApi.Editor.Bindings.cs" />
   </ItemGroup>
 

@@ -69,6 +69,9 @@ INTERFACES = {
         "CefWebView/header/CefWebView/ICefPanel.h", "ICefPanel"),
     "cef_webview::ICefPanelCallback": (
         "CefWebView/header/CefWebView/ICefPanel.h", "ICefPanelCallback"),
+    # P4 (add-builtin-profiler-capture): 编辑器可选性能采集控制面（仅编入 Scripting.Editor.dll）。
+    "cs_script::IProfilerControl": (
+        "Interface/ScriptHost/header/ScriptHost/IProfilerControl.h", "IProfilerControl"),
 }
 
 

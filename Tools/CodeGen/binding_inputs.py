@@ -89,6 +89,8 @@ CODEGEN_BINDINGS = [
      ["cef_webview__ICefPanel", "cef_webview__ICefPanelCallback"]),
     ("Interface/ScriptHost/header/ScriptHost/IProfilerApi.h", "C# 性能采集门面",
      ["cs_script__IProfilerApi"]),
+    ("Interface/ScriptHost/header/ScriptHost/IProfilerControl.h", "编辑器性能采集控制门面",
+     ["cs_script__IProfilerControl"]),
 ]
 
 
@@ -144,6 +146,7 @@ CODEGEN_REGISTRIES = [
         # 事件回调（反向，C# 实现）都进主登记表。编号由 --update-ids 发（host 段 16/17，既有行不动）。
         ("CefWebView/header/CefWebView/ICefPanel.h", "cef-webview"),
         ("Interface/ScriptHost/header/ScriptHost/IProfilerApi.h", "cs-script-profiler-api"),
+        ("Interface/ScriptHost/header/ScriptHost/IProfilerControl.h", "cs-script-profiler-control"),
     ]),
     # 夹具登记表（只做编号 / 拒绝 / 确定性与编号对账）：夹具专用号段 8/9。
     ("fixture", "fixture", [

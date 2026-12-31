@@ -174,6 +174,7 @@ def audit_sdk(sdk_root: Path) -> list[str]:
         "bin/Scripting.Managed.deps.json",
         "bin/Scripting.Editor.dll",
         "bin/Scripting.Editor.deps.json",
+        "bin/Profiler_Builtin.dll",
         "bin/EditorConfigs",
         "bin/EditorShaders/VulkanShaderLibrary.shLib",
         "bin/EditorShaders.shader-manifests/VulkanShaderLibrary.shLib.manifest",
@@ -190,6 +191,7 @@ def audit_sdk(sdk_root: Path) -> list[str]:
         "tools/asset_artifact_manifest.py",
         "tools/artifact_cache_server.py",
         "tools/generate_shader_parameters.py",
+        "tools/profiler_cli.py",
         "tools/CodeGen/typed_model.py",
         "sdk/msbuild/Cascaded.Game.props",
         "sdk/msbuild/Cascaded.Game.targets",
@@ -289,6 +291,7 @@ def main(argv: list[str] | None = None) -> int:
         "asset_artifact_manifest.py",
         "artifact_cache_server.py",
         "generate_shader_parameters.py",
+        "profiler_cli.py",
     ):
         src_tool = REPO_ROOT / "Tools" / tool_name
         if not src_tool.is_file():

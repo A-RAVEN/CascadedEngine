@@ -1,4 +1,5 @@
 #include <CACore/CAModuleManager.h>
+#include <Profiler/BuiltinHost.h>
 #include <Profiler/Profiler.h>
 
 #include <Windows.h>
@@ -694,6 +695,207 @@ namespace
         REQUIRE(std::string_view(shared.Description(shared.events[1].id).file).ends_with("Plugin.cpp"));
         REQUIRE(std::string_view(shared.Description(shared.events[2].id).file).ends_with("Plugin.cpp"));
     }
+
+    std::filesystem::path BuiltinDllBesideExe()
+    {
+        wchar_t buf[MAX_PATH]{};
+        DWORD len = ::GetModuleFileNameW(nullptr, buf, MAX_PATH);
+        REQUIRE(len > 0 && len < MAX_PATH);
+        return BuiltinProfilerHost::DefaultDllPath(std::filesystem::path(buf, buf + len).parent_path());
+    }
+
+    void BuiltinProfilerLifecycleStressAndTimeout(IRuntime& runtime, IRuntime& separate)
+    {
+        auto dllPath = BuiltinDllBesideExe();
+        REQUIRE(BuiltinProfilerHost::IsDllAvailable(dllPath));
+        REQUIRE(::GetModuleHandleW(L"Profiler_Builtin.dll") == nullptr);
+
+        auto tmpDir = std::filesystem::temp_directory_path() / ("cascaded-builtin-prof-test-" + std::to_string(::GetCurrentProcessId()));
+        std::filesystem::create_directories(tmpDir);
+        auto p1 = (tmpDir / "session1.capf").string();
+        auto p2 = (tmpDir / "session2.capf").string();
+        auto pStress = (tmpDir / "stress.capf").string();
+        auto pTimeout = (tmpDir / "timeout.capf").string();
+
+        // A. Repeated Load -> mixed sync/async + zero-alloc hot path -> Stop/Drain -> Seal -> FreeLibrary
+        BuiltinProfilerHost host;
+        CAProfilerBuiltinBudget budget{};
+        budget.structSize = sizeof(budget);
+        budget.maxBytes = 2ull * 1024ull * 1024ull;
+        std::string err;
+        REQUIRE(host.Start(&runtime, dllPath, &budget, err));
+        REQUIRE(::GetModuleHandleW(L"Profiler_Builtin.dll") != nullptr);
+        Bind(&runtime);
+
+        runtime.ThreadName("TestMain");
+        auto mParent = runtime.RegisterMarker({"ParentZone", "C++", "BuiltinTest", __FILE__, __LINE__});
+        auto mChild = runtime.RegisterMarker({"ChildZone", "C++", "BuiltinTest", __FILE__, __LINE__});
+        auto mMark = runtime.RegisterMarker({"TestMark", "C++", "BuiltinTest", __FILE__, __LINE__});
+        auto mCounter = runtime.RegisterMarker({"TestCounter", "Metric", "BuiltinTest", __FILE__, __LINE__});
+        auto mAsync = runtime.RegisterMarker({"CrossAsync", "IO", "BuiltinTest", __FILE__, __LINE__});
+        REQUIRE(mParent && mChild && mMark && mCounter && mAsync);
+
+        // Warm up thread-local slot binding, then assert ZERO heap allocations on steady-state IRuntime sync+async paths!
+        {
+            auto t0 = runtime.BeginScope(mParent);
+            REQUIRE(t0 != 0);
+            REQUIRE(runtime.EndScope(t0));
+            auto a0 = runtime.BeginAsync(mAsync);
+            REQUIRE(a0 != 0);
+            REQUIRE(runtime.EndAsync(a0));
+        }
+
+        allocations = 0;
+        countAllocations = true;
+        for (int i = 0; i < 64; ++i)
+        {
+            auto tp = runtime.BeginScope(mParent);
+            auto tc = runtime.BeginScope(mChild);
+            runtime.Mark(mMark);
+            runtime.Counter(mCounter, double(i));
+            REQUIRE(runtime.EndScope(tc));
+            REQUIRE(runtime.EndScope(tp));
+            auto ta = runtime.BeginAsync(mAsync);
+            REQUIRE(ta != 0);
+            REQUIRE(runtime.EndAsync(ta));
+        }
+        countAllocations = false;
+        REQUIRE(allocations == 0);
+
+        // Cross-thread async activity + short-lived worker thread exiting BEFORE Stop
+        auto crossTok = runtime.BeginAsync(mAsync);
+        REQUIRE(crossTok != 0);
+        {
+            std::thread shortWorker([&]() {
+                runtime.ThreadName("ShortLivedWorker");
+                auto s = runtime.BeginScope(mChild);
+                REQUIRE(s != 0);
+                REQUIRE(runtime.EndScope(s));
+                REQUIRE(runtime.EndAsync(crossTok));
+            });
+            shortWorker.join();
+        }
+
+        CAProfilerBuiltinStats stats1{};
+        REQUIRE(host.StopAndUnload(p1, 2000u, &stats1, err));
+        REQUIRE(stats1.drainedCleanly == 1u && stats1.outstandingAtStop == 0u);
+        REQUIRE(stats1.zoneCount >= 129u && stats1.markCount >= 64u && stats1.counterCount >= 64u && stats1.asyncCount >= 66u);
+        REQUIRE(stats1.usedBytes <= budget.maxBytes);
+        REQUIRE(::GetModuleHandleW(L"Profiler_Builtin.dll") == nullptr);
+
+        // Reload second session and verify distinct sessionId + isolated data + clean unload
+        REQUIRE(host.Start(&runtime, dllPath, &budget, err));
+        auto m2 = runtime.RegisterMarker({"SecondSessionZone", "C++", "BuiltinTest", __FILE__, __LINE__});
+        REQUIRE(m2 != 0);
+        auto t2 = runtime.BeginScope(m2);
+        REQUIRE(t2 != 0 && runtime.EndScope(t2));
+        CAProfilerBuiltinStats stats2{};
+        REQUIRE(host.StopAndUnload(p2, 2000u, &stats2, err));
+        REQUIRE(stats2.drainedCleanly == 1u && stats2.sessionId != stats1.sessionId && stats2.zoneCount == 1u);
+        REQUIRE(::GetModuleHandleW(L"Profiler_Builtin.dll") == nullptr);
+
+        // B. Multi-thread no-FrameMark stress with tight budget + drop accounting + exited thread retention
+        CAProfilerBuiltinBudget tight{};
+        tight.structSize = sizeof(tight);
+        tight.maxBytes = 96ull * 1024ull;
+        tight.maxThreads = 4u;
+        tight.maxStackDepth = 6u;
+        tight.maxMarkers = 24u;
+        tight.maxAsyncActivities = 8u;
+        REQUIRE(host.Start(&runtime, dllPath, &tight, err));
+
+        auto mStress = runtime.RegisterMarker({"StressZone", "C++", "Stress", __FILE__, __LINE__});
+        auto mStressAsync = runtime.RegisterMarker({"StressAsync", "IO", "Stress", __FILE__, __LINE__});
+        REQUIRE(mStress && mStressAsync);
+
+        // Trigger MarkerBudget drops
+        for (int i = 0; i < 40; ++i)
+        {
+            std::string dynName = "DynMarker_" + std::to_string(i);
+            (void)runtime.RegisterMarker({dynName.c_str(), "Dyn", "Stress", __FILE__, __LINE__});
+        }
+        // Trigger AsyncBudget drops
+        std::vector<Token> liveAsync;
+        for (int i = 0; i < 20; ++i)
+        {
+            Token tok = runtime.BeginAsync(mStressAsync);
+            if (tok) liveAsync.push_back(tok);
+        }
+        for (Token tok : liveAsync) REQUIRE(runtime.EndAsync(tok));
+
+        // 6 worker threads (> maxThreads=4), deep nesting (> maxStackDepth=6), many zones (> buffer), NO FrameMark
+        std::vector<std::thread> workers;
+        for (int w = 0; w < 6; ++w)
+        {
+            workers.emplace_back([&, w]() {
+                std::string tname = "StressW" + std::to_string(w);
+                runtime.ThreadName(tname.c_str());
+                // Deep nesting to hit StackOverflow
+                std::vector<Token> nested;
+                for (int d = 0; d < 10; ++d)
+                {
+                    Token tok = runtime.BeginScope(mStress);
+                    if (tok) nested.push_back(tok);
+                }
+                while (!nested.empty())
+                {
+                    REQUIRE(runtime.EndScope(nested.back()));
+                    nested.pop_back();
+                }
+                // Flood zones to hit BufferFull
+                for (int iter = 0; iter < 1200; ++iter)
+                {
+                    Token tok = runtime.BeginScope(mStress);
+                    if (tok) REQUIRE(runtime.EndScope(tok));
+                }
+            });
+        }
+        for (auto& th : workers) th.join();
+
+        CAProfilerBuiltinStats stressStats{};
+        REQUIRE(host.StopAndUnload(pStress, 2000u, &stressStats, err));
+        REQUIRE(stressStats.drainedCleanly == 1u);
+        REQUIRE(stressStats.usedBytes <= tight.maxBytes);
+        REQUIRE(stressStats.zoneCount > 0u);
+        REQUIRE(stressStats.dropThreadBudget > 0u);
+        REQUIRE(stressStats.dropStackOverflow > 0u);
+        REQUIRE(stressStats.dropBufferFull > 0u);
+        REQUIRE(stressStats.dropMarkerBudget > 0u);
+        REQUIRE(stressStats.dropAsyncBudget > 0u);
+        REQUIRE(::GetModuleHandleW(L"Profiler_Builtin.dll") == nullptr);
+
+        // C. Drain-timeout safety retention: worker holds open scope past Drain(30ms)
+        {
+            BuiltinProfilerHost timeoutHost;
+            REQUIRE(timeoutHost.Start(&separate, dllPath, &budget, err));
+            auto mHold = separate.RegisterMarker({"HeldScope", "C++", "TimeoutTest", __FILE__, __LINE__});
+            REQUIRE(mHold != 0);
+            std::latch entered(1);
+            std::latch release(1);
+            std::thread holder([&]() {
+                Token tok = separate.BeginScope(mHold);
+                REQUIRE(tok != 0);
+                entered.count_down();
+                release.wait();
+                REQUIRE(separate.EndScope(tok));
+            });
+            entered.wait();
+            CAProfilerBuiltinStats tStats{};
+            bool ok = timeoutHost.StopAndUnload(pTimeout, 30u, &tStats, err);
+            REQUIRE(!ok);
+            REQUIRE(tStats.drainedCleanly == 0u && tStats.outstandingAtStop >= 1u);
+            REQUIRE(timeoutHost.HasRetainedTimeoutSession());
+            // DLL MUST remain loaded while worker still holds its scope!
+            REQUIRE(::GetModuleHandleW(L"Profiler_Builtin.dll") != nullptr);
+            release.count_down();
+            holder.join();
+            REQUIRE(separate.Drain(1000u) == 0u);
+        }
+
+        Bind(nullptr);
+        std::error_code ec;
+        std::filesystem::remove_all(tmpDir, ec);
+    }
 }
 
 int main()
@@ -724,5 +926,6 @@ int main()
     BackendRejection(*runtime);
     StopAndDrain(*runtime);
     DllIsolation(*runtime, *separate);
+    BuiltinProfilerLifecycleStressAndTimeout(*runtime, *separate);
     std::puts("ProfilerTests PASS");
 }

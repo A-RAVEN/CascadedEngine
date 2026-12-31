@@ -107,6 +107,7 @@ namespace cs_script
 		{ kBindingInterfaceIdcef_webview__ICefPanel, true },
 		{ kBindingInterfaceIdcef_webview__ICefPanelCallback, false },
 		{ kBindingInterfaceIdcs_script__IProfilerApi, true },
+		{ kBindingInterfaceIdcs_script__IProfilerControl, true },
 	};
 	// 接口实例登记表的一项：键是 **(接口编号, 实例名)**（任务 5.4 / design D10）。
 	// 以前是一张 `void* s_interfaceInstances[8]`（下标就是编号），同一个接口登记第二份实现会

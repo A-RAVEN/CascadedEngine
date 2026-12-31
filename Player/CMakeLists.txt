@@ -47,6 +47,7 @@ add_dependencies(${PROJECT_NAME}
     IOManager_FS
     CAGeneralReourceSystem
     CSharpHost
+    Profiler_Builtin
     PresentationShaderLibraries
 )
 

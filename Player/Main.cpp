@@ -1,6 +1,8 @@
 #include <Windows.h>
 
 #include <CACore/CAModuleManager.h>
+#include <Profiler/BuiltinHost.h>
+#include <Profiler/Profiler.h>
 #include <CAResource/ResourceManagingSystem.h>
 #include <CAWindow/IWindowEnumeration.h>
 #include <CAWindow/WindowSystem.h>
@@ -37,6 +39,8 @@ struct PlayerOptions
 	std::string backendOverride;
 	std::string titleOverride;
 	std::string screenshotPath;
+	std::string profileOutPath;
+	int profileBudgetMb = 16;
 	int widthOverride = 0;
 	int heightOverride = 0;
 	int headlessFrames = 0;
@@ -74,6 +78,8 @@ void PrintUsage(std::ostream& out)
 		<< "  --windowed              Force a decorated window (overrides manifest fullscreen)\n"
 		<< "  --headless <frames>     Run N frames with hidden window and exit cleanly\n"
 		<< "  --screenshot <pngPath>  Capture final headless frame backbuffer to PNG\n"
+		<< "  --profile-out <capf>    Capture built-in profiler trace (requires Profiler_Builtin.dll)\n"
+		<< "  --profile-budget-mb <N> Profiler memory budget in MiB (default 16, range [1, 512])\n"
 		<< "  --help                  Print this help message and exit\n";
 }
 
@@ -181,6 +187,25 @@ bool ParseArgs(int argc, char** argv, PlayerOptions& opt, std::string& error)
 			auto* v = needValue("--screenshot");
 			if (!v) return false;
 			opt.screenshotPath = v;
+		}
+		else if (arg == "--profile-out")
+		{
+			auto* v = needValue("--profile-out");
+			if (!v || !*v)
+			{
+				error = "Invalid --profile-out value (expected non-empty .capf path)";
+				return false;
+			}
+			opt.profileOutPath = v;
+		}
+		else if (arg == "--profile-budget-mb")
+		{
+			auto* v = needValue("--profile-budget-mb");
+			if (!v || !ParseIntArg(v, opt.profileBudgetMb) || opt.profileBudgetMb < 1 || opt.profileBudgetMb > 512)
+			{
+				error = "Invalid --profile-budget-mb value (expected integer in [1, 512])";
+				return false;
+			}
 		}
 		else
 		{
@@ -873,6 +898,15 @@ int main(int argc, char** argv)
 	{
 		cacore::CAModuleManager moduleManager;
 		cacore::IModuleManager* pModuleManager = &moduleManager;
+		// Fail-closed before initializing modules when --profile-out is requested without Profiler_Builtin.dll.
+		fs::path const profilerDllPath = caprof::BuiltinProfilerHost::DefaultDllPath(exeDir);
+		if (!opt.profileOutPath.empty() && !caprof::BuiltinProfilerHost::IsDllAvailable(profilerDllPath))
+		{
+			std::cerr << "Error: --profile-out requires Profiler_Builtin.dll beside CascadedPlayer.exe ("
+					  << profilerDllPath.string() << "). Export with profile=\"development\" and includeModules=[\"Profiler_Builtin\"].\n";
+			return 1;
+		}
+		CA_ADD_MODULE(pModuleManager, ProfilerRuntime);
 		CA_ADD_MODULE(pModuleManager, ThreadManager);
 		if (backend == "d3d12")
 		{
@@ -889,6 +923,25 @@ int main(int argc, char** argv)
 		CA_ADD_MODULE(pModuleManager, CSharpHost);
 
 		pModuleManager->LinkModules();
+
+		auto* pProfilerRuntime = pModuleManager->GetInstance<caprof::IRuntime>();
+		caprof::Bind(pProfilerRuntime);
+		caprof::BuiltinProfilerHost builtinProfiler;
+		if (!opt.profileOutPath.empty())
+		{
+			CAProfilerBuiltinBudget budget{};
+			budget.structSize = sizeof(budget);
+			budget.maxBytes = static_cast<uint64_t>(opt.profileBudgetMb) * 1024ull * 1024ull;
+			std::string profErr;
+			if (!builtinProfiler.Start(pProfilerRuntime, profilerDllPath, &budget, profErr))
+			{
+				std::cerr << "Error: Failed to start built-in profiler: " << profErr << "\n";
+				caprof::Bind(nullptr);
+				return 1;
+			}
+			std::cout << "[CascadedPlayer] profiler=builtin out=" << opt.profileOutPath
+					  << " budgetMb=" << opt.profileBudgetMb << std::endl;
+		}
 
 		auto* pThreadManager = pModuleManager->GetInstance<thread_management::CThreadManager>();
 		auto* pBackend = pModuleManager->GetInstance<graphics_backend::CRenderBackend>();
@@ -1066,6 +1119,28 @@ int main(int argc, char** argv)
 
 		pBackend->WaitIdle();
 		pScriptHost->Shutdown();
+		if (builtinProfiler.IsActive())
+		{
+			CAProfilerBuiltinStats profStats{};
+			std::string profErr;
+			if (!builtinProfiler.StopAndUnload(opt.profileOutPath, 5000u, &profStats, profErr))
+			{
+				std::cerr << "Error: Failed to seal/write profiler trace: " << profErr << "\n";
+				exitCode = 1;
+			}
+			else
+			{
+				uint64_t const totalDrops =
+					profStats.dropThreadBudget + profStats.dropBufferFull + profStats.dropStackOverflow +
+					profStats.dropMarkerBudget + profStats.dropAsyncBudget + profStats.dropIncompleteParent;
+				std::cout << "[CascadedPlayer] profiler written=" << opt.profileOutPath
+						  << " zones=" << profStats.zoneCount
+						  << " marks=" << profStats.markCount
+						  << " drops=" << totalDrops
+						  << " drained=" << profStats.drainedCleanly << std::endl;
+			}
+		}
+		caprof::Bind(nullptr);
 		std::cout << "[CascadedPlayer] clean exit (frames=" << renderedFrames << ")" << std::endl;
 	}
 
