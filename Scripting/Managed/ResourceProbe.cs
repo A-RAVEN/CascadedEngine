@@ -5,8 +5,6 @@ using System.Text;
 using System.Runtime.InteropServices;
 using Scripting.Generated.Bindings;
 using Scripting.Generated.Bindings.ResourceManagement;
-using Scripting.Generated.Bindings.CefWebview;
-using Scripting.Generated.Bindings.ImguiDisplay;
 
 namespace Scripting.Managed
 {
@@ -25,20 +23,6 @@ namespace Scripting.Managed
         private const string PhaseVariable = "CASCADED_CSHARP_RESOURCE_PHASE";
         private const string ReadingsVariable = "CASCADED_CSHARP_RESOURCE_READINGS";
         private const string ProbeVariable = "CASCADED_CSHARP_RESOURCE_PROBE";
-
-        private sealed class PanelEvents : CefPanelCallbackBase
-        {
-            private readonly string prefix;
-            internal PanelEvents(string key) => prefix = key;
-            public override void OnFrameReady(int index) => Write(prefix + "_frame", index);
-            public override void OnLoadEnd(int status) => Write(prefix + "_load", status);
-            public override void OnConsoleMessage() => Write(prefix + "_console", 1);
-        }
-
-        private sealed class UiEvents : ImGuiUIBase
-        {
-            public override void OnFrame() => Write("ui_frame", 1);
-        }
 
         private static bool s_tablesBound;
         private static string s_lastPhase = "\u0000";
@@ -154,9 +138,9 @@ namespace Scripting.Managed
 
         // 指针类型不能当泛型实参（`Action<byte*>` 是 CS0306）：用自定义委托 —— 委托签名可以含指针，
         // 只是不能把它塞进 `Action<>` / `Func<>` 这类泛型类型。类本身是 unsafe，这里不必再写 unsafe。
-        private delegate void BindTableDelegate(byte* table);
+        internal delegate void BindTableDelegate(byte* table);
 
-        private static void BindOne(EngineApiMirror* api, uint id, string name, BindTableDelegate bind)
+        internal static void BindOne(EngineApiMirror* api, uint id, string name, BindTableDelegate bind)
         {
             uint size = api->GetInterfaceApi(id, null, EngineApiBindings.TableVersion, 0, null, null);
             if (size == 0)
@@ -195,19 +179,28 @@ namespace Scripting.Managed
                 switch (phase)
                 {
                     case "route-start":
-                        BindOne(api, EngineApiBindings.CefWebview__CefPanelCallbackInterfaceId, "ICefPanelCallback",
-                                ICefPanelCallbackBindings.Bind);
-                        BindOne(api, EngineApiBindings.ImguiDisplay__ImGuiUIInterfaceId, "IImGuiUI",
-                                IImGuiUIBindings.Bind);
-                        Write("panel", ICefPanelCallbackBindings.Create(new PanelEvents("first")));
-                        Write("ui", IImGuiUIBindings.Create(new UiEvents()));
+                        if (!EditorHostBridge.EnsureLoaded(required: true, out string routeErr) ||
+                            EditorHostBridge.Current == null ||
+                            !EditorHostBridge.Current.TryRunEditorReverseRoute(api, phase, Write))
+                        {
+                            throw new InvalidOperationException(string.IsNullOrEmpty(routeErr)
+                                ? "route-start 需要已加载的 Scripting.Editor.dll"
+                                : routeErr);
+                        }
                         var pair = ResourceImporterProbe.CreateRoutes(api);
                         Write("importer", pair.Importer);
                         Write("products", pair.Products);
                         Write("replacement", IResourceFactoryBindings.Create(new ProbeFactory()));
                         break;
                     case "route-reuse":
-                        Write("next", ICefPanelCallbackBindings.Create(new PanelEvents("second")));
+                        if (!EditorHostBridge.EnsureLoaded(required: true, out string reuseErr) ||
+                            EditorHostBridge.Current == null ||
+                            !EditorHostBridge.Current.TryRunEditorReverseRoute(api, phase, Write))
+                        {
+                            throw new InvalidOperationException(string.IsNullOrEmpty(reuseErr)
+                                ? "route-reuse 需要已加载的 Scripting.Editor.dll"
+                                : reuseErr);
+                        }
                         break;
                     case "create-factory":
                         s_factory = new ProbeFactory();

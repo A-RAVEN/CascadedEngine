@@ -10,11 +10,7 @@ using SceneModel = Scripting.Managed.Scene.Scene;
 
 namespace Scripting.Managed.Editor;
 
-/// <summary>Optional project policy for the editor's Add Mesh action.</summary>
-public interface IMeshAuthoring
-{
-    MeshRenderer CreateMesh(string assetKey);
-}
+// IMeshAuthoring moved to Scripting/Managed/IMeshAuthoring.cs (pure runtime contract, same namespace)
 
 internal sealed class EditorSceneDocument
 {

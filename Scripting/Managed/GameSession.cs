@@ -1,6 +1,6 @@
 using System;
 using Scripting.Generated.Bindings.Cawindow;
-using Scripting.Generated.Bindings.ImguiDisplay;
+// PKG-03: pure runtime (decoupled from Scripting.Generated.Bindings.ImguiDisplay)
 using Scripting.Managed.Scene;
 
 namespace Scripting.Managed
@@ -82,7 +82,7 @@ namespace Scripting.Managed
             escapeKey.RouteTo(null);
         }
 
-        internal SceneViewRect Sample(
+        internal ViewportInputState Sample(
             object sourceOwner,
             bool focused,
             int width,
@@ -127,7 +127,7 @@ namespace Scripting.Managed
             if (left.Released && inBounds) flags |= ViewportNavFlags.LeftClicked;
             if (esc.Pressed) flags |= ViewportNavFlags.CancelPressed;
 
-            return new SceneViewRect
+            return new ViewportInputState
             {
                 x = 0f,
                 y = 0f,
@@ -217,7 +217,7 @@ namespace Scripting.Managed
             return window;
         }
 
-        internal SceneViewRect SampleStandaloneWindowNavigation(IWindow surface, double deltaSeconds)
+        internal ViewportInputState SampleStandaloneWindowNavigation(IWindow surface, double deltaSeconds)
         {
             if (surface is null or { Disposed: true })
             {
@@ -232,7 +232,7 @@ namespace Scripting.Managed
         }
 
         internal void Render(ScriptRenderBackend backend, IWindow surface, ScriptRenderTarget offscreen,
-            SceneViewRect navigation = default)
+            ViewportInputState navigation = default)
         {
             Viewport.Executions = Viewport.LastPresentCount = 0;
             var target = offscreen;

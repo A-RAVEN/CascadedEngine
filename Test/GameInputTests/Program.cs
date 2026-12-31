@@ -26,6 +26,7 @@ internal static class Program
 
     private static void Main(string[] args)
     {
+        Scripting.Managed.Editor.EditorHostBootstrap.Register();
         if (Array.IndexOf(args, "--script-compiler") >= 0) GameScriptCompilerTests.Run();
         AssetAuthoringTests.Run();
         AssetCapabilitiesTests.Run();
@@ -119,7 +120,7 @@ internal static class Program
             (1, 256) => escCount,
             _ => 0,
         };
-        static ViewportNavigation ToNav(Scripting.Generated.Bindings.ImguiDisplay.SceneViewRect r) => new(
+        static ViewportNavigation ToNav(ViewportInputState r) => new(
             r.orbitX, r.orbitY, r.altOrbitX, r.altOrbitY, r.panX, r.panY, r.zoom,
             r.moveRight, r.moveUp, r.moveForward, r.deltaSeconds, r.pointerX, r.pointerY,
             (ViewportNavFlags)r.navFlags);

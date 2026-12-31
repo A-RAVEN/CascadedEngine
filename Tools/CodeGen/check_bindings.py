@@ -141,7 +141,8 @@ MEMBER_RE = re.compile(r"\(\s*\*\s*(\w+)\s*\)\s*\(")
 # 这三份是**跨接口**产物，不是"一个接口一份"的绑定产物：逐接口判据（桩 / 两侧对齐 / 表面 /
 # 错误码 / 共享值类型）必须跳过它们，另由 `check_registry()` 按编号表与 EngineApi 形状判。
 REGISTRY_PRODUCT_NAMES = {"BindingRegistry.Bindings.cpp", "BindingRegistry.Bindings.cs",
-                          "EngineApi.Bindings.cs", "BindingFingerprints.Bindings.cs", "GraphRecord.Bindings.cs"}
+                          "EngineApi.Bindings.cs", "EngineApi.Editor.Bindings.cs",
+                          "BindingFingerprints.Bindings.cs", "GraphRecord.Bindings.cs"}
 
 
 def is_registry_product(path: Path) -> bool:
@@ -2186,8 +2187,22 @@ def check_registry(product_dir: Path, expected_numbers: dict[int, str],
         if f"public const uint {suffix} = {number};" not in cs:
             problems.append(f"  登记表：C# 侧缺编号常量 {suffix} = {number}（{qualified}）")
     table_entries = re.findall(r"new InterfaceTable\(", cs)
-    if len(table_entries) != len(expected_numbers):
-        problems.append(f"  登记表：C# 绑定清单条目 {len(table_entries)} 个，期望 {len(expected_numbers)} 个")
+    editor_cs_path = product_dir / "EngineApi.Editor.Bindings.cs"
+    editor_entries: list[str] = []
+    if editor_cs_path.is_file():
+        editor_cs = editor_cs_path.read_text(encoding="utf-8", errors="replace")
+        editor_entries = re.findall(r"new EngineApiBindings\.InterfaceTable\(", editor_cs)
+    else:
+        problems.append(f"  登记表：缺少 {editor_cs_path.name}")
+    for forbidden_ns in ("ImguiDisplay.", "CefWebview.", "IProfilerControlBindings.Bind"):
+        if forbidden_ns in cs:
+            problems.append(f"  登记表：纯运行时 EngineApi.Bindings.cs 不得引用编辑器绑定 {forbidden_ns}")
+    total_table_entries = len(table_entries) + len(editor_entries)
+    if total_table_entries != len(expected_numbers):
+        problems.append(
+            f"  登记表：C# 绑定清单条目 {len(table_entries)}+{len(editor_entries)}={total_table_entries} 个，"
+            f"期望 {len(expected_numbers)} 个"
+        )
 
     if "api.binding_fingerprint = kBindingFingerprint;" not in cpp:
         problems.append("  登记表：缺少绑定指纹装配")

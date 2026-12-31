@@ -4,7 +4,7 @@ using System.Threading;
 using Scripting.Generated.Bindings;
 using Scripting.Generated.Bindings.GraphicsBackend;
 using System.Runtime.InteropServices;
-using Scripting.Generated.Bindings.ImguiDisplay;
+// PKG-03: pure runtime (decoupled from Scripting.Generated.Bindings.ImguiDisplay)
 using SceneModel = Scripting.Managed.Scene.Scene;
 
 namespace Scripting.Managed;
@@ -255,7 +255,7 @@ public sealed class ViewportFrame
     private static bool IsFinite(float3 v) => float.IsFinite(v.x) && float.IsFinite(v.y) && float.IsFinite(v.z);
 
     internal ViewportFrame(RenderViewport viewport, ScriptRenderTarget target, uint width, uint height,
-        Func<SceneModel> snapshot, int generation, SceneViewRect navigation, string selectedEntityId = null,
+        Func<SceneModel> snapshot, int generation, ViewportInputState navigation, string selectedEntityId = null,
         ViewportSnapSettings snap = default, float cameraSpeed = 1.0f)
     {
         Owner = viewport;
@@ -478,7 +478,7 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
         LastPassCount = graph.GetPassCount();
     }
     internal bool Draw(ScriptRenderTarget target, uint width, uint height, out string error,
-        Func<SceneModel> snapshot = null, int generation = 0, SceneViewRect navigation = default,
+        Func<SceneModel> snapshot = null, int generation = 0, ViewportInputState navigation = default,
         string selectedEntityId = null, Action<string> onSelectionRequested = null,
         Action<string, TransformEditPhase, float3, float3, float3> onTransformEditRequested = null,
         ViewportSnapSettings snap = default, float cameraSpeed = 1.0f)

@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Scripting/Managed/Scripting.Managed.csproj" />
+    <ProjectReference Include="../../Scripting/Editor/Scripting.Editor.csproj" />
     <Compile Remove="Fixture/**/*.cs" />
     <None Remove="Fixture/**" />
     <None Include="Fixture/**/*.cs;Fixture/**/*.csproj"

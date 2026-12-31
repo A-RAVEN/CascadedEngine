@@ -240,7 +240,7 @@ namespace Scripting.Managed.Editor
                 : (id, phase, pos, rot, scale) => Document.ApplyPreviewTransformEdit(id, phase, pos, rot, scale);
             int generation = observeLivePlay ? Scene.SceneRuntime.Generation : Document.Generation;
             return preview.Draw(s_scene.Target, (uint)s_scene.Width, (uint)s_scene.Height, out error,
-                Snapshot, generation, Document.Play.Busy ? default : s_lastSceneRect, selected, onSelect, onTransformEdit,
+                Snapshot, generation, Document.Play.Busy ? default : EditorHostBootstrap.ToViewportInput(s_lastSceneRect), selected, onSelect, onTransformEdit,
                 CurrentSnapSettings, s_sceneCameraSpeed);
         }
         private static bool s_initialized;
@@ -333,6 +333,8 @@ namespace Scripting.Managed.Editor
         private static string s_publishDialogProjectRoot = string.Empty;
         private static string s_publishDialogError = string.Empty;
         private static string s_publishNewAlwaysInclude = string.Empty;
+        private static string s_publishNewExcludeAssembly = string.Empty;
+        private static string s_publishNewIncludeModule = string.Empty;
         // ImGuiWindowFlags: NoCollapse (1<<5) | NoDocking (1<<19)
         private const int PublishDialogFlags = (1 << 5) | (1 << 19);
 
@@ -1602,6 +1604,53 @@ namespace Scripting.Managed.Editor
                 s_publishDraft.AlwaysInclude.Add(s_publishNewAlwaysInclude.Trim());
                 s_publishNewAlwaysInclude = string.Empty;
             }
+
+            s_imgui.SeparatorText("发布配置（profile）");
+            foreach (string prof in EditorPublishSettings.AllowedProfiles)
+            {
+                if (!string.Equals(prof, EditorPublishSettings.AllowedProfiles[0], StringComparison.Ordinal)) s_imgui.SameLine();
+                bool selected = string.Equals(s_publishDraft.Profile, prof, StringComparison.OrdinalIgnoreCase);
+                if (s_imgui.Button((selected ? "[" + prof + "]" : prof) + "##PublishProfile_" + prof))
+                    s_publishDraft.Profile = prof;
+            }
+
+            s_imgui.SeparatorText("排除程序集（excludeAssemblies）");
+            for (int i = 0; i < s_publishDraft.ExcludeAssemblies.Count; ++i)
+            {
+                s_imgui.Text(s_publishDraft.ExcludeAssemblies[i]);
+                s_imgui.SameLine();
+                if (s_imgui.Button("移除##PublishExclAsmRemove" + i))
+                {
+                    s_publishDraft.ExcludeAssemblies.RemoveAt(i);
+                    --i;
+                }
+            }
+            if (s_imgui.InputText("新增排除规则##PublishExclAsmNew", s_publishNewExcludeAssembly))
+                s_publishNewExcludeAssembly = s_imgui.AcceptedText();
+            if (s_imgui.Button("添加规则##PublishExclAsmAdd") && !string.IsNullOrWhiteSpace(s_publishNewExcludeAssembly))
+            {
+                s_publishDraft.ExcludeAssemblies.Add(s_publishNewExcludeAssembly.Trim());
+                s_publishNewExcludeAssembly = string.Empty;
+            }
+
+            s_imgui.SeparatorText("附加模块（includeModules）");
+            for (int i = 0; i < s_publishDraft.IncludeModules.Count; ++i)
+            {
+                s_imgui.Text(s_publishDraft.IncludeModules[i]);
+                s_imgui.SameLine();
+                if (s_imgui.Button("移除##PublishInclModRemove" + i))
+                {
+                    s_publishDraft.IncludeModules.RemoveAt(i);
+                    --i;
+                }
+            }
+            if (s_imgui.InputText("新增模块名##PublishInclModNew", s_publishNewIncludeModule))
+                s_publishNewIncludeModule = s_imgui.AcceptedText();
+            if (s_imgui.Button("添加模块##PublishInclModAdd") && !string.IsNullOrWhiteSpace(s_publishNewIncludeModule))
+            {
+                s_publishDraft.IncludeModules.Add(s_publishNewIncludeModule.Trim());
+                s_publishNewIncludeModule = string.Empty;
+            }
             if (s_imgui.InputText("输出目录##PublishOutputDir", s_publishDraft.OutputDir))
                 s_publishDraft.OutputDir = s_imgui.AcceptedText();
 
@@ -2190,7 +2239,7 @@ namespace Scripting.Managed.Editor
                             SceneViewRect gameNav = s_hasGameRect
                                 ? MapGameNavigationRect(s_lastGameRect, s_gameTarget.Width, s_gameTarget.Height)
                                 : default;
-                            Document.Play.Session.Render(s_gameTarget.Backend, null, s_gameTarget.Target, gameNav);
+                            Document.Play.Session.Render(s_gameTarget.Backend, null, s_gameTarget.Target, EditorHostBootstrap.ToViewportInput(gameNav));
                             s_gameError = string.Empty;
                             ++s_gameRenders;
                         }

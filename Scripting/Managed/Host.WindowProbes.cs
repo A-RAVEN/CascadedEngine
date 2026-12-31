@@ -512,7 +512,7 @@ namespace Scripting.Managed
             }
             s_targetDisposeProbed = true;
             // The dispose probe can create a temporary window when no script window exists.
-            if (Editor.EditorService.Enabled || GalleryWindow) return;
+            if (EditorHostBridge.IsEditorEnabled || GalleryWindow) return;
             int ownerCountBefore = s_system.GetWindowCount();
             IWindow borrowed = UserScript.LastCreated;
             if (borrowed == null || borrowed.Disposed)

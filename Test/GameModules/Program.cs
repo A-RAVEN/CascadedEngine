@@ -1,3 +1,4 @@
+Scripting.Managed.Editor.EditorHostBootstrap.Register();
 ModulePlanTests.Run();
 ModuleProjectTests.Run();
 

@@ -130,6 +130,9 @@ internal static class EditorPublishSettingsTests
         Require(!loaded.Fullscreen && !loaded.PruneAssets, "defaults fullscreen/prune must be false");
         Require(loaded.OutputDir == "Export/RoundTripGame", "default outputDir mismatch: " + loaded.OutputDir);
         Require(loaded.IncludedScenes.Count == 0 && loaded.AlwaysInclude.Count == 0, "default lists must be empty");
+        Require(loaded.Profile == "release", "default profile must be release: " + loaded.Profile);
+        Require(loaded.ExcludeAssemblies.Count == 0 && loaded.IncludeModules.Count == 0 && loaded.ExcludeModules.Count == 0,
+            "default assembly/module rule lists must be empty");
         Require(string.IsNullOrEmpty(loaded.Validate(root)), "defaults must validate cleanly");
 
         loaded.Title = "我的游戏";
@@ -142,6 +145,10 @@ internal static class EditorPublishSettingsTests
         loaded.Fullscreen = true;
         loaded.OutputDir = "Export/Custom";
         loaded.PruneAssets = true;
+        loaded.Profile = "development";
+        loaded.ExcludeAssemblies = new List<string> { "*.DebugTools" };
+        loaded.IncludeModules = new List<string> { "Profiler_Builtin" };
+        loaded.ExcludeModules = new List<string> { "UnusedOptional" };
         string validation = loaded.Validate(root);
         Require(string.IsNullOrEmpty(validation), "valid settings reported: " + validation);
         loaded.Save(root);
@@ -186,6 +193,10 @@ internal static class EditorPublishSettingsTests
         Require(reloaded.WindowWidth == 1920 && reloaded.WindowHeight == 1080, "reloaded size");
         Require(reloaded.Fullscreen && reloaded.PruneAssets, "reloaded booleans");
         Require(reloaded.OutputDir == "Export/Custom", "reloaded outputDir");
+        Require(reloaded.Profile == "development", "reloaded profile: " + reloaded.Profile);
+        Require(reloaded.ExcludeAssemblies.Count == 1 && reloaded.ExcludeAssemblies[0] == "*.DebugTools", "reloaded excludeAssemblies");
+        Require(reloaded.IncludeModules.Count == 1 && reloaded.IncludeModules[0] == "Profiler_Builtin", "reloaded includeModules");
+        Require(reloaded.ExcludeModules.Count == 1 && reloaded.ExcludeModules[0] == "UnusedOptional", "reloaded excludeModules");
         Require(string.IsNullOrEmpty(reloaded.Validate(root)), "reloaded settings failed validation");
 
         // Failed Save must leave EditorProject.json byte-identical.
@@ -265,6 +276,27 @@ internal static class EditorPublishSettingsTests
                 s.PruneAssets = true;
                 s.DefaultScene = string.Empty;
             }, "defaultScene 不能为空", "prune requires defaultScene");
+            ExpectInvalid(s => s.Profile = "shipping", "profile", "invalid profile");
+            ExpectInvalid(s => s.ExcludeAssemblies = new List<string> { "Scripting.Managed" }, "核心运行时", "exclude Scripting.Managed");
+            ExpectInvalid(s => s.ExcludeAssemblies = new List<string> { "GameScripts" }, "核心运行时", "exclude GameScripts");
+            ExpectInvalid(s => s.ExcludeAssemblies = new List<string> { "a/b" }, "路径字符", "path sep in excludeAssemblies");
+            ExpectInvalid(s => s.IncludeModules = new List<string> { "Scripting.Editor" }, "编辑器模块", "include Scripting.Editor");
+            ExpectInvalid(s =>
+            {
+                s.Profile = "development";
+                s.IncludeModules = new List<string> { "CefWebView" };
+            }, "编辑器模块", "include CefWebView in development");
+            ExpectInvalid(s =>
+            {
+                s.Profile = "release";
+                s.IncludeModules = new List<string> { "Profiler_Builtin" };
+            }, "development", "diagnostic module in release");
+            ExpectInvalid(s =>
+            {
+                s.Profile = "development";
+                s.IncludeModules = new List<string> { "DiagMod" };
+                s.ExcludeModules = new List<string> { "DiagMod" };
+            }, "冲突", "include/exclude module conflict");
 
             // Empty defaultScene is allowed when pruning is disabled (compat with pure-script/2D projects).
             var noScene = Fresh();
@@ -316,8 +348,16 @@ internal static class EditorPublishSettingsTests
         settings.Fullscreen = true;
         settings.OutputDir = "Export/Custom";
         settings.PruneAssets = true;
+        settings.Profile = "development";
+        settings.ExcludeAssemblies = new List<string> { "*.DebugTools" };
+        settings.IncludeModules = new List<string> { "Profiler_Builtin" };
+        settings.ExcludeModules = new List<string> { "UnusedOptional" };
 
         var args = settings.BuildExportArguments(root, buildDir: @"C:\fake\build", engineSdk: @"C:\fake\sdk");
+        Require(ValueAfter(args, "--profile") == "development", "--profile mismatch");
+        Require(ValueAfter(args, "--exclude-assembly") == "*.DebugTools", "--exclude-assembly mismatch");
+        Require(ValueAfter(args, "--include-module") == "Profiler_Builtin", "--include-module mismatch");
+        Require(ValueAfter(args, "--exclude-module") == "UnusedOptional", "--exclude-module mismatch");
         Require(ValueAfter(args, "--project") == Path.GetFullPath(root), "--project mismatch");
         Require(ValueAfter(args, "--output") == Path.GetFullPath(Path.Combine(root, "Export", "Custom")), "--output mismatch");
         Require(ValueAfter(args, "--backend") == "all", "--backend mismatch");

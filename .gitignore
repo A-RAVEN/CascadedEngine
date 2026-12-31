@@ -42,6 +42,8 @@ vc140.pdb
 # Local agent skills / scratch
 /.agent/
 # Managed sample and fixture build intermediates
+/Scripting/**/bin/
+/Scripting/**/obj/
 /Samples/**/obj/
 /Samples/**/bin/
 /Samples/**/Export/

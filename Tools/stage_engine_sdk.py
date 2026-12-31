@@ -171,6 +171,9 @@ def audit_sdk(sdk_root: Path) -> list[str]:
         "bin/ShaderLibraryCompiler.exe",
         "bin/Scripting.Managed.dll",
         "bin/Scripting.Managed.runtimeconfig.json",
+        "bin/Scripting.Managed.deps.json",
+        "bin/Scripting.Editor.dll",
+        "bin/Scripting.Editor.deps.json",
         "bin/EditorConfigs",
         "bin/EditorShaders/VulkanShaderLibrary.shLib",
         "bin/EditorShaders.shader-manifests/VulkanShaderLibrary.shLib.manifest",
@@ -214,6 +217,14 @@ def audit_sdk(sdk_root: Path) -> list[str]:
 
     if (sdk_root / "bin" / "GameScripts.dll").exists():
         errors.append("Forbidden bin/GameScripts.dll leaked into Engine SDK")
+    if (sdk_root / "sdk" / "managed" / "Scripting.Editor.dll").exists():
+        errors.append("Forbidden sdk/managed/Scripting.Editor.dll leaked into game-facing managed SDK")
+    managed_deps = sdk_root / "bin" / "Scripting.Managed.deps.json"
+    if managed_deps.is_file():
+        deps_text = managed_deps.read_text(encoding="utf-8", errors="replace").lower()
+        for forbidden in ("microsoft.web.webview2", "scripting.editor"):
+            if forbidden in deps_text:
+                errors.append(f"Pure-runtime bin/Scripting.Managed.deps.json must not reference {forbidden}")
 
     for item in sdk_root.rglob("*"):
         if item.is_symlink():

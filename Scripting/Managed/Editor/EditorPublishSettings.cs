@@ -24,6 +24,27 @@ namespace Scripting.Managed.Editor
         internal const int MinWindowHeight = 240;
         internal const int MaxWindowHeight = 4320;
         internal static readonly string[] AllowedBackends = { "vulkan", "d3d12", "all" };
+        internal static readonly string[] AllowedProfiles = { "release", "development" };
+        private static readonly string[] ForbiddenEditorSubstrings =
+        {
+            "cascadededitor", "scripting.editor", "cefwebview", "libcef", "imgui",
+            "webview2", "editorshaders", "gpubackendtester", "shaderlibrarycompiler",
+            "shadercompilerslang", "slang-compiler", "slang-glslang", "libclang", "codegen",
+        };
+        private static readonly HashSet<string> CoreProtectedAssemblies = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "Scripting.Managed", "GameScripts",
+        };
+        private static readonly HashSet<string> CoreProtectedNativeModules = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "CascadedPlayer", "ThreadManager", "WindowSystem", "IOManager_FS",
+            "CAGeneralReourceSystem", "CSharpHost", "VulkanRenderBackend",
+            "D3D12RenderBackend", "ProfilerRuntime",
+        };
+        private static readonly HashSet<string> DiagnosticOnlyModules = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "Profiler_Builtin",
+        };
         private static readonly HashSet<string> ProtectedOutputNames = new(StringComparer.OrdinalIgnoreCase)
         {
             "CAResources", "CAAssets", "CAAssets.shader-manifests", "Scripting", "obj", "bin", ".cascaded",
@@ -40,6 +61,10 @@ namespace Scripting.Managed.Editor
         public bool Fullscreen { get; set; }
         public string OutputDir { get; set; } = string.Empty;
         public bool PruneAssets { get; set; }
+        public string Profile { get; set; } = "release";
+        public List<string> ExcludeAssemblies { get; set; } = new();
+        public List<string> IncludeModules { get; set; } = new();
+        public List<string> ExcludeModules { get; set; } = new();
 
         /// <summary>加载 EditorProject.json 的 "publish" 节；文件缺失时返回默认值（error 为空）。</summary>
         internal static EditorPublishSettings Load(string projectRoot, out string error)
@@ -150,6 +175,23 @@ namespace Scripting.Managed.Editor
                                 settings.OutputDir = prop.Value.GetString()?.Trim() ?? string.Empty;
                             else errors.Add("publish.outputDir 必须为字符串");
                             break;
+                        case "profile":
+                            if (prop.Value.ValueKind == JsonValueKind.String)
+                                settings.Profile = prop.Value.GetString()?.Trim() ?? string.Empty;
+                            else errors.Add("publish.profile 必须为字符串");
+                            break;
+                        case "excludeAssemblies":
+                            if (TryReadStringArray(prop.Value, errors, "publish.excludeAssemblies", out var exclAsm))
+                                settings.ExcludeAssemblies = exclAsm;
+                            break;
+                        case "includeModules":
+                            if (TryReadStringArray(prop.Value, errors, "publish.includeModules", out var inclMod))
+                                settings.IncludeModules = inclMod;
+                            break;
+                        case "excludeModules":
+                            if (TryReadStringArray(prop.Value, errors, "publish.excludeModules", out var exclMod))
+                                settings.ExcludeModules = exclMod;
+                            break;
                         default:
                             break; // unknown keys are preserved on save
                     }
@@ -211,6 +253,7 @@ namespace Scripting.Managed.Editor
             }
 
             ValidateOutputDir(rootFull, OutputDir, errors);
+            ValidateAssemblyAndModuleRules(rootFull, errors);
             return errors.Count == 0 ? null : string.Join("\n", errors);
         }
 
@@ -330,6 +373,27 @@ namespace Scripting.Managed.Editor
             }
             args.Add(PruneAssets ? "--prune-assets" : "--no-prune-assets");
             if (Fullscreen) args.Add("--fullscreen");
+            string profile = string.IsNullOrWhiteSpace(Profile) ? "release" : Profile.Trim();
+            args.Add("--profile");
+            args.Add(profile);
+            foreach (string item in ExcludeAssemblies ?? new List<string>())
+            {
+                if (string.IsNullOrWhiteSpace(item)) continue;
+                args.Add("--exclude-assembly");
+                args.Add(item.Trim());
+            }
+            foreach (string item in IncludeModules ?? new List<string>())
+            {
+                if (string.IsNullOrWhiteSpace(item)) continue;
+                args.Add("--include-module");
+                args.Add(item.Trim());
+            }
+            foreach (string item in ExcludeModules ?? new List<string>())
+            {
+                if (string.IsNullOrWhiteSpace(item)) continue;
+                args.Add("--exclude-module");
+                args.Add(item.Trim());
+            }
             if (!string.IsNullOrWhiteSpace(Title))
             {
                 args.Add("--title");
@@ -390,8 +454,184 @@ namespace Scripting.Managed.Editor
             target["windowWidth"] = WindowWidth;
             target["windowHeight"] = WindowHeight;
             target["fullscreen"] = Fullscreen;
+            var exclAsm = new JsonArray();
+            foreach (string item in ExcludeAssemblies ?? new List<string>()) exclAsm.Add(item ?? string.Empty);
+            var inclMod = new JsonArray();
+            foreach (string item in IncludeModules ?? new List<string>()) inclMod.Add(item ?? string.Empty);
+            var exclMod = new JsonArray();
+            foreach (string item in ExcludeModules ?? new List<string>()) exclMod.Add(item ?? string.Empty);
             target["outputDir"] = OutputDir ?? string.Empty;
             target["pruneAssets"] = PruneAssets;
+            target["profile"] = string.IsNullOrWhiteSpace(Profile) ? "release" : Profile.Trim();
+            target["excludeAssemblies"] = exclAsm;
+            target["includeModules"] = inclMod;
+            target["excludeModules"] = exclMod;
+        }
+
+        private void ValidateAssemblyAndModuleRules(string rootFull, List<string> errors)
+        {
+            string profile = (Profile ?? string.Empty).Trim();
+            if (Array.IndexOf(AllowedProfiles, profile) < 0)
+                errors.Add($"profile 必须为 release 或 development（当前 '{Profile}'）");
+
+            var protectedAssemblies = new HashSet<string>(CoreProtectedAssemblies, StringComparer.OrdinalIgnoreCase);
+            string manifestPath = Path.Combine(rootFull, "EditorProject.json");
+            if (File.Exists(manifestPath))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllBytes(manifestPath));
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                        doc.RootElement.TryGetProperty("gameAssembly", out var ga) &&
+                        ga.ValueKind == JsonValueKind.String)
+                    {
+                        string stem = Path.GetFileNameWithoutExtension(ga.GetString()?.Trim() ?? string.Empty);
+                        if (!string.IsNullOrWhiteSpace(stem)) protectedAssemblies.Add(stem);
+                    }
+                }
+                catch (Exception) { }
+            }
+
+            foreach (string raw in ExcludeAssemblies ?? new List<string>())
+            {
+                if (!ValidateRuleEntry(raw, "excludeAssemblies", allowWildcard: true, errors)) continue;
+                string pat = raw.Trim();
+                foreach (string core in protectedAssemblies)
+                {
+                    if (MatchesAssemblyPattern(core, pat))
+                        errors.Add($"excludeAssemblies 规则 '{pat}' 禁止排除核心运行时 '{core}'");
+                }
+            }
+
+            var incStems = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string raw in IncludeModules ?? new List<string>())
+            {
+                if (!ValidateRuleEntry(raw, "includeModules", allowWildcard: false, errors)) continue;
+                string stem = NormalizeModuleStem(raw);
+                if (IsForbiddenEditorName(stem) || IsForbiddenEditorName(raw))
+                {
+                    errors.Add($"includeModules 禁止包含编辑器模块 '{raw.Trim()}'");
+                    continue;
+                }
+                if (string.Equals(profile, "release", StringComparison.Ordinal) && DiagnosticOnlyModules.Contains(stem))
+                {
+                    errors.Add($"诊断模块 '{raw.Trim()}' 仅允许在 development 配置中包含");
+                    continue;
+                }
+                incStems.Add(stem);
+            }
+
+            var excStems = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string raw in ExcludeModules ?? new List<string>())
+            {
+                if (!ValidateRuleEntry(raw, "excludeModules", allowWildcard: false, errors)) continue;
+                string stem = NormalizeModuleStem(raw);
+                if (CoreProtectedNativeModules.Contains(stem) || protectedAssemblies.Contains(stem))
+                {
+                    errors.Add($"excludeModules 禁止排除核心运行时模块 '{raw.Trim()}'");
+                    continue;
+                }
+                excStems.Add(stem);
+            }
+
+            foreach (string conflict in incStems)
+            {
+                if (excStems.Contains(conflict))
+                    errors.Add($"模块 '{conflict}' 同时出现在 includeModules 与 excludeModules 中存在冲突");
+            }
+        }
+
+        private static bool ValidateRuleEntry(string raw, string label, bool allowWildcard, List<string> errors)
+        {
+            string text = (raw ?? string.Empty).Trim();
+            if (text.Length == 0)
+            {
+                errors.Add($"{label} 条目不能为空");
+                return false;
+            }
+            if (text.Any(ch => ch < 0x20 || ch == 0x7F))
+            {
+                errors.Add($"{label} '{text}' 不能包含控制字符");
+                return false;
+            }
+            if (text.Contains('/') || text.Contains('\\') || text.Contains(':') || text.Contains("..", StringComparison.Ordinal))
+            {
+                errors.Add($"{label} '{text}' 不能包含路径字符");
+                return false;
+            }
+            if (text.IndexOfAny(new[] { '<', '>', '"', '|', '?' }) >= 0)
+            {
+                errors.Add($"{label} '{text}' 包含非法字符");
+                return false;
+            }
+            if (!allowWildcard && text.Contains('*'))
+            {
+                errors.Add($"{label} '{text}' 不支持通配符");
+                return false;
+            }
+            if (allowWildcard && text.Replace("*", string.Empty, StringComparison.Ordinal).Replace(".", string.Empty, StringComparison.Ordinal).Length == 0)
+            {
+                errors.Add($"{label} '{text}' 规则过于宽泛");
+                return false;
+            }
+            return true;
+        }
+
+        private static string NormalizeModuleStem(string name)
+        {
+            string text = (name ?? string.Empty).Trim();
+            if (text.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                text = text.Substring(0, text.Length - 4);
+            return text;
+        }
+
+        private static bool IsForbiddenEditorName(string name)
+        {
+            string low = (name ?? string.Empty).Trim().ToLowerInvariant();
+            foreach (string bad in ForbiddenEditorSubstrings)
+            {
+                if (low.Contains(bad, StringComparison.Ordinal)) return true;
+            }
+            return false;
+        }
+
+        private static bool MatchesAssemblyPattern(string candidateName, string pattern)
+        {
+            string cand = (candidateName ?? string.Empty).Trim().ToLowerInvariant();
+            string pat = (pattern ?? string.Empty).Trim().ToLowerInvariant();
+            if (cand.Length == 0 || pat.Length == 0) return false;
+            string candStem = cand.EndsWith(".dll", StringComparison.Ordinal) ? cand.Substring(0, cand.Length - 4) : cand;
+            string patStem = pat.EndsWith(".dll", StringComparison.Ordinal) ? pat.Substring(0, pat.Length - 4) : pat;
+            return WildcardMatch(candStem, patStem) || WildcardMatch(cand, pat);
+        }
+
+        private static bool WildcardMatch(string text, string pattern)
+        {
+            int ti = 0, pi = 0, starIdx = -1, matchIdx = 0;
+            while (ti < text.Length)
+            {
+                if (pi < pattern.Length && pattern[pi] == text[ti])
+                {
+                    ++ti;
+                    ++pi;
+                }
+                else if (pi < pattern.Length && pattern[pi] == '*')
+                {
+                    starIdx = pi++;
+                    matchIdx = ti;
+                }
+                else if (starIdx != -1)
+                {
+                    pi = starIdx + 1;
+                    ti = ++matchIdx;
+                }
+                else
+                {
+                    return false;
+                }
+            }
+            while (pi < pattern.Length && pattern[pi] == '*') ++pi;
+            return pi == pattern.Length;
         }
 
         private static void ValidateAssetPath(

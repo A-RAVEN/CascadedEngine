@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    PKG-03: Dedicated managed Editor assembly (one-way reference to pure-runtime Scripting.Managed).
+    Contains all Editor UI/services, ImGui/WebView probes, ImGui/CEF bindings, and Microsoft.Web.WebView2.
+    Never shipped with CascadedPlayer.exe standalone exports.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RollForward>LatestMinor</RollForward>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>Scripting.Editor</AssemblyName>
+    <RootNamespace>Scripting.Managed.Editor</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <Deterministic>true</Deterministic>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Managed\Scripting.Managed.csproj" Private="false" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <CascadedBindingDir Condition="'$(CascadedBindingDir)' == ''">$(MSBuildThisFileDirectory)..\..\out\build\x64-debug\codegen\bindings</CascadedBindingDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <CascadedEditorBindingFile Include="$(CascadedBindingDir)\imgui_display__*.Bindings.cs" />
+    <CascadedEditorBindingFile Include="$(CascadedBindingDir)\cef_webview__*.Bindings.cs" />
+    <CascadedEditorBindingFile Include="$(CascadedBindingDir)\EngineApi.Editor.Bindings.cs" />
+  </ItemGroup>
+
+  <Target Name="CascadedCheckEditorBindings" BeforeTargets="BeforeCompile">
+    <Error Condition="!Exists('$(CascadedBindingDir)')"
+           Text="找不到生成的绑定目录 $(CascadedBindingDir) —— 先跑 python build.py" />
+    <Error Condition="'@(CascadedEditorBindingFile)' == ''"
+           Text="$(CascadedBindingDir) 里没有任何编辑器 *.Bindings.cs" />
+  </Target>
+
+  <ItemGroup>
+    <Compile Include="@(CascadedEditorBindingFile)" />
+    <Compile Include="..\Managed\Editor\**\*.cs" LinkBase="Editor" />
+    <Compile Include="..\Managed\ImGuiBindingProbe.cs" Link="Probes\ImGuiBindingProbe.cs" />
+    <Compile Include="..\Managed\DockingFrameProbe.cs" Link="Probes\DockingFrameProbe.cs" />
+    <Compile Include="..\Managed\WebViewPanelProbe.cs" Link="Probes\WebViewPanelProbe.cs" />
+    <Compile Include="..\Managed\AssetBrowserProbe.cs" Link="Probes\AssetBrowserProbe.cs" />
+    <Compile Include="..\Managed\SceneViewSpikeProbe.cs" Link="Probes\SceneViewSpikeProbe.cs" />
+    <Compile Include="..\Managed\DockingSceneSupport.cs" Link="Probes\DockingSceneSupport.cs" />
+    <InternalsVisibleTo Include="GameInputTests" />
+    <InternalsVisibleTo Include="AudioPackageTests" />
+    <InternalsVisibleTo Include="GameModuleTests" />
+    <InternalsVisibleTo Include="NativeModuleTests" />
+  </ItemGroup>
+
+</Project>

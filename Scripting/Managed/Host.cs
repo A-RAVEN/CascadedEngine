@@ -172,6 +172,13 @@ namespace Scripting.Managed
                 s_api = api;
                 s_lastError = string.Empty;
                 s_windowBindingFailure = string.Empty;
+                if (!EditorHostBridge.EnsureLoaded(EditorHostBridge.RequiresEditorAssemblyFromEnvironment(), out string editorLoadError))
+                {
+                    s_lastError = editorLoadError;
+                    LogLine("[编辑器] " + editorLoadError);
+                    Profiler.Unbind();
+                    return ErrException;
+                }
 
                 LogLine($"托管侧已启动：ABI 版本 {api->AbiVersion}、函数表 {api->Size} 字节");
                 LogLine($"托管侧看到的 get_interface_api 地址 = {((long)api->GetInterfaceApi):X}");
@@ -379,18 +386,18 @@ namespace Scripting.Managed
                 // editor-window-panel 1.2（D1）：编辑器服务必须在释放任何表面对象之前关闭 ——
                 // 停监听、断客户端、join 监听线程、关 WebView2 控制器与窗口，全部先于 hostfxr_close。
                 // 门控未开时是空操作（零日志、零副作用）。
-                Editor.EditorService.Shutdown("Host.Shutdown");
+                EditorHostBridge.Current?.Shutdown("Host.Shutdown");
                 // imgui-webview-spike：探针的 WebView2 控制器同样必须关在引擎窗口与后端表面之前
                 // （门控未开时是空操作：控制器/纹理都没建）。
-                WebViewPanelProbe.Shutdown();
+                // WebViewPanelProbe shutdown handled inside EditorHostBridge.Shutdown
                 // imgui-asset-browser 2.1：资产浏览器探针用同一个通用宿主，关闭顺序同上（漏挂会留下
                 // 控制器与 UDF 锁，spike 收尾实测过 partial:5）。
-                AssetBrowserProbe.Shutdown();
+                // AssetBrowserProbe shutdown handled inside EditorHostBridge.Shutdown
                 // editor-imgui-shell 3.1：生产 ImGui 壳的资产面板（嵌入模式）与场景纹理同样关在
                 // 引擎窗口/后端表面之前。EditorService.Shutdown 已经调过它一次（幂等），这里兜住
                 // 「壳被单独启动、服务已先关」的路径。
-                Editor.ImGuiEditorShell.Shutdown();
-                Editor.ProjectManagerShell.Shutdown();
+                // ImGuiEditorShell shutdown handled inside EditorHostBridge.Shutdown
+                // ProjectManagerShell shutdown handled inside EditorHostBridge.Shutdown
                 // 关闭顺序（csharp-render-texture-sampling 任务 3.1）：参数结构 → 纹理 → 图 → 离屏目标
                 // → 后端表面。纹理排在参数结构之后：结构持纹理引用，先放持有者。
                 // A failed native return is quarantined by its session. Still
@@ -501,11 +508,18 @@ namespace Scripting.Managed
                 }
 
                 // ASSET-06 D6：无人值守真实 C# 资源导入与清单生成模式（CascadedEditor.exe --project <dir> --import-artifacts [--push-cache]）。
+                if (EditorHostBridge.Current == null && EditorHostBridge.RequiresEditorAssemblyFromEnvironment() &&
+                    !EditorHostBridge.EnsureLoaded(required: true, out string lateEditorError))
+                {
+                    s_lastError = lateEditorError;
+                    LogLine("[编辑器] " + lateEditorError);
+                    return ErrException;
+                }
                 if (Environment.GetEnvironmentVariable("CASCADED_EDITOR_IMPORT_ARTIFACTS") == "1")
                 {
                     string projectRoot = Environment.GetEnvironmentVariable("CASCADED_EDITOR_PROJECT_ROOT");
                     bool pushCache = Environment.GetEnvironmentVariable("CASCADED_EDITOR_IMPORT_PUSH_CACHE") == "1";
-                    var summary = Editor.EditorAssetReimporter.RunUnattendedImport(projectRoot, pushCache);
+                    var summary = EditorHostBridge.Current.RunUnattendedImport(projectRoot, pushCache);
                     LogLine($"[import-artifacts] 完成：imported={summary.Imported}, cacheHits={summary.CacheHits}, skipped={summary.Skipped}, pushed={summary.Pushed}, entries={summary.ManifestEntries}");
                     return Ok;
                 }
@@ -532,7 +546,7 @@ namespace Scripting.Managed
 #endif
 
                 s_tickCount++;
-                bool profileEditor = Editor.EditorService.Enabled;
+                bool profileEditor = EditorHostBridge.IsEditorEnabled;
                 bool standalonePlayer = StandalonePlayerEnabled;
                 bool verboseFrameLogs = Environment.GetEnvironmentVariable("CASCADED_VERBOSE_FRAME_LOGS") == "1";
                 if (s_tickCount <= 3 || verboseFrameLogs || (!profileEditor && !standalonePlayer))
@@ -554,26 +568,26 @@ namespace Scripting.Managed
                 // imgui-editor-framework 2.1：IImGui 绑定探针。门控是读数文件环境变量
                 // `CASCADED_IMGUI_BINDING_READINGS`（不设时 Tick 立即返回、零行为）；设了时本帧经
                 // 生成的 IImGui 表面画窗并把返回值写进读数文件，C++ 的 TestImGuiBinding 在帧循环里读。
-                ImGuiBindingProbe.Tick(s_api);
+                EditorHostBridge.Current?.TickProbes(s_api);
                 // imgui-docking-sceneview 2.1 / 3.1 / 5.1：门控 docking 帧回调探针（没设读数文件时零行为）。
                 // 它在第一次 Tick 里造 IImGuiUI 反向实现并把句柄写进读数文件，C++ 侧再注入门控帧路径。
-                DockingFrameProbe.Tick(s_api);
+                // DockingFrameProbe handled in EditorHostBridge.TickProbes
                 // imgui-docking-sceneview 1.1：跨图排序 spike（同样按读数文件门控；不依赖新绑定）。
-                SceneViewSpikeProbe.Tick(s_api);
+                // SceneViewSpikeProbe handled in EditorHostBridge.TickProbes
                 // imgui-webview-spike 1.1 / 2.1 / 3.1：ImGui 窗内嵌 WebView2 的探针（门控
                 // `CASCADED_IMGUI_WEBVIEW_PROBE` = 读数文件路径；不设时零行为）。它自己在 OnFrame 里画
                 // `WebView` 窗并把网页像素经外部纹理交给 ImGui 采样。
-                WebViewPanelProbe.Tick(s_api);
+                // WebViewPanelProbe handled in EditorHostBridge.TickProbes
                 // imgui-asset-browser 2.1 / 3.1：资产浏览器 ImGui 窗探针（同一个通用宿主
                 // `WebViewPanelHost`；门控 `CASCADED_IMGUI_ASSET_BROWSER` = 读数文件路径，不设时零行为）。
                 // 它自己在 OnFrame 里 `SceneView("资产浏览器", 1, tex)` 单调用把 assets.html 画进 dock 窗。
-                AssetBrowserProbe.Tick(s_api);
+                // AssetBrowserProbe handled in EditorHostBridge.TickProbes
                 bool projectManager = ProjectManagerEnabled;
                 if (projectManager)
                 {
                     if (s_system != null)
                     {
-                        Editor.EditorService.Tick(s_system, s_renderBackend, s_renderTablesBound);
+                        EditorHostBridge.Current?.TickEditor(s_system, s_renderBackend, s_renderTablesBound);
                     }
                     if (!offscreen && s_system != null && !s_engineWindowClosed && s_window != null)
                     {
@@ -592,11 +606,11 @@ namespace Scripting.Managed
                 if (offscreen) s_gameSession.CloseWindow();
                 bool waitingForScripts;
                 using (profileEditor ? Profiler.Scope("Editor.AdvanceScripts") : default)
-                    waitingForScripts = Editor.EditorService.AdvanceScripts();
+                    waitingForScripts = EditorHostBridge.Current?.AdvanceScripts() ?? false;
                 GameSession play;
                 using (profileEditor ? Profiler.Scope("Editor.AdvancePlay") : default)
                     play = waitingForScripts || (!offscreen && (s_system == null || s_window == null))
-                        ? null : Editor.ImGuiEditorShell.AdvancePlay(s_system, s_window, offscreen);
+                        ? null : EditorHostBridge.Current?.AdvancePlay(s_system, s_window, offscreen);
                 var session = play ?? s_gameSession;
                 if (standalonePlayer && !waitingForScripts && !s_standaloneSceneLoaded)
                 {
@@ -614,10 +628,10 @@ namespace Scripting.Managed
                     }
                     LoadStandaloneInitialScene();
                 }
-                if (!waitingForScripts && play == null && !Editor.EditorService.Enabled)
+                if (!waitingForScripts && play == null && !EditorHostBridge.IsEditorEnabled)
                     session.StartModules(GameAssembly.Modules);
-                if (play != null && Editor.ImGuiEditorShell.PlayDockedActive)
-                    play.RouteDockedInput(s_window, Editor.ImGuiEditorShell.GameInputAllowed);
+                if (play != null && (EditorHostBridge.Current?.PlayDockedActive ?? false))
+                    play.RouteDockedInput(s_window, EditorHostBridge.Current?.GameInputAllowed ?? false);
                 GameUpdateContext update;
                 using (profileEditor ? Profiler.Scope("Host.BeginUpdate") : default)
                     update = session.BeginUpdate(deltaSeconds) with
@@ -651,9 +665,9 @@ namespace Scripting.Managed
                 {
                     long editorStartTs = System.Diagnostics.Stopwatch.GetTimestamp();
                     using var editorTick = profileEditor ? Profiler.Scope("Editor.ServiceTick") : default;
-                    Editor.EditorService.Tick(s_system, s_renderBackend, s_renderTablesBound);
+                    EditorHostBridge.Current?.TickEditor(s_system, s_renderBackend, s_renderTablesBound);
                     editorServiceTotalMs = (System.Diagnostics.Stopwatch.GetTimestamp() - editorStartTs) * tickFreqMs;
-                    cefMs = Editor.CefPanelHost.LastTickMs;
+                    cefMs = EditorHostBridge.Current?.LastCefTickMs ?? 0.0;
                 }
                 // 渲染探针有独立的调用标记与开关（csharp-render-backend-triangle 任务 3.2）：
                 // 它不依赖 `OnEngineReady` 那一次，也不会被更早的脚本调用消耗。
@@ -722,8 +736,8 @@ namespace Scripting.Managed
                     (Environment.GetEnvironmentVariable("CASCADED_PIPELINE_PROBE") == "1" &&
                      !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CASCADED_TEST_VIEWPORT_PURPOSE"))) ||
                     play != null || SceneNS.SceneRuntime.Active != null ||
-                    !Editor.EditorService.Enabled && (session.HasWindow || GameAssembly.Rendering?.Has(ViewportPurpose.Game) == true));
-                bool dockedEditorPlay = !offscreen && play != null && Editor.ImGuiEditorShell.PlayDockedActive;
+                    !EditorHostBridge.IsEditorEnabled && (session.HasWindow || GameAssembly.Rendering?.Has(ViewportPurpose.Game) == true));
+                bool dockedEditorPlay = !offscreen && play != null && (EditorHostBridge.Current?.PlayDockedActive ?? false);
                 if (gameView && !dockedEditorPlay && (offscreen || s_system != null))
                 {
                     long renderStartTs = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -816,7 +830,7 @@ namespace Scripting.Managed
             LogLine($"[Player] 已加载场景：{sceneRel}（{loaded.Entities.Count} 个实体）");
         }
 
-        internal static RenderViewport GameViewport => Editor.ImGuiEditorShell.PlayViewport ?? s_gameSession.Viewport;
+        internal static RenderViewport GameViewport => EditorHostBridge.Current?.PlayViewport ?? s_gameSession.Viewport;
 
         internal static float MainWindowDpiScale() => s_window is { Disposed: false } ? s_window.GetDpiScale() : 0.0f;
 
@@ -864,7 +878,7 @@ namespace Scripting.Managed
             // csharp-scene-foundation 2.3：场景运行时的图 / 目标绑在旧后端 / 旧窗口上，一起作废
             // （重绑之后 `Attach` 会把新的后端与窗口交过来，下一帧按需重建）。
             s_gameSession.ReleaseSurfaces();
-            Editor.ImGuiEditorShell.FinishPlay();
+            EditorHostBridge.Current?.FinishPlay();
             s_gameSession.CloseWindow();
             defaultOwner = 0;
             s_renderTablesBound = false;
@@ -958,7 +972,7 @@ namespace Scripting.Managed
             // 任务 2.2：两张表都绑定成功之后调一次用户脚本，整个进程只调一次。
             // 先置标志再调用：脚本抛异常时由 `Tick` 的 catch 转成非零返回码 + `s_lastError`，
             // 且不会因为下一帧重试而反复抛。
-            if (!s_userScriptCalled && s_system != null && !Editor.EditorService.Enabled && !GalleryWindow && !StandalonePlayerEnabled)
+            if (!s_userScriptCalled && s_system != null && !EditorHostBridge.IsEditorEnabled && !GalleryWindow && !StandalonePlayerEnabled)
             {
                 s_userScriptCalled = true;
                 UserScript.OnEngineReady(s_system);
@@ -1271,7 +1285,7 @@ namespace Scripting.Managed
         /// </summary>
         internal static IResourceRegistry EnsureEditorResourceFacade()
         {
-            if (!Editor.EditorService.Enabled)
+            if (!EditorHostBridge.IsEditorEnabled)
             {
                 return null;
             }
@@ -1577,7 +1591,7 @@ namespace Scripting.Managed
         internal static void LogFromEditor(string text)
         {
             LogLine(text);
-            Editor.EditorConsoleLog.Global.RecordUnstructured(text);
+            EditorHostBridge.Current?.RecordConsoleLog(text);
         }
 
         /// <summary>

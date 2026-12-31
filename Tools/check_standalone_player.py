@@ -570,6 +570,47 @@ def run_quiet_gate(build_dir: Path) -> None:
 
         # 4. PKG-02 real pruned export E2E on a sandbox clone with orphan distractors + publish defaults
         run_pruned_export_case(build_dir, scratch, env)
+
+        # 5. PKG-03 managed split purity + fail-closed check when Scripting.Editor.dll is absent
+        tools_dir = str(REPO_ROOT / "Tools")
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        import export_standalone as exp_mod
+
+        for label, exp_root in (("TwoPass2D", exp_2d), ("PhysicsSandbox3D", exp_3d)):
+            require(not list(exp_root.rglob("*Scripting.Editor*")), f"{label} leaked Scripting.Editor")
+            require(not list(exp_root.rglob("*WebView2*")), f"{label} leaked WebView2")
+            dep_violations, dep_summary = exp_mod.audit_export_dependencies(exp_root)
+            require(not dep_violations, f"{label} 3-channel dependency audit failed: {dep_violations}")
+            require(dep_summary.get("clrChecked", 0) >= 2, f"{label} unexpected clrChecked: {dep_summary}")
+
+        # Verify CascadedEditor.exe fails closed when Scripting.Editor.dll is removed (CASCADED_EDITOR=1)
+        no_ed_bin = scratch / "editor_missing_assembly_bin"
+        no_ed_bin.mkdir(parents=True, exist_ok=True)
+        src_bin = build_dir / "bin"
+        for item in src_bin.iterdir():
+            low = item.name.lower()
+            if low.startswith("scripting.editor"):
+                continue
+            if item.is_file() and item.suffix.lower() in (".exe", ".dll", ".json"):
+                shutil.copy2(item, no_ed_bin / item.name)
+        for sub in ("EditorConfigs", "EditorShaders", "EditorShaders.shader-manifests", "PresentationShaders", "PresentationShaders.shader-manifests"):
+            if (src_bin / sub).is_dir():
+                shutil.copytree(src_bin / sub, no_ed_bin / sub)
+        r_no_ed = subprocess.run(
+            [str(no_ed_bin / "CascadedEditor.exe"), "--project-manager", "--backend", "vulkan", "--headless", "2"],
+            cwd=str(no_ed_bin),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+        )
+        combined_ed = r_no_ed.stdout + "\n" + r_no_ed.stderr
+        require(r_no_ed.returncode == 3, f"CascadedEditor.exe without Scripting.Editor.dll must fail closed (rc=3), got {r_no_ed.returncode}:\n{combined_ed}")
+        require("Scripting.Editor.dll" in combined_ed, f"Fail-closed error must name Scripting.Editor.dll:\n{combined_ed}")
+        print("[check_standalone_player] pkg03_purity_and_fail_closed_editor=PASS")
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     print("PASS check_standalone_player: clean-env quiet gate (2D + 3D + zero-bloat + zero-arg manifest + screenshots) verified")

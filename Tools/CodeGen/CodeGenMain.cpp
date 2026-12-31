@@ -14484,9 +14484,15 @@ namespace bindemit
         cs += "            public InterfaceTable(uint id, string name, InterfaceTableBind bind)\n";
         cs += "            {\n                Id = id;\n                Name = name;\n                Bind = bind;\n";
         cs += "            }\n        }\n\n";
+        auto isEditorOnlyInterface = [](std::string const& qualifiedName) -> bool {
+            return qualifiedName.rfind("imgui_display::", 0) == 0 ||
+                   qualifiedName.rfind("cef_webview::", 0) == 0 ||
+                   qualifiedName == "cs_script::IProfilerControl";
+        };
         cs += "        internal static readonly InterfaceTable[] Tables = new InterfaceTable[]\n        {\n";
         for (RegistryEntry const& entry : entries)
         {
+            if (isEditorOnlyInterface(entry.qualifiedName)) continue;
             cs += "            new InterfaceTable(" +
                   interfaceConstantSuffix(entry.qualifiedName, entry.shortName) + ", \"" +
                   entry.qualifiedName + "\", global::" + cSharpFullNameOf(entry.qualifiedName) +
@@ -14495,9 +14501,27 @@ namespace bindemit
         cs += "        };\n";
         cs += "    }\n}\n";
 
+        std::string editorCs;
+        editorCs += "// 由 CodeGen --emit-registry 生成，勿手改。\n";
+        editorCs += "// 编辑器专用接口绑定委托表（仅编入 Scripting.Editor.dll，不进入纯运行时 Scripting.Managed.dll）。\n";
+        editorCs += "namespace Scripting.Managed\n{\n";
+        editorCs += "    internal static unsafe class EngineApiEditorBindings\n    {\n";
+        editorCs += "        internal static readonly EngineApiBindings.InterfaceTable[] Tables = new EngineApiBindings.InterfaceTable[]\n        {\n";
+        for (RegistryEntry const& entry : entries)
+        {
+            if (!isEditorOnlyInterface(entry.qualifiedName)) continue;
+            editorCs += "            new EngineApiBindings.InterfaceTable(EngineApiBindings." +
+                        interfaceConstantSuffix(entry.qualifiedName, entry.shortName) + ", \"" +
+                        entry.qualifiedName + "\", global::" + cSharpFullNameOf(entry.qualifiedName) +
+                        "Bindings.Bind),\n";
+        }
+        editorCs += "        };\n";
+        editorCs += "    }\n}\n";
+
         const std::string headerPath = outDir + "/BindingRegistry.Bindings.h";
         const std::string cppPath = outDir + "/BindingRegistry.Bindings.cpp";
         const std::string csPath = outDir + "/EngineApi.Bindings.cs";
+        const std::string editorCsPath = outDir + "/EngineApi.Editor.Bindings.cs";
         std::ofstream headerOut(headerPath, std::ios::binary);
         headerOut << header;
         if (!headerOut)
@@ -14519,6 +14543,13 @@ namespace bindemit
             std::fprintf(stderr, "CodeGen: cannot write '%s'\n", csPath.c_str());
             return 2;
         }
+        std::ofstream editorCsOut(editorCsPath, std::ios::binary);
+        editorCsOut << editorCs;
+        if (!editorCsOut)
+        {
+            std::fprintf(stderr, "CodeGen: cannot write '%s'\n", editorCsPath.c_str());
+            return 2;
+        }
         std::string numbers;
         for (RegistryEntry const& entry : entries)
         {
@@ -14532,6 +14563,7 @@ namespace bindemit
         std::fprintf(stdout, "CodeGen wrote: %s\n", headerPath.c_str());
         std::fprintf(stdout, "CodeGen wrote: %s\n", cppPath.c_str());
         std::fprintf(stdout, "CodeGen wrote: %s\n", csPath.c_str());
+        std::fprintf(stdout, "CodeGen wrote: %s\n", editorCsPath.c_str());
         return 0;
     }
 }

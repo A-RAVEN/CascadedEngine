@@ -9,5 +9,6 @@
   <ItemGroup>
     <ProjectReference Include="..\..\..\Packages\Audio\Cascaded.Audio.csproj" />
     <ProjectReference Include="..\..\..\Scripting\Managed\Scripting.Managed.csproj" />
+    <ProjectReference Include="..\..\..\Scripting\Editor\Scripting.Editor.csproj" />
   </ItemGroup>
 </Project>

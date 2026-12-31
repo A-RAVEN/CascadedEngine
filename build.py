@@ -1105,24 +1105,34 @@ def build_managed(with_render_fixtures: bool = False) -> None:
     csproj = PROJECT_DIR / "Scripting" / "Managed" / "Scripting.Managed.csproj"
     if not csproj.is_file():
         raise RuntimeError(f"缺少托管工程：{csproj} 不存在")
+    editor_csproj = PROJECT_DIR / "Scripting" / "Editor" / "Scripting.Editor.csproj"
+    if not editor_csproj.is_file():
+        raise RuntimeError(f"缺少编辑器托管工程：{editor_csproj} 不存在")
     game_csproj = PROJECT_DIR / "Scripting" / "Game" / "Cascaded.Game.csproj"
     if not game_csproj.is_file():
         raise RuntimeError(f"缺少游戏工程：{game_csproj} 不存在")
 
     out_dir = BUILD_DIR / "managed"
+    editor_out_dir = BUILD_DIR / "managed_editor"
     game_out_dir = BUILD_DIR / "managed_game"
     configuration = "Debug" if config == "Debug" else "Release"
     print()
     print("=" * 60)
-    print(f"[托管侧] dotnet build -c {configuration}（引擎工程 + 游戏工程）")
+    print(f"[托管侧] dotnet build -c {configuration}（运行时工程 + 编辑器工程 + 游戏工程）")
     print("=" * 60)
     # 生成的绑定目录按**当前构建目录**传进去（工程文件里的默认值只给手工 dotnet build 用）：
     # 不传的话 RelWithDebInfo 也会去读 x64-debug 那一份，构建出来的托管壳带错版本的函数表。
     # 游戏工程通过 ProjectReference 编引擎，`-p:` 是全局属性、会传下去。
     binding_dir = BUILD_DIR / "codegen" / "bindings"
     print(f"[托管侧] CascadedBindingDir = {binding_dir}", flush=True)
+    for stale_dir in (out_dir, editor_out_dir, game_out_dir):
+        if stale_dir.is_dir():
+            shutil.rmtree(stale_dir)
     _dotnet_build(dotnet, csproj, out_dir, configuration, binding_dir)
+    _dotnet_build(dotnet, editor_csproj, editor_out_dir, configuration, binding_dir)
     _dotnet_build(dotnet, game_csproj, game_out_dir, configuration, binding_dir)
+    if (game_out_dir / "Microsoft.Web.WebView2.Core.dll").is_file():
+        raise RuntimeError(f"游戏工程输出 {game_out_dir} 不应包含 Microsoft.Web.WebView2.Core.dll（PKG-03 隔离破坏）")
 
     if with_render_fixtures:
         for sample, manifests in (("Mesh3D", ["ShaderParameters.json", "ShaderParametersV2.json"]),
@@ -1154,12 +1164,14 @@ def build_managed(with_render_fixtures: bool = False) -> None:
     bin_dir = BUILD_DIR / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
     copied = []
-    # editor-window-panel 1.1：`Microsoft.Web.WebView2.Core.dll` 是面板的运行期托管程序集。
-    # 宿主只把 bin/ 当程序集目录（bin/ 同时是 exe 目录 = hostfxr 组件目录），它必须跟
-    # Scripting.Managed.dll 一起拷；缺了就是运行期 FileNotFoundException，不是编译错误。
-    # unified-content-resource-model 1.1：`GameScripts.dll`（+ runtimeconfig）从游戏工程产物拷过来。
+    # PKG-03: Scripting.Managed is pure runtime (zero WebView2 / ImGui / CEF).
+    # Scripting.Editor + Microsoft.Web.WebView2.Core come strictly from Scripting.Editor.csproj.
+    if (out_dir / "Microsoft.Web.WebView2.Core.dll").is_file():
+        raise RuntimeError(f"纯运行时输出 {out_dir} 不应包含 Microsoft.Web.WebView2.Core.dll（PKG-03 隔离破坏）")
     engine_files = ("Scripting.Managed.dll", "Scripting.Managed.runtimeconfig.json",
-                    "Scripting.Managed.deps.json", "Microsoft.Web.WebView2.Core.dll")
+                    "Scripting.Managed.deps.json")
+    editor_files = ("Scripting.Editor.dll", "Scripting.Editor.deps.json",
+                    "Microsoft.Web.WebView2.Core.dll")
     # A game can bring its own managed modules and native sidecars via ProjectReference.
     # Mirror the game's runtime files, keeping the host's SDK and build-time analyzer separate.
     game_files = ["GameScripts.dll", "GameScripts.runtimeconfig.json", "GameScripts.deps.json"]
@@ -1174,6 +1186,12 @@ def build_managed(with_render_fixtures: bool = False) -> None:
             raise RuntimeError(f"托管构建没有产出 {name}（在 {out_dir} 下找不到）")
         shutil.copy2(source, bin_dir / name)
         copied.append(name)
+    for name in editor_files:
+        source = editor_out_dir / name
+        if not source.is_file():
+            raise RuntimeError(f"编辑器托管构建没有产出 {name}（在 {editor_out_dir} 下找不到）")
+        shutil.copy2(source, bin_dir / name)
+        copied.append(name)
     for name in game_files:
         source = game_out_dir / name
         if not source.is_file():
@@ -1182,9 +1200,9 @@ def build_managed(with_render_fixtures: bool = False) -> None:
         copied.append(name)
 
     # 原生 loader 不随 dotnet build 拷进输出（EnableDynamicLoading 的库形态）：从 NuGet 全局缓存的
-    # `runtimes/win-x64/native/` 显式取。版本从 csproj 的 PackageReference 读，脚本里不再写第二份版本号
+    # `runtimes/win-x64/native/` 显式取。版本从 editor_csproj 的 PackageReference 读，脚本里不再写第二份版本号
     # （两处数字漂移会让 loader 与托管程序集版本对不上）。
-    csproj_text = csproj.read_text(encoding="utf-8")
+    csproj_text = editor_csproj.read_text(encoding="utf-8")
     webview2_match = re.search(
         r'PackageReference\s+Include="Microsoft\.Web\.WebView2"\s+Version="([^"]+)"', csproj_text)
     if webview2_match is None:
@@ -1767,7 +1785,7 @@ def _emit_bindings(tool: Path, out_dir: Path, includes_by_header: dict,
         # 把产物改成 .redbak 后前缀检查仍然通过，只有 check_bindings 抓到了缺失）。
         # 红态构造只能走源码侧（假前缀 / 注释掉上面的汇合调用）—— 删生成物会被下一次构建重新生成。
         for filename in ("BindingRegistry.Bindings.h", "BindingRegistry.Bindings.cpp",
-                         "EngineApi.Bindings.cs"):
+                         "EngineApi.Bindings.cs", "EngineApi.Editor.Bindings.cs"):
             if not (product_dir / filename).is_file():
                 failures.append(f"{label}：缺少登记产物 {filename}（目录 {product_dir}）")
     if not failures and graph_records.HEADER in includes_by_header:

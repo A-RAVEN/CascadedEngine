@@ -17,31 +17,20 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <Deterministic>true</Deterministic>
-    <!--
-      editor-window-panel 1.1（本仓库第一个 NuGet 包）：面板用 Microsoft.Web.WebView2。
-      库工程默认**不**把 PackageReference 的托管资产拷到输出目录，而宿主只把 bin/ 当程序集目录
-      （hostfxr 组件加载，bin/ 同时是 exe 目录）——不开这一项，运行期会找不到
-      Microsoft.Web.WebView2.Core.dll。原生 WebView2Loader.dll 由 build.py 从 NuGet 缓存显式拷。
-      版本钉 0.1③ 实测稳定版（nuget.org flatcontainer API，83 个稳定版里的最新）。
-    -->
-    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <!-- PKG-03: Pure runtime host assembly. Zero WebView2, zero Editor, zero ImGui/CEF bindings. -->
   </PropertyGroup>
 
-  <ItemGroup>
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
-  </ItemGroup>
-
   <!--
-    生成的绑定（`csharp-window-creation` 任务 2.5）：把 CodeGen 产出的 `<接口>.Bindings.cs` 编进来。
-    产物目录不写死 —— 由构建脚本按当前配置传 `CascadedBindingDir`（默认值只作本地手工 build 用）。
-    缺目录时**主动报错**：少了它，托管侧会静默少生成一整套 API 类，而编译照样通过。
+    生成的绑定（`csharp-window-creation` 任务 2.5）：把 CodeGen 产出的运行时 `<接口>.Bindings.cs` 编进来。
+    编辑器专用绑定（`imgui_display__*`、`cef_webview__*`、`EngineApi.Editor.Bindings.cs`）归属 `Scripting.Editor.csproj`。
   -->
   <PropertyGroup>
     <CascadedBindingDir Condition="'$(CascadedBindingDir)' == ''">$(MSBuildThisFileDirectory)..\..\out\build\x64-debug\codegen\bindings</CascadedBindingDir>
   </PropertyGroup>
 
   <ItemGroup>
-    <CascadedBindingFile Include="$(CascadedBindingDir)\*.Bindings.cs" />
+    <CascadedBindingFile Include="$(CascadedBindingDir)\*.Bindings.cs"
+                         Exclude="$(CascadedBindingDir)\imgui_display__*.Bindings.cs;$(CascadedBindingDir)\cef_webview__*.Bindings.cs;$(CascadedBindingDir)\EngineApi.Editor.Bindings.cs" />
   </ItemGroup>
 
   <Target Name="CascadedCheckBindings" BeforeTargets="BeforeCompile">
@@ -53,8 +42,10 @@
   </Target>
 
   <ItemGroup>
+    <Compile Remove="Editor\**\*.cs;ImGuiBindingProbe.cs;DockingFrameProbe.cs;WebViewPanelProbe.cs;AssetBrowserProbe.cs;SceneViewSpikeProbe.cs;DockingSceneSupport.cs" />
     <Compile Include="@(CascadedBindingFile)" />
     <Compile Include="../AssetGenerator/AssetMenuContract.cs" Link="Contracts/AssetMenuContract.cs" />
+    <InternalsVisibleTo Include="Scripting.Editor" />
     <InternalsVisibleTo Include="GameInputTests" />
     <InternalsVisibleTo Include="GameModuleTests" />
     <InternalsVisibleTo Include="EcsBenchmark" />

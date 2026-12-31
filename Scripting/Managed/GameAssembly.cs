@@ -133,7 +133,9 @@ namespace Scripting.Managed
 
             try
             {
-                initializing = new GameScriptVersion(path, Editor.EditorService.Enabled);
+                if (EditorHostBridge.Current == null && EditorHostBridge.RequiresEditorAssemblyFromEnvironment())
+                    EditorHostBridge.EnsureLoaded(required: false, out _);
+                initializing = new GameScriptVersion(path, EditorHostBridge.IsEditorEnabled);
                 using var registration = Assets.GeneratedAssetCodec.Stage(initializing.Context.IsCollectible ? initializing.Codecs : null);
                 using var capabilityStage = Assets.AssetTypeCapabilities.Stage(initializing.Instance);
                 initializing.Instantiate(initializing.Discover(path));
@@ -145,7 +147,7 @@ namespace Scripting.Managed
             {
                 if (initializing != null)
                 {
-                    Editor.ImGuiEditorShell.ClearUndoForOwner(initializing.Instance);
+                    EditorHostBridge.Current?.ClearUndoForOwner(initializing.Instance);
                     Assets.AssetHotReloadHub.ClearForOwner(initializing.Instance);
                     Assets.AssetTypeCapabilities.ClearForOwner(initializing.Instance);
                 }
@@ -232,7 +234,7 @@ namespace Scripting.Managed
             Action<Scene.SceneComponentRegistry, Scene.SceneComponentRegistry> validate = null,
             Func<(Scene.Scene Snapshot, int Generation)> document = null)
         {
-            bool coldLoadAllowed = current == null && Editor.EditorService.Enabled && path != null;
+            bool coldLoadAllowed = current == null && EditorHostBridge.IsEditorEnabled && path != null;
             if (!coldLoadAllowed && current?.Context.IsCollectible != true)
                 throw new InvalidOperationException("当前宿主启动时未启用编辑器脚本加载");
             lock (RenderGate)
@@ -325,7 +327,7 @@ namespace Scripting.Managed
                     Scene.SceneRuntime.Unregister(scene);
                 if (candidate != null)
                 {
-                    Editor.ImGuiEditorShell.ClearUndoForOwner(candidate.Instance);
+                    EditorHostBridge.Current?.ClearUndoForOwner(candidate.Instance);
                     Assets.AssetHotReloadHub.ClearForOwner(candidate.Instance);
                     Assets.AssetTypeCapabilities.ClearForOwner(candidate.Instance);
                 }
@@ -339,8 +341,8 @@ namespace Scripting.Managed
             if (previous != null)
             {
                 // ASSET-06 D4：卸载旧版游戏 ALC 前先取消并等待后台重导任务退出，避免持有旧导入器引用。
-                Editor.EditorService.AssetReimporter?.CancelGenerationAndWait();
-                Editor.ImGuiEditorShell.ClearUndoForOwner(previous.Instance);
+                EditorHostBridge.Current?.CancelReimportAndWait();
+                EditorHostBridge.Current?.ClearUndoForOwner(previous.Instance);
                 Assets.AssetHotReloadHub.ClearForOwner(previous.Instance);
                 Retire(previous);
                 Assets.AssetTypeCapabilities.ClearForOwner(previous.Instance);
@@ -361,7 +363,7 @@ namespace Scripting.Managed
         {
             if (current == null) return;
             Scene.EntityBehaviorHost.DetachAll();
-            Editor.ImGuiEditorShell.ClearUndoForOwner(current.Instance);
+            EditorHostBridge.Current?.ClearUndoForOwner(current.Instance);
             Assets.AssetHotReloadHub.ClearAll();
             if (current.Context.IsCollectible) Assets.GeneratedAssetCodec.Activate(null);
             Assets.AssetTypeCapabilities.ClearCustom();
