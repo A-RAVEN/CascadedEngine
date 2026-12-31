@@ -57,6 +57,63 @@ public sealed partial class AssetDatabase
         return codec;
     }
 
+    /// <summary>
+    /// 后端只读守卫（ASSET-06 D5）：拦截对无源只读导入产物及包含无源只读后代之父目录的任何写操作
+    ///（create / rename / move / delete），明确指出受保护产物与缺失的 <c>CAResources/</c> 源路径；
+    /// 工程原生资产（.scene/.mat/.cue/.rml/.rcss）与不含只读产物的目录保持 100% 正常创作能力。
+    /// </summary>
+    internal static void EnsureNotProtectedSourcelessArtifact(
+        string contentRoot,
+        string relativePath,
+        bool isDirectory,
+        string operation)
+    {
+        if (string.IsNullOrWhiteSpace(contentRoot) || string.IsNullOrWhiteSpace(relativePath))
+            return;
+        string fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(contentRoot));
+        if (!string.Equals(Path.GetFileName(fullRoot), AssetArtifactManifest.AssetRootName, StringComparison.OrdinalIgnoreCase))
+            return;
+        string projectRoot = Path.GetDirectoryName(fullRoot);
+        if (string.IsNullOrWhiteSpace(projectRoot) || !AssetArtifactManifest.Exists(projectRoot))
+        {
+            string envRoot = Environment.GetEnvironmentVariable("CASCADED_EDITOR_PROJECT_ROOT");
+            if (!string.IsNullOrWhiteSpace(envRoot) && AssetArtifactManifest.Exists(envRoot))
+                projectRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(envRoot));
+            else
+                return;
+        }
+        if (!AssetArtifactManifest.TryLoad(projectRoot, out var manifest, out string errCode, out string errMsg))
+        {
+            throw new InvalidOperationException(
+                $"无法{operation} \"{relativePath}\"：工程 AssetArtifacts.json 无法加载（{errCode}: {errMsg}），出于只读保护策略拒绝写操作");
+        }
+        if (manifest.Entries.Count == 0)
+            return;
+
+        string norm = relativePath.Trim().Replace('\\', '/').Trim('/');
+        if (norm.Length == 0) return;
+
+        foreach (var entry in manifest.Entries)
+        {
+            if (AssetArtifactManifest.SourceExists(projectRoot, entry))
+                continue;
+
+            bool hitsExact = string.Equals(entry.ProductPath, norm, StringComparison.OrdinalIgnoreCase);
+            bool hitsDescendant = isDirectory &&
+                entry.ProductPath.StartsWith(norm + "/", StringComparison.OrdinalIgnoreCase);
+            if (hitsExact || hitsDescendant)
+            {
+                if (hitsDescendant && !hitsExact)
+                {
+                    throw new InvalidOperationException(
+                        $"无法{operation}目录 \"{norm}\"：其下包含无源只读导入产物 \"{entry.ProductPath}\"（缺失源文件 CAResources/{entry.SourcePath}，请先拉取源文件后再修改）");
+                }
+                throw new InvalidOperationException(
+                    $"无法{operation}无源只读导入产物 \"{entry.ProductPath}\"：本地缺少源文件 CAResources/{entry.SourcePath}，请先拉取源文件后再修改或重导入");
+            }
+        }
+    }
+
     internal string CreateDeclared(string contentRoot, string directory, string name, string generation, string typeId,
         bool autoCreateParent = false)
     {
@@ -69,6 +126,8 @@ public sealed partial class AssetDatabase
             CheckSegment(name);
             if (name.Contains('.')) throw new ArgumentException("只需输入不带后缀的文件名");
             string key = (directory == "" ? "" : directory + "/") + name + codec.Extension;
+            EnsureNotProtectedSourcelessArtifact(contentRoot, key, isDirectory: false, "创建覆盖");
+            EnsureNotProtectedSourcelessArtifact(m_registry.GetResourceRootPath(), key, isDirectory: false, "创建覆盖");
             string source = AuthoringPath(contentRoot, key);
             string product = AuthoringPath(m_registry.GetResourceRootPath(), key);
             string parentDir = Path.GetDirectoryName(source);
@@ -199,6 +258,9 @@ public sealed partial class AssetDatabase
             }
             string key = (normDir.Length == 0 ? string.Empty : normDir + "/") +
                          (d.IsDirectory ? leaf : leaf + d.Extension);
+            EnsureNotProtectedSourcelessArtifact(contentRoot, key, isDirectory: d.IsDirectory, "创建覆盖");
+            if (!string.IsNullOrEmpty(resourceRoot))
+                EnsureNotProtectedSourcelessArtifact(resourceRoot, key, isDirectory: d.IsDirectory, "创建覆盖");
             string target = AuthoringPath(contentRoot, key);
             string parentDir = Path.GetDirectoryName(target);
             if (autoCreateParent && !string.IsNullOrEmpty(parentDir) && !Directory.Exists(parentDir))
@@ -285,7 +347,15 @@ public sealed partial class AssetDatabase
             bool isFile = File.Exists(source);
             bool isDir = !isFile && Directory.Exists(source);
             if (!isFile && !isDir)
+            {
+                EnsureNotProtectedSourcelessArtifact(contentRoot, oldKey, isDirectory: false, "重命名");
+                if (!string.IsNullOrEmpty(resourceRoot))
+                    EnsureNotProtectedSourcelessArtifact(resourceRoot, oldKey, isDirectory: false, "重命名");
                 throw new FileNotFoundException($"找不到要重命名的目标：{oldKey}");
+            }
+            EnsureNotProtectedSourcelessArtifact(contentRoot, oldKey, isDirectory: isDir, "重命名");
+            if (!string.IsNullOrEmpty(resourceRoot))
+                EnsureNotProtectedSourcelessArtifact(resourceRoot, oldKey, isDirectory: isDir, "重命名");
 
             CheckSegment(newName);
             string finalName = newName;
@@ -304,6 +374,9 @@ public sealed partial class AssetDatabase
             string newKey = parentRel.Length == 0 ? finalName : parentRel + "/" + finalName;
             if (string.Equals(oldKey, newKey, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 throw new ArgumentException("新名称与原名称相同");
+            EnsureNotProtectedSourcelessArtifact(contentRoot, newKey, isDirectory: isDir, "重命名覆盖");
+            if (!string.IsNullOrEmpty(resourceRoot))
+                EnsureNotProtectedSourcelessArtifact(resourceRoot, newKey, isDirectory: isDir, "重命名覆盖");
 
             if (isFile)
             {
@@ -396,7 +469,15 @@ public sealed partial class AssetDatabase
             bool isFile = File.Exists(target);
             bool isDir = !isFile && Directory.Exists(target);
             if (!isFile && !isDir)
+            {
+                EnsureNotProtectedSourcelessArtifact(contentRoot, key, isDirectory: false, "删除");
+                if (!string.IsNullOrEmpty(resourceRoot))
+                    EnsureNotProtectedSourcelessArtifact(resourceRoot, key, isDirectory: false, "删除");
                 throw new FileNotFoundException($"找不到要删除的目标：{key}");
+            }
+            EnsureNotProtectedSourcelessArtifact(contentRoot, key, isDirectory: isDir, "删除");
+            if (!string.IsNullOrEmpty(resourceRoot))
+                EnsureNotProtectedSourcelessArtifact(resourceRoot, key, isDirectory: isDir, "删除");
 
             if (isFile)
             {
@@ -459,7 +540,15 @@ public sealed partial class AssetDatabase
             bool isFile = File.Exists(source);
             bool isDir = !isFile && Directory.Exists(source);
             if (!isFile && !isDir)
+            {
+                EnsureNotProtectedSourcelessArtifact(contentRoot, oldKey, isDirectory: false, "移动");
+                if (!string.IsNullOrEmpty(resourceRoot))
+                    EnsureNotProtectedSourcelessArtifact(resourceRoot, oldKey, isDirectory: false, "移动");
                 throw new FileNotFoundException($"找不到要移动的目标：{oldKey}");
+            }
+            EnsureNotProtectedSourcelessArtifact(contentRoot, oldKey, isDirectory: isDir, "移动");
+            if (!string.IsNullOrEmpty(resourceRoot))
+                EnsureNotProtectedSourcelessArtifact(resourceRoot, oldKey, isDirectory: isDir, "移动");
 
             string destDirFull = normDir.Length == 0 ? Path.GetFullPath(contentRoot) : AuthoringPath(contentRoot, normDir);
             if (!Directory.Exists(destDirFull))
@@ -474,6 +563,9 @@ public sealed partial class AssetDatabase
             string newKey = normDir.Length == 0 ? leaf : normDir + "/" + leaf;
             if (string.Equals(oldKey, newKey, cmp))
                 throw new ArgumentException("目标目录与原所在目录相同");
+            EnsureNotProtectedSourcelessArtifact(contentRoot, newKey, isDirectory: isDir, "移动覆盖");
+            if (!string.IsNullOrEmpty(resourceRoot))
+                EnsureNotProtectedSourcelessArtifact(resourceRoot, newKey, isDirectory: isDir, "移动覆盖");
 
             string dest = AuthoringPath(contentRoot, newKey);
             if (File.Exists(dest) || Directory.Exists(dest))
@@ -573,6 +665,9 @@ public sealed partial class AssetDatabase
             var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
             if (string.Equals(oldKey, newKey, cmp))
                 throw new ArgumentException("副本名称不能与原文件相同");
+            EnsureNotProtectedSourcelessArtifact(contentRoot, newKey, isDirectory: false, "复制覆盖");
+            if (!string.IsNullOrEmpty(resourceRoot))
+                EnsureNotProtectedSourcelessArtifact(resourceRoot, newKey, isDirectory: false, "复制覆盖");
 
             AssetTargetRoot? dupRootHint = AssetIdentityIndex.InferRootHint(
                 Path.TrimEndingDirectorySeparator(Path.GetFullPath(contentRoot)), null);

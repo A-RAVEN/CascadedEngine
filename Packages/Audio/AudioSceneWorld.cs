@@ -47,11 +47,7 @@ public sealed class AudioSceneWorld : IDisposable
         this.contentRoot = contentRoot;
         this.productRoot = productRoot;
         this.ownsRuntime = ownsRuntime;
-        identityIndex = !string.IsNullOrWhiteSpace(productRoot) && System.IO.Directory.Exists(productRoot)
-            ? AssetIdentityIndex.Build(productRoot)
-            : (!string.IsNullOrWhiteSpace(contentRoot) && System.IO.Directory.Exists(contentRoot)
-                ? AssetIdentityIndex.Build(contentRoot)
-                : null);
+        identityIndex = AudioEngineRuntime.BuildProjectAwareIndex(contentRoot, productRoot);
         hotReloadSub = AssetHotReloadHub.Subscribe(OnAssetsReloaded);
         StartInitialSources();
     }
@@ -88,7 +84,7 @@ public sealed class AudioSceneWorld : IDisposable
         }
         if (touchedAudio && !string.IsNullOrWhiteSpace(productRoot) && System.IO.Directory.Exists(productRoot))
         {
-            try { identityIndex = AssetIdentityIndex.Build(productRoot); }
+            try { identityIndex = AudioEngineRuntime.BuildProjectAwareIndex(contentRoot, productRoot); }
             catch (Exception) { }
         }
     }

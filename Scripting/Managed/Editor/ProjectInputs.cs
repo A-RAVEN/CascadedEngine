@@ -39,17 +39,23 @@ internal sealed class ProjectInputs(string content, string game, bool shaders)
 
     private IEnumerable<string> Enumerate()
     {
-        foreach (string path in Directory.EnumerateFiles(game, "*", SearchOption.AllDirectories))
+        if (Directory.Exists(game))
         {
-            string relative = Path.GetRelativePath(game, path);
-            if (relative.StartsWith("obj" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
-                relative.StartsWith("bin" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
-            if (Script(path)) yield return path;
+            foreach (string path in Directory.EnumerateFiles(game, "*", SearchOption.AllDirectories))
+            {
+                string relative = Path.GetRelativePath(game, path);
+                if (relative.StartsWith("obj" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                    relative.StartsWith("bin" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
+                if (Script(path)) yield return path;
+            }
         }
-        foreach (string path in Directory.EnumerateFiles(content, "*", SearchOption.AllDirectories))
-            if (path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) ||
-                shaders && (Module(path) || path.EndsWith(".g.h", StringComparison.OrdinalIgnoreCase)))
-                yield return path;
+        if (Directory.Exists(content))
+        {
+            foreach (string path in Directory.EnumerateFiles(content, "*", SearchOption.AllDirectories))
+                if (path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) ||
+                    shaders && (Module(path) || path.EndsWith(".g.h", StringComparison.OrdinalIgnoreCase)))
+                    yield return path;
+        }
     }
 
     internal void Capture()

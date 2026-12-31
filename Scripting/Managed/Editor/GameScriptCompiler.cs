@@ -45,6 +45,9 @@ internal sealed class GameScriptCompiler : IDisposable
     internal long DotnetBuilds => Interlocked.Read(ref builds);
     internal string Status => $"游戏脚本 · 当前版本 {(active == 0 ? "启动版本" : active.ToString())}\n{status}";
 
+    private readonly bool sourceless;
+    internal bool IsSourceless => sourceless;
+
     internal GameScriptCompiler(string content) : this(content, [], false) { }
 
     internal GameScriptCompiler(string content, string[] backends, bool skipInitialScan = false)
@@ -54,6 +57,13 @@ internal sealed class GameScriptCompiler : IDisposable
         root = Path.GetDirectoryName(this.content);
         game = Path.Combine(root, "Scripting", "Game");
         project = Path.Combine(game, "Cascaded.Game.csproj");
+        sourceless = !Directory.Exists(this.content);
+        if (sourceless)
+        {
+            nextScan = long.MaxValue;
+            status = "无源只读模式（使用预编程序集与预编着色器库）";
+            return;
+        }
         if (!File.Exists(project)) throw new FileNotFoundException("找不到游戏工程", project);
         string scratch = CascadedTemp.Root;
         // Keep nested shader staging paths well below Windows MAX_PATH (260) even under %LOCALAPPDATA%.
@@ -169,7 +179,7 @@ internal sealed class GameScriptCompiler : IDisposable
     internal bool TickProject(bool sceneActive, bool callbacksIdle, Action<ProjectBuild> activate,
         Func<Action<ProjectBuild>> capture = null)
     {
-        if (disposed) return false;
+        if (disposed || sourceless) return false;
         if (build?.IsCompleted == true)
         {
             try

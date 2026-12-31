@@ -2,10 +2,15 @@ using System;
 using System.IO;
 using Scripting.Managed;
 
-internal sealed class RecordingScript : IGameScript, Scripting.Managed.Scene.IProjectSceneComponents
+internal sealed class RecordingScript : IGameScript, Scripting.Managed.Scene.IProjectSceneComponents, Scripting.Managed.Editor.IMeshAuthoring
 {
     public void RegisterSceneComponents(Scripting.Managed.Scene.SceneComponentRegistry registry) =>
         Cascaded.Generated.GameInputTests.SceneComponents.Register(registry);
+    public Scripting.Managed.Scene.MeshRenderer CreateMesh(string assetKey) => new()
+    {
+        ShaderPath = "Shaders/BasicLit",
+        MeshPath = assetKey,
+    };
     internal GameUpdateContext Last;
     public void OnEngineReady() { }
     public void OnStart() { }
@@ -155,6 +160,9 @@ internal static class Program
 
         // ASSET-07: EditorAssetReimporter contracts, hash skip, corrupt preservation, I2 protection & Play deferral
         AssetAutoReimportTests.Run();
+
+        // ASSET-06: AssetArtifacts.json manifest, DDC cache backends (filesystem/HTTP/composite) & cache config red lines
+        AssetArtifactCacheTests.Run();
 
         // ED-07: O(k) extensible Undo/Redo transaction stack, Hierarchy CRUD, 10k-entity stress & Play guard
         SceneUndoRedoTests.Run();

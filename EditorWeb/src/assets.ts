@@ -18,9 +18,14 @@ import type {
   ServerMessage,
 } from './protocol';
 import {
+  ARTIFACT_READONLY_KIND,
+  AUDIO_ARTIFACT_KIND,
+  MESH_ARTIFACT_KIND,
   PROTOCOL_VERSION,
   SHADER_MODULE_KIND,
   SOURCE_OMITTED_KIND,
+  TEXTURE_ARTIFACT_KIND,
+  isArtifactKind,
   readAssetV2Gate,
 } from './protocol';
 
@@ -31,6 +36,24 @@ const KIND_LABELS: Record<string, string> = {
   'source-omitted': '生成绑定源（已略去）',
   'shader-module': '着色器模块',
   file: '文件',
+  // ASSET-06：稀疏无源工程的导入产物只读投影（种类名与 PROTOCOL.md 2.6 / C# 逐字一致）。
+  [TEXTURE_ARTIFACT_KIND]: '纹理产物（只读）',
+  [MESH_ARTIFACT_KIND]: '网格产物（只读）',
+  [AUDIO_ARTIFACT_KIND]: '音频产物（只读）',
+  [ARTIFACT_READONLY_KIND]: '导入产物（只读）',
+};
+
+const SOURCE_STATE_LABELS: Record<string, string> = {
+  'with-source': '含源文件',
+  'product-only': '仅产物（无源只读）',
+  'product-missing': '产物未水合（可从缓存拉取）',
+};
+
+const CACHE_STATUS_LABELS: Record<string, string> = {
+  unknown: '未知',
+  hit: '命中',
+  miss: '未命中',
+  unavailable: '不可用',
 };
 
 const PRODUCT_KINDS: readonly string[] = ['shader-library', 'script', 'texture', 'mesh'];
@@ -70,6 +93,7 @@ let latestDetailsRequestId = 0;
 let assets: AssetEntry[] = [];
 let directories: string[] = [];
 let selectedPath = '';
+let selectedKind = '';
 let selectedDirectory = '';
 let currentDirectory = '';
 let filterText = '';
@@ -94,6 +118,8 @@ let deleteRequest = 0;
 let revealRequest = 0;
 let sceneRequest = 0;
 let sceneActionPath = '';
+let artifactRequest = 0;
+let artifactActionPath = '';
 let selectionSerial = 0;
 let beforeCreate = 0;
 let lastCreateIsDirectory = false;
@@ -671,9 +697,22 @@ function renderAssets(nextAssets: AssetEntry[], nextDirectories?: string[]): voi
   const total = visibleAssets();
   if (selectedPath !== '' && !total.some((entry) => entry.path === selectedPath)) {
     clearSelection();
+  } else if (selectedPath !== '' && isDetailsShown()) {
+    // 同路径状态/种类切换（例如 product-missing → product-only）：重拉详情，不依赖旧缓存。
+    const current = total.find((entry) => entry.path === selectedPath);
+    if (current && current.kind !== selectedKind) {
+      selectedKind = current.kind;
+      requestDetails(selectedPath, selectedKind, true);
+    }
   }
   renderTree();
   tree.querySelector('[data-selected="1"]')?.scrollIntoView({ block: 'nearest' });
+}
+
+/** 详情区是否处于已渲染/错误态（非未选中、非首次加载中）。 */
+function isDetailsShown(): boolean {
+  const state = detailsEl.dataset.state;
+  return state === 'ready' || state === 'error';
 }
 
 function renderAssetError(code: string, message: string): void {
@@ -701,7 +740,9 @@ function requestAssets(): void {
 function clearSelection(): void {
   if (selectedPath) selectionSerial++;
   selectRequest = 0;
+  artifactRequest = 0;
   selectedPath = '';
+  selectedKind = '';
   latestDetailsRequestId = 0;
   updateSelectionDom();
   detailsEl.removeAttribute('data-path');
@@ -721,6 +762,7 @@ function selectEntry(path: string, kind: string): void {
   const editable = extensions.some((suffix) => path.toLowerCase().endsWith(suffix.toLowerCase()));
   if (path === selectedPath && !notice.textContent && !editable) return;
   selectedPath = path;
+  selectedKind = kind;
   selectionSerial++;
   selectRequest = 0;
   notice.textContent = '';
@@ -731,9 +773,9 @@ function selectEntry(path: string, kind: string): void {
   requestDetails(path, kind);
 }
 
-function requestDetails(path: string, kind: string): void {
+function requestDetails(path: string, kind: string, soft = false): void {
   detailsEl.dataset.path = path;
-  detailsEl.dataset.state = 'loading';
+  if (!soft) detailsEl.dataset.state = 'loading';
   if (socket === null || socket.readyState !== WebSocket.OPEN) {
     latestDetailsRequestId = 0;
     detailsEl.dataset.state = 'error';
@@ -742,7 +784,8 @@ function requestDetails(path: string, kind: string): void {
   }
   const requestId = nextRequestId++;
   latestDetailsRequestId = requestId;
-  detailsEl.textContent = '加载中…';
+  // soft（assets-changed 驱动的同路径刷新）：保留现有 DOM，不重置为「加载中…」，避免详情闪烁。
+  if (!soft) detailsEl.textContent = '加载中…';
   const message: CommandMessage = {
     type: 'command',
     requestId,
@@ -976,6 +1019,18 @@ function handleAuthoring(message: ResultMessage): boolean {
     notice.textContent = message.value.revealed
       ? `已在资源管理器中显示：${message.value.path}`
       : `目标路径：${message.value.path}`;
+    return true;
+  }
+  if (artifactRequest && message.requestId === artifactRequest) {
+    artifactRequest = 0;
+    // reimport-artifact / sync-artifact（design.md D5）：受理或拒绝都只回显文本；
+    // 受理后的真实完成由后端在主线程帧边界推 assets-changed 再触发本区重拉。
+    const text = message.ok ? message.value.message ?? '已受理' : message.error.message;
+    notice.textContent = text;
+    for (const btn of Array.from(detailsEl.querySelectorAll<HTMLButtonElement>('button[data-artifact-action]'))) {
+      btn.disabled = false;
+    }
+    if (selectedPath === artifactActionPath) showDetailsOutput(text);
     return true;
   }
   if (selectRequest && message.requestId === selectRequest) {
@@ -1233,13 +1288,17 @@ function showContextMenu(target: MenuTarget): void {
     menu.append(btn);
   };
 
-  const canMutateTarget = target.targetPath !== '' && !isVirtualPath(target.targetPath, target.targetFileKind);
+  const canMutateTarget =
+    target.targetPath !== '' &&
+    !isVirtualPath(target.targetPath, target.targetFileKind) &&
+    // 无源只读产物（artifact-* 种类）：编辑器侧禁写，前端不提供改名/移动/删除入口。
+    !(target.targetFileKind !== undefined && isArtifactKind(target.targetFileKind));
 
   if (target.targetKind === 'file' && target.targetPath) {
     if (sceneEditing && /\.scene$/i.test(target.targetPath)) {
       addAction('打开场景', () => { dismissMenu(); openSceneAsset(target.targetPath, 'open'); });
       addAction('实例化到当前场景', () => { dismissMenu(); openSceneAsset(target.targetPath, 'instantiate-scene'); });
-    } else if (sceneEditing && /\.obj$/i.test(target.targetPath)) {
+    } else if (sceneEditing && (/\.(obj|mesh)$/i.test(target.targetPath) || target.targetFileKind === 'mesh-artifact')) {
       addAction('添加到场景', () => { dismissMenu(); openSceneAsset(target.targetPath, 'add-mesh'); });
     }
     if (enabled && canMutateTarget) {
@@ -1392,7 +1451,42 @@ function renderDetails(details: AssetDetails): HTMLDListElement {
     field('修改', utc?.replace(/T(\d\d:\d\d):\d\d(?:\.\d+)?Z$/, ' $1 UTC') ?? '-', utc);
     field('存在', details.exists ? '是' : '否');
   }
+  // ASSET-06（design.md D5）：导入产物的源-产状态 / GUID / 导入哈希 / 缓存状态（仅后端给了才显示，普通工程零变化）。
+  if (details.sourceState !== undefined) {
+    field('源-产状态', SOURCE_STATE_LABELS[details.sourceState] ?? details.sourceState);
+  }
+  if (details.assetGuid !== undefined && details.assetGuid !== '') {
+    field('GUID', details.assetGuid);
+  }
+  if (details.productPath !== undefined && details.productPath !== '') {
+    field('产物路径', details.productPath);
+  }
+  if (details.productExists !== undefined) {
+    field('产物已水合', details.productExists ? '是' : '否');
+  }
+  if (details.importerId !== undefined && details.importerId !== '') {
+    field('导入器', details.importerId);
+  }
+  if (details.importHash !== undefined && details.importHash !== '') {
+    field('导入哈希', details.importHash, details.importHash);
+  }
+  if (details.cacheStatus !== undefined) {
+    field('缓存状态', CACHE_STATUS_LABELS[details.cacheStatus] ?? details.cacheStatus);
+  }
+  if (details.readOnlyHint !== undefined && details.readOnlyHint !== '') {
+    field('只读提示', details.readOnlyHint);
+  }
   return list;
+}
+
+/** 详情区底部的操作回显（场景操作与异步产物动作共用；保持单一 <output>）。 */
+function showDetailsOutput(text: string): void {
+  let output = detailsEl.querySelector('output');
+  if (!output) {
+    output = document.createElement('output');
+    detailsEl.append(output);
+  }
+  output.textContent = text;
 }
 
 function handleDetailsResult(message: ResultMessage): void {
@@ -1411,12 +1505,17 @@ function handleDetailsResult(message: ResultMessage): void {
   const path = details.path;
   const actionsBar = document.createElement('div');
   actionsBar.className = 'details-actions';
-  if (sceneEditing && /\.(scene|obj)$/i.test(path)) {
+  const isArtifactEntry =
+    details.sourceState !== undefined || details.importHash !== undefined || isArtifactKind(details.kind);
+  // .scene/.obj 既有行为不变（第一按钮仍为「打开场景」/「添加网格」）；ASSET-06 新增无源 .mesh
+  //（稀疏工程里只读网格产物，走有效资产根 add-mesh，产物未水合时不出入口）。
+  const meshArtifact = /\.mesh$/i.test(path) && details.sourceState !== 'product-missing';
+  if (sceneEditing && (/\.(scene|obj)$/i.test(path) || meshArtifact)) {
     const isScene = /\.scene$/i.test(path);
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'primary';
-    button.textContent = isScene ? '打开场景' : '添加网格';
+    button.textContent = isScene ? '打开场景' : /\.obj$/i.test(path) ? '添加网格' : '添加到场景';
     button.onclick = () => {
       if (socket?.readyState !== WebSocket.OPEN || sceneRequest) return;
       button.disabled = true;
@@ -1436,7 +1535,39 @@ function handleDetailsResult(message: ResultMessage): void {
       actionsBar.append(instantiateBtn);
     }
   }
-  if (enabled && !isVirtualPath(path, details.kind)) {
+  if (enabled && isArtifactEntry) {
+    // 异步产物动作（design.md D5）：reimport-artifact 无源时后端零写盘返拉源指引；
+    // sync-artifact 后台拉取验签水合，完成后后端推 assets-changed 重拉本区。
+    const queueArtifactAction = (btn: HTMLButtonElement, action: 'reimport-artifact' | 'sync-artifact'): void => {
+      if (socket?.readyState !== WebSocket.OPEN || artifactRequest) return;
+      btn.disabled = true;
+      artifactActionPath = path;
+      artifactRequest = author({ action, path });
+      if (!artifactRequest) btn.disabled = false;
+    };
+    if (details.sourceState !== 'product-missing') {
+      const reimportBtn = document.createElement('button');
+      reimportBtn.type = 'button';
+      reimportBtn.dataset.artifactAction = 'reimport-artifact';
+      reimportBtn.textContent = '重新导入';
+      reimportBtn.title =
+        details.sourceState === 'product-only' ? '无源只读产物：需先拉源后才能重新导入' : '后台重新导入该资产产物';
+      reimportBtn.onclick = () => queueArtifactAction(reimportBtn, 'reimport-artifact');
+      actionsBar.append(reimportBtn);
+    }
+    if (details.sourceState === 'product-missing' || details.productExists === false || details.cacheStatus === 'miss') {
+      const syncBtn = document.createElement('button');
+      syncBtn.type = 'button';
+      syncBtn.dataset.artifactAction = 'sync-artifact';
+      syncBtn.textContent = '从缓存拉取';
+      syncBtn.title = '后台从缓存拉取该产物并验签水合';
+      syncBtn.onclick = () => queueArtifactAction(syncBtn, 'sync-artifact');
+      actionsBar.append(syncBtn);
+    }
+  }
+  // 无源只读产物（稀疏工程）禁用改名/定位以外的写入口（后端也会拒写）。
+  const readOnlyArtifact = isArtifactEntry && details.sourceState !== undefined && details.sourceState !== 'with-source';
+  if (enabled && !isVirtualPath(path, details.kind) && !readOnlyArtifact) {
     const renameBtn = document.createElement('button');
     renameBtn.type = 'button';
     renameBtn.textContent = '重命名';
@@ -1467,12 +1598,7 @@ function handleResult(message: ResultMessage): void {
       for (const btn of Array.from(detailsEl.querySelectorAll<HTMLButtonElement>('button'))) {
         btn.disabled = false;
       }
-      let output = detailsEl.querySelector('output');
-      if (!output) {
-        output = document.createElement('output');
-        detailsEl.append(output);
-      }
-      output.textContent = text;
+      showDetailsOutput(text);
     }
     return;
   }
@@ -1498,6 +1624,11 @@ function handleEvent(message: EventMessage): void {
   if (fields.added === 0 && fields.removed === 0) {
     dismissMenu();
     press = null;
+  }
+  // ASSET-06（design.md D5）：同路径状态切换（如 sync-artifact 水合后 product-missing → product-only）
+  // 后端也会推 assets-changed；此时若详情区正打开，必须自动重拉详情（缩略图版本号已在上方递增）。
+  if (selectedPath !== '' && isDetailsShown() && socket?.readyState === WebSocket.OPEN) {
+    requestDetails(selectedPath, selectedKind, true);
   }
   requestAssets();
 }
@@ -1534,6 +1665,8 @@ function connect(): void {
   catalog = [];
   extensions = [];
   catalogRequest = selectRequest = createRequest = renameRequest = moveRequest = deleteRequest = revealRequest = 0;
+  artifactRequest = 0;
+  artifactActionPath = '';
   rootNew.hidden = menu.hidden = true;
   notice.textContent = '';
   sceneEditing = false;

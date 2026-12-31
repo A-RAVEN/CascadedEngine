@@ -91,6 +91,18 @@ export interface AssetMenuItem {
   source?: AssetCreatorSource;
 }
 
+/**
+ * `asset-details` 的产物状态（ASSET-06 / design.md D5，纯加法可选字段；与 PROTOCOL.md 2.7 逐字一致）：
+ * `with-source` = 源文件在 `CAResources/` 存在；`product-only` = 稀疏无源只读产物（源缺失、产物在盘）；
+ * `product-missing` = 清单已登记但磁盘未水合（此时 `exists: false` 是合法例外，可「从缓存拉取」）。
+ */
+export type AssetSourceState = 'with-source' | 'product-only' | 'product-missing';
+export const ASSET_SOURCE_STATES = ['with-source', 'product-only', 'product-missing'] as const;
+
+/** `asset-details.cacheStatus`（ASSET-06 / design.md D5）：unknown=未探测，hit/miss=DDC 查得/未命中，unavailable=DDC 不可用。 */
+export type AssetCacheStatus = 'unknown' | 'hit' | 'miss' | 'unavailable';
+export const ASSET_CACHE_STATUSES = ['unknown', 'hit', 'miss', 'unavailable'] as const;
+
 export interface AssetDetails {
   path: string;
   kind: string;
@@ -100,6 +112,18 @@ export interface AssetDetails {
   library?: string;
   sourcePath?: string;
   sourceExists?: boolean;
+  /**
+   * ASSET-06（design.md D5）纯加法可选字段：导入产物条目的身份与源-产/缓存状态。
+   * 无 `AssetArtifacts.json` 的普通工程不出现这些字段（前端按缺省渲染，零回归）。
+   */
+  assetGuid?: string;
+  sourceState?: AssetSourceState;
+  cacheStatus?: AssetCacheStatus;
+  productPath?: string;
+  productExists?: boolean;
+  importHash?: string;
+  importerId?: string;
+  readOnlyHint?: string;
 }
 
 /**
@@ -122,6 +146,28 @@ export const SOURCE_OMITTED_KIND = 'source-omitted';
  * `asset-details` 查询键，不对应磁盘文件。平铺的 shader-source 条目与它并存（重复是语义不是冗余）。
  */
 export const SHADER_MODULE_KIND = 'shader-module';
+
+/**
+ * 稀疏无源工程中导入产物的只读投影种类（ASSET-06 editor-asset-browser / PROTOCOL.md 2.6，
+ * 与 C# 侧逐字一致）：`.tex` → `texture-artifact`、`.mesh` → `mesh-artifact`、`.aud` → `audio-artifact`、
+ * 其余已登记导入产物 → `artifact-readonly`。它们**不是**产物隐藏种类（PRODUCT_KINDS 只隐藏有源工程的
+ * `texture`/`mesh`/`script`/`shader-library`），因此稀疏工程里可见、可选中并触发 `asset-details`。
+ */
+export const TEXTURE_ARTIFACT_KIND = 'texture-artifact';
+export const MESH_ARTIFACT_KIND = 'mesh-artifact';
+export const AUDIO_ARTIFACT_KIND = 'audio-artifact';
+export const ARTIFACT_READONLY_KIND = 'artifact-readonly';
+export const ARTIFACT_KINDS = [
+  TEXTURE_ARTIFACT_KIND,
+  MESH_ARTIFACT_KIND,
+  AUDIO_ARTIFACT_KIND,
+  ARTIFACT_READONLY_KIND,
+] as const;
+
+/** 是否属于导入产物的只读投影种类（无源只读条目：前端据此禁用改名/移动/删除等写菜单）。 */
+export function isArtifactKind(kind: string): boolean {
+  return (ARTIFACT_KINDS as readonly string[]).includes(kind);
+}
 
 /**
  * 资产页握手测试门控（PROTOCOL.md §5）：从 URL 查询参数 `assetV2` 读，仅测试用于构造红态
@@ -160,7 +206,23 @@ export interface CommandMessage {
     /** asset-details：条目在 list-assets 结果里的 path + kind（两者必带）。 */
     path?: string;
     kind?: string;
-    action?: 'open' | 'add-mesh' | 'instantiate-scene' | 'catalog' | 'create' | 'select' | 'drag' | 'rename' | 'move' | 'delete' | 'reveal';
+    action?:
+      | 'open'
+      | 'add-mesh'
+      | 'instantiate-scene'
+      | 'catalog'
+      | 'create'
+      | 'select'
+      | 'drag'
+      | 'rename'
+      | 'move'
+      | 'delete'
+      | 'reveal'
+      // ASSET-06（design.md D5）：异步产物动作，均在后台线程执行、完成经 assets-changed 通知。
+      | 'reimport-artifact'
+      | 'sync-artifact';
+    /** sync-artifact 可选强制重拉（覆盖本地不符产物）。 */
+    force?: boolean;
     generation?: string;
     paths?: string[];
     sequence?: number;
@@ -238,6 +300,15 @@ export interface ResultOk {
     library?: string;
     sourcePath?: string;
     sourceExists?: boolean;
+    /** ASSET-06 纯加法字段（asset-details 的 value 即详情对象，见 design.md D5）。 */
+    assetGuid?: string;
+    sourceState?: AssetSourceState;
+    cacheStatus?: AssetCacheStatus;
+    productPath?: string;
+    productExists?: boolean;
+    importHash?: string;
+    importerId?: string;
+    readOnlyHint?: string;
     /** ui-screenshot（PROTOCOL.md 2.8）：PNG 绝对路径与尺寸。 */
     width?: number;
     height?: number;

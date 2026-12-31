@@ -161,7 +161,9 @@ namespace Scripting.Managed.Assets
             {
                 lock (SceneIO)
                 {
-                    var asset = SceneAsset.Parse(ReadAllBytes(path, ScenePath(m_registry.GetResourceRootPath(), path)), path);
+                    string assetRoot = m_registry.GetResourceRootPath();
+                    string resolveRoot = ResolveGuidLookupRoot(assetRoot);
+                    var asset = SceneAsset.Parse(ReadAllBytes(path, ScenePath(assetRoot, path)), path, resolveRoot);
                     return PublishScene(path, asset);
                 }
             }

@@ -46,7 +46,7 @@ public sealed partial class AssetDatabase
             string product = ScenePath(m_registry.GetResourceRootPath(), key);
             if (string.Equals(source, product, StringComparison.OrdinalIgnoreCase)) return (SceneAsset)Load(key);
             byte[] bytes = ReadAllBytes(key, source);
-            var asset = SceneAsset.Parse(bytes, key);
+            var asset = SceneAsset.Parse(bytes, key, ResolveGuidLookupRoot(contentRoot));
             if (File.Exists(product) && bytes.AsSpan().SequenceEqual(ReadAllBytes(key, product)))
                 return PublishScene(key, asset);
             return CommitScene(key, asset, new[] { product });

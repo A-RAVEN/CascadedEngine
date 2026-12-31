@@ -92,6 +92,7 @@ namespace Scripting.Managed
 
         /// <summary>游戏程序集是否已成功加载（Boot 失败时保持 false）。</summary>
         internal static bool Loaded => s_loaded;
+        internal static string LoadedAssemblyPath => s_assemblyPath;
 
         /// <summary>游戏侧日志的读数副本（`LogFromGame` 每写一条就追加一条 `game_log=` 读数行）。</summary>
         internal static void NoteGameLog(string text)
@@ -337,6 +338,8 @@ namespace Scripting.Managed
             finally { initializing = null; }
             if (previous != null)
             {
+                // ASSET-06 D4：卸载旧版游戏 ALC 前先取消并等待后台重导任务退出，避免持有旧导入器引用。
+                Editor.EditorService.AssetReimporter?.CancelGenerationAndWait();
                 Editor.ImGuiEditorShell.ClearUndoForOwner(previous.Instance);
                 Assets.AssetHotReloadHub.ClearForOwner(previous.Instance);
                 Retire(previous);

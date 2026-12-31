@@ -81,14 +81,23 @@ namespace Scripting.Managed.Editor
     {
         internal string Path = string.Empty;
         internal string Kind = string.Empty;
-        /// <summary>内容根 `CAResources` 的绝对路径（主线程解析；提供者只读它做查询）。</summary>
+        /// <summary>内容根 `CAResources` 或归属根的绝对路径（主线程解析；提供者只读它做查询）。</summary>
         internal string ContentRoot = string.Empty;
+        /// <summary>ASSET-06：工程根（含可选 AssetArtifacts.json）。</summary>
+        internal string ProjectRoot = string.Empty;
+        /// <summary>ASSET-06：源根目录 CAResources（稀疏无源工程可不存在）。</summary>
+        internal string SourceRoot = string.Empty;
+        /// <summary>ASSET-06：有效运行时资产根 CAAssets。</summary>
+        internal string AssetRoot = string.Empty;
+        /// <summary>ASSET-06：可选只读缓存探测句柄（仅查询本地/已配置缓存状态）。</summary>
+        internal Assets.IArtifactCacheBackend ArtifactCacheBackend;
     }
 
     /// <summary>
     /// 一条资产详情（PROTOCOL.md 2.7）：通用字段 `path` / `kind` / `exists`，文件类附 `sizeBytes` /
-    /// `modifiedUtc`，虚拟模块附 `library` / `sourcePath` / `sourceExists`。JSON 形状由这里的
-    /// <see cref="ToJson"/> 决定，三侧镜像按字段名逐字对齐。
+    /// `modifiedUtc`，虚拟模块附 `library` / `sourcePath` / `sourceExists`，ASSET-06 清单产物纯加法附
+    /// `assetGuid` / `sourceState` / `cacheStatus` / `productPath` / `productExists` / `importHash` /
+    /// `importerId` / `readOnlyHint`。JSON 形状由这里的 <see cref="ToJson"/> 决定，三侧镜像按字段名逐字对齐。
     /// </summary>
     internal sealed class AssetDetails
     {
@@ -100,6 +109,14 @@ namespace Scripting.Managed.Editor
         internal string Library;
         internal string SourcePath;
         internal bool? SourceExists;
+        internal string AssetGuid;
+        internal string SourceState;
+        internal string CacheStatus;
+        internal string ProductPath;
+        internal bool? ProductExists;
+        internal string ImportHash;
+        internal string ImporterId;
+        internal string ReadOnlyHint;
 
         internal Dictionary<string, object> ToJson()
         {
@@ -129,6 +146,38 @@ namespace Scripting.Managed.Editor
             if (SourceExists.HasValue)
             {
                 json["sourceExists"] = SourceExists.Value;
+            }
+            if (!string.IsNullOrEmpty(AssetGuid))
+            {
+                json["assetGuid"] = AssetGuid;
+            }
+            if (!string.IsNullOrEmpty(SourceState))
+            {
+                json["sourceState"] = SourceState;
+            }
+            if (!string.IsNullOrEmpty(CacheStatus))
+            {
+                json["cacheStatus"] = CacheStatus;
+            }
+            if (!string.IsNullOrEmpty(ProductPath))
+            {
+                json["productPath"] = ProductPath;
+            }
+            if (ProductExists.HasValue)
+            {
+                json["productExists"] = ProductExists.Value;
+            }
+            if (!string.IsNullOrEmpty(ImportHash))
+            {
+                json["importHash"] = ImportHash;
+            }
+            if (!string.IsNullOrEmpty(ImporterId))
+            {
+                json["importerId"] = ImporterId;
+            }
+            if (!string.IsNullOrEmpty(ReadOnlyHint))
+            {
+                json["readOnlyHint"] = ReadOnlyHint;
             }
             return json;
         }
@@ -183,7 +232,7 @@ namespace Scripting.Managed.Editor
                 // 真实文件不存在 = 非法/不存在的详情请求（PROTOCOL.md 2.7：不得用 exists:false 冒充）。
                 return null;
             }
-            return new AssetDetails
+            var details = new AssetDetails
             {
                 Path = context.Path,
                 Kind = string.IsNullOrEmpty(context.Kind) ? AssetDisplayProviders.FileKind : context.Kind,
@@ -191,6 +240,142 @@ namespace Scripting.Managed.Editor
                 SizeBytes = info.Length,
                 ModifiedUtc = info.LastWriteTimeUtc,
             };
+            ArtifactDisplayProvider.TryAttachManifestMetadata(details, context, bySourcePath: true);
+            return details;
+        }
+    }
+
+    /// <summary>
+    /// 稀疏无源导入产物显示提供者（ASSET-06 D5）：回答 `texture-artifact` / `mesh-artifact` /
+    /// `audio-artifact` / `artifact-readonly` 的 `asset-details`。
+    /// 仅对 `<project>/AssetArtifacts.json` 中真实登记的条目允许返回 `exists: false`（`product-missing`）；
+    /// 未登记或非法路径一律返回 null（由服务转 `E_ASSET_DETAILS`）。
+    /// </summary>
+    internal sealed class ArtifactDisplayProvider : IDisplayProvider
+    {
+        internal static readonly ArtifactDisplayProvider Shared = new ArtifactDisplayProvider();
+
+        public IReadOnlyList<AssetEntry> Describe(AssetContext context)
+        {
+            if (context == null || string.IsNullOrEmpty(context.RelativePath))
+                return Array.Empty<AssetEntry>();
+            return new[] { new AssetEntry { Path = context.RelativePath, Kind = context.Kind } };
+        }
+
+        public AssetDetails DescribeDetails(AssetDetailsContext context)
+        {
+            if (context == null || !AssetDisplayProviders.IsSafeRelativePath(context.Path) ||
+                string.IsNullOrWhiteSpace(context.ProjectRoot) ||
+                !Assets.AssetArtifactManifest.Exists(context.ProjectRoot))
+            {
+                return null;
+            }
+            if (!Assets.AssetArtifactManifest.TryLoad(context.ProjectRoot, out var manifest, out _, out _))
+                return null;
+
+            var entry = manifest.FindByProductPath(context.Path);
+            if (entry == null) return null;
+
+            string assetRoot = !string.IsNullOrWhiteSpace(context.AssetRoot) ? context.AssetRoot : context.ContentRoot;
+            string prodFull = !string.IsNullOrWhiteSpace(assetRoot)
+                ? Path.Combine(assetRoot, entry.ProductPath.Replace('/', Path.DirectorySeparatorChar))
+                : string.Empty;
+            bool prodExists = !string.IsNullOrEmpty(prodFull) && File.Exists(prodFull);
+            FileInfo prodInfo = prodExists ? new FileInfo(prodFull) : null;
+            bool srcExists = Assets.AssetArtifactManifest.SourceExists(context.ProjectRoot, entry);
+
+            var details = new AssetDetails
+            {
+                Path = context.Path,
+                Kind = context.Kind,
+                Exists = prodExists,
+                SizeBytes = prodInfo?.Length,
+                ModifiedUtc = prodInfo?.LastWriteTimeUtc,
+            };
+            PopulateFromEntry(details, entry, srcExists, prodExists, context.ArtifactCacheBackend);
+            return details;
+        }
+
+        internal static void TryAttachManifestMetadata(AssetDetails details, AssetDetailsContext context, bool bySourcePath)
+        {
+            if (details == null || context == null || string.IsNullOrWhiteSpace(context.ProjectRoot) ||
+                !Assets.AssetArtifactManifest.Exists(context.ProjectRoot))
+                return;
+            if (!Assets.AssetArtifactManifest.TryLoad(context.ProjectRoot, out var manifest, out _, out _))
+                return;
+            var entry = bySourcePath
+                ? manifest.FindBySourcePath(context.Path) ?? manifest.FindByProductPath(context.Path)
+                : manifest.FindByProductPath(context.Path);
+            if (entry == null) return;
+
+            string assetRoot = !string.IsNullOrWhiteSpace(context.AssetRoot) ? context.AssetRoot : context.ContentRoot;
+            string prodFull = !string.IsNullOrWhiteSpace(assetRoot)
+                ? Path.Combine(assetRoot, entry.ProductPath.Replace('/', Path.DirectorySeparatorChar))
+                : string.Empty;
+            bool prodExists = !string.IsNullOrEmpty(prodFull) && File.Exists(prodFull);
+            bool srcExists = Assets.AssetArtifactManifest.SourceExists(context.ProjectRoot, entry);
+            PopulateFromEntry(details, entry, srcExists, prodExists, context.ArtifactCacheBackend);
+        }
+
+        private static void PopulateFromEntry(
+            AssetDetails details,
+            Assets.AssetArtifactEntry entry,
+            bool srcExists,
+            bool prodExists,
+            Assets.IArtifactCacheBackend cacheBackend)
+        {
+            details.AssetGuid = entry.AssetGuid;
+            details.SourcePath = entry.SourcePath;
+            details.SourceExists = srcExists;
+            details.ProductPath = entry.ProductPath;
+            details.ProductExists = prodExists;
+            details.ImportHash = entry.ImportHash;
+            details.ImporterId = entry.ImporterId;
+            details.SourceState = srcExists
+                ? "with-source"
+                : (prodExists ? "product-only" : "product-missing");
+            details.CacheStatus = ProbeCacheStatus(entry, cacheBackend);
+            if (!srcExists)
+            {
+                details.ReadOnlyHint = $"只读导入产物（缺失源文件 CAResources/{entry.SourcePath}，请拉取源文件后修改）";
+            }
+        }
+
+        private static string ProbeCacheStatus(Assets.AssetArtifactEntry entry, Assets.IArtifactCacheBackend backend)
+        {
+            if (backend == null) return "unknown";
+            var key = new Assets.ArtifactCacheKey(entry.Platform, entry.AssetGuid, entry.ImportHash);
+            if (!key.IsValid()) return "unknown";
+            try
+            {
+                return ProbeLocalCacheStatus(key, backend);
+            }
+            catch (Exception)
+            {
+                return "unavailable";
+            }
+        }
+
+        private static string ProbeLocalCacheStatus(Assets.ArtifactCacheKey key, Assets.IArtifactCacheBackend backend)
+        {
+            // Avoid blocking the editor main thread with network probes inside synchronous asset-details;
+            // unwrap CompositeArtifactCache and query fast local filesystem layers inline.
+            if (backend is Assets.FileSystemArtifactCache fsCache)
+                return fsCache.Exists(key, System.Threading.CancellationToken.None) ? "hit" : "miss";
+            if (backend is Assets.CompositeArtifactCache composite)
+            {
+                string l1 = ProbeLocalCacheStatus(key, composite.Level1);
+                if (l1 == "hit") return "hit";
+                if (composite.Level2 != null)
+                {
+                    string l2 = ProbeLocalCacheStatus(key, composite.Level2);
+                    if (l2 == "hit") return "hit";
+                    if (l1 == "miss" && l2 == "unknown") return "miss";
+                    if (l2 == "miss") return "miss";
+                }
+                return l1;
+            }
+            return "unknown";
         }
     }
 
@@ -216,6 +401,26 @@ namespace Scripting.Managed.Editor
         internal const string TextureKind = "texture";
         internal const string MeshKind = "mesh";
         internal const string ResourceKind = "resource";
+        internal const string TextureArtifactKind = EditorProtocol.AssetKindTextureArtifact;
+        internal const string MeshArtifactKind = EditorProtocol.AssetKindMeshArtifact;
+        internal const string AudioArtifactKind = EditorProtocol.AssetKindAudioArtifact;
+        internal const string ArtifactReadonlyKind = EditorProtocol.AssetKindArtifactReadonly;
+
+        internal static bool IsArtifactKind(string kind) =>
+            kind == TextureArtifactKind || kind == MeshArtifactKind ||
+            kind == AudioArtifactKind || kind == ArtifactReadonlyKind;
+
+        internal static string ArtifactKindForExtension(string extension)
+        {
+            string ext = (extension ?? string.Empty).ToLowerInvariant();
+            return ext switch
+            {
+                ".tex" => TextureArtifactKind,
+                ".mesh" => MeshArtifactKind,
+                ".aud" => AudioArtifactKind,
+                _ => ArtifactReadonlyKind,
+            };
+        }
 
         /// <summary>产物种类（unified-content-resource-model D5：不进源文件夹树）。</summary>
         private static readonly HashSet<string> s_productKinds = new HashSet<string>(StringComparer.Ordinal)
@@ -323,6 +528,10 @@ namespace Scripting.Managed.Editor
         {
             if (!string.IsNullOrEmpty(kind))
             {
+                if (IsArtifactKind(kind))
+                {
+                    return ArtifactDisplayProvider.Shared;
+                }
                 string keyPath = NormalizeProviderPath(path);
                 if (keyPath.Length != 0 &&
                     s_pathProviders.TryGetValue((kind, keyPath), out IDisplayProvider exact))

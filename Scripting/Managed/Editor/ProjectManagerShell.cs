@@ -471,9 +471,9 @@ namespace Scripting.Managed.Editor
                 s_statusText = $"错误：路径无效（{ex.Message}）";
                 return;
             }
-            if (!Directory.Exists(norm) || !Directory.Exists(Path.Combine(norm, "CAResources")))
+            if (!ProjectManagerStore.IsValidProjectDirectory(norm))
             {
-                s_statusText = $"错误：目录不是有效 CascadedEngine 工程（缺少 CAResources）：{norm}";
+                s_statusText = $"错误：目录不是有效 CascadedEngine 工程（缺少 CAResources 或无源 CAAssets + 工程/产物清单）：{norm}";
                 return;
             }
             OpenProjectAndExit(norm);
@@ -482,9 +482,9 @@ namespace Scripting.Managed.Editor
         private static void OpenProjectAndExit(string projectDir)
         {
             string norm = ProjectManagerStore.NormalizeProjectPath(projectDir);
-            if (!Directory.Exists(norm) || !Directory.Exists(Path.Combine(norm, "CAResources")))
+            if (!ProjectManagerStore.IsValidProjectDirectory(norm))
             {
-                s_statusText = $"错误：工程目录不存在或缺少 CAResources：{norm}";
+                s_statusText = $"错误：工程目录不存在或结构不合法：{norm}";
                 return;
             }
             ProjectManagerStore.RecordOpened(norm);

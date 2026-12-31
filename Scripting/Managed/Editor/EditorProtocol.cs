@@ -77,6 +77,7 @@ namespace Scripting.Managed.Editor
         internal string DetailPath = string.Empty;
         internal string SceneAction;
         internal string AssetAction, Generation, TypeId, Directory, LeafName, NewName, Gesture, Ticket;
+        internal bool Force;
         internal int Sequence;
         internal readonly List<string> Paths = new();
         internal int SceneGeneration;
@@ -174,6 +175,11 @@ namespace Scripting.Managed.Editor
         // asset-browser-v2 1.1：shLib 编译模块的虚拟条目种类（path = 库文件名 + "/" + 相对内容根源路径，
         // 仅树分组与 asset-details 查询键，不对应磁盘文件）。
         internal const string AssetKindShaderModule = "shader-module";
+        // ASSET-06：稀疏无源工程中导入产物的只读投影种类（与 PROTOCOL.md 2.6 / EditorWeb/src/protocol.ts 逐字一致）。
+        internal const string AssetKindTextureArtifact = "texture-artifact";
+        internal const string AssetKindMeshArtifact = "mesh-artifact";
+        internal const string AssetKindAudioArtifact = "audio-artifact";
+        internal const string AssetKindArtifactReadonly = "artifact-readonly";
 
         // asset-browser-v2 1.1：握手测试门控字段与取值（PROTOCOL.md §5，仅测试用，生产前端忽略）。
         // 前端从资产页 URL 查询参数读；后端只镜像字段名/取值，不参与路由（详情按 kind 找提供者）。
@@ -638,6 +644,8 @@ namespace Scripting.Managed.Editor
                         "move" => !string.IsNullOrEmpty(parsed.DetailPath) && parsed.Directory != null,
                         "delete" => !string.IsNullOrEmpty(parsed.DetailPath),
                         "reveal" => !string.IsNullOrEmpty(parsed.DetailPath),
+                        "reimport-artifact" => !string.IsNullOrEmpty(parsed.DetailPath),
+                        "sync-artifact" => !string.IsNullOrEmpty(parsed.DetailPath) && ReadOptionalBool(argsElement, "force", out parsed.Force),
                         _ => false
                     };
                     if (!valid)
@@ -811,6 +819,15 @@ namespace Scripting.Managed.Editor
         }
 
         // ---- 出站消息构造（形态见 PROTOCOL.md 第 2 节）----
+
+        private static bool ReadOptionalBool(JsonElement args, string name, out bool value)
+        {
+            value = false;
+            if (!args.TryGetProperty(name, out var prop)) return true;
+            if (prop.ValueKind == JsonValueKind.True) { value = true; return true; }
+            if (prop.ValueKind == JsonValueKind.False) { value = false; return true; }
+            return false;
+        }
 
         private static bool ReadPaths(JsonElement args, List<string> paths)
         {

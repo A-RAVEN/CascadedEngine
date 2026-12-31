@@ -26,10 +26,7 @@ namespace Scripting.Managed.Editor
         public string LastOpenedUtc { get; set; } = string.Empty;
 
         [JsonIgnore]
-        public bool ExistsOnDisk =>
-            !string.IsNullOrWhiteSpace(Path) &&
-            Directory.Exists(Path) &&
-            Directory.Exists(System.IO.Path.Combine(Path, "CAResources"));
+        public bool ExistsOnDisk => ProjectManagerStore.IsValidProjectDirectory(Path);
     }
 
     internal static class ProjectManagerStore
@@ -81,6 +78,49 @@ namespace Scripting.Managed.Editor
             if (!string.Equals(full, root, StringComparison.OrdinalIgnoreCase))
                 full = Path.TrimEndingDirectorySeparator(full);
             return full;
+        }
+
+        /// <summary>
+        /// 统一工程目录合法性判定（ASSET-06 D4，与 Editor/Main.cpp、Tools/cascaded_project.py、EditorService 同口径）：
+        /// 普通工程需含 CAResources/；稀疏无源工程允许缺 CAResources/，但必须同时存在 CAAssets/ 与合法的
+        /// EditorProject.json 或 AssetArtifacts.json；空目录/残缺目录一律拒绝。
+        /// </summary>
+        internal static bool IsValidProjectDirectory(string projectDir)
+        {
+            if (string.IsNullOrWhiteSpace(projectDir)) return false;
+            string norm;
+            try { norm = NormalizeProjectPath(projectDir); }
+            catch (Exception) { return false; }
+            if (!Directory.Exists(norm)) return false;
+            if (Directory.Exists(Path.Combine(norm, "CAResources"))) return true;
+            if (!Directory.Exists(Path.Combine(norm, "CAAssets"))) return false;
+
+            string projManifest = Path.Combine(norm, "EditorProject.json");
+            if (File.Exists(projManifest) && IsValidProjectJson(projManifest))
+                return true;
+
+            string artManifest = Path.Combine(norm, Assets.AssetArtifactManifest.FileName);
+            if (File.Exists(artManifest) && Assets.AssetArtifactManifest.TryLoad(norm, out _, out _, out _))
+                return true;
+
+            return false;
+        }
+
+        internal static bool IsValidProjectJson(string manifestPath)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllBytes(manifestPath));
+                if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
+                if (doc.RootElement.TryGetProperty("schemaVersion", out var ver) &&
+                    (ver.ValueKind != JsonValueKind.Number || !ver.TryGetInt32(out int v) || v < 1 || v > 2))
+                    return false;
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
         }
 
         internal static (List<RecentProjectEntry> Entries, string Warning) Load(string pathOverride = null)

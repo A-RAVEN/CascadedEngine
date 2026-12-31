@@ -14,6 +14,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.WebSockets;
 using System.Text;
@@ -361,25 +362,45 @@ namespace Scripting.Managed.Editor
                         try { ProjectManagerStore.RecordOpened(openedProject); }
                         catch (Exception ex) { Host.LogFromEditor("[工程管理器] 记录最近工程失败：" + ex.Message); }
                     }
-                    try
+                    // ASSET-06 D4：拆分 ProjectShaderSession / GameScriptCompiler / EditorAssetReimporter 为独立异常隔离块，
+                    // 无源稀疏工程下互不阻断，确保 EditorAssetReimporter 在无 CAResources/ 时也能正常启动并执行启动期水合。
+                    if (TryResolveContentRoot(out var resRoot, out var content, out compilerError))
                     {
-                        if (TryResolveContentRoot(out var resRoot, out var content, out compilerError))
+                        string effAssetRoot = ResolveEffectiveAssetRoot(resRoot, content, out _);
+                        string projRoot = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(content)) ?? string.Empty;
+                        try
                         {
                             shaderSession = new ProjectShaderSession(content, shellBackend.Native);
-                            compiler = new GameScriptCompiler(content, shaderSession.Targets, ShouldSkipInitialScriptBuild());
-                            string effAssetRoot = ResolveEffectiveAssetRoot(resRoot, content, out _);
-                            try
-                            {
-                                assetReimporter?.Dispose();
-                                assetReimporter = new EditorAssetReimporter(content, effAssetRoot);
-                            }
-                            catch (Exception rex)
-                            {
-                                Host.LogFromEditor("[资产热重载] 启动双根监听失败：" + rex.Message);
-                            }
+                        }
+                        catch (Exception sex)
+                        {
+                            Host.LogFromEditor("[着色器会话] 初始化失败（不阻断资源热重载）：" + sex.Message);
+                        }
+                        try
+                        {
+                            compiler = new GameScriptCompiler(
+                                content,
+                                shaderSession?.Targets ?? Array.Empty<string>(),
+                                ShouldSkipInitialScriptBuild());
+                        }
+                        catch (Exception cex)
+                        {
+                            compilerError = cex.Message;
+                            Host.LogFromEditor("[脚本编译器] 初始化跳过/失败（不阻断资产浏览与水合）：" + cex.Message);
+                        }
+                        try
+                        {
+                            assetReimporter?.Dispose();
+                            assetReimporter = new EditorAssetReimporter(
+                                content,
+                                effAssetRoot,
+                                projectRootOverride: projRoot);
+                        }
+                        catch (Exception rex)
+                        {
+                            Host.LogFromEditor("[资产热重载] 启动双根监听/水合失败：" + rex.Message);
                         }
                     }
-                    catch (Exception ex) { compilerError = ex.Message; }
                     Host.LogFromEditor("[编辑器] ImGui 壳模式（CASCADED_EDITOR_UI=imgui）：仅后端供数（不建 WebView2 " +
                                        "壳窗）+ C# ImGuiEditorShell 已启动（SceneView/资产浏览器/Hierarchy/Console/Inspector）");
                     EmitReadings();
@@ -1251,10 +1272,10 @@ namespace Scripting.Managed.Editor
                         if (!TryResolveContentRoot(out string resourceRoot, out string sourceRoot, out string problem))
                             throw new InvalidOperationException(problem);
                         string assetRoot = ResolveEffectiveAssetRoot(resourceRoot, sourceRoot, out bool splitRoots);
-                        bool isObj = command.SceneAction == "add-mesh" ||
-                                     (command.DetailPath != null && command.DetailPath.EndsWith(".obj", StringComparison.OrdinalIgnoreCase));
+                        bool isObj = command.DetailPath != null && command.DetailPath.EndsWith(".obj", StringComparison.OrdinalIgnoreCase);
+                        bool isMesh = command.DetailPath != null && command.DetailPath.EndsWith(".mesh", StringComparison.OrdinalIgnoreCase);
                         string targetRoot = splitRoots
-                            ? (isObj ? sourceRoot : ResolveOwningRoot(assetRoot, sourceRoot, command.DetailPath, preferAssets: true))
+                            ? (isMesh ? assetRoot : (isObj ? sourceRoot : ResolveOwningRoot(assetRoot, sourceRoot, command.DetailPath, preferAssets: true)))
                             : sourceRoot;
                         var message = ImGuiEditorShell.ApplySceneAction(command.SceneGeneration, command.SceneAction,
                             targetRoot, command.DetailPath);
@@ -1628,11 +1649,20 @@ namespace Scripting.Managed.Editor
             if (!hasClients && s_lastAssetPaths == null) return;
             try
             {
+                AssetThumbnails.ClearCache();
                 List<AssetEntry> assets = EnumerateAssets(out List<string> directories, out _);
                 if (assets != null)
                 {
                     ImGuiEditorShell.RefreshReferences();
-                    BroadcastAssetsChangedIfNeeded(assets, directories);
+                    HashSet<string> beforePaths = s_lastAssetPaths;
+                    int beforeCount = beforePaths?.Count ?? -1;
+                    bool hadDiff = BroadcastAssetsChangedIfNeededWithResult(assets, directories);
+                    // 同路径状态变化（如 product-missing → product-only 水合完成或原地重导）也推送 assets-changed(0,0)，
+                    // 驱动前端刷新选中详情与缩略图缓存版本（ASSET-06 D5）。
+                    if (!hadDiff && hasClients && beforeCount >= 0)
+                    {
+                        Broadcast(EditorProtocol.BuildAssetsChangedEvent(0, 0));
+                    }
                 }
             }
             catch (Exception ex)
@@ -1726,6 +1756,7 @@ namespace Scripting.Managed.Editor
                     return;
                 }
                 string assetRoot = ResolveEffectiveAssetRoot(resourceRoot, sourceRoot, out bool splitRoots);
+                string projectRoot = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(sourceRoot)) ?? string.Empty;
                 string owningRoot = splitRoots
                     ? ResolveOwningRoot(assetRoot, sourceRoot, command.DetailPath, preferAssets: true)
                     : sourceRoot;
@@ -1739,6 +1770,10 @@ namespace Scripting.Managed.Editor
                     Path = command.DetailPath,
                     Kind = command.DetailKind,
                     ContentRoot = owningRoot,
+                    ProjectRoot = projectRoot,
+                    SourceRoot = sourceRoot,
+                    AssetRoot = assetRoot,
+                    ArtifactCacheBackend = assetReimporter?.CacheBackend,
                 };
                 AssetDetails details = provider.DescribeDetails(context);
                 // 形状校验：提供者必须回请求的 path/kind（不为空且逐字回填），否则视为无法回答。
@@ -1914,14 +1949,20 @@ namespace Scripting.Managed.Editor
                 return false;
             }
             contentRoot = Path.Combine(projectRoot, ContentRootName);
-            if (!Directory.Exists(contentRoot))
+            string effectiveAssets = ResolveEffectiveAssetRoot(resourceRoot, contentRoot, out bool split);
+            bool hasSourceRoot = Directory.Exists(contentRoot);
+            if (!hasSourceRoot)
             {
-                errorMessage = "内容根不可用：目录不存在（\"" + contentRoot + "\"）；内容根是工程根下的 " +
-                               ContentRootName + "（工程根 " + projectRoot + "）";
-                return false;
+                // ASSET-06 D4：合法无源稀疏工程（CAAssets/ 存在且含合法 EditorProject.json 或 AssetArtifacts.json）放行；
+                // 空目录 / 残缺无清单目录仍严格拒绝并报 E_ASSET_ROOT（保持 TestCodeSourceDisplay ③ 与 negative_bad_project 判据）。
+                if (!(split && Directory.Exists(effectiveAssets) && ProjectManagerStore.IsValidProjectDirectory(projectRoot)))
+                {
+                    errorMessage = "内容根不可用：目录不存在（\"" + contentRoot + "\"）；内容根是工程根下的 " +
+                                   ContentRootName + "（工程根 " + projectRoot + "）";
+                    return false;
+                }
             }
             SourceRootCache = contentRoot;
-            string effectiveAssets = ResolveEffectiveAssetRoot(resourceRoot, contentRoot, out bool split);
             AssetRootCache = split ? effectiveAssets : string.Empty;
             ContentRootCache = split && Directory.Exists(effectiveAssets) ? effectiveAssets : contentRoot;
             return true;
@@ -1967,8 +2008,21 @@ namespace Scripting.Managed.Editor
                 EditorSourceDisplay.EnsureRegistered();
             }
 
+            string projectRoot = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(contentRoot)) ?? string.Empty;
+            Assets.AssetArtifactManifest artifactManifest = null;
+            HashSet<string> manifestProducts = null;
+            if (!string.IsNullOrEmpty(projectRoot) && Assets.AssetArtifactManifest.Exists(projectRoot) &&
+                Assets.AssetArtifactManifest.TryLoad(projectRoot, out var loadedManifest, out _, out _) &&
+                loadedManifest.Entries.Count > 0)
+            {
+                artifactManifest = loadedManifest;
+                manifestProducts = new HashSet<string>(
+                    loadedManifest.Entries.Select(e => e.ProductPath),
+                    StringComparer.OrdinalIgnoreCase);
+            }
+
             var entries = new List<AssetEntry>();
-            void ScanRoot(string rootDir)
+            void ScanRoot(string rootDir, bool isAssetRoot)
             {
                 if (string.IsNullOrEmpty(rootDir) || !Directory.Exists(rootDir)) return;
                 foreach (string file in Directory.EnumerateFiles(rootDir, "*", SearchOption.AllDirectories))
@@ -1976,6 +2030,10 @@ namespace Scripting.Managed.Editor
                     string relative = Path.GetRelativePath(rootDir, file).Replace('\\', '/');
                     if (relative.Length == 0 || relative == ".") continue;
                     if (IsBuildArtifactPath(relative) || Assets.AssetMeta.IsMetaPath(relative)) continue;
+                    // ASSET-06 D5：若该文件已登记在 AssetArtifacts.json 的 productPath，则统一交由下方清单投影决策，
+                    // 避免 .aud 在 ScanRoot(assetRoot) 阶段先出现导致无源/有源投影分裂。
+                    if (isAssetRoot && manifestProducts != null && manifestProducts.Contains(relative))
+                        continue;
                     string kind = AssetDisplayProviders.KindOf(Path.GetExtension(relative));
                     if (AssetDisplayProviders.IsProductKind(kind)) continue;
                     IDisplayProvider provider = sourceDisplayEnabled
@@ -1993,8 +2051,48 @@ namespace Scripting.Managed.Editor
 
             // Runtime assets in CAAssets take precedence over CAResources on path deduplication.
             if (splitRoots && Directory.Exists(effectiveAssetRoot))
-                ScanRoot(effectiveAssetRoot);
-            ScanRoot(contentRoot);
+                ScanRoot(effectiveAssetRoot, isAssetRoot: true);
+            ScanRoot(contentRoot, isAssetRoot: false);
+
+            // ASSET-06 D5：统一清单投影（覆盖 .tex / .mesh / .aud 及自定义导入产物）：
+            // - 有本地源：保持既有源视图（.tex/.mesh 隐藏，.aud 若在盘保持兼容显示）；
+            // - 稀疏缺源：统一投影只读产物种类（含尚未水合占位条目）并补齐祖先目录。
+            if (artifactManifest != null)
+            {
+                bool dirsAdded = false;
+                foreach (var art in artifactManifest.Entries)
+                {
+                    bool hasSource = Assets.AssetArtifactManifest.SourceExists(projectRoot, art);
+                    if (hasSource)
+                    {
+                        // 兼容：.aud 在有源工程中既不属 IsProductKind，若盘面存在保留显示；.tex/.mesh 保持隐藏。
+                        string rawKind = AssetDisplayProviders.KindOf(Path.GetExtension(art.ProductPath));
+                        if (!AssetDisplayProviders.IsProductKind(rawKind) && splitRoots &&
+                            File.Exists(Path.Combine(effectiveAssetRoot, art.ProductPath.Replace('/', Path.DirectorySeparatorChar))))
+                        {
+                            entries.Add(new AssetEntry { Path = art.ProductPath, Kind = rawKind });
+                        }
+                        continue;
+                    }
+
+                    string artifactKind = AssetDisplayProviders.ArtifactKindForExtension(Path.GetExtension(art.ProductPath));
+                    entries.Add(new AssetEntry { Path = art.ProductPath, Kind = artifactKind });
+                    // 补齐祖先目录到 directories，即使尚未水合落盘也能在文件夹树展开。
+                    string cur = art.ProductPath;
+                    int slash = cur.LastIndexOf('/');
+                    while (slash > 0)
+                    {
+                        cur = cur[..slash];
+                        if (dirSet.Add(cur)) dirsAdded = true;
+                        slash = cur.LastIndexOf('/');
+                    }
+                }
+                if (dirsAdded)
+                {
+                    directories = new List<string>(dirSet);
+                    directories.Sort(StringComparer.Ordinal);
+                }
+            }
 
             if (sourceDisplayEnabled)
             {
@@ -2209,6 +2307,11 @@ namespace Scripting.Managed.Editor
         {
             errorMessage = string.Empty;
             sourceFiles.Clear();
+            // ASSET-06 D4：合法无源稀疏工程允许 CAResources/ 不存在，返回空 C# 源列表（不报 E_ASSET_ROOT）。
+            if (string.IsNullOrEmpty(contentRoot) || !Directory.Exists(contentRoot))
+            {
+                return true;
+            }
             var handwritten = new List<string>();
             try
             {
@@ -2245,6 +2348,10 @@ namespace Scripting.Managed.Editor
         private static List<string> CollectContentDirectories(string contentRoot)
         {
             var found = new List<string>();
+            if (string.IsNullOrEmpty(contentRoot) || !Directory.Exists(contentRoot))
+            {
+                return found;
+            }
             var pending = new Stack<string>();
             pending.Push(contentRoot);
             while (pending.Count > 0)
@@ -2363,8 +2470,12 @@ namespace Scripting.Managed.Editor
         /// 与上次成功枚举的路径快照比对，有增删就广播 `assets-changed`（fields 只有 added / removed）。
         /// 首次成功枚举只记快照、不发事件（没有"上一次"可比）；其它客户端收到事件后重发 list-assets。
         /// </summary>
-        private static void BroadcastAssetsChangedIfNeeded(List<AssetEntry> assets, List<string> directories)
+        private static void BroadcastAssetsChangedIfNeeded(List<AssetEntry> assets, List<string> directories) =>
+            BroadcastAssetsChangedIfNeededWithResult(assets, directories);
+
+        private static bool BroadcastAssetsChangedIfNeededWithResult(List<AssetEntry> assets, List<string> directories)
         {
+            bool broadcast = false;
             var current = new HashSet<string>(StringComparer.Ordinal);
             foreach (AssetEntry entry in assets)
             {
@@ -2411,10 +2522,12 @@ namespace Scripting.Managed.Editor
                     Broadcast(EditorProtocol.BuildAssetsChangedEvent(added, removed));
                     Host.LogFromEditor("[编辑器] 资产变化：新增 " + added + "、移除 " + removed +
                                        " 条（已广播 assets-changed）");
+                    broadcast = true;
                 }
             }
             s_lastAssetPaths = current;
             s_lastAssetDirectories = currentDirs;
+            return broadcast;
         }
 
         private static bool TryResolve(int objectId, out EditorObject target, out string errorCode,

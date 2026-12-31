@@ -706,14 +706,35 @@ namespace Scripting.Managed.Scene
             return values;
         }
 
-        /// <summary>按 3D-08 稳定 GUID 解析场景中已移动/改名的网格与着色器路径（原地刷新路径并返回诊断列表）。</summary>
+        /// <summary>按 3D-08 / ASSET-06 稳定 GUID 解析场景中已移动/改名的网格与着色器路径（原地刷新内存路径并返回诊断列表，不静默写盘）。</summary>
         public static IReadOnlyList<Assets.AssetReferenceResolution> ResolveAssetReferences(
             Scene scene, string contentRoot, Assets.AssetIdentityIndex index = null)
         {
             ArgumentNullException.ThrowIfNull(scene);
             var diagnostics = new List<Assets.AssetReferenceResolution>();
-            if (string.IsNullOrWhiteSpace(contentRoot) || !Directory.Exists(contentRoot)) return diagnostics;
-            index ??= Assets.AssetIdentityIndex.Build(contentRoot);
+            if (index == null)
+            {
+                if (string.IsNullOrWhiteSpace(contentRoot) || !Directory.Exists(contentRoot)) return diagnostics;
+                string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(contentRoot));
+                string leaf = Path.GetFileName(full);
+                if (string.Equals(leaf, Assets.AssetArtifactManifest.AssetRootName, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(leaf, Assets.AssetArtifactManifest.ContentRootName, StringComparison.OrdinalIgnoreCase))
+                {
+                    string parent = Path.GetDirectoryName(full);
+                    if (!string.IsNullOrWhiteSpace(parent) &&
+                        (Assets.AssetArtifactManifest.Exists(parent) ||
+                         Directory.Exists(Path.Combine(parent, Assets.AssetArtifactManifest.AssetRootName))))
+                    {
+                        index = Assets.AssetIdentityIndex.BuildForProject(parent);
+                    }
+                }
+                else if (Directory.Exists(Path.Combine(full, Assets.AssetArtifactManifest.AssetRootName)) ||
+                         Assets.AssetArtifactManifest.Exists(full))
+                {
+                    index = Assets.AssetIdentityIndex.BuildForProject(full);
+                }
+                index ??= Assets.AssetIdentityIndex.Build(full);
+            }
             foreach (var entity in scene.Entities)
             {
                 var mr = entity?.MeshRenderer;
@@ -738,7 +759,19 @@ namespace Scripting.Managed.Scene
                 }
                 if (!string.IsNullOrEmpty(mr.MeshGuid))
                 {
-                    var res = index.Resolve(mr.MeshGuid, mr.MeshPath);
+                    // ASSET-06 D2：优先按运行时资产根（CAAssets/ + AssetArtifacts.json）解析 GUID，支持无源稀疏工程移动后加载。
+                    var res = !string.IsNullOrEmpty(index.AssetRoot)
+                        ? index.ResolveRuntimeAsset(mr.MeshGuid, mr.MeshPath)
+                        : index.Resolve(mr.MeshGuid, mr.MeshPath);
+                    if (res.Kind != Assets.AssetReferenceResolutionKind.ResolvedByGuid &&
+                        res.Kind != Assets.AssetReferenceResolutionKind.Conflict &&
+                        !string.IsNullOrEmpty(index.SourceRoot))
+                    {
+                        var srcRes = index.Resolve(mr.MeshGuid, mr.MeshPath);
+                        if (srcRes.Kind == Assets.AssetReferenceResolutionKind.ResolvedByGuid ||
+                            srcRes.Kind == Assets.AssetReferenceResolutionKind.Conflict)
+                            res = srcRes;
+                    }
                     if (res.Kind == Assets.AssetReferenceResolutionKind.ResolvedByGuid)
                     {
                         string resolved = res.ResolvedPath;

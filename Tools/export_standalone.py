@@ -22,6 +22,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -42,6 +43,10 @@ FORBIDDEN_NAME_SUBSTRINGS = (
     "codegen",
 )
 FORBIDDEN_DIR_NAMES = {"caresources", "cef", "editorshaders", "editor-web", ".cascaded"}
+# ASSET-06：导出包（CascadedPlayer）必须零 AssetArtifacts.json 清单。
+FORBIDDEN_EXACT_NAMES = {"assetartifacts.json"}
+# 导出副本里需要固化 GUID 引用的结构化 JSON 资产后缀。
+JSON_ASSET_SUFFIXES = {".scene", ".cue", ".mat", ".mix", ".json"}
 FORBIDDEN_EXTS = {
     ".pdb", ".ilk", ".exp", ".lib",
     ".cs", ".slang", ".hslang",
@@ -202,6 +207,9 @@ def audit_export_directory(export_dir: Path) -> list[str]:
             if low_name in FORBIDDEN_DIR_NAMES:
                 violations.append(f"Forbidden directory in export: {rel}")
             continue
+        if low_name in FORBIDDEN_EXACT_NAMES:
+            violations.append(f"Forbidden artifact manifest in export: {rel}")
+            continue
         for bad in FORBIDDEN_NAME_SUBSTRINGS:
             if bad in low_name:
                 violations.append(f"Forbidden editor/compiler binary in export: {rel}")
@@ -212,6 +220,189 @@ def audit_export_directory(export_dir: Path) -> list[str]:
         if low_name == "scripting.managed.deps.json":
             violations.append(f"Forbidden Scripting.Managed.deps.json in export: {rel}")
     return violations
+
+
+# ---- ASSET-06: GUID reference freezing for exported runtime assets ----
+
+def _normalize_guid(raw: object) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    try:
+        return str(uuid.UUID(text))
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+def _safe_rel_path(raw: object) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    rel = raw.replace("\\", "/").strip()
+    if not rel or rel.startswith("/") or ":" in rel:
+        return None
+    if any(part in ("", ".", "..") for part in rel.split("/")):
+        return None
+    return rel
+
+
+def _read_meta_guid(meta_path: Path) -> str | None:
+    try:
+        doc = json.loads(meta_path.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return None
+    if not isinstance(doc, dict):
+        return None
+    return _normalize_guid(doc.get("guid"))
+
+
+def _iter_json_assets(assets_root: Path):
+    if not assets_root.is_dir():
+        return
+    for item in sorted(assets_root.rglob("*")):
+        if not item.is_file() or item.is_symlink():
+            continue
+        if item.suffix.lower() not in JSON_ASSET_SUFFIXES:
+            continue
+        try:
+            doc = json.loads(item.read_text(encoding="utf-8-sig"))
+        except Exception:
+            continue
+        yield item, doc
+
+
+def _load_manifest_entries(project_root: Path) -> tuple[list[dict], list[str]]:
+    manifest_path = project_root / "AssetArtifacts.json"
+    if not manifest_path.is_file():
+        return [], []
+    try:
+        doc = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+    except Exception as exc:
+        return [], [f"AssetArtifacts.json is not valid JSON: {exc}"]
+    if not isinstance(doc, dict) or doc.get("schemaVersion") != 1 or not isinstance(doc.get("entries"), list):
+        return [], ["AssetArtifacts.json must be {\"schemaVersion\": 1, \"entries\": [...]}"]
+    return [entry for entry in doc["entries"] if isinstance(entry, dict)], []
+
+
+def build_guid_runtime_index(project_root: Path, src_assets: Path) -> tuple[dict[str, str], list[str]]:
+    """Build ``guid → CAAssets runtime relative path`` (read-only, zero writes to the project)."""
+    errors: list[str] = []
+    guid_to_runtime: dict[str, str] = {}
+
+    # 1) Structured assets in CAAssets/ carry their own header "assetGuid" (copied verbatim).
+    for item, doc in _iter_json_assets(src_assets):
+        if not isinstance(doc, dict):
+            continue
+        guid = _normalize_guid(doc.get("assetGuid"))
+        if guid is not None:
+            guid_to_runtime.setdefault(guid, item.relative_to(src_assets).as_posix())
+
+    # 2) AssetArtifacts.json: product GUID ↔ productPath (authoritative), plus sourcePath → runtime path.
+    source_to_runtime: dict[str, str] = {}
+    entries, manifest_errors = _load_manifest_entries(project_root)
+    errors.extend(manifest_errors)
+    for entry in entries:
+        guid = _normalize_guid(entry.get("assetGuid"))
+        product_rel = _safe_rel_path(entry.get("productPath"))
+        source_rel = _safe_rel_path(entry.get("sourcePath"))
+        if guid is None or product_rel is None:
+            continue
+        if source_rel is not None:
+            source_to_runtime[source_rel.lower()] = product_rel
+        guid_to_runtime[guid] = product_rel
+
+    # 3) Source-side sidecar metas (CAResources/<source>.meta): GUID → current runtime path.
+    source_root = project_root / "CAResources"
+    if source_root.is_dir():
+        for meta in sorted(source_root.rglob("*.meta")):
+            if not meta.is_file() or meta.is_symlink():
+                continue
+            guid = _read_meta_guid(meta)
+            if guid is None:
+                continue
+            rel = meta.relative_to(source_root).as_posix()[: -len(".meta")]
+            runtime = source_to_runtime.get(rel.lower(), rel)
+            if (src_assets / runtime).is_file():
+                guid_to_runtime.setdefault(guid, runtime)
+    return guid_to_runtime, errors
+
+
+def _freeze_document(
+    node: object,
+    guid_to_runtime: dict[str, str],
+    exported_assets: Path,
+    counter: list[int],
+) -> bool:
+    """Rewrite stale GUID-backed runtime paths in place; returns True when anything changed."""
+    changed = False
+    if isinstance(node, dict):
+        # Dual-write asset reference { "guid": ..., "path": ... } (AssetRef / cue clip objects).
+        if "guid" in node and set(node.keys()) <= {"guid", "path"}:
+            guid = _normalize_guid(node.get("guid"))
+            runtime = guid_to_runtime.get(guid) if guid is not None else None
+            if runtime is not None and (exported_assets / runtime).is_file() and node.get("path") != runtime:
+                node["path"] = runtime
+                counter[0] += 1
+                changed = True
+        # Sibling pairs such as meshGuid/meshPath, shaderGuid/shaderPath, cueGuid/cuePath.
+        for key in list(node.keys()):
+            if not key.endswith("Path") or not isinstance(node.get(key), str):
+                continue
+            guid_raw = node.get(key[:-4] + "Guid")
+            guid = _normalize_guid(guid_raw) if guid_raw is not None else None
+            runtime = guid_to_runtime.get(guid) if guid is not None else None
+            if runtime is not None and (exported_assets / runtime).is_file() and node[key] != runtime:
+                node[key] = runtime
+                counter[0] += 1
+                changed = True
+        for value in node.values():
+            if _freeze_document(value, guid_to_runtime, exported_assets, counter):
+                changed = True
+    elif isinstance(node, list):
+        for idx, item in enumerate(node):
+            if isinstance(item, str) and item.lstrip().startswith("{"):
+                try:
+                    inline = json.loads(item)
+                except Exception:
+                    inline = None
+                if isinstance(inline, dict) and "guid" in inline and set(inline.keys()) <= {"guid", "path"}:
+                    guid = _normalize_guid(inline.get("guid"))
+                    runtime = guid_to_runtime.get(guid) if guid is not None else None
+                    if runtime is not None and (exported_assets / runtime).is_file() and inline.get("path") != runtime:
+                        inline["path"] = runtime
+                        node[idx] = json.dumps(inline, ensure_ascii=False, separators=(",", ":"))
+                        counter[0] += 1
+                        changed = True
+                        continue
+            if _freeze_document(item, guid_to_runtime, exported_assets, counter):
+                changed = True
+    return changed
+
+
+def freeze_exported_asset_references(
+    project_root: Path,
+    src_assets: Path,
+    exported_assets: Path,
+) -> tuple[int, list[str]]:
+    """Freeze GUID-resolved runtime paths into the exported CAAssets copy (source project untouched).
+
+    The exported CascadedPlayer package ships NO AssetArtifacts.json and NO .meta sidecars, so a
+    GUID pointing at a moved import product cannot be resolved at runtime; resolving it here and
+    writing the current runtime path into the exported copy keeps the player zero-manifest while
+    still loading the moved asset. Only references whose resolved target actually exists in the
+    exported CAAssets/ are rewritten (never invents paths, never touches missing shader sources).
+    """
+    guid_to_runtime, errors = build_guid_runtime_index(project_root, src_assets)
+    if errors:
+        return 0, errors
+    counter = [0]
+    for item, doc in _iter_json_assets(exported_assets):
+        if not isinstance(doc, dict):
+            continue
+        if _freeze_document(doc, guid_to_runtime, exported_assets, counter):
+            item.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return counter[0], errors
 
 
 def resolve_project_assembly(
@@ -487,6 +678,13 @@ def main(argv: list[str] | None = None) -> int:
     # 3. Copy CAAssets/ + sibling CAAssets.shader-manifests/ verbatim (ZERO CAResources contact!).
     asset_count = copy_runtime_assets(src_assets, export_dir / "CAAssets", backends)
 
+    # 3b. ASSET-06: freeze GUID-resolved runtime paths into the exported copy (zero manifest, zero bloat).
+    frozen_refs, freeze_errors = freeze_exported_asset_references(project_root, src_assets, export_dir / "CAAssets")
+    if freeze_errors:
+        for message in freeze_errors:
+            print(f"ERROR: {message}", file=sys.stderr)
+        return 1
+
     # 4. Write PlayerManifest.json (single assetRoot="CAAssets").
     project_name = args.name or project_root.name
     player_manifest = {
@@ -516,7 +714,8 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"EXPORT OK: {export_dir} | project={project_name} | backends={','.join(backends)} "
         f"| files={total_files} ({total_bytes / (1024 * 1024):.2f} MB) "
-        f"| assets={asset_count} | optionalPackages=[{', '.join(optional_packages)}]"
+        f"| assets={asset_count} | frozenRefs={frozen_refs} "
+        f"| optionalPackages=[{', '.join(optional_packages)}]"
     )
     return 0
 

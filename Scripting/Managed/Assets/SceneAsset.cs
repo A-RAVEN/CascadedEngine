@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Scripting.Generated.Bindings.ResourceManagement;
 using Scripting.Managed.Scene;
@@ -29,9 +30,31 @@ public sealed class SceneAsset : ResourceBase
         ShaderPaths = Array.AsReadOnly(renderers.Select(r => r.ShaderPath).Distinct().ToArray());
     }
 
-    internal static SceneAsset Parse(byte[] bytes, string key)
+    internal static SceneAsset Parse(byte[] bytes, string key, string resolveRoot = null)
     {
-        try { return new SceneAsset(SceneCodec.Decode(bytes, key), bytes); }
+        try
+        {
+            var scene = SceneCodec.Decode(bytes, key);
+            if (!string.IsNullOrWhiteSpace(resolveRoot) && Directory.Exists(resolveRoot))
+            {
+                bool hasGuidRefs = scene.Entities.Any(e =>
+                    e?.MeshRenderer != null &&
+                    (!string.IsNullOrEmpty(e.MeshRenderer.MeshGuid) || !string.IsNullOrEmpty(e.MeshRenderer.ShaderGuid)));
+                if (hasGuidRefs)
+                {
+                    try
+                    {
+                        SceneCodec.ResolveAssetReferences(scene, resolveRoot);
+                        return new SceneAsset(scene, SceneCodec.Encode(scene));
+                    }
+                    catch (Exception)
+                    {
+                        // Keep raw scene bytes when identity index cannot be built (e.g. partial test root).
+                    }
+                }
+            }
+            return new SceneAsset(scene, bytes);
+        }
         catch (SceneFormatException e) { throw new AssetFormatException(key, e.Message, e); }
     }
 

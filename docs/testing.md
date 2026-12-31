@@ -1012,3 +1012,18 @@ python Tools/check_game_modules.py --backend vulkan --build-dir out/build/x64-re
 python Tools/check_editor_launcher.py --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe
 python Tools/check_editor_launcher.py --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe --interactive
 ```
+
+### 源-产强绑定清单、无源只读直通与可插拔 DDC 产物缓存回归（`ASSET-06`）
+
+- **托管单测（`Test/GameInputTests` → `AssetArtifactCacheTests`）**：覆盖 `AssetArtifactManifest`（schemaVersion=1、UTF-8 码点序与非 BMP 排序、确定性 `importHash` 与 Python 逐字节对齐、所有权白名单硬拒绝 `.scene`/`.mat`/`.cue`/`.rml`/`.shlib`、符号链接/大小写重复/`E_ARTIFACT_GUID_MISMATCH` 与后补 `.meta` 复用清单 GUID）、`ArtifactCacheConfig`（环境变量优先级、`E_INSECURE_CACHE_CONFIG` 拒明文凭据与源/资产/SDK 逃逸）、`FileSystemArtifactCache` / `CompositeArtifactCache`（L1 坏块隔离回退 L2 并回填）/ 真实 `HttpArtifactCache` + `Tools/artifact_cache_server.py`（401/409/403/413、禁 3xx 重定向泄露 Token、强制预期哈希流式验签、离线降级）、`AssetIdentityIndex.BuildForProject` + `SceneCodec.ResolveAssetReferences`（移动后旧路径失效仍按 `ResolvedByGuid` 内存加载且不写盘）、`EditorAssetReimporter` 状态机（无源启动自动水合且不建空 `CAResources/`、手工修改保护、DDC 读穿跳过本地重导、版本/平台失效、`IsDeterministicForSharedCache=false`、实时删除清理产物+清单防重启复活、Play 期恢复中止、`fullRescan` 稀疏不误删、`CancelGenerationAndWait`）、后端 `AssetAuthoring` 无源只读产物及祖先目录写拦截、三端协议 `reimport-artifact`/`sync-artifact` 与 `ArtifactDisplayProvider`（`product-missing` 合法 `exists: false` vs 未登记路径 `E_ASSET_DETAILS`）。
+- **Python 工具链与真实 HTTP DDC 端到端**：`Tools/test_check_assets.py`、`Tools/test_artifact_cache_tools.py`、`Tools/test_export_freeze.py` 及 `Tools/check_external_project.py` 步骤 `[7f/10]` 验证外部工程经 `CascadedEditor.exe --import-artifacts --push-cache` 真实 C# 导入 `.tex`/`.mesh`/`.aud` + `AssetArtifacts.json` 并推送本地 HTTP DDC → 构造旧路径+有效 GUID 场景与 `.cue` → 删除 `CAResources/` 与受管产物并清空 L1 → 实测 CLI `sync-artifacts --pull-only`、`check_assets.py --verify-artifact-hashes`、真实 `CascadedEditor.exe` 双后端启动自动水合与无源加载、`export_standalone.py` 零清单/路径固化与双后端 `CascadedPlayer.exe` 真实渲染，以及只读 Engine SDK 零写入不变式。
+
+```powershell
+dotnet run --project Test/GameInputTests/GameInputTests.csproj -p:NuGetAudit=false
+dotnet run --project Test/Audio/AudioPackageTests/AudioPackageTests.csproj -p:NuGetAudit=false
+python -O -B Tools/test_check_assets.py
+python -O -B Tools/test_artifact_cache_tools.py
+python -O -B Tools/test_export_freeze.py
+python -O -B Tools/check_external_project.py --build-dir out/build/x64-relWithDebugInfo
+python -O -B Tools/check_external_project.py --build-dir out/build/x64-debug
+```

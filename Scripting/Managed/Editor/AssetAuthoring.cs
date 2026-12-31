@@ -148,8 +148,89 @@ internal static class AssetAuthoring
                 client.AssetSequence = command.Sequence;
                 string type = ImGuiEditorShell.InspectAsset(PickRoot(command.DetailPath), command.DetailPath);
                 return new { path = command.DetailPath, typeId = type, sequence = command.Sequence };
+            case "reimport-artifact":
+                return ExecuteReimportArtifact(command.DetailPath, assetRoot, sourceRoot);
+            case "sync-artifact":
+                return ExecuteSyncArtifact(command.DetailPath, command.Force, assetRoot, sourceRoot);
             default:
                 throw new InvalidOperationException("此资产操作未启用");
         }
+    }
+
+    private static string ResolveProjectRootForAction(string assetRoot, string sourceRoot)
+    {
+        string envProj = Environment.GetEnvironmentVariable("CASCADED_EDITOR_PROJECT_ROOT");
+        if (!string.IsNullOrWhiteSpace(envProj) && System.IO.Directory.Exists(envProj))
+            return System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(envProj));
+        string probe = !string.IsNullOrWhiteSpace(sourceRoot) ? sourceRoot : assetRoot;
+        return !string.IsNullOrWhiteSpace(probe)
+            ? System.IO.Path.GetDirectoryName(System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(probe)))
+            : string.Empty;
+    }
+
+    internal static object ExecuteReimportArtifact(string rawPath, string assetRoot, string sourceRoot, EditorAssetReimporter reimporterOverride = null, bool? playBusyOverride = null)
+    {
+        if (playBusyOverride ?? ImGuiEditorShell.IsPlayBusy)
+            throw new InvalidOperationException("试玩期间不可重新导入资产");
+        if (string.IsNullOrWhiteSpace(rawPath) || !AssetDisplayProviders.IsSafeRelativePath(rawPath))
+            throw new InvalidOperationException($"非法资产路径：{rawPath}");
+
+        string normPath = rawPath.Trim().Replace('\\', '/');
+        string projectRoot = ResolveProjectRootForAction(assetRoot, sourceRoot);
+        AssetArtifactEntry manifestEntry = null;
+        if (!string.IsNullOrWhiteSpace(projectRoot) && AssetArtifactManifest.Exists(projectRoot) &&
+            AssetArtifactManifest.TryLoad(projectRoot, out var manifest, out _, out _))
+        {
+            manifestEntry = manifest.FindByProductPath(normPath) ?? manifest.FindBySourcePath(normPath);
+        }
+
+        string sourceRel = manifestEntry != null ? manifestEntry.SourcePath : normPath;
+        if (manifestEntry != null && !AssetArtifactManifest.SourceExists(projectRoot, manifestEntry))
+        {
+            throw new InvalidOperationException(
+                $"只读导入产物 \"{manifestEntry.ProductPath}\" 无法本地重新导入：本地缺少源文件 CAResources/{manifestEntry.SourcePath}，请先拉取源文件后再执行重新导入");
+        }
+
+        if (string.IsNullOrWhiteSpace(sourceRoot) ||
+            !System.IO.File.Exists(System.IO.Path.Combine(sourceRoot, sourceRel.Replace('/', System.IO.Path.DirectorySeparatorChar))))
+        {
+            throw new InvalidOperationException($"找不到可重新导入的源文件：CAResources/{sourceRel}");
+        }
+
+        string ext = System.IO.Path.GetExtension(sourceRel);
+        if (AssetTypeCapabilities.FindReimporterForExtension(ext) == null)
+            throw new InvalidOperationException($"没有为源文件后缀 {ext} 注册自动重导入器：{sourceRel}");
+
+        var reimporter = reimporterOverride ?? EditorService.AssetReimporter;
+        if (reimporter == null)
+            throw new InvalidOperationException("资产重导器未就绪");
+
+        reimporter.RequestReimportSource(sourceRel);
+        return new { path = normPath, message = $"已提交后台重新导入：{sourceRel}" };
+    }
+
+    internal static object ExecuteSyncArtifact(string rawPath, bool force, string assetRoot, string sourceRoot, EditorAssetReimporter reimporterOverride = null, bool? playBusyOverride = null)
+    {
+        if (playBusyOverride ?? ImGuiEditorShell.IsPlayBusy)
+            throw new InvalidOperationException("试玩期间不可拉取同步资产");
+        if (string.IsNullOrWhiteSpace(rawPath) || !AssetDisplayProviders.IsSafeRelativePath(rawPath))
+            throw new InvalidOperationException($"非法资产路径：{rawPath}");
+
+        string normPath = rawPath.Trim().Replace('\\', '/');
+        string projectRoot = ResolveProjectRootForAction(assetRoot, sourceRoot);
+        if (string.IsNullOrWhiteSpace(projectRoot) || !AssetArtifactManifest.Exists(projectRoot))
+            throw new InvalidOperationException("当前工程未包含 AssetArtifacts.json 清单，无法从产物缓存拉取");
+
+        var manifest = AssetArtifactManifest.Load(projectRoot);
+        var entry = manifest.FindByProductPath(normPath) ?? manifest.FindBySourcePath(normPath);
+        if (entry == null)
+            throw new InvalidOperationException($"AssetArtifacts.json 中未登记该导入产物：{normPath}");
+
+        var reimporter = reimporterOverride ?? EditorService.AssetReimporter;
+        if (reimporter == null)
+            throw new InvalidOperationException("资产缓存水合器未就绪");
+
+        reimporter.RequestSyncArtifact(entry.ProductPath, force);
+        return new { path = entry.ProductPath, message = $"已提交后台缓存拉取：{entry.ProductPath}" };
     }
 }

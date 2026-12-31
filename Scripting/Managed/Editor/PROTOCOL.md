@@ -136,7 +136,7 @@
 | 字段 | 类型 | 取值 |
 |---|---|---|
 | `path` | string | 资源路径（正斜杠）。**一律相对内容根 `CAResources`**（unified-content-resource-model D6：删「数据型相对资源根 / 源型相对工程根」双基准），例：`Shaders/FinalBlit.slang`、`Game/GameEntry.cs`、`Docs/Notes.txt`；`source-omitted` 例外：它是**取回目录**（相对工程根，如 `out/build/x64-debug/codegen/bindings`），调用方按它取回完整内容。**`shader-module` 例外（asset-browser-v2）**：虚拟路径 = 库文件名（资源根下的文件名，无目录）+ `/` + 相对内容根的源路径，例：`VulkanShaderLibrary.shLib/Shaders/FinalBlit.slang`；它**不对应磁盘文件**，仅作树分组与 `asset-details` 查询键。`path` 同时是条目的稳定标识（同一次 `list-assets` 结果里不重复） |
-| `kind` | string | 资源类型。由扩展名映射（大小写不敏感）：`.shlib`→`shader-library`、`.dll`→`script`、`.tex`→`texture`、`.mesh`→`mesh`、`.res`→`resource`、`.cs`→`csharp-source`、`.slang`→`shader-source`、其它→`file`。**标记类型由显示提供者产出**：`shader-source-missing`（shLib 里历史上编译进库、现在找不到源文件的路径 —— 仍产条目，不静默跳过）、`source-omitted`（明示略去的生成绑定源目录，顶层条目）、`shader-module`（shLib 的每个编译模块一条虚拟子条目，path 见上一行；平铺的 `shader-source` 条目与它并存，重复是语义不是冗余） |
+| `kind` | string | 资源类型。由扩展名映射（大小写不敏感）：`.shlib`→`shader-library`、`.dll`→`script`、`.tex`→`texture`、`.mesh`→`mesh`、`.res`→`resource`、`.cs`→`csharp-source`、`.slang`→`shader-source`、其它→`file`。**标记类型由显示提供者产出**：`shader-source-missing`（shLib 里历史上编译进库、现在找不到源文件的路径 —— 仍产条目，不静默跳过）、`source-omitted`（明示略去的生成绑定源目录，顶层条目）、`shader-module`（shLib 的每个编译模块一条虚拟子条目，path 见上一行；平铺的 `shader-source` 条目与它并存，重复是语义不是冗余）。**稀疏无源工程只读导入产物投影（ASSET-06）**：仅当 `<project>/AssetArtifacts.json` 存在且对应源文件在 `CAResources/` 缺失时，统一投影 `texture-artifact`（`.tex`）/ `mesh-artifact`（`.mesh`）/ `audio-artifact`（`.aud`）/ `artifact-readonly`（其余已登记导入产物），包含尚未水合的占位条目；无清单的普通工程行为零变更 |
 
 约定：
 
@@ -182,17 +182,26 @@
 | `sizeBytes` | int | 否 | 文件类：文件字节数（`shader-module` 不出现：虚拟路径不对应文件） |
 | `modifiedUtc` | string | 否 | 文件类：最后写入时间（ISO 8601 UTC，`"O"` 往返格式）；`shader-module` 不出现 |
 | `library` | string | 否 | `shader-module`：所属库文件名（如 `VulkanShaderLibrary.shLib`） |
-| `sourcePath` | string | 否 | `shader-module`：相对内容根的源路径（如 `Shaders/FinalBlit.slang`） |
-| `sourceExists` | bool | 否 | `shader-module`：源文件当前是否存在 |
+| `sourcePath` | string | 否 | `shader-module` 或绑定清单产物：相对内容根的源路径（如 `Shaders/FinalBlit.slang`、`Textures/Icon.png`） |
+| `sourceExists` | bool | 否 | `shader-module` 或绑定清单产物：源文件当前是否存在 |
+| `assetGuid` | string | 否 | ASSET-06 纯加法字段：清单登记的规范小写资产 GUID |
+| `sourceState` | string | 否 | ASSET-06 纯加法字段：`"with-source"` \| `"product-only"` \| `"product-missing"` |
+| `cacheStatus` | string | 否 | ASSET-06 纯加法字段：`"unknown"` \| `"hit"` \| `"miss"` \| `"unavailable"` |
+| `productPath` | string | 否 | ASSET-06 纯加法字段：相对 `CAAssets/` 的导入产物路径 |
+| `productExists` | bool | 否 | ASSET-06 纯加法字段：导入产物当前是否在 `CAAssets/` 盘面存在 |
+| `importHash` | string | 否 | ASSET-06 纯加法字段：64 位小写 hex 确定性导入哈希 |
+| `importerId` | string | 否 | ASSET-06 纯加法字段：导入器稳定标识（如 `builtin.png` / `builtin.obj` / `audio.caau`） |
+| `readOnlyHint` | string | 否 | ASSET-06 纯加法字段：无源只读产物的中文提示与拉源指引 |
 
 路由与失败语义：
 
 - **按 `kind` 找注册的显示提供者转发，由提供者回答详情**（每个资产类型的提供者决定自己怎么展示：
-  文件类答 stat、shader 类答库内查询）。后端 MUST NOT 出现按 `kind` 分派细节字段的开关 ——
+  文件类答 stat、shader 类答库内查询、导入产物类答清单与缓存状态）。后端 MUST NOT 出现按 `kind` 分派细节字段的开关 ——
   新增资产类型只需新写提供者并注册，前端与后端路由零改动。
 - `path`/`kind` 缺失、不是字符串、路径非法（绝对路径 / 含 `..` 段）、路径不存在、内容根不可用、
   提供者拒绝回答 → `E_ASSET_DETAILS`（`message` 点名原因），**不得**用 `exists:false` 冒充
-  「路径不存在」；`exists:false` 只用于条目合法但底层源文件确实缺失的情况（`shader-module` 的缺源模块）。
+  「路径不存在」；`exists:false` 只用于两类合法例外：① `shader-module` 的缺源模块；② 经 `<project>/AssetArtifacts.json`
+  验证登记、但磁盘尚未水合的导入产物条目（`sourceState: "product-missing"`，未登记路径仍严格返回 `E_ASSET_DETAILS`）。
 - 详情是**按需**的：`list-assets` 不返回这些字段；前端选中条目后才发本命令。
 
 ### 2.8 agent 控制命令 `ui-screenshot` / `ui-action` / `ui-query`
@@ -260,6 +269,8 @@ S→C  {"type":"result","requestId":22,"ok":true,"value":{"action":"select-tab",
 | move | path（内容根相对路径）、directory（目标目录相对路径，空串表示内容根） | `path` 为移动后的新相对路径（同步联动旁路 `.meta` 保留稳定 GUID）。试玩期间、越界、目录自嵌、含符号链接、虚拟/构建条目、重名冲突或当前已打开场景（及其父目录）一律返回 `E_ASSET_AUTHORING` |
 | delete | path（内容根相对路径） | `path` 为已删除的相对路径。试玩期间、越界、含符号链接（含目录子树内 junction）、虚拟/构建条目或当前已打开场景（及其父目录）一律返回 `E_ASSET_AUTHORING` |
 | reveal | path（内容根相对路径） | `path`（规范绝对路径）、`revealed`（布尔值；仅在非静默交互桌面下调系统资源管理器定位，静默/测试模式下返回 `revealed: false` 且不弹窗） |
+| reimport-artifact | path（相对源路径或导入产物路径） | `path`、`message`。试玩期间或无源只读产物拒绝返回 `E_ASSET_AUTHORING`（无源不写盘并给出拉源指引）；本地含源时入队后台重导器异步执行，完成后经主线程 `AssetHotReloadHub` 与 `assets-changed` 刷新详情与缩略图 |
+| sync-artifact | path（相对产物路径或源路径）、可选 `force`（bool） | `path`、`message`。试玩期间或未登记路径返回 `E_ASSET_AUTHORING`；后台异步从 DDC 拉取验签并水合到 `CAAssets/`（不阻塞主线程），完成后推 `assets-changed` 刷新选中详情与缩略图 |
 
 drag 的应答不提交文档。宿主将手势绑定到原连接、源键、声明和项目、目标以及嵌入视图当前按压。跨面板移动不触发文件单击，必须在同次按压的释放位置命中有效字段才提交。取消、失焦、切换目标或提前释放作废。
 

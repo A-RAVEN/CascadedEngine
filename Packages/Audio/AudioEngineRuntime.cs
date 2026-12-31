@@ -143,13 +143,45 @@ public sealed class AudioEngineRuntime : IDisposable
         if (string.IsNullOrWhiteSpace(sourceKeyOrGuid))
             throw new ArgumentException("Audio source key cannot be empty.", nameof(sourceKeyOrGuid));
 
-        string resolveRoot = !string.IsNullOrWhiteSpace(contentRoot) && Directory.Exists(contentRoot)
-            ? contentRoot
-            : productRoot;
+        index ??= BuildProjectAwareIndex(contentRoot, productRoot);
+        string resolveRoot = !string.IsNullOrWhiteSpace(productRoot) && Directory.Exists(productRoot)
+            ? productRoot
+            : contentRoot;
         string resolvedRel = ResolveAssetPath(resolveRoot, sourceKeyOrGuid, null, index);
+        if (!string.IsNullOrWhiteSpace(productRoot) &&
+            resolvedRel.EndsWith(".aud", StringComparison.OrdinalIgnoreCase))
+        {
+            string directAud = AudioSourceImporter.SafeContentPath(productRoot, resolvedRel);
+            if (File.Exists(directAud))
+                return LoadClipFromCaau(directAud);
+        }
         string mirrorAud = AudioSourceImporter.EnsureImported(contentRoot, productRoot, resolvedRel);
         string audFull = AudioSourceImporter.SafeContentPath(productRoot, mirrorAud);
         return LoadClipFromCaau(audFull);
+    }
+
+    internal static AssetIdentityIndex BuildProjectAwareIndex(string contentRoot, string productRoot)
+    {
+        foreach (string candidate in new[] { productRoot, contentRoot })
+        {
+            if (string.IsNullOrWhiteSpace(candidate) || !Directory.Exists(candidate)) continue;
+            string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidate));
+            string leaf = Path.GetFileName(full);
+            if (string.Equals(leaf, AssetArtifactManifest.AssetRootName, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(leaf, AssetArtifactManifest.ContentRootName, StringComparison.OrdinalIgnoreCase))
+            {
+                string parent = Path.GetDirectoryName(full);
+                if (!string.IsNullOrWhiteSpace(parent) && AssetArtifactManifest.Exists(parent))
+                    return AssetIdentityIndex.BuildForProject(parent);
+            }
+            if (AssetArtifactManifest.Exists(full))
+                return AssetIdentityIndex.BuildForProject(full);
+        }
+        if (!string.IsNullOrWhiteSpace(productRoot) && Directory.Exists(productRoot))
+            return AssetIdentityIndex.Build(productRoot);
+        if (!string.IsNullOrWhiteSpace(contentRoot) && Directory.Exists(contentRoot))
+            return AssetIdentityIndex.Build(contentRoot);
+        return null;
     }
 
     public unsafe uint LoadClipPcm(ReadOnlySpan<float> interleavedPcm, uint sampleRate, ushort channels, ulong loopStart = 0, ulong loopEnd = 0)
@@ -394,23 +426,36 @@ public sealed class AudioEngineRuntime : IDisposable
 
     internal static string ResolveAssetPath(string contentRoot, string path, string guid, AssetIdentityIndex index)
     {
-        if (!string.IsNullOrWhiteSpace(guid) || (index != null && !string.IsNullOrWhiteSpace(path)))
-        {
-            index ??= AssetIdentityIndex.Build(contentRoot);
-            var res = index.Resolve(guid, path);
-            if (res.Kind == AssetReferenceResolutionKind.Conflict)
-                throw new InvalidOperationException(res.Diagnostic);
-            if ((res.Kind == AssetReferenceResolutionKind.ResolvedByGuid || res.Kind == AssetReferenceResolutionKind.ResolvedByPathFallback) &&
-                !string.IsNullOrWhiteSpace(res.ResolvedPath))
-                return res.ResolvedPath;
-        }
-        // Also support inline dual-write JSON string if a caller passed a JSON object string
-        if (!string.IsNullOrWhiteSpace(path) && path.TrimStart().StartsWith('{'))
+        // Support inline dual-write JSON string ("{\"guid\":\"...\",\"path\":\"...\"}") before GUID lookup.
+        if (string.IsNullOrWhiteSpace(guid) && !string.IsNullOrWhiteSpace(path) && path.TrimStart().StartsWith('{'))
         {
             using var doc = JsonDocument.Parse(path);
-            string g = doc.RootElement.TryGetProperty("guid", out var ge) ? ge.GetString() : null;
-            string p = doc.RootElement.TryGetProperty("path", out var pe) ? pe.GetString() : null;
-            return ResolveAssetPath(contentRoot, p, g, index ?? AssetIdentityIndex.Build(contentRoot));
+            string g = doc.RootElement.TryGetProperty("guid", out var ge) && ge.ValueKind == JsonValueKind.String ? ge.GetString() : null;
+            string p = doc.RootElement.TryGetProperty("path", out var pe) && pe.ValueKind == JsonValueKind.String ? pe.GetString() : null;
+            return ResolveAssetPath(contentRoot, p, g, index);
+        }
+        // Also support bare GUID passed in path position.
+        if (string.IsNullOrWhiteSpace(guid) && !string.IsNullOrWhiteSpace(path) && AssetMeta.TryNormalizeGuid(path, out string bareGuid))
+        {
+            guid = bareGuid;
+            path = null;
+        }
+        if (!string.IsNullOrWhiteSpace(guid) || (index != null && !string.IsNullOrWhiteSpace(path)))
+        {
+            index ??= BuildProjectAwareIndex(contentRoot, contentRoot);
+            if (index != null)
+            {
+                var res = !string.IsNullOrEmpty(index.AssetRoot)
+                    ? index.ResolveRuntimeAsset(guid, path)
+                    : index.Resolve(guid, path);
+                if (res.Kind == AssetReferenceResolutionKind.Missing && !string.IsNullOrEmpty(index.SourceRoot))
+                    res = index.Resolve(guid, path);
+                if (res.Kind == AssetReferenceResolutionKind.Conflict)
+                    throw new InvalidOperationException(res.Diagnostic);
+                if ((res.Kind == AssetReferenceResolutionKind.ResolvedByGuid || res.Kind == AssetReferenceResolutionKind.ResolvedByPathFallback) &&
+                    !string.IsNullOrWhiteSpace(res.ResolvedPath))
+                    return res.ResolvedPath;
+            }
         }
         return path;
     }

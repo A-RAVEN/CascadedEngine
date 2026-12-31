@@ -3,36 +3,22 @@
 ## Purpose
 
 定义编辑器对非代码/非 Shader 资源的统一自动增量重导入（`CAResources/` → `CAAssets/`）、基于内容哈希的增量缓存与失败旧产物保活、`CAAssets/` 外部改动监听、资产浏览器自动推送刷新，以及安全帧边界热重载（含 Play 期间延后保护与可选包解耦扩展）契约。
-
 ## Requirements
-
 ### Requirement: 可扩展的源自动重导入与热重载订阅契约
 
-`Scripting.Managed.Assets` MUST 提供公开、维度无关的 `ISourceAssetReimporter`、`AssetReimportContext`、`AssetReloadEvent` 与 `AssetHotReloadHub` 契约，并在 `AssetTypeCapabilities` 上提供重导入器注册/注销/查询接口，复用既有 `Stage` / `ActivateStage` / `ClearForOwner` 脚本热重载生命周期。引擎 MUST 内置 `.png → .tex` 与 `.obj → .mesh` 自动重导入器；可选包（如 `Packages/Audio` 的 `.wav/.ogg/.mp3/.flac → .aud`、`Packages/RuntimeUI` 的 `.rml`/`.rcss` 重载）与工程渲染管线 MUST 仅通过上述公开契约接入，引擎核心 `Scripting.Managed` MUST NOT 反向依赖任何可选包。注册表 MUST 拒绝空/重复 `ImporterId`、非法扩展名、扩展名冲突及尝试抢占 `.cs`/`.slang`/`.hslang`/`.meta` 的注册。
+`Scripting.Managed.Assets` MUST 提供公开、维度无关的 `ISourceAssetReimporter`（含默认成员 `ImporterVersion => 1`、`TargetPlatform => "any"`、`IsDeterministicForSharedCache => true`）、`AssetReimportContext`、`AssetReloadEvent` 与 `AssetHotReloadHub` 契约，并在 `AssetTypeCapabilities` 上提供重导入器注册/注销/查询接口，复用既有 `Stage` / `ActivateStage` / `ClearForOwner` 脚本热重载生命周期（脚本换代时 MUST 取消并等待退出旧代后台导入任务防止 ALC 泄漏）。引擎 MUST 内置 `.png → .tex` 与 `.obj → .mesh` 自动重导入器；可选包与工程渲染管线 MUST 仅通过公开契约接入，引擎核心 `Scripting.Managed` MUST NOT 反向依赖任何可选包。注册表 MUST 拒绝空/重复 `ImporterId`、非法扩展名、扩展名冲突及尝试抢占 `.cs`/`.slang`/`.hslang`/`.meta` 的注册。
 
-#### Scenario: 内置 PNG/OBJ 与可选包 Audio 通过同一公开契约注册并在热重载时清理
-- **WHEN** 启动宿主查验内置 `.png`/`.obj` 自动重导入器，并由可选包或工程代码在脚本加载期注册 `audio.caau`（`.wav/.ogg/.mp3/.flac → .aud`）与 `AssetHotReloadHub` 订阅，随后触发脚本换代清理上一代 `OwnerInstance`
-- **THEN** 激活期内 `FindReimporterForExtension` MUST 分别命中对应导入器且 `AssetHotReloadHub` 投递热重载事件；脚本换代清理后旧程序集注册的自定义导入器与订阅回调 MUST 全部自动注销，内置 `.png`/`.obj` 导入器保持完好
-
-#### Scenario: 拒绝抢占代码/着色器后缀与冲突注册
-- **WHEN** 调用方尝试注册处理 `.cs`、`.slang` 或 `.meta` 的 `ISourceAssetReimporter`，或注册与已有导入器扩展名冲突的新导入器
-- **THEN** `RegisterReimporter` MUST 抛出 `ArgumentException` 且保持现有注册表不被污染
+#### Scenario: 导入器版本或平台变更立即失效旧缓存且脚本换代安全取消
+- **WHEN** 导入器提升 `ImporterVersion` 或切换 `TargetPlatform`，或在后台导入期间触发脚本换代
+- **THEN** 本地增量缓存 MUST 失效并重新计算 `importHash`；旧代后台任务 MUST 经取消令牌安全终止且不保留旧程序集引用
 
 ### Requirement: CAResources 后台防抖监听、内容哈希增量重导入与失败保活旧产物
 
-编辑器打开工程期间 MUST 常驻后台监听 `CAResources/`（自动跳过 `obj/`、`bin/`、`.cascaded/`、`.tmp` 及由 `GameScriptCompiler` 负责的 `.cs`/`.slang`/`.hslang`），对新增、修改（含旁路 `<file>.meta` 导入配置修改）与重命名执行防抖合并，并按 `(importerId, sourceSha256, metaSha256)` 对比工程本地 `<project>/.cascaded/asset-import-cache.json` 执行增量导入：内容与产物均未变化时 MUST 跳过重复导入；需要导入时 MUST 在后台线程原子写盘至 `CAAssets/` 镜像路径（先写 `.tmp` 校验后再原子替换），导入失败（损坏/截断文件或 IO 异常）时 MUST 100% 保留 `CAAssets/` 既有可用产物并在 Console 输出带源路径与原因的诊断，修正保存后 MUST 自动恢复重导入；整个过程 MUST NOT 向只读 Engine SDK 写入任何文件，且自写入产物 MUST NOT 引发重导入死循环。
+编辑器打开工程期间 MUST 支持完整工程与无源稀疏检出两种模式：存在 `CAResources/` 时常驻后台监听并跳过 `obj/`、`bin/`、`.cascaded/`、`.tmp` 与 `.cs`/`.slang`/`.hslang`，`CAResources/` 缺失时 MUST NOT 擅自创建空目录且启动期显式触发 `HydrateMissingArtifacts`。增量对比 MUST 按 `(importerId, importerVersion, platform, sourceSha256, metaSha256)` 与本地缓存及 `<project>/AssetArtifacts.json` 对账：存在匹配清单预期哈希且配置了 `IArtifactCacheBackend` 时优先读穿验签跳过本地重导；本地导入成功时原子更新 `CAAssets/` 产物、本地缓存及（在可写非默认无头隔离模式下）`<project>/AssetArtifacts.json` 并按需推送可写 DDC。对于 `I2` 镜像清理：仅对实时 `FileSystemWatcher` 观测到的本地曾存在源文件删除执行（防抖合并目录重命名、非 Play 边界复核仍缺失、产物哈希匹配时同步删除 `CAAssets/` 产物与可写 `AssetArtifacts.json` 条目以防重启复活，手工改过则保留）；启动与 `fullRescan` 遇到清单已登记的稀疏缺源产物 MUST 视为只读保留绝不误删，且水合不静默覆写已被手工修改的本地产物。
 
-#### Scenario: 新增、同内容跳过、修改更新与坏文件失败保活及自动恢复
-- **WHEN** 保持编辑器进程运行，依次：① 向 `CAResources/Textures/` 写入合法 `Tile.png`；② 以完全相同字节再次覆盖 `Tile.png`；③ 用截断的非法字节覆盖 `Tile.png`；④ 用合法新像素字节再次覆盖 `Tile.png`
-- **THEN** ① MUST 自动在 `CAAssets/Textures/Tile.tex` 生成合法 `CATX` 产物且 `asset_reimport_count` 增 1（零死循环）；② MUST 命中哈希缓存且 `asset_reimport_skipped` 增 1、`asset_reimport_count` 不变；③ MUST 递增 `asset_reimport_errors`、在 Console 输出含 `Textures/Tile.png` 的诊断，且磁盘 `CAAssets/Textures/Tile.tex` 保持步骤 ① 的完整旧字节不被截断；④ MUST 自动重导入覆盖为新像素且 `asset_hot_reload_gen` 递增
-
-#### Scenario: 修改音频旁路 .meta 导入设置自动触发 .aud 增量重导入
-- **WHEN** 启用 `Packages/Audio` 的工程在编辑器运行期间修改 `CAResources/Audio/Beep.wav.meta` 中的 `import.forceMono` 或 `import.loadMode`
-- **THEN** 监听器 MUST 将 `.meta` 变更映射至 `Audio/Beep.wav`，自动重新导入 `CAAssets/Audio/Beep.aud`（原子写盘）并更新其 `CAAU` 文件头字段
-
-#### Scenario: 受追踪源文件删除时的安全镜像清理（保护手工文件）
-- **WHEN** 分别删除：① 由自动导入器生成的 `CAResources/Textures/AutoTile.png`（其 `CAAssets/Textures/AutoTile.tex` 哈希与缓存一致）；② 另一个源文件 `CAResources/Textures/HandEdited.png`（其 `CAAssets/Textures/HandEdited.tex` 已被外部手工覆盖为不同字节）
-- **THEN** ① 在非试玩安全边界 MUST 清理过期的 `CAAssets/Textures/AutoTile.tex` 并广播删除事件；② MUST 保留被手工修改的 `CAAssets/Textures/HandEdited.tex` 而不误删
+#### Scenario: 实时删除同步清理清单防止重启复活，而稀疏缺源与手工修改均受保护
+- **WHEN** ① 本地导入 `A.png → A.tex` 并推送 DDC 后实时删除 `A.png` 再重启编辑器；② 另一个在 `AssetArtifacts.json` 登记的 `B.png → B.tex` 处于稀疏缺源态并触发 `fullRescan`；③ 产物 `C.tex` 被手工改写后触发启动水合
+- **THEN** ① 实时删除 `A.png` MUST 在安全边界同时删除 `A.tex` 并从 `AssetArtifacts.json` 移除该条目，重启后 `A.tex` MUST NOT 被复活；② 稀疏缺源的 `B.tex` MUST 完整保留；③ 手工修改的 `C.tex` MUST 不被自动水合静默覆盖并输出诊断
 
 ### Requirement: CAAssets 外部改动监听、资产浏览器自动刷新与安全帧边界热重载
 
@@ -49,3 +35,4 @@
 #### Scenario: 外部编辑正在 Inspector 中修改的脏资产不丢失未保存改动
 - **WHEN** 用户在 `AssetInspector` 中修改 `Materials/Gold.mat` 的字段但尚未保存（Dirty），此时外部进程改写磁盘上的 `CAAssets/Materials/Gold.mat`
 - **THEN** 编辑器 MUST 保留 `AssetInspector` 中当前未保存的内存字段不被外部改写覆盖，并在 Console 输出明确提示；对未打开或干净态的 `.mat`/`.rml`/`.rcss` 则自动完成热刷新
+

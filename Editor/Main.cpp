@@ -49,6 +49,8 @@ struct EditorOptions
 	bool heightSpecified = false;
 	int headlessFrames = 0;
 	bool projectManager = false;
+	bool importArtifacts = false;
+	bool pushCache = false;
 	bool help = false;
 };
 
@@ -56,8 +58,10 @@ void PrintUsage(std::ostream& out)
 {
 	out << "Usage: CascadedEditor [--project <dir> | --project-manager] [options]\n"
 		<< "Options:\n"
-		<< "  --project <dir>         Open a project root directory containing CAResources/\n"
+		<< "  --project <dir>         Open a project root directory (CAResources/ or sparse CAAssets/ + manifest)\n"
 		<< "  --project-manager       Open the built-in ImGui Project Manager (default when no --project and no --headless)\n"
+		<< "  --import-artifacts      Unattended C# asset import to CAAssets/ + AssetArtifacts.json and exit\n"
+		<< "  --push-cache            With --import-artifacts, push imported artifacts to configured DDC\n"
 		<< "  --scene <relPath>       Optional. Scene path relative to <project>/CAAssets/ (overrides EditorProject.json)\n"
 		<< "  --assembly <dllPath>    Optional. Explicit GameScripts.dll path\n"
 		<< "  --backend <name>        Graphics backend: vulkan (default) or d3d12\n"
@@ -99,6 +103,14 @@ bool ParseArgs(std::vector<std::string> const& args, EditorOptions& opt, std::st
 		else if (arg == "--project-manager")
 		{
 			opt.projectManager = true;
+		}
+		else if (arg == "--import-artifacts")
+		{
+			opt.importArtifacts = true;
+		}
+		else if (arg == "--push-cache")
+		{
+			opt.pushCache = true;
 		}
 		else if (arg == "--project")
 		{
@@ -160,6 +172,21 @@ bool ParseArgs(std::vector<std::string> const& args, EditorOptions& opt, std::st
 		}
 	}
 
+	if (opt.pushCache && !opt.importArtifacts)
+	{
+		error = "--push-cache requires --import-artifacts";
+		return false;
+	}
+	if (opt.importArtifacts && opt.projectManager)
+	{
+		error = "Cannot combine --import-artifacts with --project-manager";
+		return false;
+	}
+	if (opt.importArtifacts && opt.headlessFrames > 0)
+	{
+		error = "Cannot combine --import-artifacts with --headless";
+		return false;
+	}
 	if (opt.projectManager && !opt.projectPath.empty())
 	{
 		error = "Cannot combine --project-manager with --project <dir>";
@@ -167,6 +194,11 @@ bool ParseArgs(std::vector<std::string> const& args, EditorOptions& opt, std::st
 	}
 	if (opt.projectPath.empty())
 	{
+		if (opt.importArtifacts)
+		{
+			error = "Missing required argument: --project <dir> for --import-artifacts";
+			return false;
+		}
 		if (!opt.projectManager)
 		{
 			if (opt.headlessFrames > 0)
@@ -678,6 +710,110 @@ bool LoadProjectManifest(fs::path const& projectRoot, ProjectManifest& out, std:
 	return true;
 }
 
+bool ValidateArtifactManifestFile(fs::path const& filePath, std::string& error)
+{
+	std::ifstream in(filePath, std::ios::binary);
+	if (!in)
+	{
+		error = "Failed to open AssetArtifacts.json: " + PathToUtf8(filePath);
+		return false;
+	}
+	std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+	if (text.size() >= 3 &&
+		static_cast<unsigned char>(text[0]) == 0xEF &&
+		static_cast<unsigned char>(text[1]) == 0xBB &&
+		static_cast<unsigned char>(text[2]) == 0xBF)
+	{
+		text.erase(0, 3);
+	}
+	StrictJsonParser parser{ text, 0 };
+	if (!parser.Consume('{'))
+	{
+		error = "Malformed AssetArtifacts.json: root must be a JSON object";
+		return false;
+	}
+	bool hasSchemaVersion = false;
+	int schemaVersion = 0;
+	bool hasEntries = false;
+	if (!parser.Consume('}'))
+	{
+		std::unordered_set<std::string> seenKeys;
+		while (true)
+		{
+			std::string key;
+			if (!parser.ParseString(key) || !parser.Consume(':'))
+			{
+				error = "Malformed AssetArtifacts.json: expected key/value pair";
+				return false;
+			}
+			if (!seenKeys.insert(key).second)
+			{
+				error = "Malformed AssetArtifacts.json: duplicate key '" + key + "'";
+				return false;
+			}
+			if (key == "schemaVersion")
+			{
+				if (!parser.ParseInt(schemaVersion) || schemaVersion != 1)
+				{
+					error = "Malformed AssetArtifacts.json: schemaVersion must be integer 1";
+					return false;
+				}
+				hasSchemaVersion = true;
+			}
+			else if (key == "entries")
+			{
+				if (!parser.Consume('['))
+				{
+					error = "Malformed AssetArtifacts.json: 'entries' must be a JSON array";
+					return false;
+				}
+				if (!parser.Consume(']'))
+				{
+					while (true)
+					{
+						parser.SkipWs();
+						if (parser.pos >= text.size() || text[parser.pos] != '{' || !parser.SkipValue())
+						{
+							error = "Malformed AssetArtifacts.json: every element in 'entries' must be a JSON object";
+							return false;
+						}
+						if (parser.Consume(']')) break;
+						if (!parser.Consume(','))
+						{
+							error = "Malformed AssetArtifacts.json: expected ',' or ']' in entries";
+							return false;
+						}
+					}
+				}
+				hasEntries = true;
+			}
+			else
+			{
+				error = "Malformed AssetArtifacts.json: unknown root key '" + key + "'";
+				return false;
+			}
+			if (parser.Consume('}')) break;
+			if (!parser.Consume(','))
+			{
+				error = "Malformed AssetArtifacts.json: expected ',' or '}'";
+				return false;
+			}
+		}
+	}
+	parser.SkipWs();
+	if (parser.pos != text.size())
+	{
+		error = "Malformed AssetArtifacts.json: unexpected trailing content";
+		return false;
+	}
+	if (!hasSchemaVersion || !hasEntries)
+	{
+		error = "Malformed AssetArtifacts.json: missing required 'schemaVersion' (1) or 'entries' array";
+		return false;
+	}
+	return true;
+}
+
 std::string FileSha256(fs::path const& path)
 {
 	std::ifstream input(path, std::ios::binary);
@@ -912,14 +1048,38 @@ int main(int argc, char** argv)
 
 	fs::path projectRoot;
 	fs::path resourceRoot;
+	bool hasResources = false;
+	bool hasAssets = false;
+	bool hasProjectManifest = false;
+	bool hasArtifactManifest = false;
 	if (!opt.projectManager)
 	{
+		auto isDirSafe = [](fs::path const& p) -> bool {
+			std::error_code ec;
+			return !p.empty() && fs::is_directory(p, ec) && !ec;
+		};
+		auto isFileSafe = [](fs::path const& p) -> bool {
+			std::error_code ec;
+			return !p.empty() && fs::is_regular_file(p, ec) && !ec;
+		};
+		pathEc.clear();
 		projectRoot = ResolveNormalizedPath(PathFromUtf8(opt.projectPath), pathEc);
 		resourceRoot = projectRoot / L"CAResources";
-		if (pathEc || projectRoot.empty() || !fs::is_directory(projectRoot, pathEc) || !fs::is_directory(resourceRoot, pathEc))
+		hasResources = !pathEc && isDirSafe(resourceRoot);
+		hasAssets = !pathEc && isDirSafe(projectRoot / L"CAAssets");
+		hasProjectManifest = !pathEc && isFileSafe(projectRoot / L"EditorProject.json");
+		hasArtifactManifest = !pathEc && isFileSafe(projectRoot / L"AssetArtifacts.json");
+		bool const validProjectDir = !pathEc && isDirSafe(projectRoot) &&
+			(hasResources || (hasAssets && (hasProjectManifest || hasArtifactManifest)));
+		if (!validProjectDir)
 		{
 			std::cerr << "Error: Invalid --project directory '" << opt.projectPath
-					  << "' (must exist and contain CAResources/).\n";
+					  << "' (must exist and contain CAResources/, or sparse CAAssets/ with valid EditorProject.json or AssetArtifacts.json).\n";
+			return 1;
+		}
+		if (opt.importArtifacts && !hasResources)
+		{
+			std::cerr << "Error: --import-artifacts requires CAResources/ in --project directory '" << opt.projectPath << "'.\n";
 			return 1;
 		}
 	}
@@ -963,6 +1123,11 @@ int main(int argc, char** argv)
 	{
 		std::string manifestError;
 		if (!LoadProjectManifest(projectRoot, manifest, manifestError))
+		{
+			std::cerr << "Error: " << manifestError << "\n";
+			return 1;
+		}
+		if (hasArtifactManifest && !ValidateArtifactManifestFile(projectRoot / L"AssetArtifacts.json", manifestError))
 		{
 			std::cerr << "Error: " << manifestError << "\n";
 			return 1;
@@ -1047,10 +1212,73 @@ int main(int argc, char** argv)
 				gameAssembly = fixtureCandidate;
 		}
 
+		// Unattended real C# asset import mode (ASSET-06 D6): runs without GPU/Window/CEF/ImGui,
+		// invokes registered C# importers (built-in + loaded game/package assemblies), writes
+		// projectRoot/CAAssets/ + projectRoot/AssetArtifacts.json, and optionally pushes to DDC.
+		if (opt.importArtifacts)
+		{
+			std::error_code importEc;
+			assetRoot = projectRoot / L"CAAssets";
+			fs::create_directories(assetRoot, importEc);
+
+			SetEnvironmentVariableA("CASCADED_EDITOR", nullptr);
+			SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_MANAGER", nullptr);
+			SetEnvironmentVariableA("CASCADED_EDITOR_IMPORT_ARTIFACTS", "1");
+			SetEnvironmentVariableA("CASCADED_EDITOR_IMPORT_PUSH_CACHE", opt.pushCache ? "1" : nullptr);
+			SetEnvironmentVariableA("CASCADED_ASSET_WRITE_MANIFEST", "1");
+			SetEnvironmentVariableW(L"CASCADED_EDITOR_PROJECT_ROOT", projectRoot.c_str());
+			SetEnvironmentVariableW(L"CASCADED_MOUNTED_PROJECT_ROOT", projectRoot.c_str());
+			if (!gameAssembly.empty())
+			{
+				SetEnvironmentVariableW(L"CASCADED_GAME_ASSEMBLY", gameAssembly.c_str());
+				SetEnvironmentVariableA("CASCADED_GAME_ASSEMBLY_OPTIONAL", nullptr);
+			}
+			else
+			{
+				SetEnvironmentVariableW(L"CASCADED_GAME_ASSEMBLY", nullptr);
+				SetEnvironmentVariableA("CASCADED_GAME_ASSEMBLY_OPTIONAL", "1");
+			}
+
+			std::cout << "[CascadedEditor] mode=import-artifacts project=" << PathToUtf8(projectRoot)
+					  << " pushCache=" << (opt.pushCache ? 1 : 0)
+					  << " assembly=" << (gameAssembly.empty() ? "(none)" : PathToUtf8(gameAssembly))
+					  << std::endl;
+
+			cacore::CAModuleManager importModules;
+			cacore::IModuleManager* pImportModules = &importModules;
+			CA_ADD_MODULE(pImportModules, ThreadManager);
+			CA_ADD_MODULE(pImportModules, IOManager_FS);
+			CA_ADD_MODULE(pImportModules, CAGeneralReourceSystem);
+			CA_ADD_MODULE(pImportModules, CSharpHost);
+			pImportModules->LinkModules();
+
+			auto* pResources = pImportModules->GetInstance<resource_management::ResourceManagingSystem>();
+			auto* pScriptHost = pImportModules->GetInstance<cs_script::IScriptHost>();
+			if (!pResources || !pScriptHost || !pScriptHost->IsAvailable())
+			{
+				std::cerr << "Error: Failed to initialize modules for --import-artifacts."
+						  << (pScriptHost && !pScriptHost->IsAvailable() ? std::string(" ScriptHost: ") + pScriptHost->LastError() : "")
+						  << "\n";
+				return 1;
+			}
+			pResources->SetResourceRootPath(PathToGenericUtf8(assetRoot));
+			int32_t rc = pScriptHost->Tick(0.016);
+			int importExit = 0;
+			if (rc < 0)
+			{
+				std::cerr << "Error: --import-artifacts failed: " << pScriptHost->LastError() << "\n";
+				importExit = 1;
+			}
+			pScriptHost->Shutdown();
+			return importExit;
+		}
+
 		// Headless runs place CAAssets and its sibling CAAssets.shader-manifests under one RAII temp folder.
-		// Mirror persistent non-.shLib runtime assets from projectRoot/CAAssets (e.g. .scene, .cue, .aud, .rml, .rcss)
+		// Mirror persistent runtime assets from projectRoot/CAAssets (e.g. .scene, .cue, .aud, .rml, .rcss)
 		// so headless smoke tests can open the real project scene & assets without dirtying the workspace CAAssets/.
+		// In sourceless projects (no CAResources/Shaders), preserve precompiled .shLib and CAAssets.shader-manifests/.
 		std::error_code ec;
+		bool const hasShaderSources = hasResources && fs::is_directory(resourceRoot / L"Shaders", ec);
 		if (opt.headlessFrames > 0)
 		{
 			headlessGuard.dir = cacore::CascadedTemp::Root() / ("ed-" + std::to_string(GetCurrentProcessId()));
@@ -1076,10 +1304,37 @@ int main(int argc, char** argv)
 					if (!it->is_regular_file(iterEc)) continue;
 					std::string ext = PathToUtf8(entryPath.extension());
 					std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-					if (ext == ".shlib") continue; // Recompiled cleanly into isolated temp folder with fresh manifest.
+					if (ext == ".shlib" && hasShaderSources) continue; // Recompiled cleanly into isolated temp folder when shader sources exist.
 					fs::path const dstFile = assetRoot / rel;
 					fs::create_directories(dstFile.parent_path(), iterEc);
 					fs::copy_file(entryPath, dstFile, fs::copy_options::overwrite_existing, iterEc);
+				}
+			}
+			if (!hasShaderSources)
+			{
+				fs::path const srcManifests = projectRoot / "CAAssets.shader-manifests";
+				fs::path const dstManifests = headlessGuard.dir / "CAAssets.shader-manifests";
+				if (fs::is_directory(srcManifests, ec))
+				{
+					std::error_code iterEc;
+					for (fs::recursive_directory_iterator it(srcManifests, fs::directory_options::skip_permission_denied, iterEc), end;
+						 it != end; it.increment(iterEc))
+					{
+						if (iterEc) break;
+						fs::path const entryPath = it->path();
+						if (it->is_symlink(iterEc)) continue;
+						fs::path const rel = fs::relative(entryPath, srcManifests, iterEc);
+						if (iterEc || rel.empty()) continue;
+						if (it->is_directory(iterEc))
+						{
+							fs::create_directories(dstManifests / rel, iterEc);
+							continue;
+						}
+						if (!it->is_regular_file(iterEc)) continue;
+						fs::path const dstFile = dstManifests / rel;
+						fs::create_directories(dstFile.parent_path(), iterEc);
+						fs::copy_file(entryPath, dstFile, fs::copy_options::overwrite_existing, iterEc);
+					}
 				}
 			}
 		}
@@ -1231,7 +1486,7 @@ int main(int argc, char** argv)
 		// Scan & mount optional project shaders (skipped in Project Manager mode).
 		if (!opt.projectManager)
 		{
-			if (release.library.empty())
+			if (release.library.empty() && hasResources)
 				pImporter->ScanSourceDirectory(PathToGenericUtf8(resourceRoot));
 			fs::path const projectShaderLib = release.library.empty() ? (assetRoot / libFilename) : release.library;
 			std::string shaderDiag = mounts->ProjectImportError();

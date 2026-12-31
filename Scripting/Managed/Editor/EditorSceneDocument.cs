@@ -197,14 +197,31 @@ internal sealed class EditorSceneDocument
             error = null;
             return $"已实例化子场景：{path}（{created.Count} 个实体）";
         }
-        if (action != "add-mesh" || !path.EndsWith(".obj", StringComparison.OrdinalIgnoreCase))
+        if (action != "add-mesh")
+            throw new ArgumentException("动作与源文件类型不匹配");
+        bool isObjSource = path.EndsWith(".obj", StringComparison.OrdinalIgnoreCase);
+        bool isMeshProduct = path.EndsWith(".mesh", StringComparison.OrdinalIgnoreCase);
+        if (!isObjSource && !isMeshProduct)
             throw new ArgumentException("动作与源文件类型不匹配");
         if (Instance == null) throw new InvalidOperationException("请先打开场景");
         CancelActivePreviewEditIfAny();
         string beforeMeshSel = selection;
-        string mesh = SourceImporterEnvironment.MirrorPath(path, ".obj", ".mesh");
-        AssetDatabase.Current.ReadMeshTriangles(mesh);
+        string mesh = isObjSource
+            ? SourceImporterEnvironment.MirrorPath(path, ".obj", ".mesh")
+            : path.Replace('\\', '/');
+        if (!MeshRenderer.ValidMeshPath(mesh))
+            throw new ArgumentException($"非法网格路径：{mesh}");
+        if (AssetDatabase.TryGetCurrent(out var currentDb))
+            currentDb.ReadMeshTriangles(mesh);
+        else if (isMeshProduct)
+            Mesh.ExpandTriangles(Mesh.Parse(File.ReadAllBytes(source), mesh), mesh);
+        else
+            AssetDatabase.Current.ReadMeshTriangles(mesh);
         var renderer = GameAssembly.CreateEditorMesh(mesh);
+        // ASSET-06 D5：从 AssetArtifacts.json 填充 MeshGuid（支持无源 .mesh 添加到场景后双写稳定 GUID）。
+        string meshGuid = TryLookupArtifactGuid(contentRoot, mesh);
+        if (!string.IsNullOrEmpty(meshGuid) && string.IsNullOrEmpty(renderer.MeshGuid))
+            renderer.MeshGuid = meshGuid;
         int meshIdx = Instance.Entities.Count;
         Entity entity = Instance.AddEntity(Path.GetFileNameWithoutExtension(path));
         entity.MeshRenderer = renderer;
@@ -214,6 +231,23 @@ internal sealed class EditorSceneDocument
             new EntityLifecycleOp(GetScene, OnHistoryMutationApplied, entity.Id, meshIdx, null, SceneCodec.EncodeEntity(entity))
         }, beforeMeshSel);
         return "已添加网格";
+    }
+
+    private static string TryLookupArtifactGuid(string contentRoot, string productPath)
+    {
+        try
+        {
+            string projectRoot = Environment.GetEnvironmentVariable("CASCADED_EDITOR_PROJECT_ROOT");
+            if (string.IsNullOrWhiteSpace(projectRoot) && !string.IsNullOrWhiteSpace(contentRoot))
+                projectRoot = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(contentRoot)));
+            if (string.IsNullOrWhiteSpace(projectRoot) || !AssetArtifactManifest.Exists(projectRoot))
+                return null;
+            if (AssetArtifactManifest.TryLoad(projectRoot, out var manifest, out _, out _) &&
+                manifest.TryGetByProductPath(productPath, out var entry))
+                return entry.AssetGuid;
+        }
+        catch (Exception) { }
+        return null;
     }
 
     internal void RequestNew(string contentRoot)
@@ -329,6 +363,19 @@ internal sealed class EditorSceneDocument
         if (instance != null)
         {
             instance.ContentRoot = newRoot;
+            if (!string.IsNullOrWhiteSpace(newRoot))
+            {
+                try
+                {
+                    var resolvedDiags = SceneCodec.ResolveAssetReferences(instance, AssetDatabase.ResolveGuidLookupRoot(newRoot));
+                    foreach (var d in resolvedDiags)
+                    {
+                        if (!string.IsNullOrWhiteSpace(d.Diagnostic))
+                            Host.LogFromEditor("[场景引用] " + d.Diagnostic);
+                    }
+                }
+                catch (Exception) { }
+            }
             if (!string.IsNullOrWhiteSpace(newRoot) && instance.Entities.Exists(e => e?.SceneInstance != null))
             {
                 var sync = SceneInstancing.SyncScene(instance, newRoot, index: null, currentScenePath: newKey);

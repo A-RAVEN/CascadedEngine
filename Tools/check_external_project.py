@@ -1480,6 +1480,261 @@ internal sealed class UiProbePipeline : IViewportPipeline
 
         print("  [7e/10] SDK-01 external RuntimeUI E2E passed on Vulkan & D3D12 (auto-shader, Chinese HUD, drag/reset/BlocksGameplayInput, restart single-fire, 960x540 resize)", flush=True)
 
+        # 7f. ASSET-06 End-to-End: Real C# --import-artifacts + real HTTP DDC + moved-asset GUID +
+        #     sparse sourceless checkout + CLI sync-artifacts + Editor startup auto-hydration +
+        #     dual-backend sparse load + zero-manifest export & CascadedPlayer render.
+        art_dir = projects_root / "ArtifactCacheApp"
+        rc, out = run_logged(
+            [sys.executable, "-B", str(proj_cli), "new", str(art_dir), "--name", "ArtifactCacheApp",
+             "--template", "3d", "--packages", "Audio"],
+            cwd=projects_root,
+            env=clean_env(),
+            log_path=logs_dir / "new_ArtifactCacheApp.log",
+        )
+        require(rc == 0, f"cascaded_project.py new ArtifactCacheApp failed (rc={rc}):\n{out}")
+
+        # Author real source PNG, OBJ, and WAV inside CAResources/.
+        def _png_chunk(tag: bytes, payload: bytes) -> bytes:
+            import zlib as _z
+            crc = _z.crc32(tag + payload) & 0xFFFFFFFF
+            return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
+
+        def _write_tiny_png(dst: Path) -> None:
+            import zlib as _z
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            ihdr = struct.pack(">IIBBBBB", 2, 2, 8, 6, 0, 0, 0)
+            row = b"\x00" + (b"\x20\x90\xe0\xff" * 2)
+            idat = _z.compress(row * 2)
+            dst.write_bytes(b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", idat) + _png_chunk(b"IEND", b""))
+
+        def _write_tiny_wav(dst: Path) -> None:
+            import math as _m
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            sr = 22050
+            n_frames = sr // 10
+            pcm = bytearray()
+            for i in range(n_frames):
+                v = int(12000 * _m.sin(2.0 * _m.pi * 440.0 * i / sr))
+                pcm.extend(struct.pack("<h", v))
+            data_size = len(pcm)
+            hdr = struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + data_size, b"WAVE", b"fmt ", 16, 1, 1, sr, sr * 2, 2, 16, b"data", data_size)
+            dst.write_bytes(hdr + bytes(pcm))
+
+        _write_tiny_png(art_dir / "CAResources" / "Textures" / "Hero.png")
+        (art_dir / "CAResources" / "Models").mkdir(parents=True, exist_ok=True)
+        (art_dir / "CAResources" / "Models" / "Crate.obj").write_text(
+            "v -0.5 -0.5 0.0\nv 0.5 -0.5 0.0\nv 0.0 0.5 0.0\nf 1 2 3\n",
+            encoding="utf-8",
+        )
+        _write_tiny_wav(art_dir / "CAResources" / "Audio" / "Click.wav")
+
+        # Build both Vulkan & D3D12 shaders + GameScripts.dll first.
+        for bkn in ("vulkan", "d3d12"):
+            rc, out = run_logged(
+                [sys.executable, "-B", str(proj_cli), "build", str(art_dir), "--backend", bkn],
+                cwd=projects_root,
+                env=clean_env(),
+                log_path=logs_dir / f"build_ArtifactCacheApp_{bkn}.log",
+                timeout=180,
+            )
+            require(rc == 0, f"ArtifactCacheApp build {bkn} failed (rc={rc}):\n{out}")
+
+        # Start real staged HTTP artifact cache server with Bearer token via env var.
+        cache_server_py = sdk_dir / "tools" / "artifact_cache_server.py"
+        require(cache_server_py.is_file(), f"staged SDK missing tools/artifact_cache_server.py: {cache_server_py}")
+        ddc_storage = work_root / "asset06_http_ddc"
+        ddc_storage.mkdir(parents=True, exist_ok=True)
+        ddc_token_var = "ASSET06_E2E_DDC_TOKEN"
+        ddc_token_val = "e2e-secret-token-987654"
+        ddc_env = clean_env({ddc_token_var: ddc_token_val})
+
+        srv_proc = subprocess.Popen(
+            [sys.executable, "-B", str(cache_server_py),
+             "--storage-dir", str(ddc_storage),
+             "--port", "0",
+             "--token-env", ddc_token_var,
+             "--quiet"],
+            cwd=projects_root,
+            env=ddc_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            ready_line = srv_proc.stdout.readline().strip()
+            require(ready_line.startswith("ARTIFACT_CACHE_SERVER_READY "), f"artifact_cache_server.py did not emit READY: {ready_line!r}")
+            ddc_url = ready_line.split(" ", 1)[1].strip()
+
+            # Configure EditorProject.json artifactCache (env-only token, zero plaintext secrets!).
+            art_proj_json = art_dir / "EditorProject.json"
+            art_proj_doc = json.loads(art_proj_json.read_text(encoding="utf-8"))
+            art_proj_doc["artifactCache"] = {
+                "localDir": ".cascaded/ddc",
+                "remoteUrl": ddc_url,
+                "authTokenEnvVar": ddc_token_var,
+                "push": True,
+            }
+            art_proj_json.write_text(json.dumps(art_proj_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+            # Run real C# --import-artifacts --push-cache via cascaded_project.py import-artifacts!
+            rc, out = run_logged(
+                [sys.executable, "-B", str(proj_cli), "import-artifacts", "--project", str(art_dir), "--push"],
+                cwd=projects_root,
+                env=ddc_env,
+                log_path=logs_dir / "asset06_import_artifacts.log",
+                timeout=120,
+            )
+            require(rc == 0, f"cascaded_project.py import-artifacts failed (rc={rc}):\n{out}")
+
+            manifest_file = art_dir / "AssetArtifacts.json"
+            require(manifest_file.is_file(), "import-artifacts must generate <project>/AssetArtifacts.json")
+            manifest_doc = json.loads(manifest_file.read_text(encoding="utf-8"))
+            by_prod = {e["productPath"]: e for e in manifest_doc.get("entries", [])}
+            for expected_prod in ("Textures/Hero.tex", "Models/Crate.mesh", "Audio/Click.aud"):
+                require(expected_prod in by_prod, f"AssetArtifacts.json missing {expected_prod}: {sorted(by_prod)}")
+                require((art_dir / "CAAssets" / expected_prod).is_file(), f"imported product missing on disk: {expected_prod}")
+
+            # Embed a stale MeshPath + valid MeshGuid into Main.scene & add a .cue referencing Click.aud by GUID.
+            crate_guid = by_prod["Models/Crate.mesh"]["assetGuid"]
+            click_guid = by_prod["Audio/Click.aud"]["assetGuid"]
+            scene_file = art_dir / "CAAssets" / "Scenes" / "Main.scene"
+            scene_doc = json.loads(scene_file.read_text(encoding="utf-8"))
+            scene_doc["formatVersion"] = max(int(scene_doc.get("formatVersion", 5)), 5)
+            scene_body = scene_doc.setdefault("scene", {"name": "ArtifactCacheApp", "entities": []})
+            scene_body.setdefault("entities", []).append({
+                "id": "10000000-0000-4000-8000-000000000099",
+                "name": "MovedCrate",
+                "transform": {"position": [0.0, 1.2, 0.0], "rotation": [0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0]},
+                "meshRenderer": {
+                    "shaderPath": "Shaders/BasicLit",
+                    "meshPath": "Models/OldGonePath.mesh",
+                    "meshGuid": crate_guid,
+                    "color": [0.2, 0.9, 0.4],
+                },
+                "components": [],
+            })
+            scene_file.write_text(json.dumps(scene_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            cue_file = art_dir / "CAAssets" / "Audio" / "Click.cue"
+            cue_file.parent.mkdir(parents=True, exist_ok=True)
+            cue_file.write_text(json.dumps({
+                "type": "audio.sound-cue",
+                "version": 1,
+                "assetGuid": "11111111-2222-4333-8444-555555555556",
+                "data": {"clips": [json.dumps({"guid": click_guid, "path": "Audio/OldClick.aud"})]},
+            }, indent=2) + "\n", encoding="utf-8")
+
+            # Convert to SPARSE SOURCELESS CHECKOUT: delete CAResources/, delete all 3 managed products, cold L1!
+            shutil.rmtree(art_dir / "CAResources")
+            for p in ("Textures/Hero.tex", "Models/Crate.mesh", "Audio/Click.aud"):
+                (art_dir / "CAAssets" / p).unlink()
+            l1_dir = art_dir / ".cascaded" / "ddc"
+            if l1_dir.exists():
+                shutil.rmtree(l1_dir)
+
+            # Verify cascaded_project.py info accepts sparse sourceless checkout.
+            rc, out = run_logged(
+                [sys.executable, "-B", str(proj_cli), "info", str(art_dir)],
+                cwd=projects_root,
+                env=ddc_env,
+                log_path=logs_dir / "asset06_sparse_info.log",
+            )
+            require(rc == 0, f"cascaded_project.py info must accept sparse project (rc={rc}):\n{out}")
+
+            # Path A: CLI sync-artifacts --pull-only from cold L1 via HTTP DDC + check_assets --verify-artifact-hashes.
+            rc, out = run_logged(
+                [sys.executable, "-B", str(proj_cli), "sync-artifacts", "--project", str(art_dir), "--pull-only"],
+                cwd=projects_root,
+                env=ddc_env,
+                log_path=logs_dir / "asset06_sync_pull.log",
+                timeout=90,
+            )
+            require(rc == 0, f"sync-artifacts --pull-only failed (rc={rc}):\n{out}")
+            for p in ("Textures/Hero.tex", "Models/Crate.mesh", "Audio/Click.aud"):
+                require((art_dir / "CAAssets" / p).is_file(), f"CLI pull failed to hydrate {p}")
+
+            rc, out = run_logged(
+                [sys.executable, "-B", str(REPO_ROOT / "Tools" / "check_assets.py"),
+                 "--project", str(art_dir), "--verify-artifact-hashes"],
+                cwd=REPO_ROOT,
+                env=ddc_env,
+                log_path=logs_dir / "asset06_check_assets.log",
+            )
+            require(rc == 0, f"check_assets.py --verify-artifact-hashes failed on sparse project (rc={rc}):\n{out}")
+
+            # Path B: Real CascadedEditor.exe startup auto-hydration from cold L1 + HTTP DDC on sourceless project!
+            for p in ("Textures/Hero.tex", "Models/Crate.mesh", "Audio/Click.aud"):
+                (art_dir / "CAAssets" / p).unlink()
+            if l1_dir.exists():
+                shutil.rmtree(l1_dir)
+            for bkn in ("vulkan", "d3d12"):
+                headless_n = "60" if bkn == "vulkan" else "12"
+                rc, out = run_logged(
+                    [str(editor_exe), "--project", str(art_dir), "--backend", bkn, "--headless", headless_n],
+                    cwd=projects_root,
+                    env=ddc_env,
+                    log_path=logs_dir / f"asset06_sparse_editor_{bkn}.log",
+                    timeout=120,
+                )
+                require(rc == 0, f"Sparse CascadedEditor.exe ({bkn}) failed (rc={rc}):\n{out[-2000:]}")
+                require(f"boundFrames={headless_n}" in out, f"Sparse CascadedEditor.exe ({bkn}) missing boundFrames={headless_n}:\n{out[-1500:]}")
+                require(not (art_dir / "CAResources").exists(), f"Sparse Editor ({bkn}) must NOT create empty CAResources/")
+                if bkn == "vulkan":
+                    require("已从 DDC 自动水合" in out, f"Expected Editor startup auto-hydration log on cold L1:\n{out[-2000:]}")
+
+            # Re-hydrate project CAAssets/ and verify zero-manifest standalone export + frozen GUID path + dual-backend render!
+            rc, out = run_logged(
+                [sys.executable, "-B", str(proj_cli), "sync-artifacts", "--project", str(art_dir), "--pull-only"],
+                cwd=projects_root,
+                env=ddc_env,
+                log_path=logs_dir / "asset06_resync_for_export.log",
+                timeout=90,
+            )
+            require(rc == 0, f"re-sync for export failed (rc={rc}):\n{out}")
+            art_exp = exports_root / "ArtifactCacheApp"
+            rc, out = run_logged(
+                [sys.executable, "-B", str(export_cli),
+                 "--project", str(art_dir),
+                 "--output", str(art_exp),
+                 "--backend", "all",
+                 "--engine-sdk", str(sdk_dir)],
+                cwd=projects_root,
+                env=ddc_env,
+                log_path=logs_dir / "asset06_export.log",
+                timeout=180,
+            )
+            require(rc == 0, f"export_standalone.py on sparse ArtifactCacheApp failed (rc={rc}):\n{out}")
+            require(not (art_exp / "AssetArtifacts.json").exists(), "CascadedPlayer export must contain ZERO AssetArtifacts.json")
+            require(not (art_exp / ".cascaded").exists(), "CascadedPlayer export must contain ZERO .cascaded/")
+            exported_scene = (art_exp / "CAAssets" / "Scenes" / "Main.scene").read_text(encoding="utf-8")
+            require("Models/Crate.mesh" in exported_scene and "Models/OldGonePath.mesh" not in exported_scene,
+                    f"Exported scene did not freeze moved GUID mesh path:\n{exported_scene}")
+            exported_cue = (art_exp / "CAAssets" / "Audio" / "Click.cue").read_text(encoding="utf-8")
+            require("Audio/Click.aud" in exported_cue and "Audio/OldClick.aud" not in exported_cue,
+                    f"Exported cue did not freeze moved GUID audio path:\n{exported_cue}")
+
+            for bkn in ("vulkan", "d3d12"):
+                shot = shots_root / f"ArtifactCacheApp_{bkn}.png"
+                rc, pout = run_logged(
+                    [str(art_exp / "CascadedPlayer.exe"), "--backend", bkn, "--headless", "5", "--screenshot", str(shot)],
+                    cwd=art_exp,
+                    env=clean_env(),
+                    log_path=logs_dir / f"asset06_player_{bkn}.log",
+                    timeout=120,
+                )
+                require(rc == 0, f"Sparse exported CascadedPlayer ({bkn}) failed (rc={rc}):\n{pout[-2000:]}")
+                check_png_non_blank(shot, f"ArtifactCacheApp/{bkn}")
+        finally:
+            try:
+                srv_proc.terminate()
+                srv_proc.wait(timeout=5)
+            except Exception:
+                try:
+                    srv_proc.kill()
+                except Exception:
+                    pass
+
+        print("  [7f/10] ASSET-06 E2E passed (real C# import-artifacts + HTTP DDC + moved GUID + sparse CLI/Editor startup hydration + dual-backend sparse Editor & zero-manifest Player render)", flush=True)
+
         # 8. Negative test cases.
         neg_root = work_root / "Negative"
         neg_root.mkdir(parents=True, exist_ok=True)

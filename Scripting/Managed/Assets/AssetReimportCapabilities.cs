@@ -19,6 +19,19 @@ public interface ISourceAssetReimporter
     string ImporterId { get; }
     IReadOnlyList<string> SourceExtensions { get; }
     string ProductExtension { get; }
+    /// <summary>
+    /// 导入器实现版本（ASSET-06，零破坏默认成员）：版本变化时本地增量缓存立即失效并重算 <c>importHash</c>。
+    /// </summary>
+    int ImporterVersion => 1;
+    /// <summary>
+    /// 产物所属目标平台键（ASSET-06，零破坏默认成员；DDC 缓存键维度之一，默认 <c>"any"</c>）。
+    /// </summary>
+    string TargetPlatform => "any";
+    /// <summary>
+    /// 导入产物是否为确定性可共享缓存（ASSET-06，零破坏默认成员）：非确定性导入器显式返回 <c>false</c>，
+    /// 仅走本地导入，不推送也不读取共享 DDC。
+    /// </summary>
+    bool IsDeterministicForSharedCache => true;
     string GetProductRelativePath(string relativeSourcePath);
     /// <summary>在后台工作线程执行：必须先写临时文件验证再原子替换 ProductFullPath，失败不得损坏旧产物。</summary>
     void Import(AssetReimportContext context, CancellationToken ct);

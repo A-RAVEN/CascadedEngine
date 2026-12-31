@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only static asset boundary, identity & reference validator for CascadedEngine projects (3D-08 + ASSET-05a).
+"""Read-only static asset boundary, identity, artifact-manifest & reference validator (3D-08 + ASSET-05a + ASSET-06).
 
 Enforces the strict CAResources vs CAAssets separation:
 - <project>/CAResources (pure source files, never read directly by engine runtime):
@@ -7,12 +7,18 @@ Enforces the strict CAResources vs CAAssets separation:
   - Forbidden: runtime assets (.scene, .cue, .mix, .mat, .rml, .rcss, .aud, .tex, .mesh, .shLib)
 - <project>/CAAssets (all engine runtime assets):
   - Allowed: compiled/imported products (.shLib, .aud, .tex, .mesh) + engine-native runtime assets (.scene, .cue, .mix, .mat, .rml, .rcss, fonts)
-  - Forbidden: pure source files (.cs, .slang, .hslang, .wav, .ogg, .mp3, .flac, .obj, .fbx, .gltf, .glb, .meta)
+  - Forbidden: pure source files (.cs, .slang, .hslang, .wav, .ogg, .mp3, .flac, .obj, .fbx, .gltf, .glb, .meta) and manifests
 - Also validates:
   1. Duplicate GUIDs across CAResources & CAAssets
   2. Orphan .meta files (target missing) or .meta on .cs / folders
   3. Malformed .meta JSON or invalid UUIDs
   4. Broken dual-write references ({ "guid": ..., "path": ... }) whose target GUID and path are both missing
+  5. <project>/AssetArtifacts.json (ASSET-06): schema/ownership/path-safety/reparse/sorting/importHash,
+     .meta 1:1 logical merge vs E_ARTIFACT_GUID_MISMATCH conflict, `--verify-artifact-hashes` disk
+     verification (E_ARTIFACT_HASH_MISMATCH), and sparse no-source projects resolving GUID references
+     through manifest + CAAssets/
+  6. EditorProject.json optional `artifactCache` section (plaintext credentials / escaping cache
+     directories -> E_INSECURE_CACHE_CONFIG)
 """
 from __future__ import annotations
 
@@ -20,151 +26,42 @@ import argparse
 import json
 import os
 import sys
-import uuid
 from pathlib import Path
 
-RESTRICTED_SEGMENTS = {"obj", "bin"}
-META_EXT = ".meta"
-INVALID_EXT_CHARS = set('/\\ :*?"<>|')
+# Never write __pycache__ when invoked from a read-only Engine SDK.
+sys.dont_write_bytecode = True
 
-# 1:1 aligned with Scripting.Managed.Assets.AssetTypeCapabilities.BuiltinPolicies
-DEFAULT_IDENTITY_POLICIES: dict[str, tuple[str, str]] = {
-    # EmbeddedHeader + RuntimeAssets (CAAssets)
-    ".scene": ("embeddedHeader", "assets"),
-    ".mat": ("embeddedHeader", "assets"),
-    ".cue": ("embeddedHeader", "assets"),
-    ".mix": ("embeddedHeader", "assets"),
-    # SidecarMeta + SourceFiles (CAResources)
-    ".png": ("sidecarMeta", "source"),
-    ".jpg": ("sidecarMeta", "source"),
-    ".jpeg": ("sidecarMeta", "source"),
-    ".tga": ("sidecarMeta", "source"),
-    ".bmp": ("sidecarMeta", "source"),
-    ".obj": ("sidecarMeta", "source"),
-    ".fbx": ("sidecarMeta", "source"),
-    ".gltf": ("sidecarMeta", "source"),
-    ".glb": ("sidecarMeta", "source"),
-    ".slang": ("sidecarMeta", "source"),
-    ".hslang": ("sidecarMeta", "source"),
-    ".wav": ("sidecarMeta", "source"),
-    ".ogg": ("sidecarMeta", "source"),
-    ".mp3": ("sidecarMeta", "source"),
-    ".flac": ("sidecarMeta", "source"),
-    # None + SourceFiles (CAResources)
-    ".cs": ("none", "source"),
-    # None + RuntimeAssets (CAAssets)
-    ".rml": ("none", "assets"),
-    ".rcss": ("none", "assets"),
-    ".shlib": ("none", "assets"),
-    ".aud": ("none", "assets"),
-    ".tex": ("none", "assets"),
-    ".mesh": ("none", "assets"),
-    ".res": ("none", "assets"),
-    ".ttf": ("none", "assets"),
-    ".ttc": ("none", "assets"),
-    ".otf": ("none", "assets"),
-}
-BINARY_PRODUCT_EXTS = {".shlib", ".aud", ".tex", ".mesh", ".res"}
+_TOOLS_DIR = str(Path(__file__).resolve().parent)
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
 
+from asset_artifact_manifest import (  # noqa: E402
+    BINARY_PRODUCT_EXTS,
+    DEFAULT_IDENTITY_POLICIES,
+    INVALID_EXT_CHARS,
+    MANIFEST_FILE_NAME,
+    META_EXT,
+    RESTRICTED_SEGMENTS,
+    find_reparse_component,
+    has_reparse_point_in_path,
+    is_reparse_point,
+    is_restricted,
+    is_valid_uuid,
+    load_artifact_manifest,
+    load_effective_identity_policies,
+    load_identity_policy_details,
+    looks_like_json_object,
+    sha256_file,
+    validate_artifact_cache_config,
+)
 
-def load_effective_identity_policies(project_root: Path) -> tuple[dict[str, tuple[str, str]], list[str]]:
-    policies = dict(DEFAULT_IDENTITY_POLICIES)
-    errors: list[str] = []
-    manifest_path = project_root / "EditorProject.json"
-    if not manifest_path.is_file():
-        return policies, errors
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
-    except Exception as exc:
-        errors.append(f"E_INVALID_IDENTITY_POLICY: EditorProject.json is not valid JSON ({exc})")
-        return policies, errors
-    if not isinstance(manifest, dict):
-        errors.append("E_INVALID_IDENTITY_POLICY: EditorProject.json root must be a JSON object")
-        return policies, errors
-    if "assetIdentityPolicies" not in manifest:
-        return policies, errors
-
-    raw_list = manifest["assetIdentityPolicies"]
-    if not isinstance(raw_list, list):
-        errors.append("E_INVALID_IDENTITY_POLICY: EditorProject.json 'assetIdentityPolicies' must be a JSON array")
-        return policies, errors
-
-    seen_custom: dict[str, tuple[str, str]] = {}
-    for idx, entry in enumerate(raw_list):
-        if not isinstance(entry, dict):
-            errors.append(f"E_INVALID_IDENTITY_POLICY: assetIdentityPolicies[{idx}] must be an object")
-            continue
-        raw_ext = entry.get("extension")
-        storage = entry.get("storage")
-        target_root = entry.get("targetRoot")
-        if not isinstance(raw_ext, str) or not raw_ext.strip():
-            errors.append(f"E_INVALID_IDENTITY_POLICY: assetIdentityPolicies[{idx}] missing valid 'extension'")
-            continue
-        ext = raw_ext.strip().lower()
-        if not ext.startswith(".") or len(ext) < 2 or any(ch in INVALID_EXT_CHARS for ch in ext) or ext == META_EXT:
-            errors.append(f"E_INVALID_IDENTITY_POLICY: illegal extension '{raw_ext}'")
-            continue
-        if storage not in ("none", "embeddedHeader", "sidecarMeta"):
-            errors.append(f"E_INVALID_IDENTITY_POLICY: extension '{ext}' has invalid storage={storage!r}")
-            continue
-        if target_root not in ("assets", "source"):
-            errors.append(f"E_INVALID_IDENTITY_POLICY: extension '{ext}' has invalid targetRoot={target_root!r}")
-            continue
-        if storage == "sidecarMeta" and target_root != "source":
-            errors.append(f"E_INVALID_IDENTITY_POLICY: extension '{ext}' cannot use sidecarMeta with targetRoot='assets'")
-            continue
-        if storage == "embeddedHeader" and target_root != "assets":
-            errors.append(f"E_INVALID_IDENTITY_POLICY: extension '{ext}' cannot use embeddedHeader with targetRoot='source'")
-            continue
-
-        pair = (storage, target_root)
-        if ext in DEFAULT_IDENTITY_POLICIES and DEFAULT_IDENTITY_POLICIES[ext] != pair:
-            errors.append(
-                f"E_INVALID_IDENTITY_POLICY: extension '{ext}' conflicts with built-in policy "
-                f"{DEFAULT_IDENTITY_POLICIES[ext]} vs {pair}"
-            )
-            continue
-        if ext in seen_custom and seen_custom[ext] != pair:
-            errors.append(f"E_INVALID_IDENTITY_POLICY: duplicate conflicting custom policy for '{ext}'")
-            continue
-        seen_custom[ext] = pair
-        policies[ext] = pair
-
-    return policies, errors
-
-
-def is_valid_uuid(raw: object) -> str | None:
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    try:
-        parsed = uuid.UUID(raw.strip())
-    except ValueError:
-        return None
-    if parsed.int == 0:
-        return None
-    return str(parsed)
-
-
-def is_restricted(rel: str) -> bool:
-    for seg in rel.replace("\\", "/").split("/"):
-        low = seg.lower()
-        if low in RESTRICTED_SEGMENTS:
-            return True
-    return False
-
-
-def looks_like_json_object(path: Path) -> bool:
-    try:
-        if path.stat().st_size > 16 * 1024 * 1024 or path.stat().st_size < 2:
-            return False
-        with path.open("rb") as f:
-            head = f.read(16)
-        if head.startswith(b"\xef\xbb\xbf"):
-            head = head[3:]
-        head = head.lstrip()
-        return head.startswith(b"{")
-    except OSError:
-        return False
+__all__ = [
+    "BINARY_PRODUCT_EXTS",
+    "DEFAULT_IDENTITY_POLICIES",
+    "load_effective_identity_policies",
+    "validate_project",
+    "main",
+]
 
 
 def collect_dual_write_refs(obj: object, out: list[tuple[str, str | None]]) -> None:
@@ -218,17 +115,38 @@ def _walk_root(root: Path) -> tuple[dict[str, Path], list[tuple[str, Path]]]:
     return regular_files, meta_files
 
 
-def validate_project(project_root: Path) -> tuple[list[str], dict[str, int]]:
+def validate_project(project_root: Path, verify_artifact_hashes: bool = False) -> tuple[list[str], dict[str, int]]:
     errors: list[str] = []
+    reparse = has_reparse_point_in_path(project_root)
+    if reparse is not None:
+        return [f"E_ARTIFACT_REPARSE_POINT: project root or ancestor is a symlink/reparse point: {reparse}"], {}
+    project_root = project_root.resolve()
     source_root = project_root / "CAResources"
     asset_root = project_root / "CAAssets"
     if not source_root.is_dir() and not asset_root.is_dir():
         return [f"E_MISSING_ROOT: neither CAAssets nor CAResources exists under: {project_root}"], {}
 
-    policies, policy_errors = load_effective_identity_policies(project_root)
+    policies, custom_declared_exts, policy_errors = load_identity_policy_details(project_root)
     errors.extend(policy_errors)
     runtime_only_exts = {ext for ext, (_, root) in policies.items() if root == "assets"}
     source_only_exts = {ext for ext, (_, root) in policies.items() if root == "source"}
+
+    # ASSET-06: EditorProject.json artifactCache security/schema validation.
+    _cache_cfg, cache_errors = validate_artifact_cache_config(project_root, script_file=__file__)
+    errors.extend(cache_errors)
+
+    # ASSET-05a physical boundary: manifests must live beside EditorProject.json at the project root,
+    # never inside CAResources/ or CAAssets/.
+    if os.path.lexists(str(source_root / MANIFEST_FILE_NAME)):
+        errors.append(
+            f"E_BOUNDARY_SOURCE_HAS_MANIFEST: CAResources/{MANIFEST_FILE_NAME} "
+            f"(AssetArtifacts.json must live at the project root beside EditorProject.json)"
+        )
+    if os.path.lexists(str(asset_root / MANIFEST_FILE_NAME)):
+        errors.append(
+            f"E_BOUNDARY_ASSETS_HAS_MANIFEST: CAAssets/{MANIFEST_FILE_NAME} "
+            f"(AssetArtifacts.json must live at the project root beside EditorProject.json)"
+        )
 
     src_files, src_metas = _walk_root(source_root)
     asset_files, asset_metas = _walk_root(asset_root)
@@ -314,6 +232,64 @@ def validate_project(project_root: Path) -> tuple[list[str], dict[str, int]]:
             continue
         path_claims[f"CAResources/{target_canon}"] = norm_guid
 
+    # 2b. ASSET-06: validate <project>/AssetArtifacts.json (ownership/path/reparse/sort/importHash/GUID conflicts)
+    manifest, manifest_errors = load_artifact_manifest(project_root, policies, custom_declared_exts)
+    errors.extend(manifest_errors)
+    manifest_entries: list[dict] = manifest["entries"] if manifest is not None else []
+    verified_artifacts = 0
+
+    for entry in manifest_entries:
+        product_path = entry["productPath"]
+        source_path = entry["sourcePath"]
+        guid = entry["assetGuid"]
+        entry_usable = bool(entry.get("_ok", True))
+        # Merge source .meta claim + manifest product claim into ONE logical 1:1 asset when GUIDs agree.
+        target_canon = src_lower.get(source_path.lower())
+        meta_label = f"CAResources/{target_canon}" if target_canon is not None else None
+        meta_guid = path_claims.get(meta_label) if meta_label is not None else None
+        if not entry_usable:
+            pass  # structural/ownership errors already reported; do not pollute GUID claims
+        elif meta_label is not None and meta_guid is not None:
+            if meta_guid == guid:
+                path_claims.pop(meta_label, None)
+                path_claims[f"{meta_label} <-> CAAssets/{product_path}"] = guid
+            # else: conflict already reported as E_ARTIFACT_GUID_MISMATCH by the manifest validator; keep meta claim.
+        else:
+            path_claims[f"CAAssets/{product_path}"] = guid
+
+        if verify_artifact_hashes:
+            product_fp = asset_root / product_path
+            product_err = None
+            if not os.path.lexists(str(product_fp)):
+                product_err = f"CAAssets/{product_path} is missing on disk"
+            elif is_reparse_point(product_fp):
+                product_err = f"CAAssets/{product_path} is a symlink/reparse point"
+            elif not product_fp.is_file():
+                product_err = f"CAAssets/{product_path} is not a regular file"
+            else:
+                bad = find_reparse_component(asset_root, product_path)
+                if bad is not None:
+                    product_err = f"CAAssets/{product_path} crosses symlink/reparse point '{bad}'"
+            if product_err is not None:
+                errors.append(
+                    f"E_ARTIFACT_HASH_MISMATCH: {product_err} (manifest declares productSha256="
+                    f"{entry['productSha256']}, productSizeBytes={entry['productSizeBytes']})"
+                )
+            else:
+                try:
+                    actual_hash, actual_size = sha256_file(product_fp)
+                except OSError as exc:
+                    errors.append(f"E_ARTIFACT_HASH_MISMATCH: CAAssets/{product_path} unreadable ({exc})")
+                else:
+                    if actual_size != entry["productSizeBytes"] or actual_hash != entry["productSha256"]:
+                        errors.append(
+                            f"E_ARTIFACT_HASH_MISMATCH: CAAssets/{product_path} actual={actual_hash} "
+                            f"({actual_size} bytes) != manifest {entry['productSha256']} "
+                            f"({entry['productSizeBytes']} bytes)"
+                        )
+                    else:
+                        verified_artifacts += 1
+
     # 3. Parse structured JSON runtime assets under CAAssets
     for rel, fp in sorted(asset_files.items()):
         ext = Path(rel).suffix.lower()
@@ -383,6 +359,8 @@ def validate_project(project_root: Path) -> tuple[list[str], dict[str, int]]:
         "indexed_guids": len(valid_guids),
         "errors": len(errors),
         "broken_refs": broken_refs,
+        "artifact_entries": len(manifest_entries),
+        "verified_artifacts": verified_artifacts,
     }
     return errors, stats
 
@@ -392,8 +370,14 @@ def main(argv: list[str] | None = None) -> int:
         description="Validate CascadedEngine CAResources (pure source) / CAAssets (runtime assets) boundary & identities."
     )
     parser.add_argument("--project", required=True, help="Project directory containing CAResources/ and/or CAAssets/")
+    parser.add_argument(
+        "--verify-artifact-hashes",
+        action="store_true",
+        help="Also verify every AssetArtifacts.json entry against the on-disk CAAssets product (sha256 + size).",
+    )
     args = parser.parse_args(argv)
-    errors, stats = validate_project(Path(args.project).resolve())
+    # Pass lexical absolute path (NOT .resolve()) so validate_project catches junction project roots.
+    errors, stats = validate_project(Path(os.path.abspath(args.project)), verify_artifact_hashes=args.verify_artifact_hashes)
     if errors:
         for err in errors:
             print(err, file=sys.stderr)

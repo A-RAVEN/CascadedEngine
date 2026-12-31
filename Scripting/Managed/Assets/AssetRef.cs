@@ -133,25 +133,72 @@ public readonly record struct AssetRef<T> where T : ResourceBase
 
 public sealed partial class AssetDatabase
 {
+    internal static string ResolveGuidLookupRoot(string assetOrContentRoot)
+    {
+        if (string.IsNullOrWhiteSpace(assetOrContentRoot)) return assetOrContentRoot;
+        try
+        {
+            string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(assetOrContentRoot));
+            string envProject = Environment.GetEnvironmentVariable("CASCADED_EDITOR_PROJECT_ROOT");
+            if (!string.IsNullOrWhiteSpace(envProject) && AssetArtifactManifest.Exists(envProject))
+            {
+                // Headless runs mirror CAAssets to a temp folder, while AssetArtifacts.json lives in projectRoot.
+                if (string.Equals(Path.GetFileName(full), AssetArtifactManifest.AssetRootName, StringComparison.OrdinalIgnoreCase) &&
+                    !AssetArtifactManifest.Exists(Path.GetDirectoryName(full) ?? string.Empty))
+                    return Path.TrimEndingDirectorySeparator(Path.GetFullPath(envProject));
+            }
+            return full;
+        }
+        catch (Exception)
+        {
+            return assetOrContentRoot;
+        }
+    }
+
     public AssetReferenceResolution ResolveReference(string contentRoot, string key, string guid = null)
     {
         lock (SceneIO)
         {
             if (string.IsNullOrWhiteSpace(key) && string.IsNullOrWhiteSpace(guid))
                 return new AssetReferenceResolution(AssetReferenceResolutionKind.Empty, null, null, null, null);
-            var index = AssetIdentityIndex.Build(contentRoot);
-            return index.Resolve(guid, key);
+            var index = BuildGuidLookupIndex(contentRoot);
+            return !string.IsNullOrEmpty(index.AssetRoot) &&
+                   string.Equals(Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(contentRoot))),
+                       AssetArtifactManifest.AssetRootName, StringComparison.OrdinalIgnoreCase)
+                ? index.ResolveRuntimeAsset(guid, key)
+                : index.Resolve(guid, key);
         }
     }
 
-    private string ResolveEffectiveKey(string root, string key, string guid)
+    private static AssetIdentityIndex BuildGuidLookupIndex(string root)
+    {
+        string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        string leaf = Path.GetFileName(full);
+        if (string.Equals(leaf, AssetArtifactManifest.AssetRootName, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(leaf, AssetArtifactManifest.ContentRootName, StringComparison.OrdinalIgnoreCase))
+        {
+            string parent = Path.GetDirectoryName(full);
+            if (!string.IsNullOrWhiteSpace(parent) && AssetArtifactManifest.Exists(parent))
+                return AssetIdentityIndex.BuildForProject(parent);
+        }
+        if (AssetArtifactManifest.Exists(full))
+            return AssetIdentityIndex.BuildForProject(full);
+        return AssetIdentityIndex.Build(full);
+    }
+
+    private string ResolveEffectiveKey(string root, string key, string guid, bool preferRuntimeAsset = false)
     {
         if (string.IsNullOrEmpty(guid))
         {
             if (key == null) throw new InvalidOperationException("引用为空");
             return key;
         }
-        var resolution = AssetIdentityIndex.Build(root).Resolve(guid, key);
+        var index = BuildGuidLookupIndex(root);
+        var resolution = preferRuntimeAsset && !string.IsNullOrEmpty(index.AssetRoot)
+            ? index.ResolveRuntimeAsset(guid, key)
+            : index.Resolve(guid, key);
+        if (resolution.Kind == AssetReferenceResolutionKind.Missing && !string.IsNullOrEmpty(index.AssetRoot))
+            resolution = index.ResolveRuntimeAsset(guid, key);
         return resolution.Kind switch
         {
             AssetReferenceResolutionKind.ResolvedByGuid => resolution.ResolvedPath,
@@ -166,6 +213,7 @@ public sealed partial class AssetDatabase
     {
         bool texture = expected == Texture2DFactory.TypeName;
         string lookupRoot = root;
+        bool sourcelessTexture = false;
         if (texture && !string.IsNullOrWhiteSpace(root))
         {
             string trimmed = Path.TrimEndingDirectorySeparator(root);
@@ -173,11 +221,36 @@ public sealed partial class AssetDatabase
             {
                 string sibling = Path.Combine(Path.GetDirectoryName(trimmed) ?? trimmed, "CAResources");
                 if (Directory.Exists(sibling)) lookupRoot = sibling;
+                else sourcelessTexture = true;
             }
         }
-        resolvedKey = ResolveEffectiveKey(lookupRoot, key, guid);
+        resolvedKey = ResolveEffectiveKey(lookupRoot, key, guid, preferRuntimeAsset: sourcelessTexture || !texture);
+        if (texture && (sourcelessTexture || resolvedKey.EndsWith(TextureImport.ProductExtension, StringComparison.OrdinalIgnoreCase)))
+        {
+            string texRel = resolvedKey.EndsWith(TextureImport.SourceExtension, StringComparison.OrdinalIgnoreCase)
+                ? TextureImport.ProductKey(resolvedKey)
+                : resolvedKey;
+            string texProduct = AuthoringPath(m_registry.GetResourceRootPath(), texRel);
+            if (!File.Exists(texProduct)) throw new FileNotFoundException("纹理产物缺失 " + texRel);
+            var parsed = Texture2D.Parse(ReadAllBytes(texRel, texProduct), texRel);
+            return new Texture2D { Width = parsed.Width, Height = parsed.Height, Format = parsed.Format, Pixels = parsed.Pixels };
+        }
         var source = AuthoringPath(lookupRoot, resolvedKey);
-        if (!File.Exists(source)) throw new FileNotFoundException("源文件缺失 " + resolvedKey);
+        if (!File.Exists(source))
+        {
+            // Sourceless sparse fallback for .tex when CAResources/<png> is absent but CAAssets/<tex> exists.
+            if (texture && resolvedKey.EndsWith(TextureImport.SourceExtension, StringComparison.OrdinalIgnoreCase))
+            {
+                string texRel = TextureImport.ProductKey(resolvedKey);
+                string texProduct = AuthoringPath(m_registry.GetResourceRootPath(), texRel);
+                if (File.Exists(texProduct))
+                {
+                    var parsed = Texture2D.Parse(ReadAllBytes(texRel, texProduct), texRel);
+                    return new Texture2D { Width = parsed.Width, Height = parsed.Height, Format = parsed.Format, Pixels = parsed.Pixels };
+                }
+            }
+            throw new FileNotFoundException("源文件缺失 " + resolvedKey);
+        }
         bool png = resolvedKey.EndsWith(TextureImport.SourceExtension, StringComparison.OrdinalIgnoreCase);
         string product = AuthoringPath(m_registry.GetResourceRootPath(), png ? TextureImport.ProductKey(resolvedKey) : resolvedKey);
         var bytes = ReadAllBytes(resolvedKey, source);

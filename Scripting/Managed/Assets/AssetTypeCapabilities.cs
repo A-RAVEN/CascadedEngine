@@ -433,6 +433,21 @@ public static class AssetTypeCapabilities
         return null;
     }
 
+    public static ISourceAssetReimporter FindReimporterById(string importerId)
+    {
+        if (string.IsNullOrWhiteSpace(importerId)) return null;
+        string id = importerId.Trim();
+        lock (Gate)
+        {
+            foreach (var b in BuiltinReimporters)
+                if (string.Equals(b.ImporterId, id, StringComparison.Ordinal))
+                    return b;
+            if (CustomReimporters.TryGetValue(id, out var reg))
+                return reg.Reimporter;
+        }
+        return null;
+    }
+
     public static IReadOnlyList<ISourceAssetReimporter> ReimporterSnapshot()
     {
         lock (Gate)

@@ -7,7 +7,8 @@ Layout produced under <output>:
                          engine DLLs, Scripting.Managed.*, cef/, editor-web/, EditorConfigs/,
                          EditorShaders/ + .shader-manifests/, PresentationShaders/ + .shader-manifests/)
   tools/                (cascaded_project.py, export_standalone.py, build_project_shaders.py,
-                         check_assets.py, generate_shader_parameters.py, CodeGen/*.py)
+                         check_assets.py, asset_artifact_manifest.py, artifact_cache_server.py,
+                         generate_shader_parameters.py, CodeGen/*.py)
     sdk/
       docs/             (SDK-Quickstart.md, project-rendering.md, RuntimeUI.md)
       msbuild/          (Cascaded.Game.props, Cascaded.Game.targets)
@@ -183,6 +184,8 @@ def audit_sdk(sdk_root: Path) -> list[str]:
         "tools/export_standalone.py",
         "tools/build_project_shaders.py",
         "tools/check_assets.py",
+        "tools/asset_artifact_manifest.py",
+        "tools/artifact_cache_server.py",
         "tools/generate_shader_parameters.py",
         "tools/CodeGen/typed_model.py",
         "sdk/msbuild/Cascaded.Game.props",
@@ -272,6 +275,8 @@ def main(argv: list[str] | None = None) -> int:
         "export_standalone.py",
         "build_project_shaders.py",
         "check_assets.py",
+        "asset_artifact_manifest.py",
+        "artifact_cache_server.py",
         "generate_shader_parameters.py",
     ):
         src_tool = REPO_ROOT / "Tools" / tool_name

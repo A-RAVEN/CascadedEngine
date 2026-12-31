@@ -500,6 +500,16 @@ namespace Scripting.Managed
                     return ErrAbiNull;
                 }
 
+                // ASSET-06 D6：无人值守真实 C# 资源导入与清单生成模式（CascadedEditor.exe --project <dir> --import-artifacts [--push-cache]）。
+                if (Environment.GetEnvironmentVariable("CASCADED_EDITOR_IMPORT_ARTIFACTS") == "1")
+                {
+                    string projectRoot = Environment.GetEnvironmentVariable("CASCADED_EDITOR_PROJECT_ROOT");
+                    bool pushCache = Environment.GetEnvironmentVariable("CASCADED_EDITOR_IMPORT_PUSH_CACHE") == "1";
+                    var summary = Editor.EditorAssetReimporter.RunUnattendedImport(projectRoot, pushCache);
+                    LogLine($"[import-artifacts] 完成：imported={summary.Imported}, cacheHits={summary.CacheHits}, skipped={summary.Skipped}, pushed={summary.Pushed}, entries={summary.ManifestEntries}");
+                    return Ok;
+                }
+
                 long tickStartTs = System.Diagnostics.Stopwatch.GetTimestamp();
                 double tickFreqMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
                 double gameMs = 0.0;
