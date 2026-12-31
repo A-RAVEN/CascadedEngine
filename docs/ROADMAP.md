@@ -4,7 +4,7 @@
 > 进度以 `openspec/changes/<change>/tasks.md` 为准，日常欠账见 `docs/backlog.md`。
 > 影响既有验收结论的全仓审计发现按编号列在本页，便于追溯到整改 change。
 
-**最后更新**：2026-12-30
+**最后更新**：2026-12-31
 **维护规则**：见 `CLAUDE.md` 的「文档维护」一节
 
 ---
@@ -742,7 +742,7 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | --- | --- | --- | --- |
 | ASSET-06 | [`decouple-source-files-and-artifact-cache`](../openspec/changes/archive/2026-12-31-decouple-source-files-and-artifact-cache/evidence/verification.md) | 已归档 2026-12-31 | 工程根 `AssetArtifacts.json` 强绑定清单（严格机器产物所有权、UTF-8 码点序与 C#/Python 逐字节一致 `importHash`）与统一 GUID 权威（后补 `.meta` 复用、1:1 逻辑合并、冲突 `E_ARTIFACT_GUID_MISMATCH` 拒覆写）；可插拔 `IArtifactCacheBackend`（共享目录 + 真实 HTTP `artifact_cache_server.py` 鉴权/`409` 防投毒/冷 L1 读穿命中/强制哈希+长度验签/L1 坏块回退 L2/离线降级 + 拒明文密钥 `E_INSECURE_CACHE_CONFIG`）；稀疏无源工程全链路解耦（`Editor/Main.cpp`、`ProjectManager`、`EditorService`、真实 GUID 消费链 Scene/AssetRef/Audio/独立导出、`EditorAssetReimporter` 启动自动水合与 `I2` 实时删除同步清清单防重启复活、`cascaded_project.py sync-artifacts`、`check_assets.py --verify-artifact-hashes`、保留原生运行时资产与预编程序集/着色器且 `CascadedPlayer` 零清单）；资产浏览器 `{ path, kind }` 零回归 + 后端 `AssetAuthoring` 只读产物及父目录守卫 + `asset-details`（含 `product-missing` 合法例外）+ 异步 `reimport-artifact`/`sync-artifact` 与无源 `.mesh` `add-mesh`，及双配置构建、全量双门禁与双独立复审全绿。 |
 
-#### 已立项（批次 D：编辑器发布设置与资产裁剪 + 编辑器进阶关卡效率）
+#### 已归档（批次 D：编辑器发布设置与资产裁剪 + 编辑器进阶关卡效率）
 
 > **背景与架构裁定（2026-12-31）**：
 > 承接 `PKG-01`、`ASSET-06` 与 `ED-09`，并行补齐“独立发布可配置/可瘦身”与“日常搭场景高频效率”两块底座能力：
@@ -751,8 +751,8 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
-| PKG-02 | [`add-publish-settings-and-asset-pruning`](../openspec/changes/add-publish-settings-and-asset-pruning/proposal.md) | PKG-01、ASSET-06（已立项） | `EditorProject.json` `"publish"` 节无损持久化与 C#/Python 统一安全校验；`Tools/export_standalone.py --prune-assets` 确定性引用闭包裁剪（联动 `ASSET-06` GUID 索引、防环终止、缺失种子 fail-closed、零清单/零源污染、`--report-json` 统计报告）；`Player/Main.cpp` 可选 `windowTitle`/`fullscreen`（`--headless` 安全忽略）；编辑器「发布设置与打包...」弹窗与流式进度反馈（零 C++ 绑定改动、中文全字形覆盖）；双配置构建、端到端裁剪后 `CascadedPlayer.exe` 双后端渲染与双门禁全绿。 |
-| ED-10 | [`add-editor-multi-select-asset-drop-and-prefs`](../openspec/changes/add-editor-multi-select-asset-drop-and-prefs/proposal.md) | ED-09（已立项） | 纯 ImGui 原语 `IImGui::KeyModifiers()`（方法锁 603 → 604，零耦合）；资产浏览器跨面板拖放 `.scene`/无源 `.mesh`（双写 `MeshGuid`）/ `.obj` 至 Hierarchy 行、根投放区或 SceneView 单步可撤销实例化（且 `ReferenceFields` 字段拖放零回归）；Hierarchy `Ctrl`/`Shift` 多选与单步 `O(k)` 原子批量删除/顶层去重复制/全批先验改父/多选批量位移；dirty-only 防抖原子 `<project>/.cascaded/editor_prefs.json`（吸附/相机速度/Console 过滤/改父保持位姿/面板显隐，未修改零写入、损坏与 Junction 安全降级）；双配置构建、全量静态字形覆盖与双门禁全绿。 |
+| PKG-02 | [`add-publish-settings-and-asset-pruning`](../openspec/changes/archive/2026-12-31-add-publish-settings-and-asset-pruning/evidence/verification.md) | 已归档 2026-12-31 | `EditorProject.json` `"publish"` 节无损持久化与 C#/Python 统一安全校验；`Tools/export_standalone.py --prune-assets` 确定性引用闭包裁剪（联动 `ASSET-06` GUID 索引、防环终止、缺失种子 fail-closed、零清单/零源污染、`--report-json` 统计报告）；`Player/Main.cpp` 可选 `windowTitle`/`fullscreen`（`--headless` 安全忽略）；编辑器「发布设置与打包...」弹窗与流式进度反馈（零 C++ 绑定改动、中文全字形覆盖）；双配置构建、端到端裁剪后 `CascadedPlayer.exe` 双后端渲染与双门禁全绿。 |
+| ED-10 | [`add-editor-multi-select-asset-drop-and-prefs`](../openspec/changes/archive/2026-12-31-add-editor-multi-select-asset-drop-and-prefs/evidence/verification.md) | 已归档 2026-12-31 | 纯 ImGui 原语 `IImGui::KeyModifiers()`（方法锁 603 → 604，零耦合）；资产浏览器跨面板拖放 `.scene`/无源 `.mesh`（双写 `MeshGuid`）/ `.obj` 至 Hierarchy 行、根投放区或 SceneView 单步可撤销实例化（且 `ReferenceFields` 字段拖放零回归）；Hierarchy `Ctrl`/`Shift` 多选与单步 `O(k)` 原子批量删除/顶层去重复制/全批先验改父/多选批量位移；dirty-only 防抖原子 `<project>/.cascaded/editor_prefs.json`（吸附/相机速度/Console 过滤/改父保持位姿/面板显隐，未修改零写入、损坏与 Junction 安全降级）；双配置构建、双后端 `TestImGuiBinding` 修饰键 FFI 断言、406 字形静态覆盖与双门禁全绿。 |
 
 #### 后续候选 change
 
@@ -760,6 +760,8 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 
 | 方向 | 编号与候选名 | 前置 | 预期结果 |
 | --- | --- | --- | --- |
+| 托管架构与发布治理 | PKG-03（待立项）：Runtime/Editor 托管程序集拆分与导出期程序集剔除 | PKG-02、PROJ-01 | 将引擎托管层拆分为纯运行时程序集与单向依赖的编辑器程序集（`CascadedPlayer.exe` 彻底零编辑器代码与 WebView2 依赖，用户侧继续沿用标准 `.csproj` 按需扩展可选编辑器项目，不引入 `.asmdef` 与 IL 字节码裁剪）；在 `EditorProject.json` `"publish"` 与 `export_standalone.py` 增加开发者可配置的程序集/诊断模块剔除与 Profile 规则（默认剔除编辑器与开发诊断模块，开发/剖析包可显式保留），并内置导出期静态引用反查（`AssemblyRef` / `.deps.json`）fail-closed 护栏防止保留运行时程序集误引用被剔除模块。 |
+| 独立可装卸性能分析 | PROF-01（待立项 / 深化 P4+P5）：可装卸 `Profiler_Builtin` 动态模块、GPU 计时关联与编辑器薄入口 | PKG-03（可并行于底层） | 依托既有 `caprof::IBackend`/`IRuntime`（`Start`/`Stop`/`Drain`），将自制内置采集器落地为独立可装卸 DLL 模块（每线程有界预分配、无锁热路径、分类丢弃计数、安全排空卸载、离线 CLI 与自包含 HTML 时间线），并联通 `ExecuteGraphTimed` 实现双后端 CPU/GPU 计时关联（抗复用主键、诚实时间域、普通提交零扰动）；正式发布包默认零携带、开发包可按规则带上；`CascadedEditor` 运行时按需探测该模块并提供非侵入式一键录制/状态/报告打开入口。 |
 | 资产与内容管线扩展 | ASSET-08（待立项） | ASSET-06 | 按实际项目需要扩展更多外部源格式导入器（如 glTF/GLB 或贴图压缩）与材质参数可视化编辑。 |
 | 玩法与渲染内容层 | GAME-01（待立项） | ED-10、PKG-02 | 按内容需求排期通用光照/阴影、骨骼动画采样与蒙皮、空间音频及手柄/输入重绑定。 |
 
