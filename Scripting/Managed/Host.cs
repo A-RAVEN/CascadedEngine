@@ -605,9 +605,12 @@ namespace Scripting.Managed
                     {
                         int winW = int.TryParse(Environment.GetEnvironmentVariable("CASCADED_PLAYER_WINDOW_WIDTH"), out int pw) ? pw : 1280;
                         int winH = int.TryParse(Environment.GetEnvironmentVariable("CASCADED_PLAYER_WINDOW_HEIGHT"), out int ph) ? ph : 720;
-                        string winTitle = Environment.GetEnvironmentVariable("CASCADED_PLAYER_WINDOW_TITLE") ?? "CascadedPlayer";
+                        string winTitle = Environment.GetEnvironmentVariable("CASCADED_PLAYER_TITLE");
+                        if (string.IsNullOrWhiteSpace(winTitle))
+                            winTitle = Environment.GetEnvironmentVariable("CASCADED_PLAYER_WINDOW_TITLE") ?? "CascadedPlayer";
                         bool visible = Environment.GetEnvironmentVariable("CASCADED_EDITOR_HEADLESS") != "1";
-                        s_gameSession.EnsureStandaloneWindow(s_system, winW, winH, winTitle, visible);
+                        bool fullscreen = visible && Environment.GetEnvironmentVariable("CASCADED_PLAYER_FULLSCREEN") == "1";
+                        s_gameSession.EnsureStandaloneWindow(s_system, winW, winH, winTitle, visible, fullscreen);
                     }
                     LoadStandaloneInitialScene();
                 }

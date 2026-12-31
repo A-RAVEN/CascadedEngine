@@ -318,9 +318,33 @@ namespace Scripting.Managed.Editor
         private static int s_exportRunning;
         private static volatile string s_exportStatus = string.Empty;
         private static readonly System.Collections.Concurrent.ConcurrentQueue<string> s_pendingExportLogs = new();
+        private static int s_exportProgressStep;
+        private static int s_exportProgressTotal;
+        private static volatile string s_exportProgressStage = string.Empty;
+        private static volatile string s_exportReportSummary = string.Empty;
+        private static volatile string s_exportLastOutputDir = string.Empty;
+        private static bool s_publishDialogOpen;
+        private static EditorPublishSettings s_publishDraft;
+        private static string s_publishDialogProjectRoot = string.Empty;
+        private static string s_publishDialogError = string.Empty;
+        private static string s_publishNewAlwaysInclude = string.Empty;
+        // ImGuiWindowFlags: NoCollapse (1<<5) | NoDocking (1<<19)
+        private const int PublishDialogFlags = (1 << 5) | (1 << 19);
 
         internal static bool IsStandaloneExportRunning => System.Threading.Volatile.Read(ref s_exportRunning) != 0;
         internal static string LastStandaloneExportStatus => s_exportStatus;
+        internal static double ExportProgressFraction
+        {
+            get
+            {
+                int total = System.Threading.Volatile.Read(ref s_exportProgressTotal);
+                int step = System.Threading.Volatile.Read(ref s_exportProgressStep);
+                return total > 0 ? Math.Clamp((double)step / total, 0.0, 1.0) : 0.0;
+            }
+        }
+        internal static string ExportProgressStage => s_exportProgressStage;
+        internal static string LastExportReportSummary => s_exportReportSummary;
+        internal static string LastExportOutputDir => s_exportLastOutputDir;
 
         internal static string[] DrainExportLogsForTest()
         {
@@ -727,6 +751,16 @@ namespace Scripting.Managed.Editor
             s_gameRenders = 0;
             s_gameError = string.Empty;
             s_fileMenuWasOpen = false;
+            s_publishDialogOpen = false;
+            s_publishDraft = null;
+            s_publishDialogProjectRoot = string.Empty;
+            s_publishDialogError = string.Empty;
+            s_publishNewAlwaysInclude = string.Empty;
+            s_exportProgressStep = 0;
+            s_exportProgressTotal = 0;
+            s_exportProgressStage = string.Empty;
+            s_exportReportSummary = string.Empty;
+            s_exportLastOutputDir = string.Empty;
             s_cachedScenesRoot = string.Empty;
             s_cachedProjectScenes.Clear();
             s_snapEnabled = false;
@@ -794,20 +828,98 @@ namespace Scripting.Managed.Editor
             }
         }
 
-        private static void StartStandaloneExportAsync()
+        private static string ResolveEditorProjectRoot(string contentRoot = null)
         {
             string projectRoot = Environment.GetEnvironmentVariable("CASCADED_EDITOR_PROJECT_ROOT")
                 ?? Environment.GetEnvironmentVariable("CASCADED_MOUNTED_PROJECT_ROOT");
+            if (!string.IsNullOrWhiteSpace(projectRoot)) return projectRoot;
+            if (!string.IsNullOrWhiteSpace(contentRoot))
+            {
+                string trimmed = Path.TrimEndingDirectorySeparator(Path.GetFullPath(contentRoot));
+                string leaf = Path.GetFileName(trimmed);
+                if (string.Equals(leaf, "CAAssets", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(leaf, "CAResources", StringComparison.OrdinalIgnoreCase))
+                    return Path.GetDirectoryName(trimmed);
+            }
+            return null;
+        }
+
+        private static void StartStandaloneExportAsync()
+        {
+            string projectRoot = ResolveEditorProjectRoot();
             string outputOverride = Environment.GetEnvironmentVariable("CASCADED_EDITOR_EXPORT_OUTPUT");
-            _ = RunStandaloneExportAsync(projectRoot, outputOverride, backend: "all", buildDirOverride: null, emitStartLog: true);
+            EditorPublishSettings settings = null;
+            string settingsError = null;
+            if (!string.IsNullOrWhiteSpace(projectRoot) && Directory.Exists(projectRoot))
+            {
+                settings = EditorPublishSettings.Load(projectRoot, out settingsError);
+                if (string.IsNullOrEmpty(settingsError)) settingsError = settings.Validate(projectRoot);
+            }
+            if (!string.IsNullOrEmpty(settingsError))
+            {
+                string err = "[导出失败] 发布设置校验失败：" + settingsError.Replace("\n", "；");
+                s_exportStatus = err;
+                Host.LogFromEditor(err);
+                return;
+            }
+            _ = RunStandaloneExportAsync(projectRoot, outputOverride, backend: null, buildDirOverride: null, emitStartLog: true, settings: settings);
+        }
+
+        private static void OpenPublishSettingsDialog(string contentRoot)
+        {
+            string projectRoot = ResolveEditorProjectRoot(contentRoot);
+            s_publishNewAlwaysInclude = string.Empty;
+            if (string.IsNullOrWhiteSpace(projectRoot) || !Directory.Exists(projectRoot))
+            {
+                s_publishDraft = new EditorPublishSettings();
+                s_publishDialogProjectRoot = string.Empty;
+                s_publishDialogError = "无法定位当前工程根目录";
+                s_publishDialogOpen = true;
+                return;
+            }
+            s_publishDialogProjectRoot = projectRoot;
+            s_publishDraft = EditorPublishSettings.Load(projectRoot, out string loadError);
+            s_publishDialogError = loadError ?? string.Empty;
+            if (string.IsNullOrEmpty(s_publishDialogError))
+                s_publishDialogError = s_publishDraft.Validate(projectRoot) ?? string.Empty;
+            s_publishDialogOpen = true;
+        }
+
+        private static void OpenPublishDirectory(string directory)
+        {
+            if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+            {
+                Host.LogFromEditor("[发布设置] 发布目录尚不存在：" + (directory ?? string.Empty));
+                return;
+            }
+            bool quiet = Environment.GetEnvironmentVariable("CASCADED_EDITOR_HEADLESS") == "1" ||
+                         Environment.GetEnvironmentVariable("CASCADED_TEST_OFFSCREEN") == "1" ||
+                         Environment.GetEnvironmentVariable("CASCADED_EDITOR_NO_REVEAL") == "1" ||
+                         Environment.GetEnvironmentVariable("CASCADED_EDITOR_AGENT") == "1";
+            Host.LogFromEditor("[发布设置] 打开发布目录：" + directory);
+            if (quiet || !OperatingSystem.IsWindows()) return;
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    Arguments = "\"" + directory + "\"",
+                    UseShellExecute = true,
+                });
+            }
+            catch (Exception ex)
+            {
+                Host.LogFromEditor("[发布设置] 打开发布目录失败：" + ex.Message);
+            }
         }
 
         internal static System.Threading.Tasks.Task<(bool Success, string Status)> RunStandaloneExportAsync(
             string projectRoot,
             string outputDirOverride = null,
-            string backend = "all",
+            string backend = null,
             string buildDirOverride = null,
-            bool emitStartLog = false)
+            bool emitStartLog = false,
+            EditorPublishSettings settings = null)
         {
             if (System.Threading.Interlocked.CompareExchange(ref s_exportRunning, 1, 0) != 0)
                 return System.Threading.Tasks.Task.FromResult((false, "[导出失败] 已有导出任务正在进行中"));
@@ -824,9 +936,28 @@ namespace Scripting.Managed.Editor
 
             string normalizedProject = Path.GetFullPath(projectRoot);
             string projectName = Path.GetFileName(Path.TrimEndingDirectorySeparator(normalizedProject));
-            string outputDir = string.IsNullOrWhiteSpace(outputDirOverride)
-                ? Path.Combine(normalizedProject, "Export", projectName)
-                : Path.GetFullPath(outputDirOverride);
+            string outputDir;
+            if (!string.IsNullOrWhiteSpace(outputDirOverride))
+                outputDir = Path.GetFullPath(outputDirOverride);
+            else if (settings != null)
+                outputDir = settings.ResolveOutputDir(normalizedProject);
+            else
+                outputDir = Path.Combine(normalizedProject, "Export", projectName);
+
+            if (settings != null)
+            {
+                string validation = settings.Validate(normalizedProject);
+                if (!string.IsNullOrEmpty(validation))
+                {
+                    string err = "[导出失败] 发布设置校验失败：" + validation.Replace("\n", "；");
+                    s_exportStatus = err;
+                    if (emitStartLog) Host.LogFromEditor(err);
+                    else s_pendingExportLogs.Enqueue(err);
+                    System.Threading.Volatile.Write(ref s_exportRunning, 0);
+                    return System.Threading.Tasks.Task.FromResult((false, err));
+                }
+            }
+
             string assemblyDir = Path.GetDirectoryName(typeof(ImGuiEditorShell).Assembly.Location) ?? string.Empty;
             string processDir = !string.IsNullOrEmpty(Environment.ProcessPath)
                 ? Path.GetDirectoryName(Environment.ProcessPath) ?? string.Empty
@@ -848,8 +979,14 @@ namespace Scripting.Managed.Editor
             string buildDir = !string.IsNullOrWhiteSpace(buildDirOverride)
                 ? Path.GetFullPath(buildDirOverride)
                 : (!string.IsNullOrEmpty(exeDir) ? Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(exeDir)) : null);
+            bool hasBuildDir = !string.IsNullOrWhiteSpace(buildDir) && File.Exists(Path.Combine(buildDir, "bin", "CascadedPlayer.exe"));
             string startMsg = $"[导出独立游戏] 正在导出至 {outputDir} ...";
             s_exportStatus = startMsg;
+            System.Threading.Volatile.Write(ref s_exportProgressStep, 0);
+            System.Threading.Volatile.Write(ref s_exportProgressTotal, 0);
+            s_exportProgressStage = "准备中";
+            s_exportReportSummary = string.Empty;
+            s_exportLastOutputDir = outputDir;
             if (emitStartLog) Host.LogFromEditor(startMsg);
 
             return System.Threading.Tasks.Task.Run(() =>
@@ -867,40 +1004,82 @@ namespace Scripting.Managed.Editor
                         CreateNoWindow = true,
                         WorkingDirectory = workingDir,
                     };
+                    psi.ArgumentList.Add("-u");
                     psi.ArgumentList.Add("-B");
                     psi.ArgumentList.Add(scriptPath);
-                    psi.ArgumentList.Add("--project");
-                    psi.ArgumentList.Add(normalizedProject);
-                    psi.ArgumentList.Add("--output");
-                    psi.ArgumentList.Add(outputDir);
-                    psi.ArgumentList.Add("--backend");
-                    psi.ArgumentList.Add(string.IsNullOrWhiteSpace(backend) ? "all" : backend);
-                    if (!string.IsNullOrWhiteSpace(sdkRoot))
+                    if (settings != null)
                     {
-                        psi.ArgumentList.Add("--engine-sdk");
-                        psi.ArgumentList.Add(sdkRoot);
+                        var cliArgs = settings.BuildExportArguments(
+                            normalizedProject,
+                            outputDirOverride: outputDirOverride,
+                            backendOverride: backend,
+                            buildDir: hasBuildDir ? buildDir : null,
+                            engineSdk: sdkRoot);
+                        foreach (string arg in cliArgs) psi.ArgumentList.Add(arg);
                     }
-                    if (!string.IsNullOrWhiteSpace(buildDir) && File.Exists(Path.Combine(buildDir, "bin", "CascadedPlayer.exe")))
+                    else
                     {
-                        psi.ArgumentList.Add("--build-dir");
-                        psi.ArgumentList.Add(buildDir);
+                        psi.ArgumentList.Add("--project");
+                        psi.ArgumentList.Add(normalizedProject);
+                        psi.ArgumentList.Add("--output");
+                        psi.ArgumentList.Add(outputDir);
+                        psi.ArgumentList.Add("--backend");
+                        psi.ArgumentList.Add(string.IsNullOrWhiteSpace(backend) ? "all" : backend);
+                        if (!string.IsNullOrWhiteSpace(sdkRoot))
+                        {
+                            psi.ArgumentList.Add("--engine-sdk");
+                            psi.ArgumentList.Add(sdkRoot);
+                        }
+                        if (hasBuildDir)
+                        {
+                            psi.ArgumentList.Add("--build-dir");
+                            psi.ArgumentList.Add(buildDir);
+                        }
                     }
                     using var proc = System.Diagnostics.Process.Start(psi)
                         ?? throw new InvalidOperationException("无法启动 python 导出脚本");
                     // Drain stderr concurrently so >4KB stderr never deadlocks on Win32 anonymous pipes.
                     var stderrTask = proc.StandardError.ReadToEndAsync();
-                    string stdout = proc.StandardOutput.ReadToEnd();
+                    string finalLine = string.Empty;
+                    string line;
+                    while ((line = proc.StandardOutput.ReadLine()) != null)
+                    {
+                        string text = line.TrimEnd('\r');
+                        if (EditorPublishSettings.TryParseExportProgress(text, out int step, out int total, out string stage))
+                        {
+                            System.Threading.Volatile.Write(ref s_exportProgressTotal, total);
+                            System.Threading.Volatile.Write(ref s_exportProgressStep, step);
+                            s_exportProgressStage = stage;
+                            s_pendingExportLogs.Enqueue($"[导出进度 {step}/{total}] {stage}");
+                        }
+                        else if (text.StartsWith("EXPORT_REPORT:", StringComparison.Ordinal))
+                        {
+                            s_exportReportSummary = text.Substring("EXPORT_REPORT:".Length).Trim();
+                            s_pendingExportLogs.Enqueue("[导出报告] " + s_exportReportSummary);
+                        }
+                        else if (text.StartsWith("EXPORT OK:", StringComparison.Ordinal))
+                        {
+                            finalLine = text;
+                        }
+                        else if (!string.IsNullOrWhiteSpace(text))
+                        {
+                            s_pendingExportLogs.Enqueue(text);
+                        }
+                    }
                     string stderr = stderrTask.GetAwaiter().GetResult();
                     proc.WaitForExit();
                     if (proc.ExitCode == 0)
                     {
                         ok = true;
-                        string line = (stdout ?? string.Empty).Trim();
-                        finalStatus = string.IsNullOrEmpty(line) ? $"[导出成功] {outputDir}" : "[导出成功] " + line;
+                        finalStatus = string.IsNullOrEmpty(finalLine) ? $"[导出成功] {outputDir}" : "[导出成功] " + finalLine;
+                        int totalProgress = System.Threading.Volatile.Read(ref s_exportProgressTotal);
+                        if (totalProgress > 0)
+                            System.Threading.Volatile.Write(ref s_exportProgressStep, totalProgress);
+                        s_exportProgressStage = "完成";
                     }
                     else
                     {
-                        string err = string.IsNullOrWhiteSpace(stderr) ? stdout : stderr;
+                        string err = string.IsNullOrWhiteSpace(stderr) ? finalLine : stderr;
                         finalStatus = $"[导出失败 rc={proc.ExitCode}] {(err ?? string.Empty).Trim()}";
                     }
                 }
@@ -1022,6 +1201,9 @@ namespace Scripting.Managed.Editor
                     string exportLabel = exporting ? "导出独立游戏 (进行中...)" : "导出独立游戏";
                     if (s_imgui.MenuItem(exportLabel, false, !locked && !exporting && !string.IsNullOrWhiteSpace(contentRoot)))
                         StartStandaloneExportAsync();
+                    string menuProjectRoot = ResolveEditorProjectRoot(contentRoot);
+                    if (s_imgui.MenuItem("发布设置与打包...", s_publishDialogOpen, !locked && !string.IsNullOrWhiteSpace(menuProjectRoot)))
+                        OpenPublishSettingsDialog(contentRoot);
                     s_imgui.Separator();
                     bool clickPm = s_imgui.MenuItem("工程管理器...", false, !locked && !exporting);
                     s_menuProjectManagerRect = s_imgui.LastItemRect();
@@ -1195,6 +1377,189 @@ namespace Scripting.Managed.Editor
             s_imgui.End();
         }
 
+        private static void DrawPublishSettingsDialogIfNeeded(string contentRoot)
+        {
+            if (!s_publishDialogOpen || s_imgui == null) return;
+            if (s_publishDraft == null) s_publishDraft = new EditorPublishSettings();
+            if (!s_imgui.Begin("发布设置与打包##PublishDialog", PublishDialogFlags))
+            {
+                s_imgui.End();
+                s_publishDialogOpen = false;
+                return;
+            }
+            string projectRoot = string.IsNullOrWhiteSpace(s_publishDialogProjectRoot)
+                ? ResolveEditorProjectRoot(contentRoot)
+                : s_publishDialogProjectRoot;
+            bool running = IsStandaloneExportRunning;
+
+            s_imgui.SeparatorText("启动场景");
+            s_imgui.Text(string.IsNullOrEmpty(s_publishDraft.DefaultScene)
+                ? "当前启动场景: (无)"
+                : "当前启动场景: " + s_publishDraft.DefaultScene);
+            if (s_imgui.Selectable("(无启动场景)##PublishSceneNone", string.IsNullOrEmpty(s_publishDraft.DefaultScene)))
+                s_publishDraft.DefaultScene = string.Empty;
+            var scenes = EditorSceneDocument.ListProjectScenes(contentRoot);
+            foreach (string sceneRel in scenes)
+            {
+                bool selected = string.Equals(s_publishDraft.DefaultScene, sceneRel, StringComparison.OrdinalIgnoreCase);
+                if (s_imgui.Selectable(sceneRel + "##PublishScene_" + sceneRel, selected))
+                    s_publishDraft.DefaultScene = sceneRel;
+            }
+            if (scenes.Count == 0) s_imgui.Text("(工程 CAAssets/ 内暂无 .scene 文件)");
+
+            if (s_imgui.InputText("窗口标题##PublishTitle", s_publishDraft.Title))
+                s_publishDraft.Title = s_imgui.AcceptedText();
+            if (s_imgui.InputText("窗口宽度##PublishWidth", s_publishDraft.WindowWidth.ToString(CultureInfo.InvariantCulture)))
+            {
+                if (int.TryParse(s_imgui.AcceptedText(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int width))
+                    s_publishDraft.WindowWidth = width;
+            }
+            if (s_imgui.InputText("窗口高度##PublishHeight", s_publishDraft.WindowHeight.ToString(CultureInfo.InvariantCulture)))
+            {
+                if (int.TryParse(s_imgui.AcceptedText(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int height))
+                    s_publishDraft.WindowHeight = height;
+            }
+            if (s_imgui.Button("1280x720##PublishPreset720"))
+            {
+                s_publishDraft.WindowWidth = 1280;
+                s_publishDraft.WindowHeight = 720;
+            }
+            s_imgui.SameLine();
+            if (s_imgui.Button("1920x1080##PublishPreset1080"))
+            {
+                s_publishDraft.WindowWidth = 1920;
+                s_publishDraft.WindowHeight = 1080;
+            }
+            s_publishDraft.Fullscreen = s_imgui.Checkbox("全屏启动##PublishFullscreen", s_publishDraft.Fullscreen);
+
+            s_imgui.SeparatorText("目标后端");
+            foreach (string be in EditorPublishSettings.AllowedBackends)
+            {
+                if (!string.Equals(be, EditorPublishSettings.AllowedBackends[0], StringComparison.Ordinal)) s_imgui.SameLine();
+                bool selected = string.Equals(s_publishDraft.Backends, be, StringComparison.OrdinalIgnoreCase);
+                if (s_imgui.Button((selected ? "[" + be + "]" : be) + "##PublishBackend_" + be))
+                {
+                    s_publishDraft.Backends = be;
+                    if (be != "all") s_publishDraft.DefaultBackend = be;
+                    else if (s_publishDraft.DefaultBackend != "vulkan" && s_publishDraft.DefaultBackend != "d3d12")
+                        s_publishDraft.DefaultBackend = "vulkan";
+                }
+            }
+            s_imgui.Text("默认后端:");
+            string[] defaultCandidates = s_publishDraft.Backends == "all"
+                ? new[] { "vulkan", "d3d12" }
+                : new[] { s_publishDraft.Backends };
+            foreach (string be in defaultCandidates)
+            {
+                if (!string.Equals(be, defaultCandidates[0], StringComparison.Ordinal)) s_imgui.SameLine();
+                bool selected = string.Equals(s_publishDraft.DefaultBackend, be, StringComparison.OrdinalIgnoreCase);
+                if (s_imgui.Button((selected ? "[" + be + "]" : be) + "##PublishDefaultBackend_" + be))
+                    s_publishDraft.DefaultBackend = be;
+            }
+
+            s_publishDraft.PruneAssets = s_imgui.Checkbox("裁剪未引用资产##PublishPrune", s_publishDraft.PruneAssets);
+            s_imgui.SeparatorText("始终包含（alwaysInclude）");
+            for (int i = 0; i < s_publishDraft.AlwaysInclude.Count; ++i)
+            {
+                s_imgui.Text(s_publishDraft.AlwaysInclude[i]);
+                s_imgui.SameLine();
+                if (s_imgui.Button("移除##PublishAlwaysRemove" + i))
+                {
+                    s_publishDraft.AlwaysInclude.RemoveAt(i);
+                    --i;
+                }
+            }
+            if (s_imgui.InputText("新增条目##PublishAlwaysNew", s_publishNewAlwaysInclude))
+                s_publishNewAlwaysInclude = s_imgui.AcceptedText();
+            if (s_imgui.Button("添加##PublishAlwaysAdd") && !string.IsNullOrWhiteSpace(s_publishNewAlwaysInclude))
+            {
+                s_publishDraft.AlwaysInclude.Add(s_publishNewAlwaysInclude.Trim());
+                s_publishNewAlwaysInclude = string.Empty;
+            }
+            if (s_imgui.InputText("输出目录##PublishOutputDir", s_publishDraft.OutputDir))
+                s_publishDraft.OutputDir = s_imgui.AcceptedText();
+
+            string validation = string.IsNullOrWhiteSpace(projectRoot)
+                ? "无法定位当前工程根目录"
+                : s_publishDraft.Validate(projectRoot);
+            if (!string.IsNullOrEmpty(s_publishDialogError))
+                s_imgui.TextWrapped("错误: " + s_publishDialogError);
+            else if (!string.IsNullOrEmpty(validation))
+                s_imgui.TextWrapped("校验: " + validation.Replace("\n", "；"));
+            else
+                s_imgui.Text("设置校验通过");
+
+            if (running || !string.IsNullOrEmpty(s_exportStatus))
+            {
+                int total = System.Threading.Volatile.Read(ref s_exportProgressTotal);
+                int step = System.Threading.Volatile.Read(ref s_exportProgressStep);
+                int filled = (int)Math.Round(Math.Clamp(ExportProgressFraction, 0.0, 1.0) * 10.0);
+                string bar = new string('#', filled) + new string('-', 10 - filled);
+                string stageText = string.IsNullOrEmpty(ExportProgressStage) ? "准备中" : ExportProgressStage;
+                s_imgui.Text($"进度 [{bar}] {step}/{total} {stageText}");
+            }
+            if (!string.IsNullOrEmpty(s_exportStatus)) s_imgui.TextWrapped("状态: " + s_exportStatus);
+            if (!string.IsNullOrEmpty(LastExportReportSummary)) s_imgui.TextWrapped("裁剪摘要: " + LastExportReportSummary);
+            if (!string.IsNullOrEmpty(LastExportOutputDir)) s_imgui.TextWrapped("发布目录: " + LastExportOutputDir);
+
+            s_imgui.BeginDisabled(running);
+            if (s_imgui.Button("保存设置##PublishSave"))
+            {
+                try
+                {
+                    s_publishDraft.Save(projectRoot);
+                    s_publishDialogError = string.Empty;
+                    Host.LogFromEditor("[发布设置] 已保存到 EditorProject.json");
+                }
+                catch (Exception ex)
+                {
+                    s_publishDialogError = ex.Message;
+                    Host.LogFromEditor("[发布设置] 保存失败：" + ex.Message);
+                }
+            }
+            s_imgui.SameLine();
+            if (s_imgui.Button("开始打包##PublishStart"))
+            {
+                if (IsStandaloneExportRunning)
+                {
+                    s_publishDialogError = "已有导出任务正在进行中";
+                }
+                else
+                {
+                    try
+                    {
+                        s_publishDraft.Save(projectRoot);
+                        s_publishDialogError = string.Empty;
+                        _ = RunStandaloneExportAsync(projectRoot, outputDirOverride: null, backend: null,
+                            buildDirOverride: null, emitStartLog: true, settings: s_publishDraft);
+                    }
+                    catch (Exception ex)
+                    {
+                        s_publishDialogError = ex.Message;
+                        Host.LogFromEditor("[发布设置] 打包启动失败：" + ex.Message);
+                    }
+                }
+            }
+            s_imgui.EndDisabled();
+            s_imgui.SameLine();
+            string publishDir = string.Empty;
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(projectRoot)) publishDir = s_publishDraft.ResolveOutputDir(projectRoot);
+            }
+            catch (Exception)
+            {
+                publishDir = string.Empty;
+            }
+            bool canOpen = !string.IsNullOrWhiteSpace(publishDir) && Directory.Exists(publishDir);
+            s_imgui.BeginDisabled(!canOpen);
+            if (s_imgui.Button("打开发布目录##PublishOpenDir")) OpenPublishDirectory(publishDir);
+            s_imgui.EndDisabled();
+            s_imgui.SameLine();
+            if (s_imgui.Button("关闭##PublishClose")) s_publishDialogOpen = false;
+            s_imgui.End();
+        }
+
         private static void DrawToolbar()
         {
             s_toolbarPlayRect = null;
@@ -1275,6 +1640,7 @@ namespace Scripting.Managed.Editor
             DrawMainMenuBar(contentRoot);
             DrawToolbar();
             DrawProjectManagerConfirmIfNeeded(contentRoot);
+            DrawPublishSettingsDialogIfNeeded(contentRoot);
             if (s_focusGameFrames > 0)
             {
                 s_imgui.FocusWindow(GameViewWindow);

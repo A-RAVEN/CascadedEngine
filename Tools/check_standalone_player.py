@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import ctypes.wintypes as wt
+import hashlib
 import json
 import os
 import shutil
@@ -219,6 +220,165 @@ def run_headless_monitored(cmd: list[str], cwd: Path, env: dict[str, str], log_p
     return rc, vis_seen, out_text, err_text
 
 
+def run_pruned_export_case(build_dir: Path, scratch: Path, env: dict[str, str]) -> None:
+    """PKG-02 real pruning E2E on a temp clone of PhysicsSandbox3D with orphan distractors."""
+    clone = scratch / "PrunedSandboxClone"
+    shutil.copytree(
+        REPO_ROOT / "Samples" / "PhysicsSandbox3D",
+        clone,
+        ignore=shutil.ignore_patterns("bin", "obj", "Export", ".cascaded"),
+    )
+    ed_path = clone / "EditorProject.json"
+    ed = json.loads(ed_path.read_text(encoding="utf-8-sig"))
+    ed["gameAssembly"] = str((REPO_ROOT / "out" / "samples" / "PhysicsSandbox3D" / "GameScripts.dll").resolve())
+    ed["publish"] = {
+        "title": "Pruned Sandbox",
+        "defaultScene": "Scenes/Sandbox.scene",
+        "includedScenes": [],
+        "alwaysInclude": ["UI/", "Audio/"],
+        "backends": "all",
+        "defaultBackend": "vulkan",
+        "windowWidth": 1280,
+        "windowHeight": 720,
+        "fullscreen": True,
+        "outputDir": "Export/PrunedSandbox",
+        "pruneAssets": True,
+    }
+    ed_path.write_text(json.dumps(ed, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    assets = clone / "CAAssets"
+    orphan_dir = assets / "Unused"
+    orphan_dir.mkdir(parents=True, exist_ok=True)
+    (orphan_dir / "Orphan.scene").write_text(
+        json.dumps({"formatVersion": 4, "scene": {"name": "Orphan", "entities": []}}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    (orphan_dir / "Orphan.mesh").write_bytes(b"CATM" + b"\x00" * 12)
+    (orphan_dir / "Orphan.tex").write_bytes(b"CATX" + b"\x00" * 12)
+    (orphan_dir / "Orphan.aud").write_bytes(b"CATA" + b"\x00" * 12)
+    (orphan_dir / "Orphan.cue").write_text(
+        json.dumps({
+            "assetGuid": "60000000-0000-4000-8000-000000000001",
+            "type": "audio.sound-cue",
+            "version": 1,
+            "data": {"Clips": ["Audio/Jump.aud"]},
+        }, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    def snapshot(root: Path) -> dict[str, str]:
+        snap: dict[str, str] = {}
+        for item in sorted(root.rglob("*")):
+            if item.is_file() and not item.is_symlink():
+                snap[item.relative_to(root).as_posix()] = hashlib.sha256(item.read_bytes()).hexdigest()
+        return snap
+
+    before = snapshot(clone)
+    out_dir = scratch / "PrunedSandbox3D"
+    report_path = scratch / "pruned_report.json"
+    cmd = [
+        sys.executable, "-u", "-B", str(REPO_ROOT / "Tools" / "export_standalone.py"),
+        "--project", str(clone),
+        "--output", str(out_dir),
+        "--build-dir", str(build_dir),
+        "--prune-assets",
+        "--report-json", str(report_path),
+    ]
+    res = subprocess.run(cmd, cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=120)
+    require(res.returncode == 0, f"pruned export failed rc={res.returncode}:\n{res.stdout}\n{res.stderr}")
+    require("EXPORT_PROGRESS 1/8" in res.stdout and "EXPORT_PROGRESS 8/8" in res.stdout,
+            f"pruned export did not stream EXPORT_PROGRESS stages: {res.stdout[-500:]}")
+    require(not (out_dir / "CAResources").exists(), "pruned export must not contain CAResources/")
+    require(not list(out_dir.rglob("AssetArtifacts.json")), "pruned export leaked AssetArtifacts.json")
+
+    for distractor in ("Orphan.scene", "Orphan.mesh", "Orphan.tex", "Orphan.aud", "Orphan.cue"):
+        require(not (out_dir / "CAAssets" / "Unused" / distractor).exists(),
+                f"orphan distractor leaked into pruned export: {distractor}")
+    require(not (out_dir / "CAAssets" / "Unused").exists(), "Unused/ directory leaked into pruned export")
+    for rel in (
+        "Scenes/Sandbox.scene",
+        "UI/SandboxHud.rml",
+        "UI/SandboxHud.rcss",
+        "Audio/Jump.cue",
+        "Audio/Jump.aud",
+        "Audio/BoxImpact.cue",
+        "Audio/BoxImpact.aud",
+        "Audio/Footstep.cue",
+        "Audio/Footstep1.aud",
+        "Audio/Footstep2.aud",
+        "VulkanShaderLibrary.shLib",
+        "D3D12ShaderLibrary.shLib",
+    ):
+        require((out_dir / "CAAssets" / rel).is_file(), f"pruned export missing required asset: {rel}")
+
+    manifest = json.loads((out_dir / "PlayerManifest.json").read_text(encoding="utf-8"))
+    require(manifest.get("windowTitle") == "Pruned Sandbox", f"manifest windowTitle mismatch: {manifest}")
+    require(manifest.get("fullscreen") is True, f"manifest fullscreen mismatch: {manifest}")
+    require(manifest.get("defaultScene") == "Scenes/Sandbox.scene", f"manifest defaultScene mismatch: {manifest}")
+    require(manifest.get("defaultBackend") == "vulkan" and manifest.get("assetRoot") == "CAAssets",
+            f"manifest backend/assetRoot mismatch: {manifest}")
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    require(report.get("pruned") is True, f"report pruned flag mismatch: {report}")
+    require(report.get("keptCount", -1) + report.get("prunedCount", -1) == report.get("totalSourceAssets"),
+            f"report totals inconsistent: {report}")
+    require(report.get("savedBytes", 0) > 0 and report.get("prunedCount", 0) == 5,
+            f"report pruning stats unexpected: {report}")
+    require("Unused/Orphan.scene" in report.get("prunedAssets", []), f"report missing pruned scene: {report}")
+    require("UI/SandboxHud.rml" in report.get("keptAssets", []) and "Audio/Jump.aud" in report.get("keptAssets", []),
+            f"report missing kept UI/audio assets: {report}")
+    require("UI/" in report.get("seeds", []) and "Audio/" in report.get("seeds", []),
+            f"report seeds missing alwaysInclude prefixes: {report.get('seeds')}")
+    require(snapshot(clone) == before, "pruned export modified source clone project")
+    print(
+        f"[check_standalone_player] pruned_export=PASS (kept={report['keptCount']}, pruned={report['prunedCount']}, "
+        f"savedBytes={report['savedBytes']}, title/fullscreen manifest verified)"
+    )
+
+    exe_pruned = out_dir / "CascadedPlayer.exe"
+    # Strict JSON boolean validation for fullscreen (string/int must be rejected before window creation).
+    bad_fs = scratch / "bad_fullscreen.json"
+    bad_doc = dict(manifest)
+    bad_doc["fullscreen"] = "yes"
+    bad_fs.write_text(json.dumps(bad_doc), encoding="utf-8")
+    r_bad_fs = subprocess.run(
+        [str(exe_pruned), "--manifest", str(bad_fs), "--headless", "2"],
+        cwd=str(out_dir), env=env, capture_output=True, text=True, timeout=15,
+    )
+    bad_doc["fullscreen"] = 1
+    bad_fs.write_text(json.dumps(bad_doc), encoding="utf-8")
+    r_bad_fs_int = subprocess.run(
+        [str(exe_pruned), "--manifest", str(bad_fs), "--headless", "2"],
+        cwd=str(out_dir), env=env, capture_output=True, text=True, timeout=15,
+    )
+    bad_fs.unlink(missing_ok=True)
+    require(r_bad_fs.returncode != 0 and "fullscreen" in (r_bad_fs.stderr + r_bad_fs.stdout).lower(),
+            f"string fullscreen must be rejected: rc={r_bad_fs.returncode} {r_bad_fs.stderr}")
+    require(r_bad_fs_int.returncode != 0 and "fullscreen" in (r_bad_fs_int.stderr + r_bad_fs_int.stdout).lower(),
+            f"integer fullscreen must be rejected: rc={r_bad_fs_int.returncode} {r_bad_fs_int.stderr}")
+
+    for be in ("vulkan", "d3d12"):
+        shot = scratch / f"pruned_sandbox3d_{be}.png"
+        rc, vis_seen, out, err = run_headless_monitored(
+            [str(exe_pruned), "--backend", be, "--headless", "10", "--screenshot", str(shot)],
+            out_dir, env, scratch / f"pruned_sandbox3d_{be}",
+        )
+        require(rc == 0, f"Pruned PhysicsSandbox3D ({be}) failed rc={rc}:\n{out}\n{err}")
+        require(vis_seen == 0, f"Pruned PhysicsSandbox3D ({be}) fullscreen manifest opened a visible window in headless mode!")
+        require(shot.is_file(), f"Pruned PhysicsSandbox3D ({be}) missing screenshot {shot}")
+        w, h, rgba = decode_rgba_png(shot)
+        full_st = analyze_region(w, h, rgba, 0, 0, w, h)
+        hud_st = analyze_region(w, h, rgba, 20, 20, 260, 140)
+        sky_st = analyze_region(w, h, rgba, w - 200, 20, w - 20, 120)
+        require(full_st["unique_bins"] >= 10, f"Pruned PhysicsSandbox3D ({be}) frame looks blank: {full_st}")
+        require(hud_st["mean_b"] < sky_st["mean_b"] - 25.0,
+                f"Pruned PhysicsSandbox3D ({be}) missing RuntimeUI HUD overlay (hud={hud_st}, sky={sky_st})")
+        print(
+            f"[check_standalone_player] pruned_sandbox3d ({be})=PASS "
+            f"({w}x{h}, bins={int(full_st['unique_bins'])}, hudB={hud_st['mean_b']:.1f} vs skyB={sky_st['mean_b']:.1f}, 0 visible)"
+        )
+
+
 def run_quiet_gate(build_dir: Path) -> None:
     player_exe = build_dir / "bin" / "CascadedPlayer.exe"
     require(player_exe.is_file(), f"Missing {player_exe}")
@@ -407,6 +567,9 @@ def run_quiet_gate(build_dir: Path) -> None:
                 f"[check_standalone_player] PhysicsSandbox3D ({be})=PASS "
                 f"({w}x{h}, bins={int(full_st['unique_bins'])}, hudB={hud_st['mean_b']:.1f} vs skyB={sky_st['mean_b']:.1f}, 0 visible)"
             )
+
+        # 4. PKG-02 real pruned export E2E on a sandbox clone with orphan distractors + publish defaults
+        run_pruned_export_case(build_dir, scratch, env)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     print("PASS check_standalone_player: clean-env quiet gate (2D + 3D + zero-bloat + zero-arg manifest + screenshots) verified")

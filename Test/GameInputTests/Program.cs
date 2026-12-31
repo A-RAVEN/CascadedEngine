@@ -176,6 +176,9 @@ internal static class Program
         // ED-09: Unified transform.parent & shear guard, ReparentDeltaOp, Camera/MeshRenderer Inspector, ConsoleLog & Snap
         EditorLevelAuthoringTests.Run();
 
+        // PKG-02: EditorPublishSettings validation/atomic save/CLI args, EXPORT_PROGRESS parsing & concurrent reentry
+        EditorPublishSettingsTests.Run();
+
         Console.WriteLine("PASS: windowless source, two scripts, short press, snapshot retention, target switch, 5-action input, standalone nav, split-root authoring, editor async export, project manager store, auto-reimport, undo/redo, entity behaviors, asset thumbnails and ED-09 level authoring");
     }
 

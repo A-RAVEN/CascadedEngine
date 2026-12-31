@@ -172,7 +172,7 @@ namespace Scripting.Managed
         private bool ownsWindow;
         private bool dockedInputRouted;
 
-        internal IWindow EnsureStandaloneWindow(IWindowSystem windows, int width, int height, string title, bool visible)
+        internal IWindow EnsureStandaloneWindow(IWindowSystem windows, int width, int height, string title, bool visible, bool fullscreen = false)
         {
             if (window != null && WindowAlive && !window.WindowShouldClose()) return window;
             if (windows is null or { Disposed: true })
@@ -180,9 +180,36 @@ namespace Scripting.Managed
             int clampedW = Math.Clamp(width, 320, 7680);
             int clampedH = Math.Clamp(height, 240, 4320);
             string windowTitle = string.IsNullOrWhiteSpace(title) ? "CascadedPlayer" : title;
+            // Headless/quiet runs never pass fullscreen: the visible flag gates the borderless path too.
+            bool useFullscreen = visible && (fullscreen ||
+                Environment.GetEnvironmentVariable("CASCADED_PLAYER_FULLSCREEN") == "1");
             CloseWindow();
-            window = windows.NewWindow(clampedW, clampedH, windowTitle, visible, visible, true, false)
-                ?? throw new SceneRenderException("独立播放器：建立主窗口失败");
+            if (useFullscreen)
+            {
+                int monX = 0, monY = 0, monW = clampedW, monH = clampedH;
+                if (windows.GetMonitorCount() > 0)
+                {
+                    var monitor = windows.GetMonitor(0);
+                    var rect = monitor.m_MonitorRect;
+                    int rw = (int)Math.Round(rect.width);
+                    int rh = (int)Math.Round(rect.height);
+                    if (rw > 0 && rh > 0)
+                    {
+                        monX = (int)Math.Round(rect.x);
+                        monY = (int)Math.Round(rect.y);
+                        monW = Math.Clamp(rw, 320, 7680);
+                        monH = Math.Clamp(rh, 240, 4320);
+                    }
+                }
+                window = windows.NewWindow(monW, monH, windowTitle, true, true, false, false)
+                    ?? throw new SceneRenderException("独立播放器：建立无边框全屏主窗口失败");
+                window.SetWindowPos(monX, monY);
+            }
+            else
+            {
+                window = windows.NewWindow(clampedW, clampedH, windowTitle, visible, visible, true, false)
+                    ?? throw new SceneRenderException("独立播放器：建立主窗口失败");
+            }
             ownsWindow = true;
             owner = windows;
             standaloneNav.Reset();

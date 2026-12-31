@@ -35,22 +35,26 @@ struct PlayerOptions
 	std::string sceneOverride;
 	std::string assemblyOverride;
 	std::string backendOverride;
+	std::string titleOverride;
 	std::string screenshotPath;
 	int widthOverride = 0;
 	int heightOverride = 0;
 	int headlessFrames = 0;
+	int fullscreenOverride = -1; // -1 = unset, 0 = --windowed, 1 = --fullscreen
 	bool help = false;
 };
 
 struct PlayerManifest
 {
 	std::string projectName;
+	std::string windowTitle;
 	std::string defaultScene;
 	std::string defaultBackend;
 	std::string gameAssembly;
 	std::string assetRoot;
 	int windowWidth = 1280;
 	int windowHeight = 720;
+	bool fullscreen = false;
 };
 
 void PrintUsage(std::ostream& out)
@@ -65,6 +69,9 @@ void PrintUsage(std::ostream& out)
 		<< "  --backend <name>        Graphics backend: vulkan or d3d12\n"
 		<< "  --width <px>            Window width in [320, 7680]\n"
 		<< "  --height <px>           Window height in [240, 4320]\n"
+		<< "  --title <text>          Override window title (defaults to manifest windowTitle/projectName)\n"
+		<< "  --fullscreen            Start in borderless fullscreen (ignored in --headless mode)\n"
+		<< "  --windowed              Force a decorated window (overrides manifest fullscreen)\n"
 		<< "  --headless <frames>     Run N frames with hidden window and exit cleanly\n"
 		<< "  --screenshot <pngPath>  Capture final headless frame backbuffer to PNG\n"
 		<< "  --help                  Print this help message and exit\n";
@@ -127,6 +134,20 @@ bool ParseArgs(int argc, char** argv, PlayerOptions& opt, std::string& error)
 			auto* v = needValue("--backend");
 			if (!v) return false;
 			opt.backendOverride = v;
+		}
+		else if (arg == "--title")
+		{
+			auto* v = needValue("--title");
+			if (!v) return false;
+			opt.titleOverride = v;
+		}
+		else if (arg == "--fullscreen")
+		{
+			opt.fullscreenOverride = 1;
+		}
+		else if (arg == "--windowed")
+		{
+			opt.fullscreenOverride = 0;
 		}
 		else if (arg == "--width")
 		{
@@ -462,12 +483,13 @@ bool LoadManifestFile(fs::path const& path, PlayerManifest& out, std::string& er
 				return false;
 			}
 			p.SkipWs();
-			if (key == "projectName" || key == "defaultScene" || key == "defaultBackend" ||
+			if (key == "projectName" || key == "windowTitle" || key == "defaultScene" || key == "defaultBackend" ||
 				key == "gameAssembly" || key == "assetRoot")
 			{
 				if (p.pos < text.size() && text.compare(p.pos, 4, "null") == 0)
 				{
 					p.pos += 4;
+					if (key == "windowTitle") out.windowTitle.clear();
 				}
 				else
 				{
@@ -478,10 +500,29 @@ bool LoadManifestFile(fs::path const& path, PlayerManifest& out, std::string& er
 						return false;
 					}
 					if (key == "projectName") out.projectName = std::move(val);
+					else if (key == "windowTitle") out.windowTitle = std::move(val);
 					else if (key == "defaultScene") out.defaultScene = std::move(val);
 					else if (key == "defaultBackend") out.defaultBackend = std::move(val);
 					else if (key == "gameAssembly") out.gameAssembly = std::move(val);
 					else if (key == "assetRoot") out.assetRoot = std::move(val);
+				}
+			}
+			else if (key == "fullscreen")
+			{
+				if (text.compare(p.pos, 4, "true") == 0)
+				{
+					p.pos += 4;
+					out.fullscreen = true;
+				}
+				else if (text.compare(p.pos, 5, "false") == 0)
+				{
+					p.pos += 5;
+					out.fullscreen = false;
+				}
+				else
+				{
+					error = "Manifest field 'fullscreen' must be a JSON boolean (true or false): " + path.string();
+					return false;
 				}
 			}
 			else if (key == "windowWidth" || key == "windowHeight")
@@ -806,15 +847,26 @@ int main(int argc, char** argv)
 	}
 
 	std::string const projectName = !manifest.projectName.empty() ? manifest.projectName : baseDir.filename().string();
-	std::string const windowTitle = projectName + " [" + backend + "]";
+	bool const fullscreenRequested = opt.fullscreenOverride >= 0
+		? (opt.fullscreenOverride == 1)
+		: manifest.fullscreen;
+	// Headless runs (quiet CI gates) MUST never enter fullscreen: force windowed env bridge value.
+	bool const fullscreenActive = opt.headlessFrames <= 0 && fullscreenRequested;
+	std::string const defaultWindowTitle = projectName + " [" + backend + "]";
+	std::string const windowTitle = !opt.titleOverride.empty()
+		? opt.titleOverride
+		: (!manifest.windowTitle.empty() ? manifest.windowTitle : defaultWindowTitle);
 	SetEnvironmentVariableA("CASCADED_PLAYER_WINDOW_WIDTH", std::to_string(width).c_str());
 	SetEnvironmentVariableA("CASCADED_PLAYER_WINDOW_HEIGHT", std::to_string(height).c_str());
 	SetEnvironmentVariableA("CASCADED_PLAYER_WINDOW_TITLE", windowTitle.c_str());
+	SetEnvironmentVariableA("CASCADED_PLAYER_TITLE", windowTitle.c_str());
+	SetEnvironmentVariableA("CASCADED_PLAYER_FULLSCREEN", fullscreenActive ? "1" : "0");
 
 	std::cout << "[CascadedPlayer] project=" << projectName
 			  << " backend=" << backend
 			  << " assetRoot=" << assetRoot.string()
 			  << " scene=" << (sceneRel.empty() ? "(none)" : sceneRel)
+			  << " fullscreen=" << (fullscreenActive ? 1 : 0)
 			  << " headless=" << opt.headlessFrames << std::endl;
 
 	int exitCode = 0;
