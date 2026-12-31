@@ -448,6 +448,8 @@ public sealed class PInvokeGame : IGameScript
         ("include/exclude module conflict", ["--output", str(scratch / "e_conf"), "--profile", "development", "--include-module", "DiagMod", "--exclude-module", "DiagMod"], "E_PUBLISH_MODULE_CONFLICT"),
         ("diagnostic module in release", ["--output", str(scratch / "e_diag_rel"), "--profile", "release", "--include-module", "Profiler_Builtin"], "E_PUBLISH_MODULE_PROFILE"),
         ("missing requested module in development", ["--output", str(scratch / "e_miss"), "--profile", "development", "--include-module", "NonExistentDiagModule"], "E_EXPORT_MISSING_MODULE"),
+        ("bracket glob class [!gs]* rejected", ["--output", str(scratch / "e_glob1"), "--exclude-assembly", "[!gs]*"], "E_PUBLISH_RULE"),
+        ("bracket glob class [g]amescripts rejected", ["--output", str(scratch / "e_glob2"), "--exclude-assembly", "[g]amescripts"], "E_PUBLISH_RULE"),
     ):
         r = run_export(base_args + extra)
         out = r.stdout + "\n" + r.stderr
@@ -487,7 +489,31 @@ public sealed class PInvokeGame : IGameScript
     require(rep_dev["profile"] == "development", f"Expected development profile: {rep_dev}")
     require("OptionalDiagStub.dll" in rep_dev["retainedModules"], f"retainedModules missing OptionalDiagStub: {rep_dev}")
     require("MyGame.DebugTools.dll" in rep_dev["prunedAssemblies"], f"prunedAssemblies missing DebugTools: {rep_dev}")
-    print("[PASS] 5. Profile & module boundary rules + positive development export verified")
+
+    # Verify Channel 3 (.deps.json) also inspects 'resources' (satellite assemblies) and 'compile' sections
+    for bad_sec, bad_path in (
+        ("resources", "zh-Hans/Scripting.Editor.resources.dll"),
+        ("compile", "lib/net8.0/Microsoft.Web.WebView2.Core.dll"),
+    ):
+        deps_dir = scratch / f"deps_sec_{bad_sec}"
+        deps_dir.mkdir(parents=True, exist_ok=True)
+        (deps_dir / "Sample.deps.json").write_text(
+            json.dumps({
+                "targets": {
+                    ".NETCoreApp,Version=v8.0": {
+                        "Sample/1.0.0": {
+                            bad_sec: {bad_path: {}}
+                        }
+                    }
+                },
+                "libraries": {"Sample/1.0.0": {"type": "project"}},
+            }),
+            encoding="utf-8",
+        )
+        v_sec, _st = exp.audit_export_dependencies(deps_dir)
+        require(len(v_sec) > 0, f"Channel 3 .deps.json must detect forbidden entry in '{bad_sec}': {bad_path}")
+
+    print("[PASS] 5. Profile, glob-class, .deps.json resources/compile & module boundary rules + positive development export verified")
 
 
 def main(argv: list[str] | None = None) -> int:

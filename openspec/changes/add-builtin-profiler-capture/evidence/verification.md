@@ -24,9 +24,10 @@
    - E2E 2/4: `development` export with `--include-module Profiler_Builtin` runs `CascadedPlayer.exe --profile-out` → 1121 zones, `drainedCleanly=True`, strict CAPF + offline HTML valid.
    - E2E 3/4: `CascadedEditor.exe` `IProfilerControl` out-of-frame stop inside `OnFrame` → 268 zones, 41 markers (incl. `Editor.OnFrame`), `drainedCleanly=True`, strict CAPF + auto HTML valid.
    - E2E 4/4: `CascadedEditor.exe` starts and exits cleanly when `Profiler_Builtin.dll` is removed.
-3. **`Tools/check_profiler_cost.py --bin out/build/x64-relWithDebugInfo/bin`**: **PASS** (36 processes, 6 pairs, `off-clipped` median `4.53 ns/scope`, zero off-path regression). Note: `Tools/check_managed_profiler.py` requires local `tmp/tracy/bin/tracy-capture.exe` (not installed in this environment).
+3. **`Tools/check_profiler_cost.py --bin out/build/x64-relWithDebugInfo/bin`**: **PASS** (36 processes, 6 pairs, `off-clipped` median `4.53 ns/scope`, zero off-path regression).
+   - **`Tools/check_managed_profiler.py --build out/build/x64-relWithDebugInfo --no-tracy`**: **PASS** (`PASS 4 managed profiler modes`: `off`, `absent`, `record`, `record-stop`, + `bad-layout`). Local `tmp/tracy/bin/tracy-capture.exe` is not installed in this environment.
 4. **`CoreTests.exe`**: **PASS**
-5. **`dotnet test Test/GameInputTests/GameInputTests.csproj -c Release`**: **PASS**
+5. **`dotnet run --project Test/GameInputTests/GameInputTests.csproj -c Release --no-build`**: **PASS**
 6. **`Tools/test_export_assembly_pruning.py --build-dir out/build/x64-relWithDebugInfo`**: **PASS**
 7. **`Tools/check_interface_encapsulation.py` (RelWithDebInfo & Debug)**: **PASS** (0 violations)
 8. **`Tools/check_project_manager.py`**: **PASS** (426 unique CJK chars covered incl. new profiler UI glyphs + dual-backend headless + 0 CEF)

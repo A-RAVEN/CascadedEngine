@@ -255,7 +255,7 @@ namespace caprof
             if (!drainedCleanly)
             {
                 // Safety rule (P4 D1): NEVER destroy session or FreeLibrary while workers still hold leases!
-                m_lastStoppedSessionId = m_sessionId;
+                RecordStoppedSessionLocked(m_sessionId);
                 m_active = false;
                 m_retainedTimedOut = true;
                 if (outError.empty())
@@ -266,7 +266,7 @@ namespace caprof
                 return false;
             }
 
-            m_lastStoppedSessionId = m_sessionId;
+            RecordStoppedSessionLocked(m_sessionId);
             m_api.DestroySession(m_session);
             m_session = nullptr;
             m_sessionId = 0;
@@ -304,17 +304,22 @@ namespace caprof
             std::lock_guard<std::mutex> lock(m_mutex);
             if (!m_active || !m_session || !m_api.GetGpuExtension)
             {
-                if (targetSessionId != 0 && (targetSessionId == m_lastStoppedSessionId || m_lastStoppedSessionId != 0))
+                if (targetSessionId == 0)
                 {
-                    ++m_hostLateAfterSessionStop;
-                    return kCAProfilerGpuStatusLateAfterSessionStop;
+                    return kCAProfilerGpuStatusUnavailable;
                 }
-                if (targetSessionId != 0)
+                if (input.sessionId != targetSessionId)
                 {
                     ++m_hostCrossSession;
                     return kCAProfilerGpuStatusCrossSession;
                 }
-                return kCAProfilerGpuStatusUnavailable;
+                if (WasSessionStoppedByThisHostLocked(targetSessionId))
+                {
+                    ++m_hostLateAfterSessionStop;
+                    return kCAProfilerGpuStatusLateAfterSessionStop;
+                }
+                ++m_hostCrossSession;
+                return kCAProfilerGpuStatusCrossSession;
             }
             const CAProfilerGpuExtensionV1* ext = m_api.GetGpuExtension(kCAProfilerGpuExtensionVersion);
             if (!ext || !ext->RecordExecution)
@@ -339,17 +344,22 @@ namespace caprof
             std::lock_guard<std::mutex> lock(m_mutex);
             if (!m_active || !m_session || !m_api.GetGpuExtension)
             {
-                if (targetSessionId != 0 && (targetSessionId == m_lastStoppedSessionId || m_lastStoppedSessionId != 0))
+                if (targetSessionId == 0)
                 {
-                    ++m_hostLateAfterSessionStop;
-                    return kCAProfilerGpuStatusLateAfterSessionStop;
+                    return kCAProfilerGpuStatusUnavailable;
                 }
-                if (targetSessionId != 0)
+                if (input.sessionId != targetSessionId)
                 {
                     ++m_hostCrossSession;
                     return kCAProfilerGpuStatusCrossSession;
                 }
-                return kCAProfilerGpuStatusUnavailable;
+                if (WasSessionStoppedByThisHostLocked(targetSessionId))
+                {
+                    ++m_hostLateAfterSessionStop;
+                    return kCAProfilerGpuStatusLateAfterSessionStop;
+                }
+                ++m_hostCrossSession;
+                return kCAProfilerGpuStatusCrossSession;
             }
             const CAProfilerGpuExtensionV1* ext = m_api.GetGpuExtension(kCAProfilerGpuExtensionVersion);
             if (!ext || !ext->RecordCalibration)
@@ -390,6 +400,25 @@ namespace caprof
         std::mutex& Mutex() const noexcept { return m_mutex; }
 
     private:
+        void RecordStoppedSessionLocked(uint64_t sid)
+        {
+            if (sid == 0) return;
+            if (m_stoppedSessionIds.size() >= 64u)
+            {
+                m_stoppedSessionIds.erase(m_stoppedSessionIds.begin());
+            }
+            m_stoppedSessionIds.push_back(sid);
+        }
+
+        bool WasSessionStoppedByThisHostLocked(uint64_t sid) const noexcept
+        {
+            for (uint64_t s : m_stoppedSessionIds)
+            {
+                if (s == sid) return true;
+            }
+            return false;
+        }
+
         mutable std::mutex m_mutex;
 #if defined(_WIN32)
         HMODULE m_module = nullptr;
@@ -398,7 +427,7 @@ namespace caprof
         CAProfilerBuiltinSession m_session = nullptr;
         IRuntime* m_runtime = nullptr;
         uint64_t m_sessionId = 0;
-        uint64_t m_lastStoppedSessionId = 0;
+        std::vector<uint64_t> m_stoppedSessionIds;
         uint64_t m_hostLateAfterSessionStop = 0;
         uint64_t m_hostCrossSession = 0;
         bool m_active = false;

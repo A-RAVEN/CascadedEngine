@@ -115,9 +115,9 @@ public:
 	bool StopCapture(uint32_t timeoutMs) override
 	{
 		std::lock_guard<std::mutex> lock(m_mutex);
-		if (!m_host.IsActive())
+		if (!m_host.IsActive() || m_pendingStop)
 		{
-			m_lastError = "No active profiler capture";
+			m_lastError = m_pendingStop ? "Profiler capture stop is already pending" : "No active profiler capture";
 			return false;
 		}
 		m_host.RequestStopAdmissionOnly();

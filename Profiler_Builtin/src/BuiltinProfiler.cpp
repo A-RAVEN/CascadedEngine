@@ -16,6 +16,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace
@@ -218,7 +219,7 @@ namespace
         // Preallocated slices owned by the session arena (single-writer per active thread).
         ActiveFrame* stack = nullptr;
         uint32_t stackCap = 0;
-        uint32_t stackDepth = 0;
+        std::atomic<uint32_t> stackDepth{0};
 
         ZoneRecord* zones = nullptr;
         uint32_t zoneCap = 0;
@@ -347,7 +348,8 @@ namespace
         {
             ThreadSlot* slot = AcquireThreadSlot();
             if (!slot) return false;
-            if (slot->stackDepth >= slot->stackCap)
+            uint32_t const depth = slot->stackDepth.load(std::memory_order_relaxed);
+            if (depth >= slot->stackCap)
             {
                 m_dropStackOverflow.fetch_add(1, std::memory_order_relaxed);
                 return false;
@@ -359,11 +361,11 @@ namespace
             }
             uint64_t const nowNs = QueryQpcNowNs(m_clockFreqHz);
             uint64_t const eventId = (uint64_t(slot->threadIndex + 1u) << 40) | (++slot->localEventSeq);
-            uint64_t const parentId = slot->stackDepth > 0
-                ? slot->stack[slot->stackDepth - 1u].eventId
+            uint64_t const parentId = depth > 0
+                ? slot->stack[depth - 1u].eventId
                 : 0ull;
             ++slot->zoneReserved;
-            slot->stack[slot->stackDepth++] = ActiveFrame{
+            slot->stack[depth] = ActiveFrame{
                 eventId,
                 parentId,
                 id,
@@ -372,14 +374,18 @@ namespace
                 0u,
                 0u,
             };
+            slot->stackDepth.store(depth + 1u, std::memory_order_release);
             return true;
         }
 
         void End() noexcept override
         {
             ThreadSlot* slot = FastThreadSlot();
-            if (!slot || slot->stackDepth == 0) return;
-            ActiveFrame const frame = slot->stack[--slot->stackDepth];
+            if (!slot) return;
+            uint32_t const depth = slot->stackDepth.load(std::memory_order_relaxed);
+            if (depth == 0) return;
+            ActiveFrame const frame = slot->stack[depth - 1u];
+            slot->stackDepth.store(depth - 1u, std::memory_order_release);
             uint64_t const endNs = QueryQpcNowNs(m_clockFreqHz);
             uint32_t const idx = slot->zoneCommitted.load(std::memory_order_relaxed);
             if (idx < slot->zoneCap)
@@ -579,7 +585,7 @@ namespace
             {
                 for (uint32_t i = 0; i < threadsUsed; ++i)
                 {
-                    unfinishedFrames += m_threads[i].stackDepth;
+                    unfinishedFrames += m_threads[i].stackDepth.load(std::memory_order_acquire);
                 }
                 if (unfinishedFrames > 0)
                 {
@@ -640,6 +646,24 @@ namespace
                 if (a.threadIndex != b.threadIndex) return a.threadIndex < b.threadIndex;
                 return a.seq < b.seq;
             });
+            // Mark completed children whose parent was dropped or unfinished on Drain timeout
+            // so sealed CAPF files remain structurally valid (lossy, never E_CAPF_DANGLING_REF).
+            if (!allZones.empty())
+            {
+                std::unordered_set<uint64_t> presentEventIds;
+                presentEventIds.reserve(allZones.size() * 2u);
+                for (const auto& z : allZones)
+                {
+                    presentEventIds.insert(z.eventId);
+                }
+                for (auto& z : allZones)
+                {
+                    if (z.parentEventId != 0 && presentEventIds.find(z.parentEventId) == presentEventIds.end())
+                    {
+                        z.flags |= kZoneFlagIncompleteParent;
+                    }
+                }
+            }
             std::vector<uint8_t> secZones;
             if (!allZones.empty())
             {

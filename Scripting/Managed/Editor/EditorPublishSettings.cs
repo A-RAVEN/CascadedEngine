@@ -559,7 +559,7 @@ namespace Scripting.Managed.Editor
                 errors.Add($"{label} '{text}' 不能包含路径字符");
                 return false;
             }
-            if (text.IndexOfAny(new[] { '<', '>', '"', '|', '?' }) >= 0)
+            if (text.IndexOfAny(new[] { '<', '>', '"', '|', '?', '[', ']' }) >= 0)
             {
                 errors.Add($"{label} '{text}' 包含非法字符");
                 return false;

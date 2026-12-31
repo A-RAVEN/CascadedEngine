@@ -835,6 +835,12 @@ def _is_forbidden_editor_name(name: str) -> bool:
     return any(bad in low for bad in FORBIDDEN_NAME_SUBSTRINGS)
 
 
+def _wildcard_star_match(text: str, pattern: str) -> bool:
+    """Strict '*'-only wildcard match (matches C# EditorPublishSettings.WildcardMatch semantics)."""
+    regex = "^" + re.escape(pattern).replace(r"\*", ".*") + "$"
+    return re.match(regex, text) is not None
+
+
 def _matches_assembly_pattern(candidate_name: str, pattern: str) -> bool:
     """Case-insensitive match against both assembly stem and filename.dll (exact or '*' wildcard)."""
     pat = pattern.strip().lower()
@@ -843,7 +849,7 @@ def _matches_assembly_pattern(candidate_name: str, pattern: str) -> bool:
     cand = candidate_name.strip().lower()
     stem = cand[:-4] if cand.endswith(".dll") else cand
     pat_stem = pat[:-4] if pat.endswith(".dll") else pat
-    return fnmatch.fnmatchcase(stem, pat_stem) or fnmatch.fnmatchcase(cand, pat)
+    return _wildcard_star_match(stem, pat_stem) or _wildcard_star_match(cand, pat)
 
 
 def _validate_rule_entry(raw: object, label: str, *, allow_wildcard: bool) -> str | None:
@@ -856,8 +862,8 @@ def _validate_rule_entry(raw: object, label: str, *, allow_wildcard: bool) -> st
         return f"E_PUBLISH_RULE: {label} '{text}' must not contain control characters"
     if "/" in text or "\\" in text or ":" in text or ".." in text:
         return f"E_PUBLISH_RULE: {label} '{text}' must not contain path separators or '..'"
-    if any(ch in '<>"|?' for ch in text):
-        return f"E_PUBLISH_RULE: {label} '{text}' contains illegal filename characters"
+    if any(ch in '<>"|?[]' for ch in text):
+        return f"E_PUBLISH_RULE: {label} '{text}' contains illegal filename or glob-class characters"
     if not allow_wildcard and "*" in text:
         return f"E_PUBLISH_RULE: {label} '{text}' does not support wildcards"
     if allow_wildcard and text.replace("*", "").replace(".", "").strip() == "":
@@ -1227,7 +1233,7 @@ def _collect_deps_json_references(deps_path: Path) -> list[str]:
                     for dep_name in deps.keys():
                         if isinstance(dep_name, str) and dep_name.strip():
                             names.add(dep_name.strip())
-                for section in ("runtime", "native", "runtimeTargets"):
+                for section in ("runtime", "native", "runtimeTargets", "resources", "compile"):
                     assets = pkg_info.get(section)
                     if isinstance(assets, dict):
                         for asset_path in assets.keys():

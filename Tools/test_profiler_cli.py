@@ -553,6 +553,29 @@ def test_p5_gpu_correlation_and_calibration(scratch: Path) -> None:
     r_dup = run_cli(["validate", str(capf_dup), "--json"])
     require(r_dup.returncode == 4 and "E_CAPF_DUP_GPU_SUBMISSION" in r_dup.stdout, f"Duplicate GPU submission must fail rc=4: {r_dup.stdout}")
 
+    # Negative projected CPU timestamp -> must NOT emit negative CPU timestamp; mark calibration_domain_mismatch
+    neg_passes = [{"executionIndex": 0, "passType": 0, "originalPassIndex": 0, "queueType": 1, "gpuBeginNs": 1_000_000, "gpuEndNs": 1_500_000, "name": "PreEpochPass"}]
+    neg_execs = [dict(gpu_execs[0], passCount=1)]
+    capf_neg = scratch / "p5_gpu_neg_proj.capf"
+    _pack_v11_gpu_capf(capf_neg, session_id=sid, origin_ns=origin, gpu_execs=neg_execs, gpu_passes=neg_passes,
+                       gpu_calibs=gpu_calibs[:1], gpu_stats=(1, 1, 1, 1, 0, 0, 0, 0, 0, 0))
+    r_neg = run_cli(["summary", str(capf_neg), "--json"])
+    require(r_neg.returncode == 0, f"neg_proj summary failed: {r_neg.stdout}")
+    sn = json.loads(r_neg.stdout)["gpu"]["executions"][0]
+    require(sn["allPassesCalibrated"] is False and sn["passes"][0]["alignmentStatus"] == "calibration_domain_mismatch" and sn["passes"][0]["projectedCpuBeginNs"] is None,
+            f"Negative projected CPU timestamp must be rejected as calibration_domain_mismatch: {sn}")
+
+    # Corrupt v1.1: inconsistent firstPassIndex/passCount ownership
+    bad_slice_execs = [
+        dict(gpu_execs[0], firstPassIndex=0, passCount=1),
+        dict(gpu_execs[1], firstPassIndex=0, passCount=1),
+    ]
+    capf_own = scratch / "p5_gpu_bad_own.capf"
+    _pack_v11_gpu_capf(capf_own, session_id=sid, origin_ns=origin, gpu_execs=bad_slice_execs, gpu_passes=gpu_passes[:1],
+                       gpu_calibs=gpu_calibs[:1], gpu_stats=(2, 1, 1, 2, 0, 0, 0, 0, 0, 0))
+    r_own = run_cli(["validate", str(capf_own), "--json"])
+    require(r_own.returncode == 4 and "E_CAPF_PASS_OWNERSHIP" in r_own.stdout, f"Mismatched GPU pass ownership must fail rc=4: {r_own.stdout}")
+
     print("[PASS] 4. CAPF v1.1 GPU correlation, calibrated union!=sum, expired/uncalibrated/failed & strict drop verified")
 
 
@@ -674,6 +697,22 @@ def test_e2e_builtin_profiler(build_dir: Path, scratch: Path) -> None:
             require(r_gh.returncode == 0, f"Real {backend} GPU HTML export failed:\n{r_gh.stdout}\n{r_gh.stderr}")
             calibs = gs["gpu"]["calibrations"]
             print(f"[PASS] E2E 5/5 ({backend}): CAPF v1.1 execs={gs['totals']['gpuExecutions']}, passes={gs['totals']['gpuPasses']}, calibs={[(c['queue'], c['valid'], c['unavailableReason']) for c in calibs]}")
+
+    # 6. P4 Drain-timeout sealed CAPF with completed child inside unfinished parent must validate as lossy (rc=0, --strict rc=3, NEVER rc=4!)
+    prof_tests_exe = build_dir / "bin" / "ProfilerTests.exe"
+    if prof_tests_exe.is_file():
+        timeout_capf = scratch / "real_drain_timeout.capf"
+        t_env = dict(env)
+        t_env["CASCADED_PROF_TIMEOUT_OUT"] = str(timeout_capf)
+        r_pt = subprocess.run([str(prof_tests_exe)], cwd=str(build_dir / "bin"), env=t_env, capture_output=True, text=True, timeout=30)
+        require(r_pt.returncode == 0 and timeout_capf.is_file(), f"ProfilerTests timeout CAPF generation failed: rc={r_pt.returncode}")
+        r_tv = run_cli(["validate", str(timeout_capf), "--json"])
+        require(r_tv.returncode == 0, f"Drain-timeout CAPF with completed child in unfinished parent must NOT be corrupt (got rc={r_tv.returncode}): {r_tv.stdout}")
+        tv = json.loads(r_tv.stdout)
+        require(tv["loss"]["drainedCleanly"] is False and tv["loss"]["incompleteZones"] >= 1, f"Expected incompleteZones>=1 in timeout trace: {tv['loss']}")
+        r_ts = run_cli(["validate", str(timeout_capf), "--strict", "--json"])
+        require(r_ts.returncode == 3, f"Drain-timeout CAPF must be rejected by --strict (rc=3), got {r_ts.returncode}")
+        print(f"[PASS] E2E 6/6: Drain-timeout trace with nested child validates lossy (rc=0, --strict rc=3, incompleteZones={tv['loss']['incompleteZones']})")
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -56,7 +56,7 @@ namespace graphics_backend
 	{
 	public:
 		std::string ProjectImportError() const override { return m_ShaderImporter.LastError(); }
-		RenderBackend_Vulkan() : ShaderLibraryMounts("vulkan") {}
+		RenderBackend_Vulkan();
 		~RenderBackend_Vulkan();
 		void Init(cacore::IModuleManager* pModuleManager);
 		gpu_memory::Snapshot CaptureMemory(gpu_memory::Mode mode, std::string_view phase) noexcept override;

@@ -1242,13 +1242,6 @@ namespace thread_management
             TaskNode* node = nullptr;
             while (!node)
             {
-#if CA_PROFILE_ENABLED
-                bool const profilingWait = (caprof::Active() != nullptr);
-#else
-                bool const profilingWait = false;
-#endif
-                CA_PROFILE_SCOPE("Worker queue wait");
-                castl::unique_lock lock(m_WorkerMutex);
                 auto ready = [&] {
                     if (!m_OwningManager->IsRunning() ||
                         (scheduler ? scheduler->IsFinished() : m_Stop))
@@ -1271,17 +1264,29 @@ namespace thread_management
 #endif
                     return false;
                 };
+#if CA_PROFILE_ENABLED
+                bool const profilingWait = (caprof::Active() != nullptr);
+#else
+                bool const profilingWait = false;
+#endif
+                // Unbounded wait when profiler is OFF happens OUTSIDE CA_PROFILE_SCOPE so a concurrent
+                // Start("builtin") can never race into an active scope stuck in unbounded CV wait (zero TOCTOU).
                 if (!profilingWait)
                 {
+                    castl::unique_lock lock(m_WorkerMutex);
                     m_WorkerConditionalVariable.wait(lock, ready);
                     break;
                 }
-                while (!m_WorkerConditionalVariable.wait_for(lock, std::chrono::milliseconds(5), ready))
                 {
+                    CA_PROFILE_SCOPE("Worker queue wait");
+                    castl::unique_lock lock(m_WorkerMutex);
+                    while (!m_WorkerConditionalVariable.wait_for(lock, std::chrono::milliseconds(5), ready))
+                    {
 #if CA_PROFILE_ENABLED
-                    if (caprof::Active() == nullptr)
-                        break;
+                        if (caprof::Active() == nullptr)
+                            break;
 #endif
+                    }
                 }
                 if (node || !m_OwningManager->IsRunning() || (scheduler ? scheduler->IsFinished() : m_Stop))
                     break;

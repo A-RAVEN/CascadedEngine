@@ -864,26 +864,35 @@ namespace
         REQUIRE(stressStats.dropAsyncBudget > 0u);
         REQUIRE(::GetModuleHandleW(L"Profiler_Builtin.dll") == nullptr);
 
-        // C. Drain-timeout safety retention: worker holds open scope past Drain(30ms)
+        // C. Drain-timeout safety retention: worker holds open parent past Drain(30ms) with a completed child inside it.
         {
             BuiltinProfilerHost timeoutHost;
             REQUIRE(timeoutHost.Start(&separate, dllPath, &budget, err));
-            auto mHold = separate.RegisterMarker({"HeldScope", "C++", "TimeoutTest", __FILE__, __LINE__});
-            REQUIRE(mHold != 0);
+            auto mHold = separate.RegisterMarker({"HeldParentScope", "C++", "TimeoutTest", __FILE__, __LINE__});
+            auto mChildDone = separate.RegisterMarker({"CompletedChildInHeldParent", "C++", "TimeoutTest", __FILE__, __LINE__});
+            REQUIRE(mHold != 0 && mChildDone != 0);
             std::latch entered(1);
             std::latch release(1);
             std::thread holder([&]() {
                 Token tok = separate.BeginScope(mHold);
                 REQUIRE(tok != 0);
+                Token child = separate.BeginScope(mChildDone);
+                REQUIRE(child != 0 && separate.EndScope(child));
                 entered.count_down();
                 release.wait();
                 REQUIRE(separate.EndScope(tok));
             });
             entered.wait();
+            std::string timeoutOut = pTimeout;
+            if (const char* envTimeout = std::getenv("CASCADED_PROF_TIMEOUT_OUT"); envTimeout && *envTimeout)
+            {
+                timeoutOut = envTimeout;
+            }
             CAProfilerBuiltinStats tStats{};
-            bool ok = timeoutHost.StopAndUnload(pTimeout, 30u, &tStats, err);
+            bool ok = timeoutHost.StopAndUnload(timeoutOut, 30u, &tStats, err);
             REQUIRE(!ok);
             REQUIRE(tStats.drainedCleanly == 0u && tStats.outstandingAtStop >= 1u);
+            REQUIRE(tStats.zoneCount >= 1u && tStats.dropIncompleteParent >= 1u);
             REQUIRE(timeoutHost.HasRetainedTimeoutSession());
             // DLL MUST remain loaded while worker still holds its scope!
             REQUIRE(::GetModuleHandleW(L"Profiler_Builtin.dll") != nullptr);
@@ -1005,8 +1014,8 @@ namespace
         REQUIRE(stats1.drainedCleanly == 1u && stats1.usedBytes <= budget.maxBytes);
         REQUIRE(::GetModuleHandleW(L"Profiler_Builtin.dll") == nullptr);
 
-        // CRITICAL HOST-GATING TEST: submit late GPU execution AFTER FreeLibrary!
-        // Host MUST reject safely without dereferencing any unloaded DLL pointer.
+        // CRITICAL HOST-GATING TEST: submit late GPU execution AND foreign session AFTER FreeLibrary!
+        // Host MUST distinguish stopped-by-this-host (LateAfterSessionStop) vs unknown foreign session (CrossSession).
         CAProfilerGpuExecutionInput late{};
         late.structSize = sizeof(late);
         late.sessionId = sid1;
@@ -1014,8 +1023,11 @@ namespace
         late.backendGeneration = 7u;
         late.submissionId = 3ull;
         REQUIRE(host.SubmitGpuExecution(sid1, late) == kCAProfilerGpuStatusLateAfterSessionStop);
-        REQUIRE(host.HostGpuRejections().lateAfterSessionStop >= 1u);
-        REQUIRE(host.HostGpuRejections().crossSession >= 1u);
+        CAProfilerGpuExecutionInput foreignAfterStop = late;
+        foreignAfterStop.sessionId = sid1 ^ 0xDEADBEEF12345678ull;
+        REQUIRE(host.SubmitGpuExecution(foreignAfterStop.sessionId, foreignAfterStop) == kCAProfilerGpuStatusCrossSession);
+        REQUIRE(host.HostGpuRejections().lateAfterSessionStop == 1u);
+        REQUIRE(host.HostGpuRejections().crossSession == 2u);
 
         // Tight budget GPU overflow test
         CAProfilerBuiltinBudget tight{};

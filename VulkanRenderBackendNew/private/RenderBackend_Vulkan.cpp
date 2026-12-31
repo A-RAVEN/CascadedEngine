@@ -1466,15 +1466,16 @@ namespace graphics_backend
 		}
 	}
 
+	RenderBackend_Vulkan::RenderBackend_Vulkan()
+		: ShaderLibraryMounts("vulkan")
+		, m_BackendGeneration(s_VulkanBackendGeneration.fetch_add(1u, std::memory_order_relaxed) + 1u)
+	{
+	}
+
 	GPUBackendIdentity RenderBackend_Vulkan::GetBackendIdentity() const
 	{
 		GPUBackendIdentity id{};
 		id.instanceId = reinterpret_cast<uint64_t>(this);
-		if (m_BackendGeneration == 0)
-		{
-			const_cast<RenderBackend_Vulkan*>(this)->m_BackendGeneration =
-				s_VulkanBackendGeneration.fetch_add(1u, std::memory_order_relaxed) + 1u;
-		}
 		id.generation = m_BackendGeneration;
 		id.backendName = "vulkan";
 		return id;

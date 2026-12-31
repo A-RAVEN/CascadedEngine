@@ -363,6 +363,11 @@ namespace graphics_backend
 		*ppAdapter = adapter.Detach();
 	}
 
+	namespace
+	{
+		std::atomic<uint32_t> s_D3D12BackendGeneration{ 0 };
+	}
+
 	RenderBackend_D3D12::RenderBackend_D3D12() :
 		ShaderLibraryMounts("d3d12"), m_PendingInitializeObjects()
 		, m_MemoryManager(this)
@@ -372,6 +377,7 @@ namespace graphics_backend
 		, p_ResourceImporter(nullptr)
 		, p_ResourceManager(nullptr)
 		, m_GPUFrameManager(this)
+		, m_BackendGeneration(s_D3D12BackendGeneration.fetch_add(1u, std::memory_order_relaxed) + 1u)
 	{
 	}
 
@@ -1037,8 +1043,6 @@ namespace graphics_backend
 
 	namespace
 	{
-		std::atomic<uint32_t> s_D3D12BackendGeneration{ 0 };
-
 		uint64_t D3D12TicksToNanoseconds(uint64_t ticks, uint64_t frequency) noexcept
 		{
 			if (frequency == 0) return 0;
@@ -1052,11 +1056,6 @@ namespace graphics_backend
 	{
 		GPUBackendIdentity id{};
 		id.instanceId = reinterpret_cast<uint64_t>(this);
-		if (m_BackendGeneration == 0)
-		{
-			const_cast<RenderBackend_D3D12*>(this)->m_BackendGeneration =
-				s_D3D12BackendGeneration.fetch_add(1u, std::memory_order_relaxed) + 1u;
-		}
 		id.generation = m_BackendGeneration;
 		id.backendName = "d3d12";
 		return id;

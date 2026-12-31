@@ -459,11 +459,29 @@ def parse_capf(path: Path) -> dict[str, Any]:
         if pos != end:
             raise CapfFormatError("E_CAPF_SECTION_TRAILING", f"GPU_PASSES section has {end - pos} trailing bytes")
 
+    claimed_passes: dict[int, int] = defaultdict(int)
+    for p in gpu_passes:
+        claimed_passes[p["executionIndex"]] += 1
+
     for e in gpu_executions:
-        if e["firstPassIndex"] + e["passCount"] > len(gpu_passes):
+        ex_idx = e["executionIndex"]
+        first_p = e["firstPassIndex"]
+        p_cnt = e["passCount"]
+        if first_p + p_cnt > len(gpu_passes):
             raise CapfFormatError(
                 "E_CAPF_DANGLING_REF",
-                f"GPU_EXECUTIONS[{e['executionIndex']}] pass range exceeds GPU_PASSES ({len(gpu_passes)})",
+                f"GPU_EXECUTIONS[{ex_idx}] pass range exceeds GPU_PASSES ({len(gpu_passes)})",
+            )
+        for pi in range(first_p, first_p + p_cnt):
+            if gpu_passes[pi]["executionIndex"] != ex_idx:
+                raise CapfFormatError(
+                    "E_CAPF_PASS_OWNERSHIP",
+                    f"GPU_EXECUTIONS[{ex_idx}] slice contains GPU_PASSES[{pi}] owned by execution {gpu_passes[pi]['executionIndex']}",
+                )
+        if claimed_passes.get(ex_idx, 0) != p_cnt:
+            raise CapfFormatError(
+                "E_CAPF_PASS_OWNERSHIP",
+                f"GPU_EXECUTIONS[{ex_idx}] passCount={p_cnt} != actual referenced passes {claimed_passes.get(ex_idx, 0)}",
             )
 
     gpu_calibrations: list[dict[str, Any]] = []
@@ -810,13 +828,25 @@ def summarize_capf(doc: dict[str, Any], source_path: str = "") -> dict[str, Any]
             if calib is not None:
                 proj_b = calib["cpuTimestampNs"] + (p["gpuBeginNs"] - calib["gpuTimestampNs"])
                 proj_e = calib["cpuTimestampNs"] + (p["gpuEndNs"] - calib["gpuTimestampNs"])
-                projected_intervals_all.append((proj_b, proj_e))
-                aligned = True
-                max_dev = calib["maxDeviationNs"]
-                cal_cpu = str(calib["cpuTimestampNs"])
-                cal_gpu = str(calib["gpuTimestampNs"])
-                cal_rb = str(calib["validRangeBeginCpuNs"])
-                cal_re = str(calib["validRangeEndCpuNs"])
+                if proj_b < 0 or proj_e < 0:
+                    all_passes_calibrated = False
+                    align_reason = "calibration_domain_mismatch"
+                    proj_b = None
+                    proj_e = None
+                    aligned = False
+                    max_dev = None
+                    cal_cpu = None
+                    cal_gpu = None
+                    cal_rb = None
+                    cal_re = None
+                else:
+                    projected_intervals_all.append((proj_b, proj_e))
+                    aligned = True
+                    max_dev = calib["maxDeviationNs"]
+                    cal_cpu = str(calib["cpuTimestampNs"])
+                    cal_gpu = str(calib["gpuTimestampNs"])
+                    cal_rb = str(calib["validRangeBeginCpuNs"])
+                    cal_re = str(calib["validRangeEndCpuNs"])
             else:
                 all_passes_calibrated = False
                 proj_b = None
