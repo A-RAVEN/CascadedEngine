@@ -838,7 +838,7 @@ def test_output_guards(work: Path) -> None:
     require(rc8 == 0, f"--backend d3d12 without --default-backend failed rc={rc8}:\n{stdout8}\n{stderr8}")
     d3d_mf = json.loads((d3d_out / "PlayerManifest.json").read_text(encoding="utf-8"))
     require(d3d_mf.get("defaultBackend") == "d3d12", f"d3d12 manifest backend mismatch: {d3d_mf}")
-    require((d3d_out / "D3D12RenderBackend.DLL").is_file() and not (d3d_out / "VulkanRenderBackendNew.DLL").is_file(),
+    require((d3d_out / "D3D12RenderBackend.dll").is_file() and not (d3d_out / "VulkanRenderBackend.dll").is_file(),
             "d3d12 single-backend export DLL set mismatch")
     require(d3d_mf.get("fullscreen") is False, f"--no-fullscreen must override publish.fullscreen=true: {d3d_mf}")
 
