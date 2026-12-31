@@ -115,6 +115,7 @@ internal static class EditorPublishSettingsTests
             "  \"defaultScene\": \"Scenes/Main.scene\",\n" +
             "  \"packages\": [\"Audio\"],\n" +
             "  \"artifactCache\": { \"push\": false, \"localDir\": \".cascaded/ddc\" },\n" +
+            "  \"publish\": { \"futurePluginFlag\": { \"enabled\": true } },\n" +
             "  \"customUnknown\": { \"nested\": [1, 2, { \"k\": \"保留值\" }] }\n" +
             "}\n";
         WriteUtf8(manifestPath, manifest);
@@ -163,6 +164,8 @@ internal static class EditorPublishSettingsTests
             Require(unknown.GetArrayLength() == 3 && unknown[0].GetInt32() == 1 &&
                     unknown[2].GetProperty("k").GetString() == "保留值", "unknown keys not preserved");
             var publish = r.GetProperty("publish");
+            Require(publish.GetProperty("futurePluginFlag").GetProperty("enabled").GetBoolean(),
+                "unknown keys nested inside publish must be preserved");
             Require(publish.GetProperty("title").GetString() == "我的游戏", "publish.title roundtrip");
             Require(publish.GetProperty("windowWidth").GetInt32() == 1920 &&
                     publish.GetProperty("windowHeight").GetInt32() == 1080, "publish dimensions roundtrip");
@@ -418,6 +421,32 @@ internal static class EditorPublishSettingsTests
         string[] logs = ImGuiEditorShell.DrainExportLogsForTest();
         Require(logs.Length >= 1 && logs[^1].Contains("[导出成功]", StringComparison.Ordinal),
             "export log queue missing final success line");
+
+        // 3) Export must be rejected during active Play mode.
+        var playScene = Scripting.Managed.Scene.Scene.Create("PlayExportGuard");
+        lock (ImGuiEditorShell.Document)
+        {
+            ImGuiEditorShell.Document.Play.Request(playScene, "Scenes/PlayExportGuard.scene");
+        }
+        try
+        {
+            Require(ImGuiEditorShell.Document.Play.Busy, "Play mode did not activate for export guard test");
+            var playRes = ImGuiEditorShell.RunStandaloneExportAsync(
+                project, Path.Combine(scratch, "PlayBlockedOut"), backend: "vulkan", buildDirOverride: buildDir)
+                .GetAwaiter().GetResult();
+            Require(!playRes.Success && playRes.Status.Contains("试玩运行期间", StringComparison.Ordinal),
+                "export during Play must be rejected: " + playRes.Status);
+            Require(!ImGuiEditorShell.IsStandaloneExportRunning, "export flag stuck after Play rejection");
+            Require(!Directory.Exists(Path.Combine(scratch, "PlayBlockedOut")), "rejected Play export created output dir");
+            _ = ImGuiEditorShell.DrainExportLogsForTest();
+        }
+        finally
+        {
+            lock (ImGuiEditorShell.Document)
+            {
+                ImGuiEditorShell.Document.Play.Finish();
+            }
+        }
         Require(logs.Any(l => l.Contains("[导出进度", StringComparison.Ordinal)),
             "export log queue missing streamed EXPORT_PROGRESS lines");
     }

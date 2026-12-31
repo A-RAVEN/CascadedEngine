@@ -446,6 +446,41 @@ def test_closure_unit(work: Path) -> None:
         require(errs and any(args[3] in e for e in errs),
                 f"missing seed {args!r} must fail closed, got {errs}")
 
+    # Adversarial markup cases: CSS comment with ../ ref & in-root missing ../ ref must NOT trigger escape;
+    # bare CSS @import "Theme.rcss" MUST trace Theme.rcss and its transitive textures.
+    markup_proj = work / "MarkupAdvProj"
+    build_fixture(markup_proj)
+    m_assets = markup_proj / "CAAssets"
+    write_text(
+        m_assets / "UI" / "styles" / "Style.rcss",
+        '/* legacy: background: url("../removed.tex"); */\n'
+        '@import "Theme.rcss";\n'
+        '@font-face { font-family: "Ui"; src: url("../../Fonts/Ui.ttf"); }\n'
+        '.ghost { background: url("../not-existing.tex"); }\n'
+        '.panel { decorator: image(url("Images/Panel.tex?v=2#top")); }\n',
+    )
+    write_text(
+        m_assets / "UI" / "styles" / "Theme.rcss",
+        '.accent { background: url("../../Images/ThemeAccent.tex"); }\n',
+    )
+    write_bytes(m_assets / "Images" / "ThemeAccent.tex", b"CATX-ACCENT")
+    m_reach, _m_seeds, m_errs = ex.compute_reachable_assets(
+        markup_proj, m_assets, "Scenes/Main.scene", [], ["UI/"], ["vulkan"]
+    )
+    require(m_errs == [], f"in-root ../ comment/missing ref must not trigger escape: {m_errs}")
+    require("UI/styles/Theme.rcss" in m_reach and "Images/ThemeAccent.tex" in m_reach,
+            f"CSS @import transitive assets missing from closure: {sorted(m_reach)}")
+    # True escape beyond CAAssets/ root must still fail closed.
+    write_text(
+        m_assets / "UI" / "styles" / "Theme.rcss",
+        '.bad { background: url("../../../secret.tex"); }\n',
+    )
+    _mr2, _ms2, m_errs2 = ex.compute_reachable_assets(
+        markup_proj, m_assets, "Scenes/Main.scene", [], ["UI/"], ["vulkan"]
+    )
+    require(any("E_MARKUP_REF_ESCAPE" in e for e in m_errs2),
+            f"true ../ escape beyond CAAssets must fail with E_MARKUP_REF_ESCAPE, got {m_errs2}")
+
 
 def test_publish_priority_report_and_export(work: Path) -> None:
     project = work / "ExportProj"
@@ -784,6 +819,7 @@ def test_output_guards(work: Path) -> None:
         ({"outputDir": "/abs/out"}, "outputDir"),
         ({"alwaysInclude": ["../secret"]}, "alwaysInclude"),
         ({"includedScenes": ["Scenes/Missing.scene"]}, "includedScenes"),
+        ({"title": "Line1\nLine2"}, "control"),
     ]
     for patch, expected in cases:
         doc = json.loads(json.dumps(manifest))
@@ -791,6 +827,34 @@ def test_output_guards(work: Path) -> None:
         _settings, errs = ex.load_publish_settings(project, doc, assets, None)
         require(errs and any(expected in e for e in errs),
                 f"publish validation for {patch!r} should mention '{expected}', got {errs}")
+
+    # 7) CLI compatibility: --backend d3d12 without --default-backend must derive defaultBackend='d3d12'
+    #    (both with no 'publish' section and when 'publish' defaults to vulkan/all), and --no-fullscreen overrides publish.fullscreen=true.
+    d3d_out = work / "D3D12CompatOut"
+    rc8, stdout8, stderr8 = run_main([
+        "--project", str(project), "--output", str(d3d_out), "--build-dir", str(build_dir),
+        "--backend", "d3d12", "--no-fullscreen",
+    ])
+    require(rc8 == 0, f"--backend d3d12 without --default-backend failed rc={rc8}:\n{stdout8}\n{stderr8}")
+    d3d_mf = json.loads((d3d_out / "PlayerManifest.json").read_text(encoding="utf-8"))
+    require(d3d_mf.get("defaultBackend") == "d3d12", f"d3d12 manifest backend mismatch: {d3d_mf}")
+    require((d3d_out / "D3D12RenderBackend.DLL").is_file() and not (d3d_out / "VulkanRenderBackendNew.DLL").is_file(),
+            "d3d12 single-backend export DLL set mismatch")
+    require(d3d_mf.get("fullscreen") is False, f"--no-fullscreen must override publish.fullscreen=true: {d3d_mf}")
+
+    no_pub_proj = work / "NoPublishD3D12"
+    build_fixture(no_pub_proj)
+    no_pub_mf = json.loads((no_pub_proj / "EditorProject.json").read_text(encoding="utf-8"))
+    no_pub_mf.pop("publish", None)
+    write_json(no_pub_proj / "EditorProject.json", no_pub_mf)
+    no_pub_out = work / "NoPubD3D12Out"
+    rc9, stdout9, stderr9 = run_main([
+        "--project", str(no_pub_proj), "--output", str(no_pub_out), "--build-dir", str(build_dir),
+        "--backend", "d3d12",
+    ])
+    require(rc9 == 0, f"no-publish --backend d3d12 failed rc={rc9}:\n{stdout9}\n{stderr9}")
+    no_pub_out_mf = json.loads((no_pub_out / "PlayerManifest.json").read_text(encoding="utf-8"))
+    require(no_pub_out_mf.get("defaultBackend") == "d3d12", f"no-publish d3d12 defaultBackend mismatch: {no_pub_out_mf}")
 
 
 def main() -> int:

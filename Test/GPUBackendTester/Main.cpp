@@ -1523,6 +1523,8 @@ namespace
 		int button = 0;
 		int checkbox = 0;
 		int checkboxValue = 0;
+		int keyModifiers = -1;
+		int keyModifiersValid = 0;
 		int dragSourceActive = 0;
 		int dragDelivered = 0;
 		int dragInvalidRejected = 0;
@@ -1564,6 +1566,8 @@ namespace
 			else if (key == "button") out->button = std::atoi(value.c_str());
 			else if (key == "checkbox") out->checkbox = std::atoi(value.c_str());
 			else if (key == "checkboxValue") out->checkboxValue = std::atoi(value.c_str());
+			else if (key == "keyModifiers") out->keyModifiers = std::atoi(value.c_str());
+			else if (key == "keyModifiersValid") out->keyModifiersValid = std::atoi(value.c_str());
 			else if (key == "dragSourceActive") out->dragSourceActive = std::atoi(value.c_str());
 			else if (key == "dragDelivered") out->dragDelivered = std::atoi(value.c_str());
 			else if (key == "dragInvalidRejected") out->dragInvalidRejected = std::atoi(value.c_str());
@@ -1987,6 +1991,53 @@ void TestImGuiBinding(TestContext& ctx)
 	};
 	verifyDragDropDelivery(20, "dragdrop", "中文载荷_UTF8");
 	verifyDragDropDelivery(30, "dragdrop_empty", "-");
+
+	// ---- ED-10 任务 5.2：验证 IImGui::KeyModifiers() 跨 FFI 修饰键位掩码边界（0 / Ctrl / Ctrl+Shift / Alt / 归零）----
+	{
+		if (frame0.reading.keyModifiersValid != 1 || frame0.reading.keyModifiers != 0)
+		{
+			fail("E_IMGUI_KEYMOD", "无修饰键帧 KeyModifiers 读数非法：keyModifiers=" +
+			                           std::to_string(frame0.reading.keyModifiers) +
+			                           " valid=" + std::to_string(frame0.reading.keyModifiersValid));
+		}
+		auto& io = ImGui::GetIO();
+		io.AddKeyEvent(ImGuiMod_Ctrl, true);
+		io.AddKeyEvent(ImGuiKey_LeftCtrl, true);
+		FrameResult const modCtrl = stepFrame(40, "button", false, ImVec2(0.0f, 0.0f), -1, false);
+		if (modCtrl.reading.keyModifiersValid != 1 || modCtrl.reading.keyModifiers != 1)
+		{
+			fail("E_IMGUI_KEYMOD", "Ctrl 按下帧 KeyModifiers 应为 1，实际 " +
+			                           std::to_string(modCtrl.reading.keyModifiers));
+		}
+		io.AddKeyEvent(ImGuiMod_Shift, true);
+		io.AddKeyEvent(ImGuiKey_LeftShift, true);
+		FrameResult const modCtrlShift = stepFrame(41, "button", false, ImVec2(0.0f, 0.0f), -1, false);
+		if (modCtrlShift.reading.keyModifiersValid != 1 || modCtrlShift.reading.keyModifiers != 3)
+		{
+			fail("E_IMGUI_KEYMOD", "Ctrl+Shift 按下帧 KeyModifiers 应为 3，实际 " +
+			                           std::to_string(modCtrlShift.reading.keyModifiers));
+		}
+		io.AddKeyEvent(ImGuiMod_Ctrl, false);
+		io.AddKeyEvent(ImGuiKey_LeftCtrl, false);
+		io.AddKeyEvent(ImGuiMod_Shift, false);
+		io.AddKeyEvent(ImGuiKey_LeftShift, false);
+		io.AddKeyEvent(ImGuiMod_Alt, true);
+		io.AddKeyEvent(ImGuiKey_LeftAlt, true);
+		FrameResult const modAlt = stepFrame(42, "button", false, ImVec2(0.0f, 0.0f), -1, false);
+		if (modAlt.reading.keyModifiersValid != 1 || modAlt.reading.keyModifiers != 4)
+		{
+			fail("E_IMGUI_KEYMOD", "Alt 按下帧 KeyModifiers 应为 4，实际 " +
+			                           std::to_string(modAlt.reading.keyModifiers));
+		}
+		io.AddKeyEvent(ImGuiMod_Alt, false);
+		io.AddKeyEvent(ImGuiKey_LeftAlt, false);
+		FrameResult const modNone = stepFrame(43, "button", false, ImVec2(0.0f, 0.0f), -1, false);
+		if (modNone.reading.keyModifiersValid != 1 || modNone.reading.keyModifiers != 0)
+		{
+			fail("E_IMGUI_KEYMOD", "修饰键全释放后 KeyModifiers 应归零，实际 " +
+			                           std::to_string(modNone.reading.keyModifiers));
+		}
+	}
 
 	for (int extra = 8; extra < ctx.headlessFrames; ++extra)
 	{

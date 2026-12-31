@@ -1259,7 +1259,11 @@ internal sealed class EditorSceneDocument
         if (!anyChange) return false;
         CancelActivePreviewEditIfAny();
         var ops = new List<IUndoOperation>(plans.Count);
-        foreach (var plan in plans) ops.Add(ApplyReparentPlanAndCreateOp(plan));
+        foreach (var plan in plans)
+        {
+            if (plan.Unchanged) continue;
+            ops.Add(ApplyReparentPlanAndCreateOp(plan));
+        }
         choosingParent = false;
         ClearError();
         RecordTransaction(string.IsNullOrEmpty(normParent) ? "批量脱离父级" : "批量调整父子层级", ops);
@@ -1279,25 +1283,40 @@ internal sealed class EditorSceneDocument
         var ids = new List<string>(selectedOrder);
         if (ids.Count == 0) return false;
         if (dx == 0f && dy == 0f && dz == 0f) return false;
-        CancelActivePreviewEditIfAny();
-        var ops = new List<IUndoOperation>(ids.Count);
+        // Stage 1: pre-validate finiteness for every entity so overflow cannot partially mutate or corrupt JSON save.
+        var targets = new List<(Entity Entity, float3 BeforePos, float3 NextPos)>(ids.Count);
         foreach (string id in ids)
         {
             var entity = Instance.FindEntity(id);
             if (entity == null) continue;
+            var beforePos = entity.Transform != null ? entity.Transform.Position : SceneValues.Vec(0f, 0f, 0f);
+            float nx = beforePos.x + dx;
+            float ny = beforePos.y + dy;
+            float nz = beforePos.z + dz;
+            if (!float.IsFinite(nx) || !float.IsFinite(ny) || !float.IsFinite(nz))
+            {
+                ReportError("批量位移结果超出有限浮点范围");
+                return false;
+            }
+            targets.Add((entity, beforePos, SceneValues.Vec(nx, ny, nz)));
+        }
+        if (targets.Count == 0) return false;
+        CancelActivePreviewEditIfAny();
+        var ops = new List<IUndoOperation>(targets.Count);
+        foreach (var item in targets)
+        {
+            var entity = item.Entity;
             entity.Transform ??= Transform.Identity();
-            var beforePos = entity.Transform.Position;
             var rot = entity.Transform.Rotation;
             var scl = entity.Transform.Scale;
             string[] beforeOv = SceneUndoHelpers.SnapshotOverrides(entity);
-            var nextPos = SceneValues.Vec(beforePos.x + dx, beforePos.y + dy, beforePos.z + dz);
-            entity.Transform.Position = nextPos;
+            entity.Transform.Position = item.NextPos;
             if (entity.SceneInstance != null)
                 SceneInstancing.MarkOverride(entity, SceneInstanceOverrides.TransformPosition);
             string[] afterOv = SceneUndoHelpers.SnapshotOverrides(entity);
-            ops.Add(new TransformDeltaOp(GetScene, OnHistoryMutationApplied, id,
-                beforePos, rot, scl, beforeOv,
-                nextPos, rot, scl, afterOv));
+            ops.Add(new TransformDeltaOp(GetScene, OnHistoryMutationApplied, entity.Id,
+                item.BeforePos, rot, scl, beforeOv,
+                item.NextPos, rot, scl, afterOv));
         }
         if (ops.Count == 0) return false;
         componentInspector.Reset();

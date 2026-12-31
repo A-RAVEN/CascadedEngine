@@ -300,9 +300,12 @@ def load_publish_settings(
 
     if "title" in raw:
         if isinstance(raw["title"], str):
-            trimmed = raw["title"].strip()
-            if trimmed:
-                settings["title"] = trimmed
+            if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw["title"]):
+                errors.append("E_PUBLISH_CONFIG: publish.title must not contain control characters")
+            else:
+                trimmed = raw["title"].strip()
+                if trimmed:
+                    settings["title"] = trimmed
         else:
             errors.append("E_PUBLISH_CONFIG: publish.title must be a string")
 
@@ -409,6 +412,9 @@ def load_publish_settings(
 
 _MARKUP_ATTR_RE = re.compile(r"""\b(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
 _CSS_URL_RE = re.compile(r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']+))\s*\)""", re.IGNORECASE)
+_CSS_IMPORT_RE = re.compile(r"""@import\s+(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
+_CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 
 
 def _normalize_ref_against(base_dir_rel: str, raw: str) -> tuple[str | None, bool]:
@@ -576,12 +582,15 @@ def _resolve_cue_clips(
 def _scan_markup_refs(text: str, base_dir_rel: str, files_by_lower: dict[str, str]) -> tuple[set[str], list[str]]:
     refs: set[str] = set()
     errors: list[str] = []
+    stripped = _HTML_COMMENT_RE.sub("", _CSS_COMMENT_RE.sub("", text))
     raw_candidates: list[str] = []
-    for match in _MARKUP_ATTR_RE.finditer(text):
+    for match in _MARKUP_ATTR_RE.finditer(stripped):
         raw_candidates.append(match.group(1) if match.group(1) is not None else (match.group(2) or ""))
-    for match in _CSS_URL_RE.finditer(text):
+    for match in _CSS_URL_RE.finditer(stripped):
         value = next((g for g in match.groups() if g is not None), "")
         raw_candidates.append(value)
+    for match in _CSS_IMPORT_RE.finditer(stripped):
+        raw_candidates.append(match.group(1) if match.group(1) is not None else (match.group(2) or ""))
     for raw in raw_candidates:
         ref = raw.strip()
         if not ref:
@@ -599,12 +608,9 @@ def _scan_markup_refs(text: str, base_dir_rel: str, files_by_lower: dict[str, st
             continue
         if cur_rel is not None:
             resolved = files_by_lower.get(cur_rel.lower())
-        if resolved is None:
+        if resolved is None and base_dir_rel:
             root_rel, root_escaped = _normalize_ref_against("", ref)
-            if root_escaped:
-                errors.append(f"E_MARKUP_REF_ESCAPE: reference '{raw}' escapes CAAssets/")
-                continue
-            if root_rel is not None:
+            if not root_escaped and root_rel is not None:
                 resolved = files_by_lower.get(root_rel.lower())
         if resolved is not None:
             refs.add(resolved)
@@ -1179,6 +1185,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--width", type=int, default=None)
     parser.add_argument("--height", type=int, default=None)
     parser.add_argument("--fullscreen", action="store_true", help="Request borderless fullscreen (publish.fullscreen override)")
+    parser.add_argument("--no-fullscreen", action="store_true", help="Disable borderless fullscreen (publish.fullscreen override)")
     parser.add_argument("--prune-assets", action="store_true", help="Prune unreachable runtime assets via reference closure")
     parser.add_argument("--no-prune-assets", action="store_true", help="Disable publish.pruneAssets and copy all runtime assets")
     parser.add_argument("--include-scene", action="append", default=[], help="Additional root .scene (relative to CAAssets/)")
@@ -1189,6 +1196,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.prune_assets and args.no_prune_assets:
         print("ERROR: --prune-assets and --no-prune-assets are mutually exclusive", file=sys.stderr)
+        return 1
+    if args.fullscreen and args.no_fullscreen:
+        print("ERROR: --fullscreen and --no-fullscreen are mutually exclusive", file=sys.stderr)
         return 1
 
     _progress(1, "校验工程配置与发布设置")
@@ -1273,7 +1283,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: Unsupported backend '{backends_arg}'", file=sys.stderr)
         return 1
     backends = ["vulkan", "d3d12"] if backends_arg == "all" else [backends_arg]
-    default_backend = args.default_backend if args.default_backend is not None else publish["defaultBackend"]
+    if args.default_backend is not None:
+        default_backend = args.default_backend
+    elif publish["defaultBackend"] in backends:
+        default_backend = publish["defaultBackend"]
+    else:
+        default_backend = backends[0]
     if default_backend not in backends:
         print(f"ERROR: --default-backend '{default_backend}' is not included in backend set '{backends_arg}'", file=sys.stderr)
         return 1
@@ -1288,7 +1303,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     prune_enabled = True if args.prune_assets else (False if args.no_prune_assets else bool(publish["pruneAssets"]))
-    fullscreen_enabled = bool(args.fullscreen) or bool(publish["fullscreen"])
+    fullscreen_enabled = True if args.fullscreen else (False if args.no_fullscreen else bool(publish["fullscreen"]))
     default_scene = args.scene if args.scene is not None else publish["defaultScene"]
     included_scenes = list(publish["includedScenes"]) + list(args.include_scene or [])
     always_include = list(publish["alwaysInclude"]) + list(args.always_include or [])
@@ -1296,6 +1311,9 @@ def main(argv: list[str] | None = None) -> int:
     manifest_name = manifest.get("name") if isinstance(manifest.get("name"), str) and manifest.get("name").strip() else project_root.name
     project_name = args.name or manifest_name
     if args.title is not None:
+        if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in args.title):
+            print("ERROR: --title must not contain control characters", file=sys.stderr)
+            return 1
         window_title = args.title.strip()
     elif publish["present"]:
         window_title = publish["title"]

@@ -42,7 +42,7 @@ namespace Scripting.Managed.Editor
         private static ulong s_uiHandle;
         private static DockingSceneTarget s_scene;
         private static DockingSceneTarget s_gameTarget;
-        private static readonly EditorSceneDocument Document = new();
+        internal static readonly EditorSceneDocument Document = new();
         internal static GameSession AdvancePlay(Scripting.Generated.Bindings.Cawindow.IWindowSystem windows,
             Scripting.Generated.Bindings.Cawindow.IWindow host, bool offscreen)
         {
@@ -1032,6 +1032,16 @@ namespace Scripting.Managed.Editor
             bool emitStartLog = false,
             EditorPublishSettings settings = null)
         {
+            bool playBusy;
+            lock (Document) playBusy = Document.Play.Busy;
+            if (playBusy)
+            {
+                string err = "[导出失败] 试玩运行期间禁止导出独立游戏";
+                s_exportStatus = err;
+                if (emitStartLog) Host.LogFromEditor(err);
+                else s_pendingExportLogs.Enqueue(err);
+                return System.Threading.Tasks.Task.FromResult((false, err));
+            }
             if (System.Threading.Interlocked.CompareExchange(ref s_exportRunning, 1, 0) != 0)
                 return System.Threading.Tasks.Task.FromResult((false, "[导出失败] 已有导出任务正在进行中"));
 
@@ -1504,6 +1514,9 @@ namespace Scripting.Managed.Editor
                 ? ResolveEditorProjectRoot(contentRoot)
                 : s_publishDialogProjectRoot;
             bool running = IsStandaloneExportRunning;
+            bool playBusy;
+            lock (Document) playBusy = Document.Play.Busy;
+            bool actionBlocked = running || playBusy;
 
             s_imgui.SeparatorText("启动场景");
             s_imgui.Text(string.IsNullOrEmpty(s_publishDraft.DefaultScene)
@@ -1615,7 +1628,7 @@ namespace Scripting.Managed.Editor
             if (!string.IsNullOrEmpty(LastExportReportSummary)) s_imgui.TextWrapped("裁剪摘要: " + LastExportReportSummary);
             if (!string.IsNullOrEmpty(LastExportOutputDir)) s_imgui.TextWrapped("发布目录: " + LastExportOutputDir);
 
-            s_imgui.BeginDisabled(running);
+            s_imgui.BeginDisabled(actionBlocked);
             if (s_imgui.Button("保存设置##PublishSave"))
             {
                 try
@@ -1636,6 +1649,10 @@ namespace Scripting.Managed.Editor
                 if (IsStandaloneExportRunning)
                 {
                     s_publishDialogError = "已有导出任务正在进行中";
+                }
+                else if (playBusy)
+                {
+                    s_publishDialogError = "试玩运行期间禁止导出独立游戏";
                 }
                 else
                 {
@@ -1700,6 +1717,7 @@ namespace Scripting.Managed.Editor
                         if (playing) Document.Play.RequestStop();
                         else
                         {
+                            s_publishDialogOpen = false;
                             Document.StartPlay();
                             bool isOffscreenTest = Environment.GetEnvironmentVariable("CASCADED_TEST_OFFSCREEN") == "1";
                             if (Document.Play.Busy && Document.Play.DockedMode && !isOffscreenTest)

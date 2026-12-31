@@ -173,7 +173,7 @@ namespace Scripting.Managed.Editor
                 error = "编辑器偏好不能写入资源目录：" + leaf;
                 return false;
             }
-            if (AssetArtifactPaths.HasReparsePointBelow(normalized, string.Empty))
+            if (AssetArtifactPaths.HasReparsePointInPath(normalized))
             {
                 error = "工程根目录不能是符号链接/Junction";
                 return false;

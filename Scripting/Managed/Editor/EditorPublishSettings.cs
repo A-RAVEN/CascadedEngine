@@ -170,7 +170,7 @@ namespace Scripting.Managed.Editor
             try { rootFull = NormalizeProjectPath(projectRoot); }
             catch (Exception ex) { return "工程根目录非法：" + ex.Message; }
             if (!Directory.Exists(rootFull)) return "工程根目录不存在：" + rootFull;
-            if (AssetArtifactPaths.HasReparsePointBelow(rootFull, "EditorProject.json"))
+            if (AssetArtifactPaths.HasReparsePointInPath(Path.Combine(rootFull, "EditorProject.json")))
                 errors.Add("EditorProject.json 不能是符号链接/重解析点");
 
             string assetsRoot = Path.Combine(rootFull, "CAAssets");
@@ -222,7 +222,7 @@ namespace Scripting.Managed.Editor
             if (!string.IsNullOrEmpty(validation))
                 throw new InvalidOperationException("发布设置校验失败：" + validation.Replace("\n", "；"));
             string manifestPath = Path.Combine(rootFull, "EditorProject.json");
-            if (AssetArtifactPaths.HasReparsePointBelow(rootFull, "EditorProject.json"))
+            if (AssetArtifactPaths.HasReparsePointInPath(manifestPath))
                 throw new InvalidOperationException("EditorProject.json 不能是符号链接/重解析点");
 
             JsonObject rootObj;
@@ -240,7 +240,9 @@ namespace Scripting.Managed.Editor
             {
                 rootObj = new JsonObject();
             }
-            rootObj["publish"] = BuildPublishNode();
+            var publishObj = rootObj["publish"] as JsonObject ?? new JsonObject();
+            WritePublishFields(publishObj);
+            rootObj["publish"] = publishObj;
             byte[] jsonBytes;
             using (var ms = new MemoryStream())
             {
@@ -373,26 +375,23 @@ namespace Scripting.Managed.Editor
             return true;
         }
 
-        private JsonObject BuildPublishNode()
+        private void WritePublishFields(JsonObject target)
         {
             var included = new JsonArray();
             foreach (string item in IncludedScenes ?? new List<string>()) included.Add(item ?? string.Empty);
             var always = new JsonArray();
             foreach (string item in AlwaysInclude ?? new List<string>()) always.Add(item ?? string.Empty);
-            return new JsonObject
-            {
-                ["title"] = Title ?? string.Empty,
-                ["defaultScene"] = DefaultScene ?? string.Empty,
-                ["includedScenes"] = included,
-                ["alwaysInclude"] = always,
-                ["backends"] = Backends ?? "all",
-                ["defaultBackend"] = DefaultBackend ?? "vulkan",
-                ["windowWidth"] = WindowWidth,
-                ["windowHeight"] = WindowHeight,
-                ["fullscreen"] = Fullscreen,
-                ["outputDir"] = OutputDir ?? string.Empty,
-                ["pruneAssets"] = PruneAssets,
-            };
+            target["title"] = Title ?? string.Empty;
+            target["defaultScene"] = DefaultScene ?? string.Empty;
+            target["includedScenes"] = included;
+            target["alwaysInclude"] = always;
+            target["backends"] = Backends ?? "all";
+            target["defaultBackend"] = DefaultBackend ?? "vulkan";
+            target["windowWidth"] = WindowWidth;
+            target["windowHeight"] = WindowHeight;
+            target["fullscreen"] = Fullscreen;
+            target["outputDir"] = OutputDir ?? string.Empty;
+            target["pruneAssets"] = PruneAssets;
         }
 
         private static void ValidateAssetPath(
@@ -466,12 +465,12 @@ namespace Scripting.Managed.Editor
                 errors.Add($"outputDir '{effective}' 不得指向受保护目录 {first}/");
                 return;
             }
-            if (AssetArtifactPaths.HasReparsePointBelow(rootFull, normalized))
+            string candidate = Path.GetFullPath(Path.Combine(rootFull, normalized.Replace('/', Path.DirectorySeparatorChar)));
+            if (AssetArtifactPaths.HasReparsePointInPath(candidate))
             {
                 errors.Add($"outputDir '{effective}' 穿越符号链接/重解析点");
                 return;
             }
-            string candidate = Path.GetFullPath(Path.Combine(rootFull, normalized.Replace('/', Path.DirectorySeparatorChar)));
             string sdkRoot = GameScriptCompiler.ResolveEngineSdkRoot();
             if (!string.IsNullOrEmpty(sdkRoot) &&
                 AssetArtifactPaths.IsInsideOrEqual(candidate, sdkRoot) &&

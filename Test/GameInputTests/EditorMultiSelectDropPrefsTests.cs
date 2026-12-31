@@ -453,6 +453,29 @@ internal static class EditorMultiSelectDropPrefsTests
                 sa.Transform.Position.Equals(saPosBefore) && shearDoc.UndoCount == shearUndo && !shearDoc.Dirty,
             "shear failure must leave whole batch/transforms/history/Dirty untouched");
 
+        // Mixed unchanged + changed batch reparent with a sub-scene instance: unchanged instance root MUST NOT
+        // receive a spurious component-removed:transform.parent override or redundant undo op.
+        var mixedScene = SceneModel.Create("MixedReparent");
+        var subRoot = mixedScene.AddEntity("SubRoot");
+        subRoot.SceneInstance = new SceneInstanceLink
+        {
+            SourceScenePath = "Scenes/Sub.scene",
+            InstanceId = "sub-1",
+            SourceEntityId = "sub-e1",
+        };
+        var normalParent = mixedScene.AddEntity("NormalParent");
+        var normalChild = mixedScene.AddEntity("NormalChild");
+        var mixedSetup = new EditorSceneDocument(mixedScene);
+        Require(mixedSetup.ReparentEntity(normalChild.Id, normalParent.Id, keepWorldTransform: false), "setup reparent failed");
+        var mixedDoc = new EditorSceneDocument(mixedScene);
+        mixedDoc.MarkSavedBaselineForTesting();
+        Require(mixedDoc.ReparentEntities(new[] { subRoot.Id, normalChild.Id }, string.Empty, keepWorldTransform: false),
+            "mixed batch reparent failed");
+        Require(SceneParentLinks.ReadParentId(normalChild) == string.Empty, "changed child should move to root");
+        Require(subRoot.SceneInstance.Overrides.Count == 0,
+            "unchanged sub-scene root must not receive spurious parent override");
+        Require(UndoOps(mixedDoc) == 1, $"only changed entity should emit undo op, got {UndoOps(mixedDoc)}");
+
         // Batch offset: k TransformDeltaOps in one step, single Undo restores all.
         var offDoc = new EditorSceneDocument(repScene);
         offDoc.MarkSavedBaselineForTesting();
@@ -473,6 +496,22 @@ internal static class EditorMultiSelectDropPrefsTests
             "non-finite batch offset must be rejected without history");
         Require(offDoc.Undo() && ra.Transform.Position.Equals(posA0) && rb.Transform.Position.Equals(posB0) &&
                 target.Transform.Position.Equals(posT0), "single Undo must restore all batch offset positions");
+
+        // Float overflow in any entity must reject atomically with zero partial mutation (JSON save stays valid).
+        var ovScene = SceneModel.Create("OffsetOverflow");
+        var ov1 = ovScene.AddEntity("OV1");
+        ov1.Transform.Position = SceneValues.Vec(1f, 0f, 0f);
+        var ov2 = ovScene.AddEntity("OV2");
+        ov2.Transform.Position = SceneValues.Vec(3e38f, 0f, 0f);
+        var ovDoc = new EditorSceneDocument(ovScene);
+        ovDoc.MarkSavedBaselineForTesting();
+        ovDoc.ApplyHierarchyClick(ov1.Id, 0);
+        ovDoc.ApplyHierarchyClick(ov2.Id, CtrlBit);
+        Require(!ovDoc.ApplyBatchPositionOffset(3e38f, 0f, 0f), "overflowing batch offset must be rejected");
+        Require(MathF.Abs(ov1.Transform.Position.x - 1f) < 1e-5f && float.IsFinite(ov2.Transform.Position.x) &&
+                ovDoc.UndoCount == 0 && !ovDoc.Dirty,
+            "overflow rejection must leave all selected entities, undo history, and Dirty untouched");
+        _ = SceneCodec.Encode(ovScene);
     }
 
     private static int UndoOps(EditorSceneDocument doc) =>
@@ -659,6 +698,57 @@ internal static class EditorMultiSelectDropPrefsTests
         var badRoot = EditorPreferencesStore.Open(assetsRoot);
         Require(!string.IsNullOrEmpty(badRoot.LastWarning), "CAAssets root must be refused for prefs");
         Require(!Directory.Exists(Path.Combine(assetsRoot, ".cascaded")), "CAAssets must never contain .cascaded prefs dir");
+
+        // 8) Ancestor junction above projectRoot must also be refused with zero writes into junction target.
+        if (OperatingSystem.IsWindows())
+        {
+            string ancTarget = Path.Combine(scratch, "PrefAncTarget");
+            string ancSub = Path.Combine(ancTarget, "SubProj");
+            Directory.CreateDirectory(ancSub);
+            string ancJunction = Path.Combine(scratch, "PrefAncJunction");
+            var mkAnc = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            mkAnc.ArgumentList.Add("/c");
+            mkAnc.ArgumentList.Add("mklink");
+            mkAnc.ArgumentList.Add("/J");
+            mkAnc.ArgumentList.Add(ancJunction);
+            mkAnc.ArgumentList.Add(ancTarget);
+            using (var proc = System.Diagnostics.Process.Start(mkAnc)) proc?.WaitForExit(10000);
+            try
+            {
+                string viaAnc = Path.Combine(ancJunction, "SubProj");
+                var ancStore = EditorPreferencesStore.Open(viaAnc);
+                Require(!string.IsNullOrEmpty(ancStore.LastWarning), "ancestor junction project must emit warning");
+                var ancEdit = ancStore.Current.Clone();
+                ancEdit.SnapEnabled = true;
+                ancStore.Update(ancEdit, nowMs: 0);
+                Require(!ancStore.Flush(), "ancestor junction project must refuse write");
+                Require(!File.Exists(Path.Combine(ancSub, ".cascaded", "editor_prefs.json")),
+                    "ancestor junction target must remain untouched");
+            }
+            finally
+            {
+                var rmAnc = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "cmd.exe",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                };
+                rmAnc.ArgumentList.Add("/c");
+                rmAnc.ArgumentList.Add("rmdir");
+                rmAnc.ArgumentList.Add(ancJunction);
+                using var proc = System.Diagnostics.Process.Start(rmAnc);
+                proc?.WaitForExit(10000);
+            }
+        }
     }
 
     private static void TestCameraSpeedPreference()

@@ -831,9 +831,6 @@ let press: {
   sent: boolean;
 } | null = null;
 
-const isSceneInstantiationDropAsset = (path: string, fileKind?: string): boolean =>
-  /\.(scene|mesh|obj)$/i.test(path) || fileKind === 'mesh-artifact';
-
 function confirmDrag(): void {
   if (!press || !press.moved || !press.ticket || press.sent) return;
   press.sent = true;
@@ -846,10 +843,8 @@ tree.addEventListener('mousedown', (e) => {
   const row = (e.target as Element)?.closest<HTMLElement>('.tree-file');
   const path = row?.dataset.path;
   if (!canDrag || !generation || !path || e.button !== 0) return;
-  // .scene / .mesh (incl. sourceless mesh-artifact) / .obj all use the same ticket-confirmed drag channel
-  // so they can be dropped onto Hierarchy rows/root or the SceneView viewport. Other reference assets stay draggable too.
-  const instantiationDrop = sceneEditing && isSceneInstantiationDropAsset(path, row?.dataset.kind);
-  if (!instantiationDrop && !canDrag) return;
+  // .scene / .mesh (incl. sourceless mesh-artifact) / .obj and reference assets all share the
+  // ticket-confirmed drag channel so ImGuiEditorShell can route releases to ReferenceFields, Hierarchy, or SceneView.
   const gesture = String(++serial);
   press = {
     x: e.clientX,
