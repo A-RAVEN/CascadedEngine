@@ -75,6 +75,8 @@ namespace graphics_backend
 		std::unique_ptr<IGPUGraphTiming> ExecuteGraphTimed(
 			TaskScheduler* scheduler,
 			castl::shared_ptr<GPUGraph> const& graph) override;
+		GPUBackendIdentity GetBackendIdentity() const override;
+		GPUClockCalibrationSample SampleClockCalibration(EGPUQueueType queue) override;
 		virtual void Release() override;
 		virtual castl::shared_ptr<GPUBuffer> CreateGPUBuffer(GPUBufferDescriptor const& descriptor, EBufferUsageFlags usageFlags) override;
 		virtual castl::shared_ptr<GPUTexture> CreateGPUTexture(GPUTextureDescriptor const& inDescriptor, ETextureAccessTypeFlags accessType) override;
@@ -320,6 +322,11 @@ namespace graphics_backend
 
 		// vulkan-gpu-queries（任务 3.1）：计时执行的单调编号（不是引擎帧号，见 design D2）。
 		uint64_t m_TimingSubmissionCounter = 0;
+		uint32_t m_BackendGeneration = 0;
+		bool m_CalibratedTimestampsKHR = false;
+		bool m_CalibratedTimestampsEXT = false;
+		bool m_CalibratedQpcSupported = false;
+		castl::string m_CalibratedTimestampsUnavailableReason = "vk_calibrated_timestamps_uninitialized";
 
 		// Sampler Manager (global sampler cache)
 		VulkanSamplerManager m_SamplerManager;

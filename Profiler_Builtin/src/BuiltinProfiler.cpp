@@ -21,7 +21,7 @@
 namespace
 {
     constexpr uint16_t kCapfMajor = 1u;
-    constexpr uint16_t kCapfMinor = 0u;
+    constexpr uint16_t kCapfMinor = 1u;
 
     enum CapfSectionType : uint32_t
     {
@@ -32,6 +32,10 @@ namespace
         kSecCounters = 5u,
         kSecAsync = 6u,
         kSecLossAndMeta = 7u,
+        kSecGpuExecutions = 8u,
+        kSecGpuPasses = 9u,
+        kSecGpuCalibrations = 10u,
+        kSecGpuStats = 11u,
     };
 
     constexpr uint32_t kZoneFlagIncompleteParent = 1u << 0;
@@ -152,6 +156,57 @@ namespace
         uint16_t funcLen = 0;
         uint32_t fileOff = 0;
         uint16_t fileLen = 0;
+    };
+
+    struct GpuExecutionEntry
+    {
+        uint64_t sessionId = 0;
+        uint64_t correlationId = 0;
+        uint64_t backendInstanceId = 0;
+        uint64_t submissionId = 0;
+        uint64_t cpuRequestNs = 0;
+        uint64_t cpuSubmitReturnNs = 0;
+        uint64_t cpuWaitBeginNs = 0;
+        uint64_t cpuWaitEndNs = 0;
+        uint32_t backendGeneration = 0;
+        uint32_t status = 0;
+        uint32_t threadOsId = 0;
+        uint32_t firstPassIndex = 0;
+        uint32_t passCount = 0;
+        uint32_t backendNameOff = 0;
+        uint32_t backendNameLen = 0;
+        uint32_t statusDetailOff = 0;
+        uint32_t statusDetailLen = 0;
+    };
+
+    struct GpuPassEntry
+    {
+        uint32_t executionIndex = 0;
+        uint32_t passType = 0;
+        uint32_t originalPassIndex = 0;
+        uint32_t queueType = 0;
+        uint64_t gpuBeginNs = 0;
+        uint64_t gpuEndNs = 0;
+        uint32_t nameOff = 0;
+        uint32_t nameLen = 0;
+    };
+
+    struct GpuCalibrationEntry
+    {
+        uint64_t sessionId = 0;
+        uint64_t backendInstanceId = 0;
+        uint64_t cpuTimestampNs = 0;
+        uint64_t gpuTimestampNs = 0;
+        uint64_t maxDeviationNs = 0;
+        uint64_t validRangeBeginCpuNs = 0;
+        uint64_t validRangeEndCpuNs = 0;
+        uint32_t backendGeneration = 0;
+        uint32_t queueType = 0;
+        uint32_t valid = 0;
+        uint32_t backendNameOff = 0;
+        uint32_t backendNameLen = 0;
+        uint32_t reasonOff = 0;
+        uint32_t reasonLen = 0;
     };
 
     struct ThreadSlot
@@ -714,7 +769,121 @@ namespace
                 uint64_t count;
                 const std::vector<uint8_t>* bytes;
             };
-            const SectionInput sections[] = {
+
+            // P5 optional GPU correlation sections (CAPF v1.1 backward-compatible with v1.0).
+            std::vector<uint8_t> secGpuExecs;
+            std::vector<uint8_t> secGpuPasses;
+            std::vector<uint8_t> secGpuCalibs;
+            std::vector<uint8_t> secGpuStats;
+            uint64_t gpuExecCountOut = 0;
+            uint64_t gpuPassCountOut = 0;
+            uint64_t gpuCalibCountOut = 0;
+            bool emitGpuSections = false;
+            uint64_t gpuBudgetDropped = 0;
+            {
+                std::lock_guard<std::mutex> gLock(m_gpuMutex);
+                gpuBudgetDropped = m_gpuCountBudgetDropped;
+                uint64_t const anyGpuActivity =
+                    m_gpuExecCount + m_gpuPassCount + m_gpuCalibCount +
+                    m_gpuCountOk + m_gpuCountUnavailable + m_gpuCountFailed +
+                    m_gpuCountLateAfterSessionStop + m_gpuCountCrossSession +
+                    m_gpuCountDuplicateSubmission + m_gpuCountBudgetDropped;
+                if (anyGpuActivity > 0)
+                {
+                    emitGpuSections = true;
+                    gpuExecCountOut = m_gpuExecCount;
+                    gpuPassCountOut = m_gpuPassCount;
+                    gpuCalibCountOut = m_gpuCalibCount;
+
+                    struct GpuExecWire
+                    {
+                        uint64_t sessionId;
+                        uint64_t correlationId;
+                        uint64_t backendInstanceId;
+                        uint64_t submissionId;
+                        uint64_t cpuRequestNs;
+                        uint64_t cpuSubmitReturnNs;
+                        uint64_t cpuWaitBeginNs;
+                        uint64_t cpuWaitEndNs;
+                        uint32_t backendGeneration;
+                        uint32_t status;
+                        uint32_t threadOsId;
+                        uint32_t firstPassIndex;
+                        uint32_t passCount;
+                        uint32_t backendNameLen;
+                        uint32_t statusDetailLen;
+                    };
+                    static_assert(sizeof(GpuExecWire) == 96 || sizeof(GpuExecWire) == 92);
+                    for (uint32_t i = 0; i < m_gpuExecCount; ++i)
+                    {
+                        auto const& e = m_gpuExecutions[i];
+                        AppendPod(secGpuExecs, e.sessionId);
+                        AppendPod(secGpuExecs, e.correlationId);
+                        AppendPod(secGpuExecs, e.backendInstanceId);
+                        AppendPod(secGpuExecs, e.submissionId);
+                        AppendPod(secGpuExecs, e.cpuRequestNs);
+                        AppendPod(secGpuExecs, e.cpuSubmitReturnNs);
+                        AppendPod(secGpuExecs, e.cpuWaitBeginNs);
+                        AppendPod(secGpuExecs, e.cpuWaitEndNs);
+                        AppendPod(secGpuExecs, e.backendGeneration);
+                        AppendPod(secGpuExecs, e.status);
+                        AppendPod(secGpuExecs, e.threadOsId);
+                        AppendPod(secGpuExecs, e.firstPassIndex);
+                        AppendPod(secGpuExecs, e.passCount);
+                        AppendPod(secGpuExecs, e.backendNameLen);
+                        AppendPod(secGpuExecs, e.statusDetailLen);
+                        AppendBytes(secGpuExecs, m_gpuStrings.data() + e.backendNameOff, e.backendNameLen);
+                        AppendBytes(secGpuExecs, m_gpuStrings.data() + e.statusDetailOff, e.statusDetailLen);
+                    }
+                    for (uint32_t i = 0; i < m_gpuPassCount; ++i)
+                    {
+                        auto const& p = m_gpuPasses[i];
+                        AppendPod(secGpuPasses, p.executionIndex);
+                        AppendPod(secGpuPasses, p.passType);
+                        AppendPod(secGpuPasses, p.originalPassIndex);
+                        AppendPod(secGpuPasses, p.queueType);
+                        AppendPod(secGpuPasses, p.gpuBeginNs);
+                        AppendPod(secGpuPasses, p.gpuEndNs);
+                        AppendPod(secGpuPasses, p.nameLen);
+                        uint32_t const reservedZero = 0u;
+                        AppendPod(secGpuPasses, reservedZero);
+                        AppendBytes(secGpuPasses, m_gpuStrings.data() + p.nameOff, p.nameLen);
+                    }
+                    for (uint32_t i = 0; i < m_gpuCalibCount; ++i)
+                    {
+                        auto const& c = m_gpuCalibrations[i];
+                        AppendPod(secGpuCalibs, c.sessionId);
+                        AppendPod(secGpuCalibs, c.backendInstanceId);
+                        AppendPod(secGpuCalibs, c.cpuTimestampNs);
+                        AppendPod(secGpuCalibs, c.gpuTimestampNs);
+                        AppendPod(secGpuCalibs, c.maxDeviationNs);
+                        AppendPod(secGpuCalibs, c.validRangeBeginCpuNs);
+                        AppendPod(secGpuCalibs, c.validRangeEndCpuNs);
+                        AppendPod(secGpuCalibs, c.backendGeneration);
+                        AppendPod(secGpuCalibs, c.queueType);
+                        AppendPod(secGpuCalibs, c.valid);
+                        AppendPod(secGpuCalibs, c.backendNameLen);
+                        AppendPod(secGpuCalibs, c.reasonLen);
+                        AppendBytes(secGpuCalibs, m_gpuStrings.data() + c.backendNameOff, c.backendNameLen);
+                        AppendBytes(secGpuCalibs, m_gpuStrings.data() + c.reasonOff, c.reasonLen);
+                    }
+                    uint64_t const gpuStatsWire[10] = {
+                        m_gpuExecCount,
+                        m_gpuPassCount,
+                        m_gpuCalibCount,
+                        m_gpuCountOk,
+                        m_gpuCountUnavailable,
+                        m_gpuCountFailed,
+                        m_gpuCountLateAfterSessionStop,
+                        m_gpuCountCrossSession,
+                        m_gpuCountDuplicateSubmission,
+                        m_gpuCountBudgetDropped,
+                    };
+                    AppendBytes(secGpuStats, gpuStatsWire, sizeof(gpuStatsWire));
+                }
+            }
+
+            std::vector<SectionInput> sections = {
                 { kSecThreads, threadsUsed, &secThreads },
                 { kSecMarkers, markersCopy.size(), &secMarkers },
                 { kSecZones, allZones.size(), &secZones },
@@ -723,6 +892,13 @@ namespace
                 { kSecAsync, allAsync.size(), &secAsync },
                 { kSecLossAndMeta, 1ull, &secMeta },
             };
+            if (emitGpuSections)
+            {
+                sections.push_back({ kSecGpuExecutions, gpuExecCountOut, &secGpuExecs });
+                sections.push_back({ kSecGpuPasses, gpuPassCountOut, &secGpuPasses });
+                sections.push_back({ kSecGpuCalibrations, gpuCalibCountOut, &secGpuCalibs });
+                sections.push_back({ kSecGpuStats, 1ull, &secGpuStats });
+            }
 
             struct FileHeaderWire
             {
@@ -749,25 +925,26 @@ namespace
 
             uint64_t const totalDrops =
                 stats.dropThreadBudget + stats.dropBufferFull + stats.dropStackOverflow +
-                stats.dropMarkerBudget + stats.dropAsyncBudget + stats.dropIncompleteParent;
+                stats.dropMarkerBudget + stats.dropAsyncBudget + stats.dropIncompleteParent +
+                gpuBudgetDropped;
             uint32_t headerFlags = 0u;
             if (drainedCleanly) headerFlags |= 1u << 0;
             if (totalDrops > 0) headerFlags |= 1u << 1;
 
-            constexpr uint32_t kSecCount = static_cast<uint32_t>(std::size(sections));
+            uint32_t const secCount = static_cast<uint32_t>(sections.size());
             FileHeaderWire hdr{};
             std::memcpy(hdr.magic, "CAPF", 4);
             hdr.major = kCapfMajor;
-            hdr.minor = kCapfMinor;
+            hdr.minor = emitGpuSections ? kCapfMinor : 0u;
             hdr.flags = headerFlags;
-            hdr.sectionCount = kSecCount;
+            hdr.sectionCount = secCount;
             hdr.sessionId = m_sessionId;
             hdr.clockOriginNs = m_clockOriginNs;
             hdr.clockFreqHz = m_clockFreqHz;
 
-            uint64_t cursor = sizeof(FileHeaderWire) + static_cast<uint64_t>(kSecCount) * sizeof(SectionDirWire);
-            SectionDirWire dir[kSecCount]{};
-            for (uint32_t i = 0; i < kSecCount; ++i)
+            uint64_t cursor = sizeof(FileHeaderWire) + static_cast<uint64_t>(secCount) * sizeof(SectionDirWire);
+            std::vector<SectionDirWire> dir(secCount);
+            for (uint32_t i = 0; i < secCount; ++i)
             {
                 dir[i].sectionType = sections[i].type;
                 dir[i].flags = 0u;
@@ -804,8 +981,8 @@ namespace
                     return false;
                 }
                 out.write(reinterpret_cast<const char*>(&hdr), sizeof(hdr));
-                out.write(reinterpret_cast<const char*>(dir), sizeof(dir));
-                for (uint32_t i = 0; i < kSecCount; ++i)
+                out.write(reinterpret_cast<const char*>(dir.data()), static_cast<std::streamsize>(dir.size() * sizeof(SectionDirWire)));
+                for (uint32_t i = 0; i < secCount; ++i)
                 {
                     if (!sections[i].bytes->empty())
                     {
@@ -834,7 +1011,165 @@ namespace
             return true;
         }
 
+        // ---- P5 GPU Correlation bounded storage API ----
+        uint32_t RecordGpuExecution(const CAProfilerGpuExecutionInput& input)
+        {
+            std::lock_guard<std::mutex> lock(m_gpuMutex);
+            if (input.sessionId != m_sessionId)
+            {
+                ++m_gpuCountCrossSession;
+                return kCAProfilerGpuStatusCrossSession;
+            }
+            // Reject duplicate (sessionId, backendInstanceId, backendGeneration, submissionId) when submissionId != 0.
+            if (input.submissionId != 0ull)
+            {
+                for (uint32_t i = 0; i < m_gpuExecCount; ++i)
+                {
+                    auto const& existing = m_gpuExecutions[i];
+                    if (existing.sessionId == input.sessionId &&
+                        existing.backendInstanceId == input.backendInstanceId &&
+                        existing.backendGeneration == input.backendGeneration &&
+                        existing.submissionId == input.submissionId)
+                    {
+                        ++m_gpuCountDuplicateSubmission;
+                        return kCAProfilerGpuStatusDuplicateSubmission;
+                    }
+                }
+            }
+            uint32_t const passCount = (input.status == kCAProfilerGpuStatusOk && input.passes) ? input.passCount : 0u;
+            size_t neededStr = static_cast<size_t>(input.backendNameLen) + static_cast<size_t>(input.statusDetailLen);
+            for (uint32_t i = 0; i < passCount; ++i)
+            {
+                neededStr += static_cast<size_t>(input.passes[i].nameLen);
+            }
+            if (m_gpuExecCount >= m_gpuExecCap ||
+                (m_gpuPassCount + passCount) > m_gpuPassCap ||
+                (m_gpuStringUsed + neededStr) > m_gpuStrings.size())
+            {
+                ++m_gpuCountBudgetDropped;
+                return kCAProfilerGpuStatusBudgetDropped;
+            }
+
+            uint32_t const execIdx = m_gpuExecCount;
+            uint32_t const firstPass = m_gpuPassCount;
+            GpuExecutionEntry& e = m_gpuExecutions[execIdx];
+            e = {};
+            e.sessionId = input.sessionId;
+            e.correlationId = input.correlationId;
+            e.backendInstanceId = input.backendInstanceId;
+            e.submissionId = input.submissionId;
+            e.cpuRequestNs = input.cpuRequestNs;
+            e.cpuSubmitReturnNs = input.cpuSubmitReturnNs;
+            e.cpuWaitBeginNs = input.cpuWaitBeginNs;
+            e.cpuWaitEndNs = input.cpuWaitEndNs;
+            e.backendGeneration = input.backendGeneration;
+            e.status = input.status;
+            e.threadOsId = input.threadOsId;
+            e.firstPassIndex = firstPass;
+            e.passCount = passCount;
+            e.backendNameOff = AppendGpuStringLocked(input.backendNameUtf8, input.backendNameLen);
+            e.backendNameLen = input.backendNameLen;
+            e.statusDetailOff = AppendGpuStringLocked(input.statusDetailUtf8, input.statusDetailLen);
+            e.statusDetailLen = input.statusDetailLen;
+
+            for (uint32_t i = 0; i < passCount; ++i)
+            {
+                auto const& src = input.passes[i];
+                GpuPassEntry& dst = m_gpuPasses[firstPass + i];
+                dst.executionIndex = execIdx;
+                dst.passType = src.passType;
+                dst.originalPassIndex = src.originalPassIndex;
+                dst.queueType = src.queueType;
+                dst.gpuBeginNs = src.gpuBeginNs;
+                dst.gpuEndNs = src.gpuEndNs;
+                dst.nameOff = AppendGpuStringLocked(src.nameUtf8, src.nameLen);
+                dst.nameLen = src.nameLen;
+            }
+            m_gpuExecCount = execIdx + 1u;
+            m_gpuPassCount = firstPass + passCount;
+
+            switch (input.status)
+            {
+            case kCAProfilerGpuStatusOk: ++m_gpuCountOk; break;
+            case kCAProfilerGpuStatusUnavailable: ++m_gpuCountUnavailable; break;
+            case kCAProfilerGpuStatusFailed: ++m_gpuCountFailed; break;
+            case kCAProfilerGpuStatusLateAfterSessionStop: ++m_gpuCountLateAfterSessionStop; break;
+            case kCAProfilerGpuStatusCrossSession: ++m_gpuCountCrossSession; break;
+            case kCAProfilerGpuStatusDuplicateSubmission: ++m_gpuCountDuplicateSubmission; break;
+            case kCAProfilerGpuStatusBudgetDropped: ++m_gpuCountBudgetDropped; break;
+            default: ++m_gpuCountFailed; break;
+            }
+            return input.status;
+        }
+
+        uint32_t RecordGpuCalibration(const CAProfilerGpuCalibrationInput& input)
+        {
+            std::lock_guard<std::mutex> lock(m_gpuMutex);
+            if (input.sessionId != m_sessionId)
+            {
+                ++m_gpuCountCrossSession;
+                return kCAProfilerGpuStatusCrossSession;
+            }
+            size_t const neededStr = static_cast<size_t>(input.backendNameLen) + static_cast<size_t>(input.unavailableReasonLen);
+            if (m_gpuCalibCount >= m_gpuCalibCap || (m_gpuStringUsed + neededStr) > m_gpuStrings.size())
+            {
+                ++m_gpuCountBudgetDropped;
+                return kCAProfilerGpuStatusBudgetDropped;
+            }
+            GpuCalibrationEntry& c = m_gpuCalibrations[m_gpuCalibCount++];
+            c = {};
+            c.sessionId = input.sessionId;
+            c.backendInstanceId = input.backendInstanceId;
+            c.cpuTimestampNs = input.cpuTimestampNs;
+            c.gpuTimestampNs = input.gpuTimestampNs;
+            c.maxDeviationNs = input.maxDeviationNs;
+            c.validRangeBeginCpuNs = input.validRangeBeginCpuNs;
+            c.validRangeEndCpuNs = input.validRangeEndCpuNs;
+            c.backendGeneration = input.backendGeneration;
+            c.queueType = input.queueType;
+            c.valid = input.valid ? 1u : 0u;
+            c.backendNameOff = AppendGpuStringLocked(input.backendNameUtf8, input.backendNameLen);
+            c.backendNameLen = input.backendNameLen;
+            c.reasonOff = AppendGpuStringLocked(input.unavailableReasonUtf8, input.unavailableReasonLen);
+            c.reasonLen = input.unavailableReasonLen;
+            return kCAProfilerGpuStatusOk;
+        }
+
+        void RecordForeignGpuRejection(uint32_t status)
+        {
+            std::lock_guard<std::mutex> lock(m_gpuMutex);
+            if (status == kCAProfilerGpuStatusCrossSession) ++m_gpuCountCrossSession;
+            else if (status == kCAProfilerGpuStatusLateAfterSessionStop) ++m_gpuCountLateAfterSessionStop;
+        }
+
+        void FillGpuStats(CAProfilerGpuStats& out) const
+        {
+            std::lock_guard<std::mutex> lock(m_gpuMutex);
+            out = {};
+            out.structSize = sizeof(out);
+            out.executionCount = m_gpuExecCount;
+            out.passCount = m_gpuPassCount;
+            out.calibrationCount = m_gpuCalibCount;
+            out.countOk = m_gpuCountOk;
+            out.countUnavailable = m_gpuCountUnavailable;
+            out.countFailed = m_gpuCountFailed;
+            out.countLateAfterSessionStop = m_gpuCountLateAfterSessionStop;
+            out.countCrossSession = m_gpuCountCrossSession;
+            out.countDuplicateSubmission = m_gpuCountDuplicateSubmission;
+            out.countBudgetDropped = m_gpuCountBudgetDropped;
+        }
+
     private:
+        uint32_t AppendGpuStringLocked(const char* src, uint32_t len) noexcept
+        {
+            uint32_t const off = static_cast<uint32_t>(m_gpuStringUsed);
+            if (src && len > 0 && (m_gpuStringUsed + len) <= m_gpuStrings.size())
+            {
+                std::memcpy(m_gpuStrings.data() + m_gpuStringUsed, src, len);
+                m_gpuStringUsed += len;
+            }
+            return off;
+        }
         template<class T>
         static void AppendPod(std::vector<uint8_t>& dst, const T& val)
         {
@@ -884,6 +1219,27 @@ namespace
                     m_asyncCap = 0;
                     m_asyncLookupMask = 0;
                 }
+            }
+
+            // 2b. Bounded GPU correlation storage (up to 6% of total budget, strictly within m_budgetMaxBytes).
+            {
+                uint64_t const gpuBudget = (m_budgetMaxBytes > used) ? ((m_budgetMaxBytes - used) * 6ull / 100ull) : 0ull;
+                uint64_t const execBudget = gpuBudget * 25ull / 100ull;
+                uint64_t const passBudget = gpuBudget * 40ull / 100ull;
+                uint64_t const calibBudget = gpuBudget * 10ull / 100ull;
+                uint64_t const strBudget = gpuBudget > (execBudget + passBudget + calibBudget)
+                    ? (gpuBudget - execBudget - passBudget - calibBudget) : 0ull;
+                m_gpuExecCap = static_cast<uint32_t>(execBudget / sizeof(GpuExecutionEntry));
+                m_gpuPassCap = static_cast<uint32_t>(passBudget / sizeof(GpuPassEntry));
+                m_gpuCalibCap = static_cast<uint32_t>(calibBudget / sizeof(GpuCalibrationEntry));
+                if (m_gpuExecCap > 0) m_gpuExecutions.resize(m_gpuExecCap);
+                if (m_gpuPassCap > 0) m_gpuPasses.resize(m_gpuPassCap);
+                if (m_gpuCalibCap > 0) m_gpuCalibrations.resize(m_gpuCalibCap);
+                if (strBudget > 0) m_gpuStrings.resize(static_cast<size_t>(strBudget));
+                used += uint64_t(m_gpuExecCap) * sizeof(GpuExecutionEntry) +
+                        uint64_t(m_gpuPassCap) * sizeof(GpuPassEntry) +
+                        uint64_t(m_gpuCalibCap) * sizeof(GpuCalibrationEntry) +
+                        m_gpuStrings.size();
             }
 
             // 3. Per-thread bounded record buffers from remaining bytes.
@@ -1008,6 +1364,26 @@ namespace
         std::atomic<uint64_t> m_dropMarkerBudget{0};
         std::atomic<uint64_t> m_dropAsyncBudget{0};
         std::atomic<uint64_t> m_dropIncompleteParent{0};
+
+        mutable std::mutex m_gpuMutex;
+        std::vector<GpuExecutionEntry> m_gpuExecutions;
+        std::vector<GpuPassEntry> m_gpuPasses;
+        std::vector<GpuCalibrationEntry> m_gpuCalibrations;
+        std::vector<char> m_gpuStrings;
+        uint32_t m_gpuExecCap = 0;
+        uint32_t m_gpuPassCap = 0;
+        uint32_t m_gpuCalibCap = 0;
+        uint32_t m_gpuExecCount = 0;
+        uint32_t m_gpuPassCount = 0;
+        uint32_t m_gpuCalibCount = 0;
+        size_t m_gpuStringUsed = 0;
+        uint64_t m_gpuCountOk = 0;
+        uint64_t m_gpuCountUnavailable = 0;
+        uint64_t m_gpuCountFailed = 0;
+        uint64_t m_gpuCountLateAfterSessionStop = 0;
+        uint64_t m_gpuCountCrossSession = 0;
+        uint64_t m_gpuCountDuplicateSubmission = 0;
+        uint64_t m_gpuCountBudgetDropped = 0;
     };
 
     CAProfilerBuiltinSession ApiCreateSession(const CAProfilerBuiltinBudget* budget)
@@ -1078,9 +1454,60 @@ namespace
         return 1;
     }
 
-    const CAProfilerGpuExtensionV1* ApiGetGpuExtension(uint32_t)
+    uint32_t ApiGpuRecordExecution(
+        CAProfilerBuiltinSession handle,
+        const CAProfilerGpuExecutionInput* input)
     {
-        return nullptr; // Populated by P5 (correlate-gpu-graph-timings).
+        auto* s = reinterpret_cast<BuiltinSession*>(handle);
+        if (!s || !input || input->structSize < sizeof(CAProfilerGpuExecutionInput))
+        {
+            return kCAProfilerGpuStatusFailed;
+        }
+        return s->RecordGpuExecution(*input);
+    }
+
+    uint32_t ApiGpuRecordCalibration(
+        CAProfilerBuiltinSession handle,
+        const CAProfilerGpuCalibrationInput* input)
+    {
+        auto* s = reinterpret_cast<BuiltinSession*>(handle);
+        if (!s || !input || input->structSize < sizeof(CAProfilerGpuCalibrationInput))
+        {
+            return kCAProfilerGpuStatusFailed;
+        }
+        return s->RecordGpuCalibration(*input);
+    }
+
+    int32_t ApiGpuGetStats(CAProfilerBuiltinSession handle, CAProfilerGpuStats* outStats)
+    {
+        auto* s = reinterpret_cast<BuiltinSession*>(handle);
+        if (!s || !outStats) return 0;
+        s->FillGpuStats(*outStats);
+        return 1;
+    }
+
+    void ApiGpuRecordForeignRejection(CAProfilerBuiltinSession handle, uint32_t status)
+    {
+        auto* s = reinterpret_cast<BuiltinSession*>(handle);
+        if (s) s->RecordForeignGpuRejection(status);
+    }
+
+    const CAProfilerGpuExtensionV1 g_gpuExtV1 = {
+        kCAProfilerGpuExtensionVersion,
+        static_cast<uint32_t>(sizeof(CAProfilerGpuExtensionV1)),
+        &ApiGpuRecordExecution,
+        &ApiGpuRecordCalibration,
+        &ApiGpuGetStats,
+        &ApiGpuRecordForeignRejection,
+    };
+
+    const CAProfilerGpuExtensionV1* ApiGetGpuExtension(uint32_t extVersion)
+    {
+        if (extVersion == kCAProfilerGpuExtensionVersion)
+        {
+            return &g_gpuExtV1;
+        }
+        return nullptr;
     }
 } // namespace
 

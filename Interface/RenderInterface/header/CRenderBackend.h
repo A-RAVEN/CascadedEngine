@@ -143,6 +143,24 @@ private:
 			CA_LOG_ERR("当前后端不支持计时：这个后端没有实现 GetTimingCapabilities / ExecuteGraphTimed");
 			return nullptr;
 		}
+		// P5（correlate-gpu-graph-timings）：非纯虚可选后端身份与逐队列时钟校准契约。
+		// 不影响普通 ExecuteGraph、不新增渲染后端 DLL PE 导出、不改动绑定锁（均 CA_BIND_SKIP）。
+		virtual GPUBackendIdentity GetBackendIdentity() const
+		{
+			GPUBackendIdentity id{};
+			id.instanceId = reinterpret_cast<uint64_t>(this);
+			id.generation = 1u;
+			id.backendName = "unknown";
+			return id;
+		}
+		virtual GPUClockCalibrationSample SampleClockCalibration(EGPUQueueType queue)
+		{
+			GPUClockCalibrationSample sample{};
+			sample.queue = queue;
+			sample.valid = false;
+			sample.unavailableReason = "unsupported";
+			return sample;
+		}
 		virtual void Release() = 0;
 		virtual castl::shared_ptr<GPUBuffer> CreateGPUBuffer(GPUBufferDescriptor const& descriptor, EBufferUsageFlags usageFlags) = 0;
 		castl::shared_ptr<GPUBuffer> CreateShaderBuffer(castl::shared_ptr<ShaderStruct> const& block, cacore::NameHash const& key, uint64_t count);
@@ -227,6 +245,8 @@ private:
 	CA_BIND_INJECT(ExecuteGraphWithResult, scheduler)
 
 	CA_BIND_SKIP(ExecuteGraphTimed, "本轮未实现：返回 unique_ptr<IGPUGraphTiming>，要让这条进表必须把第五个接口一起放门；脚本渲染用例不用计时")
+	CA_BIND_SKIP(GetBackendIdentity, "P5 内置分析器 GPU 关联诊断身份查询，返回含 castl::string 记录，不进托管绑定面")
+	CA_BIND_SKIP(SampleClockCalibration, "P5 内置分析器 GPU 时钟校准采样，返回含 castl::string 记录，不进托管绑定面")
 	CA_BIND_SKIP(Release, "④ 语义越界：销毁整个后端，脚本不该调（沿用 csharp-bindable-surface 审计表既定结论）")
 	CA_BIND_SKIP(Readback, "本轮未实现：std::span 是 design Non-Goals 点名的 GPU 查询批形状（另立批）")
 	// 7.1（用户 2026-11-10 裁定）：`CreateGPUBuffer` 不再排除。`GPUBuffer` 已挂 CA_BIND（第六原生接口），

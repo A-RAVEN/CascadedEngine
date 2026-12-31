@@ -6,7 +6,7 @@
 
 | 接口 | 方法条数 | 所在头文件 |
 |---|---|---|
-| `graphics_backend::CRenderBackend` | 19 | `Interface/RenderInterface/header/CRenderBackend.h` |
+| `graphics_backend::CRenderBackend` | 21 | `Interface/RenderInterface/header/CRenderBackend.h` |
 | `graphics_backend::IReadbackToken` | 3 | `Interface/RenderInterface/header/CRenderBackend.h` |
 | `graphics_backend::GPUGraph` | 25 | `Interface/RenderInterface/header/GPUGraph.h` |
 | `graphics_backend::ShaderStruct` | 15 | `Interface/RenderInterface/header/ShaderStruct.h` |
@@ -25,7 +25,7 @@
 | `cef_webview::ICefPanel` | 30 | `CefWebView/header/CefWebView/ICefPanel.h` |
 | `cef_webview::ICefPanelCallback` | 3 | `CefWebView/header/CefWebView/ICefPanel.h` |
 | `cs_script::IProfilerControl` | 4 | `Interface/ScriptHost/header/ScriptHost/IProfilerControl.h` |
-| **合计** | **218** | |
+| **合计** | **220** | |
 
 **谁实现（csharp-reverse-interface-binding 2.3）**：绑定面第一次出现"实现方在托管侧"的接口。主表 105 行**逐行加一列会让既有行的固定列号（`可绑性` / `理由或建议`）全部移位**，判据（`check_bindable_audit.py` 按固定下标读这两列）与人工核对都会更容易读错；所以"谁实现"按接口单列一张表，行级结论仍在主表。**这一列就是本批要求的"谁实现"列**，每个接口恰好一行。
 
@@ -52,6 +52,8 @@
 | `graphics_backend::CRenderBackend::ExecuteGraphWithResult` | `TaskScheduler*` + `castl::shared_ptr<GPUGraph> const&` → `GraphExecutionOutcome` | 调度器由宿主注入，图以句柄传递 | 值记录 | 生成镜像 | 可绑（注入） | 仅执行一次并返回状态、错误和已接纳提交数（MAT-07B） |
 | `graphics_backend::CRenderBackend::GetTimingCapabilities` | `EGPUQueueType` → `GPUTimingCapabilities`（单 bool 纯标量记录） | 枚举按 `int32_t`，记录按值镜像 `<T>C` | 无 | — | 可绑 | 纯标量记录走镜像快速路径 | 不失败 |
 | `graphics_backend::CRenderBackend::ExecuteGraphTimed` | `TaskScheduler*` + `shared_ptr<GPUGraph>` → `std::unique_ptr<IGPUGraphTiming>` | `—（不暴露）` | — | — | **不可绑** | 本轮未实现：返回位置是 `unique_ptr<IGPUGraphTiming>`，要让这条进表必须把第五个接口 `IGPUGraphTiming` 一并放进绑定面（连带它的容器返回）；脚本四个渲染用例不用计时。`CA_BIND_SKIP` 记本轮未实现 | 不暴露（无入口） |
+| `graphics_backend::CRenderBackend::GetBackendIdentity` | `const` → `GPUBackendIdentity`（含 `castl::string`） | `—（不暴露）` | — | — | **不可绑** | P5 内置分析器 GPU 关联诊断身份查询，仅原生收集器使用，不进托管绑定面。`CA_BIND_SKIP` | 不暴露（无入口） |
+| `graphics_backend::CRenderBackend::SampleClockCalibration` | `EGPUQueueType` → `GPUClockCalibrationSample`（含 `castl::string`） | `—（不暴露）` | — | — | **不可绑** | P5 内置分析器 GPU 时钟校准采样，仅原生收集器使用，不进托管绑定面。`CA_BIND_SKIP` | 不暴露（无入口） |
 | `graphics_backend::CRenderBackend::Release` | 无参 | `—（不暴露）` | — | — | **不可绑** | ④ 语义越界：后端销毁由引擎模块生命周期决定；脚本侧释放走托管 `Dispose` 防线。`CA_BIND_SKIP` | 不暴露（无入口） |
 | `graphics_backend::CRenderBackend::CreateGPUBuffer` | `GPUBufferDescriptor const&`（两个 `uint64_t` 公开记录）+ `EBufferUsageFlags` | 描述符按 blittable 指针传；返回 `GPUBuffer` 表面对象（已绑定接口按对象登记，句柄给目标类型表） | 无 | 投影层句柄 | 可绑 | 7.1（用户 2026-11-10 裁定）：`GPUBuffer` 已进绑定面；返回 `shared_ptr<GPUBuffer>` 走"已绑定接口按对象登记"，托管侧 `Dispose` 只放托管引用，原生对象由 `shared_ptr` 保活——生命周期跟随后端、跨图复用不需要重分配 | 返回 0 + 错误码 |
 | `graphics_backend::CRenderBackend::CreateGPUBuffer` | `EBufferUsageFlags, uint64_t, uint64_t`（非纯虚便利重载） | 同上（同名重载第 2 槽 `_2`） | 无 | 投影层句柄 | 可绑 | 7.1：同上，重载两条各占一行 | 返回 0 + 错误码 |

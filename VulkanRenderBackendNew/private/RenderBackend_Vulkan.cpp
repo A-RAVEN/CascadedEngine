@@ -432,6 +432,24 @@ namespace graphics_backend
 		bool const memoryBudgetEnabled = DeviceHasExtension(m_PhysicalDevice, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 		if (memoryBudgetEnabled)
 			deviceExts.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+		m_CalibratedTimestampsKHR = false;
+		m_CalibratedTimestampsEXT = false;
+		m_CalibratedQpcSupported = false;
+		m_CalibratedTimestampsUnavailableReason = "vk_calibrated_timestamps_extension_absent";
+#if defined(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)
+		if (DeviceHasExtension(m_PhysicalDevice, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME))
+		{
+			m_CalibratedTimestampsKHR = true;
+			deviceExts.push_back(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+		}
+#endif
+#if defined(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)
+		if (!m_CalibratedTimestampsKHR && DeviceHasExtension(m_PhysicalDevice, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME))
+		{
+			m_CalibratedTimestampsEXT = true;
+			deviceExts.push_back(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+		}
+#endif
 		if (m_ExternalTextureImportEnabled)
 			deviceExts.push_back(VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME);
 		QueueContext::QueueCreationInfo queueCreationInfo{};
@@ -528,6 +546,61 @@ namespace graphics_backend
 		m_DeviceLimits = physicalProperties.properties.limits;
 		m_MaxMemoryAllocationSize = allocationLimits.maxMemoryAllocationSize;
 		m_GraphGeneration = NextGraphGeneration();
+		if (m_CalibratedTimestampsKHR || m_CalibratedTimestampsEXT)
+		{
+			bool hasDeviceDomain = false;
+			bool hasQpcDomain = false;
+#if defined(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)
+			if (m_CalibratedTimestampsKHR)
+			{
+				auto fnDomains = reinterpret_cast<PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsKHR>(
+					VULKAN_HPP_DEFAULT_DISPATCHER.vkGetInstanceProcAddr(static_cast<VkInstance>(m_VulkanInstance), "vkGetPhysicalDeviceCalibrateableTimeDomainsKHR"));
+				uint32_t domainCount = 0;
+				if (fnDomains && fnDomains(static_cast<VkPhysicalDevice>(m_PhysicalDevice), &domainCount, nullptr) == VK_SUCCESS && domainCount > 0)
+				{
+					std::vector<VkTimeDomainKHR> domains(domainCount);
+					if (fnDomains(static_cast<VkPhysicalDevice>(m_PhysicalDevice), &domainCount, domains.data()) == VK_SUCCESS)
+					{
+						for (auto d : domains)
+						{
+							if (d == VK_TIME_DOMAIN_DEVICE_KHR) hasDeviceDomain = true;
+							if (d == VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_KHR) hasQpcDomain = true;
+						}
+					}
+				}
+			}
+#endif
+#if defined(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)
+			if (!m_CalibratedTimestampsKHR && m_CalibratedTimestampsEXT)
+			{
+				auto fnDomains = reinterpret_cast<PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsEXT>(
+					VULKAN_HPP_DEFAULT_DISPATCHER.vkGetInstanceProcAddr(static_cast<VkInstance>(m_VulkanInstance), "vkGetPhysicalDeviceCalibrateableTimeDomainsEXT"));
+				uint32_t domainCount = 0;
+				if (fnDomains && fnDomains(static_cast<VkPhysicalDevice>(m_PhysicalDevice), &domainCount, nullptr) == VK_SUCCESS && domainCount > 0)
+				{
+					std::vector<VkTimeDomainEXT> domains(domainCount);
+					if (fnDomains(static_cast<VkPhysicalDevice>(m_PhysicalDevice), &domainCount, domains.data()) == VK_SUCCESS)
+					{
+						for (auto d : domains)
+						{
+							if (d == VK_TIME_DOMAIN_DEVICE_EXT) hasDeviceDomain = true;
+							if (d == VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_EXT) hasQpcDomain = true;
+						}
+					}
+				}
+			}
+#endif
+			m_CalibratedQpcSupported = hasDeviceDomain && hasQpcDomain;
+			m_CalibratedTimestampsUnavailableReason = m_CalibratedQpcSupported
+				? ""
+				: "vk_calibrated_time_domains_missing_device_or_qpc";
+			CA_LOG_INFO("RenderBackend_Vulkan: calibrated timestamps ext={} qpcSupported={}",
+				m_CalibratedTimestampsKHR ? "KHR" : "EXT", m_CalibratedQpcSupported);
+		}
+		else
+		{
+			CA_LOG_INFO("RenderBackend_Vulkan: calibrated timestamps extension absent (will report uncalibrated)");
+		}
 		if (timelineFeatures.timelineSemaphore)
 		{
 			vk::PhysicalDeviceTimelineSemaphoreProperties timelineProperties{};
@@ -1378,6 +1451,145 @@ namespace graphics_backend
 		GPUTimingCapabilities result{};
 		result.passTimestamps = queueFamilies[family].timestampValidBits > 0;
 		return result;
+	}
+
+	namespace
+	{
+		std::atomic<uint32_t> s_VulkanBackendGeneration{ 0 };
+
+		uint64_t VkQpcTicksToNanoseconds(uint64_t ticks, uint64_t frequency) noexcept
+		{
+			if (frequency == 0) return 0;
+			uint64_t const sec = ticks / frequency;
+			uint64_t const rem = ticks % frequency;
+			return sec * 1000000000ull + (rem * 1000000000ull) / frequency;
+		}
+	}
+
+	GPUBackendIdentity RenderBackend_Vulkan::GetBackendIdentity() const
+	{
+		GPUBackendIdentity id{};
+		id.instanceId = reinterpret_cast<uint64_t>(this);
+		if (m_BackendGeneration == 0)
+		{
+			const_cast<RenderBackend_Vulkan*>(this)->m_BackendGeneration =
+				s_VulkanBackendGeneration.fetch_add(1u, std::memory_order_relaxed) + 1u;
+		}
+		id.generation = m_BackendGeneration;
+		id.backendName = "vulkan";
+		return id;
+	}
+
+	GPUClockCalibrationSample RenderBackend_Vulkan::SampleClockCalibration(EGPUQueueType queue)
+	{
+		GPUClockCalibrationSample sample{};
+		sample.queue = queue;
+		sample.valid = false;
+		if (!m_Device || !m_PhysicalDevice)
+		{
+			sample.unavailableReason = "device_uninitialized";
+			return sample;
+		}
+		if (!GetTimingCapabilities(queue).passTimestamps)
+		{
+			sample.unavailableReason = "queue_timestamps_unsupported";
+			return sample;
+		}
+		if (!m_CalibratedQpcSupported || (!m_CalibratedTimestampsKHR && !m_CalibratedTimestampsEXT))
+		{
+			sample.unavailableReason = m_CalibratedTimestampsUnavailableReason.empty()
+				? "vk_calibrated_timestamps_unsupported"
+				: m_CalibratedTimestampsUnavailableReason;
+			return sample;
+		}
+		if (!(m_DeviceLimits.timestampPeriod > 0.0f))
+		{
+			sample.unavailableReason = "invalid_timestamp_period";
+			return sample;
+		}
+
+		int family = (queue == EGPUQueueType::eCompute)
+			? m_QueueContext.GetComputeQueueFamily()
+			: m_QueueContext.GetGraphicsQueueFamily();
+		uint32_t validBits = 64u;
+		auto const queueFamilies = m_PhysicalDevice.getQueueFamilyProperties();
+		if (family >= 0 && family < static_cast<int>(queueFamilies.size()) && queueFamilies[family].timestampValidBits > 0)
+		{
+			validBits = queueFamilies[family].timestampValidBits;
+		}
+		uint64_t const mask = (validBits >= 64u) ? ~0ull : ((1ull << validBits) - 1ull);
+
+		LARGE_INTEGER qpcFreq{};
+		if (!::QueryPerformanceFrequency(&qpcFreq) || qpcFreq.QuadPart <= 0)
+		{
+			sample.unavailableReason = "qpc_frequency_unavailable";
+			return sample;
+		}
+		uint64_t const cpuFreq = static_cast<uint64_t>(qpcFreq.QuadPart);
+
+		uint64_t rawTimestamps[2]{ 0, 0 };
+		uint64_t vkMaxDeviation = 0;
+		VkResult res = VK_ERROR_EXTENSION_NOT_PRESENT;
+		LARGE_INTEGER qpcBefore{}, qpcAfter{};
+		::QueryPerformanceCounter(&qpcBefore);
+#if defined(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)
+		if (m_CalibratedTimestampsKHR)
+		{
+			auto fnGet = reinterpret_cast<PFN_vkGetCalibratedTimestampsKHR>(
+				VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceProcAddr(static_cast<VkDevice>(m_Device), "vkGetCalibratedTimestampsKHR"));
+			if (fnGet)
+			{
+				VkCalibratedTimestampInfoKHR infos[2]{};
+				infos[0].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR;
+				infos[0].timeDomain = VK_TIME_DOMAIN_DEVICE_KHR;
+				infos[1].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR;
+				infos[1].timeDomain = VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_KHR;
+				res = fnGet(static_cast<VkDevice>(m_Device), 2u, infos, rawTimestamps, &vkMaxDeviation);
+			}
+		}
+#endif
+#if defined(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)
+		if (res != VK_SUCCESS && m_CalibratedTimestampsEXT)
+		{
+			auto fnGet = reinterpret_cast<PFN_vkGetCalibratedTimestampsEXT>(
+				VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceProcAddr(static_cast<VkDevice>(m_Device), "vkGetCalibratedTimestampsEXT"));
+			if (fnGet)
+			{
+				VkCalibratedTimestampInfoEXT infos[2]{};
+				infos[0].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT;
+				infos[0].timeDomain = VK_TIME_DOMAIN_DEVICE_EXT;
+				infos[1].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT;
+				infos[1].timeDomain = VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_EXT;
+				res = fnGet(static_cast<VkDevice>(m_Device), 2u, infos, rawTimestamps, &vkMaxDeviation);
+			}
+		}
+#endif
+		::QueryPerformanceCounter(&qpcAfter);
+		if (res != VK_SUCCESS || rawTimestamps[1] == 0)
+		{
+			sample.unavailableReason = "vk_get_calibrated_timestamps_failed";
+			return sample;
+		}
+
+		uint64_t const beforeNs = VkQpcTicksToNanoseconds(
+			qpcBefore.QuadPart > 0 ? static_cast<uint64_t>(qpcBefore.QuadPart) : 0ull, cpuFreq);
+		uint64_t const afterNs = VkQpcTicksToNanoseconds(
+			qpcAfter.QuadPart > 0 ? static_cast<uint64_t>(qpcAfter.QuadPart) : 0ull, cpuFreq);
+		uint64_t const cpuNs = VkQpcTicksToNanoseconds(rawTimestamps[1], cpuFreq);
+		uint64_t const gpuTicks = rawTimestamps[0] & mask;
+		uint64_t const gpuNs = static_cast<uint64_t>(
+			static_cast<double>(gpuTicks) * static_cast<double>(m_DeviceLimits.timestampPeriod) + 0.5);
+		uint64_t const bracketNs = (afterNs >= beforeNs) ? (afterNs - beforeNs) : 0ull;
+		constexpr uint64_t kHalfValidityWindowNs = 10000000000ull; // +/- 10s drift validity window
+
+		sample.valid = true;
+		sample.cpuTimestampNs = cpuNs;
+		sample.gpuTimestampNs = gpuNs;
+		sample.maxDeviationNs = (vkMaxDeviation > bracketNs) ? vkMaxDeviation : bracketNs;
+		sample.validRangeBeginCpuNs = (cpuNs > kHalfValidityWindowNs) ? (cpuNs - kHalfValidityWindowNs) : 0ull;
+		sample.validRangeEndCpuNs = cpuNs + kHalfValidityWindowNs;
+		sample.unavailableReason.clear();
+		return sample;
 	}
 
 	std::unique_ptr<IGPUGraphTiming> RenderBackend_Vulkan::ExecuteGraphTimed(

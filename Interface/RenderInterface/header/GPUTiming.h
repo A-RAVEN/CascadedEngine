@@ -41,6 +41,26 @@ namespace graphics_backend
 		uint64_t endNs = 0;
 	};
 
+	// P5（correlate-gpu-graph-timings）：抗地址复用的后端实例身份与逐队列 CPU↔GPU 时钟校准样本。
+	struct GPUBackendIdentity
+	{
+		uint64_t instanceId = 0;
+		uint32_t generation = 0;
+		castl::string backendName;
+	};
+
+	struct GPUClockCalibrationSample
+	{
+		bool valid = false;
+		EGPUQueueType queue = EGPUQueueType::eDirect;
+		uint64_t cpuTimestampNs = 0;
+		uint64_t gpuTimestampNs = 0;
+		uint64_t maxDeviationNs = 0;
+		uint64_t validRangeBeginCpuNs = 0;
+		uint64_t validRangeEndCpuNs = 0;
+		castl::string unavailableReason;
+	};
+
 	class IGPUGraphTiming
 	{
 	public:

@@ -358,6 +358,204 @@ def test_html_xss_and_bigint_precision(scratch: Path) -> None:
     print("[PASS] 3. Offline HTML zero-CDN, XSS escaping, C++/C# distinction & >2^53 BigInt precision verified")
 
 
+def _pack_v11_gpu_capf(
+    path: Path,
+    *,
+    session_id: int,
+    origin_ns: int,
+    gpu_execs: list[dict],
+    gpu_passes: list[dict],
+    gpu_calibs: list[dict],
+    gpu_stats: tuple[int, ...],
+    minor: int = 1,
+) -> None:
+    """Build a deterministic CAPF v1.1 file with CPU + GPU sections."""
+    sec_threads = struct.pack("<QII", 1, 0, 4) + b"Main"
+    sec_markers = struct.pack("<QIHHHH", 10, 1, 7, 3, 0, 0) + b"GpuHostC++"
+    sec_zones = struct.pack("<QQQQQQII", 1, 0, 10, origin_ns + 100, origin_ns + 9000, 1, 0, 0)
+    sec_marks = b""
+    sec_counters = b""
+    sec_async = b""
+    sec_meta = struct.pack(
+        "<QQQIIIIQQQQQQQII",
+        origin_ns, origin_ns + 20_000, 1024 * 1024, 8, 32, 64, 32, 2048,
+        0, 0, 0, 0, 0, 0, 1, 0,
+    )
+
+    sec_gpu_execs = bytearray()
+    for e in gpu_execs:
+        bn = e["backendName"].encode("utf-8")
+        dt = e.get("statusDetail", "").encode("utf-8")
+        sec_gpu_execs += struct.pack(
+            "<8Q7I",
+            e["sessionId"], e["correlationId"], e["backendInstanceId"], e["submissionId"],
+            e["cpuRequestNs"], e["cpuSubmitReturnNs"], e["cpuWaitBeginNs"], e["cpuWaitEndNs"],
+            e["backendGeneration"], e["status"], e.get("threadOsId", 1),
+            e["firstPassIndex"], e["passCount"], len(bn), len(dt),
+        ) + bn + dt
+
+    sec_gpu_passes = bytearray()
+    for p in gpu_passes:
+        nm = p["name"].encode("utf-8")
+        sec_gpu_passes += struct.pack(
+            "<4I2Q2I",
+            p["executionIndex"], p["passType"], p["originalPassIndex"], p["queueType"],
+            p["gpuBeginNs"], p["gpuEndNs"], len(nm), 0,
+        ) + nm
+
+    sec_gpu_calibs = bytearray()
+    for c in gpu_calibs:
+        bn = c["backendName"].encode("utf-8")
+        rs = c.get("unavailableReason", "").encode("utf-8")
+        sec_gpu_calibs += struct.pack(
+            "<7Q5I",
+            c["sessionId"], c["backendInstanceId"],
+            c["cpuTimestampNs"], c["gpuTimestampNs"], c["maxDeviationNs"],
+            c["validRangeBeginCpuNs"], c["validRangeEndCpuNs"],
+            c["backendGeneration"], c["queueType"], 1 if c["valid"] else 0,
+            len(bn), len(rs),
+        ) + bn + rs
+
+    sec_gpu_stats = struct.pack("<10Q", *gpu_stats)
+
+    sections = [
+        (1, 1, sec_threads),
+        (2, 1, sec_markers),
+        (3, 1, sec_zones),
+        (4, 0, sec_marks),
+        (5, 0, sec_counters),
+        (6, 0, sec_async),
+        (7, 1, sec_meta),
+        (8, len(gpu_execs), bytes(sec_gpu_execs)),
+        (9, len(gpu_passes), bytes(sec_gpu_passes)),
+        (10, len(gpu_calibs), bytes(sec_gpu_calibs)),
+        (11, 1, sec_gpu_stats),
+    ]
+    flags = 1 | (2 if gpu_stats[9] > 0 else 0)
+    hdr = struct.pack("<4sHHIIQQQ", b"CAPF", 1, minor, flags, len(sections), session_id, origin_ns, 10_000_000)
+    cursor = 40 + 32 * len(sections)
+    directory = bytearray()
+    payload = bytearray()
+    for stype, cnt, blob in sections:
+        directory += struct.pack("<IIQQQ", stype, 0, cursor, len(blob), cnt)
+        payload += blob
+        cursor += len(blob)
+    path.write_bytes(hdr + bytes(directory) + bytes(payload))
+
+
+def test_p5_gpu_correlation_and_calibration(scratch: Path) -> None:
+    """Deterministic P5 tests: calibrated projection, overlapping queues != sum, uncalibrated/expired/failed, strict GPU drops, XSS HTML."""
+    sid = 777
+    origin = 1_000_000
+    # Exec 0: Calibrated overlapping Direct [5001000..5004000] (3000ns) & Compute [5002000..5006000] (4000ns)
+    # Calib: cpu=1000000, gpu=5000000 -> projected Direct=[1001000..1004000], Compute=[1002000..1006000]
+    # Parallel work = 3000 + 4000 = 7000ns; Calibrated wall span union = [1001000..1006000] = 5000ns (NEVER 7000!)
+    # Exec 1: Same backend/queue but CPU window OUTSIDE calibration validRange -> must stay uncalibrated!
+    # Exec 2: Different backend with valid=False ("vk_calibrated_timestamps_extension_absent") -> uncalibrated with exact reason
+    # Exec 3: Failed execution -> 0 passes, gpuParallelWorkTotalNs=None (never zero-filled!)
+    gpu_execs = [
+        {
+            "sessionId": sid, "correlationId": 1, "backendInstanceId": 0xA1, "backendGeneration": 1, "submissionId": 10,
+            "cpuRequestNs": 1_000_500, "cpuSubmitReturnNs": 1_001_500, "cpuWaitBeginNs": 1_001_500, "cpuWaitEndNs": 1_006_500,
+            "status": 0, "firstPassIndex": 0, "passCount": 2, "backendName": "d3d12",
+        },
+        {
+            "sessionId": sid, "correlationId": 2, "backendInstanceId": 0xA1, "backendGeneration": 1, "submissionId": 11,
+            "cpuRequestNs": 9_000_000, "cpuSubmitReturnNs": 9_001_000, "cpuWaitBeginNs": 9_001_000, "cpuWaitEndNs": 9_002_000,
+            "status": 0, "firstPassIndex": 2, "passCount": 1, "backendName": "d3d12",
+        },
+        {
+            "sessionId": sid, "correlationId": 3, "backendInstanceId": 0xB2, "backendGeneration": 2, "submissionId": 1,
+            "cpuRequestNs": 1_000_600, "cpuSubmitReturnNs": 1_001_000, "cpuWaitBeginNs": 1_001_000, "cpuWaitEndNs": 1_002_000,
+            "status": 0, "firstPassIndex": 3, "passCount": 1, "backendName": "vulkan",
+        },
+        {
+            "sessionId": sid, "correlationId": 4, "backendInstanceId": 0xB2, "backendGeneration": 2, "submissionId": 0,
+            "cpuRequestNs": 1_003_000, "cpuSubmitReturnNs": 1_003_200, "cpuWaitBeginNs": 1_003_200, "cpuWaitEndNs": 1_003_200,
+            "status": 2, "firstPassIndex": 4, "passCount": 0, "backendName": "vulkan", "statusDetail": "execute_graph_timed_returned_null",
+        },
+    ]
+    gpu_passes = [
+        {"executionIndex": 0, "passType": 0, "originalPassIndex": 0, "queueType": 1, "gpuBeginNs": 5_001_000, "gpuEndNs": 5_004_000, "name": "DirectPass</script><script>alert(1)</script>"},
+        {"executionIndex": 0, "passType": 1, "originalPassIndex": 0, "queueType": 2, "gpuBeginNs": 5_002_000, "gpuEndNs": 5_006_000, "name": "AsyncComputePass"},
+        {"executionIndex": 1, "passType": 0, "originalPassIndex": 0, "queueType": 1, "gpuBeginNs": 13_000_000, "gpuEndNs": 13_002_000, "name": "ExpiredWindowPass"},
+        {"executionIndex": 2, "passType": 0, "originalPassIndex": 0, "queueType": 1, "gpuBeginNs": 8_000_000, "gpuEndNs": 8_003_000, "name": "VkUncalibratedPass"},
+    ]
+    gpu_calibs = [
+        {
+            "sessionId": sid, "backendInstanceId": 0xA1, "backendGeneration": 1, "queueType": 1, "valid": True,
+            "cpuTimestampNs": 1_000_000, "gpuTimestampNs": 5_000_000, "maxDeviationNs": 10_000,
+            "validRangeBeginCpuNs": 900_000, "validRangeEndCpuNs": 2_000_000, "backendName": "d3d12",
+        },
+        {
+            "sessionId": sid, "backendInstanceId": 0xA1, "backendGeneration": 1, "queueType": 2, "valid": True,
+            "cpuTimestampNs": 1_000_000, "gpuTimestampNs": 5_000_000, "maxDeviationNs": 15_000,
+            "validRangeBeginCpuNs": 900_000, "validRangeEndCpuNs": 2_000_000, "backendName": "d3d12",
+        },
+        {
+            "sessionId": sid, "backendInstanceId": 0xB2, "backendGeneration": 2, "queueType": 1, "valid": False,
+            "cpuTimestampNs": 0, "gpuTimestampNs": 0, "maxDeviationNs": 0,
+            "validRangeBeginCpuNs": 0, "validRangeEndCpuNs": 0, "backendName": "vulkan",
+            "unavailableReason": "vk_calibrated_timestamps_extension_absent",
+        },
+    ]
+
+    capf_ok = scratch / "p5_gpu_ok.capf"
+    _pack_v11_gpu_capf(capf_ok, session_id=sid, origin_ns=origin, gpu_execs=gpu_execs, gpu_passes=gpu_passes,
+                       gpu_calibs=gpu_calibs, gpu_stats=(4, 4, 3, 3, 0, 1, 0, 0, 0, 0))
+    r_sum = run_cli(["summary", str(capf_ok), "--strict", "--json"])
+    require(r_sum.returncode == 0, f"p5 summary failed: {r_sum.stdout}\n{r_sum.stderr}")
+    s = json.loads(r_sum.stdout)
+    require(s["format"] == "CAPF v1.1", f"Expected CAPF v1.1, got {s['format']}")
+    ex = s["gpu"]["executions"]
+    require(len(ex) == 4, f"Expected 4 GPU executions, got {len(ex)}")
+
+    # Exec 0: exact calibrated projection & union wall span != sum
+    require(ex[0]["allPassesCalibrated"] is True, f"Exec 0 should be calibrated: {ex[0]}")
+    require(ex[0]["gpuParallelWorkTotalNs"] == 7000, f"Expected parallel work 7000ns, got {ex[0]['gpuParallelWorkTotalNs']}")
+    require(ex[0]["gpuProjectedWallSpanNs"] == 5000, f"Expected overlapping union wall span 5000ns (NOT 7000!), got {ex[0]['gpuProjectedWallSpanNs']}")
+    require(ex[0]["passes"][0]["projectedCpuBeginNs"] == "1001000" and ex[0]["passes"][0]["projectedCpuEndNs"] == "1004000",
+            f"Exact calibrated projection mismatch: {ex[0]['passes'][0]}")
+
+    # Exec 1: out of calibration validity range -> uncalibrated
+    require(ex[1]["allPassesCalibrated"] is False and ex[1]["gpuProjectedWallSpanNs"] is None, f"Expired window must not project: {ex[1]}")
+    require(ex[1]["passes"][0]["alignmentStatus"] == "calibration_out_of_range", f"Wrong expired reason: {ex[1]['passes'][0]}")
+
+    # Exec 2: explicit unavailable calibration -> preserves exact unavailable reason
+    require(ex[2]["allPassesCalibrated"] is False and ex[2]["gpuProjectedWallSpanNs"] is None, f"Uncalibrated must not project: {ex[2]}")
+    require(ex[2]["passes"][0]["alignmentStatus"] == "vk_calibrated_timestamps_extension_absent", f"Wrong uncalibrated reason: {ex[2]['passes'][0]}")
+
+    # Exec 3: Failed -> never zero-filled
+    require(ex[3]["status"] == "Failed" and ex[3]["gpuParallelWorkTotalNs"] is None and ex[3]["gpuProjectedWallSpanNs"] is None,
+            f"Failed execution must not zero-fill: {ex[3]}")
+
+    # Offline HTML with GPU card + XSS escaping + zero external links
+    gpu_html = scratch / "p5_gpu.html"
+    r_h = run_cli(["html", str(capf_ok), "--output", str(gpu_html), "--strict"])
+    require(r_h.returncode == 0 and gpu_html.is_file(), f"p5 html failed: {r_h.stdout}\n{r_h.stderr}")
+    htext = gpu_html.read_text(encoding="utf-8")
+    require("http://" not in htext and "https://" not in htext, "GPU HTML contains external URL")
+    require("</script><script>" not in htext, "GPU pass XSS payload was not escaped!")
+    require("gpuCard" in htext and "vk_calibrated_timestamps_extension_absent" in htext, "GPU card missing calibration details")
+
+    # GPU budget drop must trigger --strict exit code 3
+    capf_drop = scratch / "p5_gpu_drop.capf"
+    _pack_v11_gpu_capf(capf_drop, session_id=sid, origin_ns=origin, gpu_execs=gpu_execs, gpu_passes=gpu_passes,
+                       gpu_calibs=gpu_calibs, gpu_stats=(4, 4, 3, 3, 0, 1, 0, 0, 0, 2))
+    r_strict = run_cli(["validate", str(capf_drop), "--strict", "--json"])
+    require(r_strict.returncode == 3, f"--strict must reject GPU budget drops with rc=3, got {r_strict.returncode}")
+
+    # Corrupt v1.1: duplicate (sessionId, backendInstanceId, backendGeneration, submissionId)
+    dup_execs = [gpu_execs[0], dict(gpu_execs[0], correlationId=99, firstPassIndex=0, passCount=0)]
+    capf_dup = scratch / "p5_gpu_dup.capf"
+    _pack_v11_gpu_capf(capf_dup, session_id=sid, origin_ns=origin, gpu_execs=dup_execs, gpu_passes=gpu_passes[:2],
+                       gpu_calibs=gpu_calibs[:2], gpu_stats=(2, 2, 2, 2, 0, 0, 0, 0, 0, 0))
+    r_dup = run_cli(["validate", str(capf_dup), "--json"])
+    require(r_dup.returncode == 4 and "E_CAPF_DUP_GPU_SUBMISSION" in r_dup.stdout, f"Duplicate GPU submission must fail rc=4: {r_dup.stdout}")
+
+    print("[PASS] 4. CAPF v1.1 GPU correlation, calibrated union!=sum, expired/uncalibrated/failed & strict drop verified")
+
+
 def test_e2e_builtin_profiler(build_dir: Path, scratch: Path) -> None:
     """Real E2E: release vs development export, Player --profile-out, Editor out-of-frame stop, missing DLL."""
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("CASCADED_")}
@@ -454,6 +652,29 @@ def test_e2e_builtin_profiler(build_dir: Path, scratch: Path) -> None:
     require(r_np.returncode == 0, f"Editor without Profiler_Builtin.dll failed:\n{r_np.stdout[-1000:]}\n{r_np.stderr[-1000:]}")
     print("[PASS] E2E 4/4: Editor starts and exits cleanly without Profiler_Builtin.dll")
 
+    # 5. P5 Dual-backend (Vulkan & D3D12) real GPU timing correlation E2E via GPUBackendTester
+    tester_exe = build_dir / "bin" / "GPUBackendTester.exe"
+    if tester_exe.is_file():
+        for backend in ("vulkan", "d3d12"):
+            gpu_capf = scratch / f"p5_real_{backend}.capf"
+            g_env = dict(env)
+            g_env["CASCADED_GPU_PROF_OUT"] = str(gpu_capf)
+            r_gpu = subprocess.run(
+                [str(tester_exe), "--backend", backend, "--test", "TestGpuProfilerCorrelation"],
+                cwd=str(build_dir / "bin"), env=g_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+            )
+            require(r_gpu.returncode == 0 and gpu_capf.is_file(),
+                    f"Real {backend} TestGpuProfilerCorrelation failed (rc={r_gpu.returncode}):\n{r_gpu.stdout[-1200:]}\n{r_gpu.stderr[-1200:]}")
+            r_gs = run_cli(["summary", str(gpu_capf), "--strict", "--json"])
+            require(r_gs.returncode == 0, f"Real {backend} CAPF v1.1 strict summary failed:\n{r_gs.stdout}\n{r_gs.stderr}")
+            gs = json.loads(r_gs.stdout)
+            require(gs["format"] == "CAPF v1.1" and gs["totals"]["gpuExecutions"] == 2 and gs["totals"]["gpuPasses"] >= 4,
+                    f"Unexpected real {backend} GPU CAPF summary: {gs['totals']}")
+            r_gh = run_cli(["html", str(gpu_capf), "--output", str(scratch / f"p5_real_{backend}.html"), "--strict"])
+            require(r_gh.returncode == 0, f"Real {backend} GPU HTML export failed:\n{r_gh.stdout}\n{r_gh.stderr}")
+            calibs = gs["gpu"]["calibrations"]
+            print(f"[PASS] E2E 5/5 ({backend}): CAPF v1.1 execs={gs['totals']['gpuExecutions']}, passes={gs['totals']['gpuPasses']}, calibs={[(c['queue'], c['valid'], c['unavailableReason']) for c in calibs]}")
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Unit & optional E2E tests for CAPF profiler CLI.")
@@ -464,6 +685,7 @@ def main(argv: list[str] | None = None) -> int:
         test_hand_calculated_aggregation(scratch)
         test_corrupt_and_strict_cases(scratch)
         test_html_xss_and_bigint_precision(scratch)
+        test_p5_gpu_correlation_and_calibration(scratch)
         if args.e2e_build_dir:
             test_e2e_builtin_profiler(Path(args.e2e_build_dir).resolve(), scratch)
     print("ALL PROFILER_CLI TESTS PASSED")

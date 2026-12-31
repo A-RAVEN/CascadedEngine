@@ -255,6 +255,7 @@ namespace caprof
             if (!drainedCleanly)
             {
                 // Safety rule (P4 D1): NEVER destroy session or FreeLibrary while workers still hold leases!
+                m_lastStoppedSessionId = m_sessionId;
                 m_active = false;
                 m_retainedTimedOut = true;
                 if (outError.empty())
@@ -265,6 +266,7 @@ namespace caprof
                 return false;
             }
 
+            m_lastStoppedSessionId = m_sessionId;
             m_api.DestroySession(m_session);
             m_session = nullptr;
             m_sessionId = 0;
@@ -279,6 +281,102 @@ namespace caprof
             }
 #endif
             return writeOk;
+        }
+
+        struct HostGpuRejectionCounts
+        {
+            uint64_t lateAfterSessionStop = 0;
+            uint64_t crossSession = 0;
+        };
+
+        HostGpuRejectionCounts HostGpuRejections() const noexcept
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            return HostGpuRejectionCounts{ m_hostLateAfterSessionStop, m_hostCrossSession };
+        }
+
+        /// Host-gated GPU execution submission (P5 D2):
+        /// Verifies targetSessionId == activeSessionId && dllLoaded BEFORE touching any DLL pointer.
+        /// Submissions arriving after stop/unload or from another session are rejected and accounted
+        /// safely on the host side without ever invoking an unloaded DLL function pointer.
+        uint32_t SubmitGpuExecution(uint64_t targetSessionId, const CAProfilerGpuExecutionInput& input)
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (!m_active || !m_session || !m_api.GetGpuExtension)
+            {
+                if (targetSessionId != 0 && (targetSessionId == m_lastStoppedSessionId || m_lastStoppedSessionId != 0))
+                {
+                    ++m_hostLateAfterSessionStop;
+                    return kCAProfilerGpuStatusLateAfterSessionStop;
+                }
+                if (targetSessionId != 0)
+                {
+                    ++m_hostCrossSession;
+                    return kCAProfilerGpuStatusCrossSession;
+                }
+                return kCAProfilerGpuStatusUnavailable;
+            }
+            const CAProfilerGpuExtensionV1* ext = m_api.GetGpuExtension(kCAProfilerGpuExtensionVersion);
+            if (!ext || !ext->RecordExecution)
+            {
+                return kCAProfilerGpuStatusUnavailable;
+            }
+            if (targetSessionId == 0 || targetSessionId != m_sessionId || input.sessionId != m_sessionId)
+            {
+                ++m_hostCrossSession;
+                if (ext->RecordForeignRejection)
+                {
+                    ext->RecordForeignRejection(m_session, kCAProfilerGpuStatusCrossSession);
+                }
+                return kCAProfilerGpuStatusCrossSession;
+            }
+            return ext->RecordExecution(m_session, &input);
+        }
+
+        /// Host-gated GPU clock calibration submission (P5 D2).
+        uint32_t SubmitGpuCalibration(uint64_t targetSessionId, const CAProfilerGpuCalibrationInput& input)
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (!m_active || !m_session || !m_api.GetGpuExtension)
+            {
+                if (targetSessionId != 0 && (targetSessionId == m_lastStoppedSessionId || m_lastStoppedSessionId != 0))
+                {
+                    ++m_hostLateAfterSessionStop;
+                    return kCAProfilerGpuStatusLateAfterSessionStop;
+                }
+                if (targetSessionId != 0)
+                {
+                    ++m_hostCrossSession;
+                    return kCAProfilerGpuStatusCrossSession;
+                }
+                return kCAProfilerGpuStatusUnavailable;
+            }
+            const CAProfilerGpuExtensionV1* ext = m_api.GetGpuExtension(kCAProfilerGpuExtensionVersion);
+            if (!ext || !ext->RecordCalibration)
+            {
+                return kCAProfilerGpuStatusUnavailable;
+            }
+            if (targetSessionId == 0 || targetSessionId != m_sessionId || input.sessionId != m_sessionId)
+            {
+                ++m_hostCrossSession;
+                if (ext->RecordForeignRejection)
+                {
+                    ext->RecordForeignRejection(m_session, kCAProfilerGpuStatusCrossSession);
+                }
+                return kCAProfilerGpuStatusCrossSession;
+            }
+            return ext->RecordCalibration(m_session, &input);
+        }
+
+        bool QueryLiveGpuStats(CAProfilerGpuStats& outStats) const
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            outStats = {};
+            outStats.structSize = sizeof(outStats);
+            if (!m_active || !m_session || !m_api.GetGpuExtension) return false;
+            const CAProfilerGpuExtensionV1* ext = m_api.GetGpuExtension(kCAProfilerGpuExtensionVersion);
+            if (!ext || !ext->GetGpuStats) return false;
+            return ext->GetGpuStats(m_session, &outStats) != 0;
         }
 
         // Exposed for P5 host-gated GPU extension access while session is loaded & active.
@@ -300,6 +398,9 @@ namespace caprof
         CAProfilerBuiltinSession m_session = nullptr;
         IRuntime* m_runtime = nullptr;
         uint64_t m_sessionId = 0;
+        uint64_t m_lastStoppedSessionId = 0;
+        uint64_t m_hostLateAfterSessionStop = 0;
+        uint64_t m_hostCrossSession = 0;
         bool m_active = false;
         bool m_retainedTimedOut = false;
     };

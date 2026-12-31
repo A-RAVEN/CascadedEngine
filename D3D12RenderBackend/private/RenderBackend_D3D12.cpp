@@ -1035,6 +1035,102 @@ namespace graphics_backend
 		return result;
 	}
 
+	namespace
+	{
+		std::atomic<uint32_t> s_D3D12BackendGeneration{ 0 };
+
+		uint64_t D3D12TicksToNanoseconds(uint64_t ticks, uint64_t frequency) noexcept
+		{
+			if (frequency == 0) return 0;
+			uint64_t const sec = ticks / frequency;
+			uint64_t const rem = ticks % frequency;
+			return sec * 1000000000ull + (rem * 1000000000ull) / frequency;
+		}
+	}
+
+	GPUBackendIdentity RenderBackend_D3D12::GetBackendIdentity() const
+	{
+		GPUBackendIdentity id{};
+		id.instanceId = reinterpret_cast<uint64_t>(this);
+		if (m_BackendGeneration == 0)
+		{
+			const_cast<RenderBackend_D3D12*>(this)->m_BackendGeneration =
+				s_D3D12BackendGeneration.fetch_add(1u, std::memory_order_relaxed) + 1u;
+		}
+		id.generation = m_BackendGeneration;
+		id.backendName = "d3d12";
+		return id;
+	}
+
+	GPUClockCalibrationSample RenderBackend_D3D12::SampleClockCalibration(EGPUQueueType queue)
+	{
+		GPUClockCalibrationSample sample{};
+		sample.queue = queue;
+		sample.valid = false;
+		if (!m_Device)
+		{
+			sample.unavailableReason = "device_uninitialized";
+			return sample;
+		}
+		ComPtr<ID3D12CommandQueue> pQueue;
+		if (queue == EGPUQueueType::eDirect)
+		{
+			pQueue = m_CommandQueue;
+		}
+		else if (queue == EGPUQueueType::eCompute)
+		{
+			pQueue = m_ComputeQueue;
+		}
+		if (!pQueue)
+		{
+			sample.unavailableReason = "queue_unavailable";
+			return sample;
+		}
+		UINT64 gpuFreq = 0;
+		if (FAILED(pQueue->GetTimestampFrequency(&gpuFreq)) || gpuFreq == 0)
+		{
+			sample.unavailableReason = "timestamp_frequency_unavailable";
+			return sample;
+		}
+		LARGE_INTEGER qpcFreq{};
+		if (!::QueryPerformanceFrequency(&qpcFreq) || qpcFreq.QuadPart <= 0)
+		{
+			sample.unavailableReason = "qpc_frequency_unavailable";
+			return sample;
+		}
+		uint64_t const cpuFreq = static_cast<uint64_t>(qpcFreq.QuadPart);
+
+		LARGE_INTEGER qpcBefore{};
+		LARGE_INTEGER qpcAfter{};
+		UINT64 gpuTick = 0;
+		UINT64 cpuTick = 0;
+		::QueryPerformanceCounter(&qpcBefore);
+		HRESULT const hr = pQueue->GetClockCalibration(&gpuTick, &cpuTick);
+		::QueryPerformanceCounter(&qpcAfter);
+		if (FAILED(hr) || cpuTick == 0)
+		{
+			sample.unavailableReason = "d3d12_get_clock_calibration_failed";
+			return sample;
+		}
+
+		uint64_t const beforeNs = D3D12TicksToNanoseconds(
+			qpcBefore.QuadPart > 0 ? static_cast<uint64_t>(qpcBefore.QuadPart) : 0ull, cpuFreq);
+		uint64_t const afterNs = D3D12TicksToNanoseconds(
+			qpcAfter.QuadPart > 0 ? static_cast<uint64_t>(qpcAfter.QuadPart) : 0ull, cpuFreq);
+		uint64_t const cpuNs = D3D12TicksToNanoseconds(cpuTick, cpuFreq);
+		uint64_t const gpuNs = D3D12TicksToNanoseconds(gpuTick, gpuFreq);
+		constexpr uint64_t kHalfValidityWindowNs = 10000000000ull; // +/- 10s drift validity window
+
+		sample.valid = true;
+		sample.cpuTimestampNs = cpuNs;
+		sample.gpuTimestampNs = gpuNs;
+		sample.maxDeviationNs = (afterNs >= beforeNs) ? (afterNs - beforeNs) : 0ull;
+		sample.validRangeBeginCpuNs = (cpuNs > kHalfValidityWindowNs) ? (cpuNs - kHalfValidityWindowNs) : 0ull;
+		sample.validRangeEndCpuNs = cpuNs + kHalfValidityWindowNs;
+		sample.unavailableReason.clear();
+		return sample;
+	}
+
 	std::unique_ptr<IGPUGraphTiming> RenderBackend_D3D12::ExecuteGraphTimed(
 		TaskScheduler* scheduler
 		, castl::shared_ptr<GPUGraph> const& graph)

@@ -98,6 +98,7 @@ static void CheckShaderLibraryVersion(std::filesystem::path const& file, std::st
 #include <CASTL/CAChrono.h>
 #include <CAResource/ResourceSystemFactory.h>
 #include <GPUGraph.h>
+#include <Profiler/GpuCorrelation.h>
 #include <TypedShader.h>
 #include <optional>
 // vulkan-gpu-queries：一次图执行的逐 pass GPU 计时（`gpu-graph-timing` 能力）。
@@ -14829,6 +14830,224 @@ void TestGPUTiming(TestContext& ctx)
 	       "名称 \"{}\"",
 	       timingSyncCompute->SubmissionID(), syncGraphKeyLine, pSyncCompute->passIndex,
 	       pSyncCompute->beginNs, pSyncCompute->endNs, pSyncCompute->name);
+}
+
+// ---- TestGpuProfilerCorrelation（P5 / correlate-gpu-graph-timings）----
+// 双后端三组对照（关闭 / 仅 CPU / 显式 GPU 计时关联）：
+//   1. 关闭采集下普通 ExecuteGraph 渲染到离屏纹理并 Readback 像素基线；
+//   2. 开启 Profiler_Builtin 仅 CPU 采集下普通 ExecuteGraph 像素逐字节一致、且 0 GPU 计时记录；
+//   3. 显式 ExecuteGraphTimedCorrelated 同图复用 + 逆序消费 + 封存前销毁 IGPUGraphTiming + 重复提交拒止 +
+//      真实时钟校准采样 + FreeLibrary 卸载后迟到提交安全拒止 + 跨会话拒止。
+void TestGpuProfilerCorrelation(TestContext& ctx)
+{
+	auto const fail = [](char const* code, std::string const& detail) {
+		std::cerr << "TestGpuProfilerCorrelation FAIL (" << code << "): " << detail << std::endl;
+		std::snprintf(g_errorDetail, sizeof(g_errorDetail), "%s", detail.c_str());
+		throw std::runtime_error(code);
+	};
+
+	wchar_t exePath[MAX_PATH]{};
+	if (::GetModuleFileNameW(nullptr, exePath, MAX_PATH) == 0)
+		fail("E_P5_EXE_PATH", "GetModuleFileNameW failed");
+	std::filesystem::path const exeDir = std::filesystem::path(exePath).parent_path();
+	std::filesystem::path const dllPath = caprof::BuiltinProfilerHost::DefaultDllPath(exeDir);
+	if (!caprof::BuiltinProfilerHost::IsDllAvailable(dllPath))
+		fail("E_P5_NO_DLL", "Profiler_Builtin.dll missing beside GPUBackendTester.exe");
+
+	cacore::CAModuleManager profModules;
+	cacore::IModuleManager* pProfMod = &profModules;
+	CA_ADD_MODULE(pProfMod, ProfilerRuntime);
+	pProfMod->LinkModules();
+	auto* pProfRuntime = pProfMod->GetInstance<caprof::IRuntime>();
+	if (!pProfRuntime)
+		fail("E_P5_NO_RUNTIME", "ProfilerRuntime failed to initialize");
+
+	struct BindGuard
+	{
+		explicit BindGuard(caprof::IRuntime* r) { caprof::Bind(r); }
+		~BindGuard() { caprof::Bind(nullptr); }
+	} bindGuard(pProfRuntime);
+
+	auto const identity = ctx.pGPUBackend->GetBackendIdentity();
+	if (identity.instanceId == 0 || identity.generation == 0 || identity.backendName.empty())
+		fail("E_P5_IDENTITY", "Invalid GPUBackendIdentity returned by backend");
+
+	// Offscreen render target + triangle + compute graph (100% quiet, zero visible window!).
+	constexpr uint32_t kWidth = 128u;
+	constexpr uint32_t kHeight = 128u;
+	auto targetTex = ctx.pGPUBackend->CreateGPUTexture(
+		GPUTextureDescriptor::Create(kWidth, kHeight, ETextureFormat::E_R8G8B8A8_UNORM),
+		ETextureAccessType::eRT | ETextureAccessType::eTransferSrc);
+	ImageHandle targetImg(targetTex);
+
+	struct P5Vertex
+	{
+		std::array<float, 3> pos;
+		std::array<float, 3> color;
+	};
+	std::vector<P5Vertex> const vertices = {
+		{ { -0.5f, -0.5f, 0.25f }, { 1.0f, 0.0f, 0.0f } },
+		{ {  0.5f, -0.5f, 0.25f }, { 0.0f, 1.0f, 0.0f } },
+		{ {  0.0f,  0.5f, 0.50f }, { 0.0f, 0.0f, 1.0f } },
+	};
+	cacore::HashObj<VertexInputsDescriptor> const vertexDescs = VertexInputsDescriptor::Create(
+		sizeof(P5Vertex),
+		{
+			VertexAttribute::Create(offsetof(P5Vertex, pos), VertexInputFormat::eR32G32B32_SFloat, CANAME("POSITION")),
+			VertexAttribute::Create(offsetof(P5Vertex, color), VertexInputFormat::eR32G32B32_SFloat, CANAME("COLOR")),
+		}, false);
+
+	BufferHandle vbuffer(CANAME("P5CorrVertexBuffer"));
+	BufferHandle computeBuffer(CANAME("P5CorrComputeBuffer"));
+	auto computeParams = ctx.pGPUBackend->CreateShaderStruct(CANAME("TestComputeBufferParams"));
+	computeParams->SetBuffer(CANAME("RWVertexBuffer"), computeBuffer);
+
+	// Reusable single GPUGraph with duplicate-name friendly pass name.
+	auto reusableGraph = castl::make_shared<GPUGraph>();
+	reusableGraph
+		->AllocBuffer(vbuffer, GPUBufferDescriptor::Create(vertices.size(), sizeof(vertices[0])))
+		.ScheduleData(vbuffer, vertices.data(), vertices.size() * sizeof(vertices[0]))
+		.AllocBuffer(computeBuffer, GPUBufferDescriptor::Create(12, sizeof(float)))
+		.Comp(ComputeBatch::New(true)
+			.Dispatch(ComputeDispatch::Create({ CAPATH("Shaders/Test/TestComputeVertexBuffer") }, 1, 1, 1)
+				.SetParam(CANAME("computeParams"), computeParams)))
+		.Rast(RenderPass::New(targetImg, AttachmentConfig::Clear(GraphicsClearValue::ClearColor(0.05f, 0.1f, 0.2f, 1.0f)))
+			.Name(CANAME("P5CorrelatedPass"))
+			.SetShaderInfo({ CAPATH("Shaders/Test/TestSimpleTriangle") })
+			.Batch(DrawCallBatch::New()
+				.VertexStream(CANAME("TestVerticesInput"), vertexDescs)
+				.DrawCall(DrawCall::New()
+					.SetVertexBuffer(CANAME("TestVerticesInput"), vbuffer)
+					.Draw(vertices.size()))))
+		.Finalize(targetImg, ETextureAccessType::eTransferSrc);
+
+	auto readPixels = [&]() -> std::vector<uint8_t> {
+		std::vector<uint8_t> pixels(size_t(kWidth) * size_t(kHeight) * 4u, 0u);
+		auto tok = ctx.pGPUBackend->Readback(targetImg, std::span<uint8_t>(pixels));
+		if (!tok) fail("E_P5_READBACK_NULL", "Readback returned null");
+		tok->Wait();
+		return pixels;
+	};
+
+	// ---- Group 1: Profiler OFF (ordinary ExecuteGraph) ----
+	{
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), reusableGraph);
+	}
+	std::vector<uint8_t> const pixelsOff = readPixels();
+
+	// ---- Group 2: Profiler CPU-only (ordinary ExecuteGraph) ----
+	std::filesystem::path const scratchDir = cacore::CascadedTemp::Root() /
+		("p5_gpu_corr_" + std::string(identity.backendName.c_str()) + "_" + std::to_string(::GetCurrentProcessId()));
+	std::filesystem::create_directories(scratchDir);
+	auto toUtf8 = [](std::filesystem::path const& p) {
+		auto u8 = p.u8string();
+		return std::string(reinterpret_cast<char const*>(u8.data()), u8.size());
+	};
+
+	caprof::BuiltinProfilerHost host;
+	CAProfilerBuiltinBudget budget{};
+	budget.structSize = sizeof(budget);
+	budget.maxBytes = 4ull * 1024ull * 1024ull;
+	std::string profErr;
+	if (!host.Start(pProfRuntime, dllPath, &budget, profErr))
+		fail("E_P5_START_CPU", "Start CPU-only failed: " + profErr);
+	{
+		CA_PROFILE_SCOPE("P5.OrdinaryExecuteGraph");
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), reusableGraph);
+	}
+	std::vector<uint8_t> const pixelsCpuOnly = readPixels();
+	if (pixelsOff != pixelsCpuOnly)
+		fail("E_P5_PIXEL_MISMATCH", "Ordinary ExecuteGraph pixels differed between profiler OFF and CPU-only");
+
+	CAProfilerGpuStats cpuOnlyGpuStats{};
+	if (!host.QueryLiveGpuStats(cpuOnlyGpuStats))
+		fail("E_P5_GPU_STATS_QUERY", "QueryLiveGpuStats failed during CPU-only session");
+	if (cpuOnlyGpuStats.executionCount != 0 || cpuOnlyGpuStats.passCount != 0 || cpuOnlyGpuStats.calibrationCount != 0)
+		fail("E_P5_ORDINARY_POLLUTED", "Ordinary ExecuteGraph produced non-zero GPU timing records");
+
+	CAProfilerBuiltinStats cpuStats{};
+	if (!host.StopAndUnload(toUtf8(scratchDir / "cpu_only.capf"), 2000u, &cpuStats, profErr))
+		fail("E_P5_STOP_CPU", "StopAndUnload CPU-only failed: " + profErr);
+	if (::GetModuleHandleW(L"Profiler_Builtin.dll") != nullptr)
+		fail("E_P5_UNLOAD_CPU", "Profiler_Builtin.dll remained loaded after CPU-only StopAndUnload");
+
+	// ---- Group 3: Explicit ExecuteGraphTimedCorrelated + Calibration + Reverse Order + Destroy Before Seal ----
+	if (!host.Start(pProfRuntime, dllPath, &budget, profErr))
+		fail("E_P5_START_GPU", "Start GPU-correlated failed: " + profErr);
+	uint64_t const gpuSessionId = host.ActiveSessionId();
+	caprof::GpuTimingCorrelator::SampleBackendCalibrations(host, *ctx.pGPUBackend);
+
+	auto const directCalib = ctx.pGPUBackend->SampleClockCalibration(EGPUQueueType::eDirect);
+	CA_LOG("TestGpuProfilerCorrelation [{}] identity=(inst=0x{:X}, gen={}) directCalib=(valid={}, maxDevNs={}, reason=\"{}\")",
+		identity.backendName, identity.instanceId, identity.generation,
+		directCalib.valid, directCalib.maxDeviationNs, directCalib.unavailableReason);
+
+	caprof::GpuCorrelationToken tok1{}, tok2{};
+	std::unique_ptr<IGPUGraphTiming> timing1;
+	std::unique_ptr<IGPUGraphTiming> timing2;
+	{
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		timing1 = caprof::GpuTimingCorrelator::ExecuteGraphTimedCorrelated(host, *ctx.pGPUBackend, scheduler.get(), reusableGraph, tok1);
+		timing2 = caprof::GpuTimingCorrelator::ExecuteGraphTimedCorrelated(host, *ctx.pGPUBackend, scheduler.get(), reusableGraph, tok2);
+	}
+	if (!timing1 || !timing2)
+		fail("E_P5_TIMED_NULL", "ExecuteGraphTimedCorrelated returned null");
+	if (timing1->SubmissionID() == timing2->SubmissionID())
+		fail("E_P5_SAME_SUBMISSION", "Two timed executions of reusable graph shared SubmissionID");
+
+	// Consume in REVERSE order (timing2 then timing1), then destroy BOTH before sealing!
+	if (caprof::GpuTimingCorrelator::SubmitCompletedTiming(host, tok2, timing2.get()) != kCAProfilerGpuStatusOk)
+		fail("E_P5_SUBMIT_2", "SubmitCompletedTiming(timing2) failed");
+	if (caprof::GpuTimingCorrelator::SubmitCompletedTiming(host, tok1, timing1.get()) != kCAProfilerGpuStatusOk)
+		fail("E_P5_SUBMIT_1", "SubmitCompletedTiming(timing1) failed");
+	// Duplicate submission must be rejected cleanly
+	if (caprof::GpuTimingCorrelator::SubmitCompletedTiming(host, tok1, timing1.get()) != kCAProfilerGpuStatusDuplicateSubmission)
+		fail("E_P5_DUP_REJECT", "Duplicate submissionId was not rejected");
+
+	// Destroy both timing objects BEFORE sealing CAPF to verify non-borrowing deep copy!
+	timing1.reset();
+	timing2.reset();
+
+	CAProfilerGpuStats gpuStats{};
+	if (!host.QueryLiveGpuStats(gpuStats))
+		fail("E_P5_GPU_STATS", "QueryLiveGpuStats failed");
+	if (gpuStats.executionCount != 2 || gpuStats.passCount < 4 || gpuStats.countOk != 2 || gpuStats.countDuplicateSubmission != 1)
+		fail("E_P5_GPU_COUNTS", "Unexpected GPU correlation counts: exec=" + std::to_string(gpuStats.executionCount) +
+			" passes=" + std::to_string(gpuStats.passCount));
+
+	std::string outCapfPath;
+	if (char const* envOut = std::getenv("CASCADED_GPU_PROF_OUT"); envOut && *envOut)
+		outCapfPath = envOut;
+	else
+		outCapfPath = toUtf8(scratchDir / "gpu_correlated.capf");
+
+	CAProfilerBuiltinStats gpuSessionStats{};
+	if (!host.StopAndUnload(outCapfPath, 2000u, &gpuSessionStats, profErr))
+		fail("E_P5_STOP_GPU", "StopAndUnload GPU-correlated failed: " + profErr);
+	if (::GetModuleHandleW(L"Profiler_Builtin.dll") != nullptr)
+		fail("E_P5_UNLOAD_GPU", "Profiler_Builtin.dll remained loaded after GPU StopAndUnload");
+
+	// Late arrival AFTER FreeLibrary must be safely rejected on host side (never dereferencing unloaded DLL)
+	if (caprof::GpuTimingCorrelator::SubmitCompletedTiming(host, tok1, nullptr) != kCAProfilerGpuStatusLateAfterSessionStop)
+		fail("E_P5_LATE_REJECT", "Late post-unload GPU submission was not classified as LateAfterSessionStop");
+
+	// Cross-session rejection check in a fresh session
+	if (!host.Start(pProfRuntime, dllPath, &budget, profErr))
+		fail("E_P5_START_S2", "Start session2 failed: " + profErr);
+	if (host.ActiveSessionId() == gpuSessionId)
+		fail("E_P5_SAME_SID", "Session2 reused session1 id");
+	if (caprof::GpuTimingCorrelator::SubmitCompletedTiming(host, tok1, nullptr) != kCAProfilerGpuStatusCrossSession)
+		fail("E_P5_CROSS_SESSION", "Stale token from session1 was not classified as CrossSession");
+	CAProfilerBuiltinStats s2Stats{};
+	if (!host.StopAndUnload("", 2000u, &s2Stats, profErr))
+		fail("E_P5_STOP_S2", "StopAndUnload session2 failed: " + profErr);
+
+	CA_LOG("TestGpuProfilerCorrelation [{}] PASS (execs={}, passes={}, calibs={}, capf={})",
+		identity.backendName, gpuStats.executionCount, gpuStats.passCount, gpuStats.calibrationCount, outCapfPath);
+	std::error_code rmEc;
+	std::filesystem::remove_all(scratchDir, rmEc);
 }
 
 // ---- imgui-docking-sceneview 用例（2.1 / 3.1 / 4.1 / 5.1 / 1.1）----

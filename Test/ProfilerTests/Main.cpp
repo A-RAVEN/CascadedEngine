@@ -896,10 +896,183 @@ namespace
         std::error_code ec;
         std::filesystem::remove_all(tmpDir, ec);
     }
+
+    void GpuCorrelationHostGatingAndBoundedStorage(IRuntime& runtime)
+    {
+        wchar_t exePath[MAX_PATH]{};
+        DWORD len = ::GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+        REQUIRE(len > 0);
+        std::filesystem::path exeDir = std::filesystem::path(exePath).parent_path();
+        std::filesystem::path dllPath = BuiltinProfilerHost::DefaultDllPath(exeDir);
+        REQUIRE(BuiltinProfilerHost::IsDllAvailable(dllPath));
+
+        std::filesystem::path tmpDir = std::filesystem::temp_directory_path() /
+            ("cascaded_p5_proftest_" + std::to_string(::GetCurrentProcessId()));
+        std::filesystem::create_directories(tmpDir);
+        auto toUtf8 = [](const std::filesystem::path& p) {
+            auto u8 = p.u8string();
+            return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+        };
+
+        Bind(&runtime);
+        BuiltinProfilerHost host;
+        CAProfilerBuiltinBudget budget{};
+        budget.structSize = sizeof(budget);
+        budget.maxBytes = 256ull * 1024ull;
+        budget.maxThreads = 8u;
+        budget.maxStackDepth = 32u;
+        budget.maxMarkers = 128u;
+        budget.maxAsyncActivities = 64u;
+
+        std::string err;
+        REQUIRE(host.Start(&runtime, dllPath, &budget, err));
+        uint64_t const sid1 = host.ActiveSessionId();
+        REQUIRE(sid1 != 0);
+
+        // Record valid calibration sample
+        CAProfilerGpuCalibrationInput cal{};
+        cal.structSize = sizeof(cal);
+        cal.backendGeneration = 7u;
+        cal.sessionId = sid1;
+        cal.backendInstanceId = 0xABCDEF01ull;
+        cal.queueType = 1u; // Direct
+        cal.valid = 1u;
+        cal.cpuTimestampNs = 1000000ull;
+        cal.gpuTimestampNs = 5000000ull;
+        cal.maxDeviationNs = 25000ull;
+        cal.validRangeBeginCpuNs = 500000ull;
+        cal.validRangeEndCpuNs = 2000000ull;
+        cal.backendNameUtf8 = "d3d12";
+        cal.backendNameLen = 5u;
+        REQUIRE(host.SubmitGpuCalibration(sid1, cal) == kCAProfilerGpuStatusOk);
+
+        // Submit two executions in reverse order with duplicate pass names; destroy source buffers before seal.
+        {
+            std::string passName = "SharedPassName";
+            CAProfilerGpuPassInput passes2[2]{};
+            passes2[0] = { 0u, 1u, 1u, 0u, 5001000ull, 5004000ull, passName.c_str(), static_cast<uint32_t>(passName.size()), 0u };
+            passes2[1] = { 1u, 0u, 2u, 0u, 5002000ull, 5006000ull, passName.c_str(), static_cast<uint32_t>(passName.size()), 0u };
+
+            CAProfilerGpuExecutionInput ex2{};
+            ex2.structSize = sizeof(ex2);
+            ex2.backendGeneration = 7u;
+            ex2.sessionId = sid1;
+            ex2.correlationId = 202ull;
+            ex2.backendInstanceId = 0xABCDEF01ull;
+            ex2.submissionId = 2ull;
+            ex2.cpuRequestNs = 1000100ull;
+            ex2.cpuSubmitReturnNs = 1000300ull;
+            ex2.cpuWaitBeginNs = 1000400ull;
+            ex2.cpuWaitEndNs = 1000900ull;
+            ex2.status = kCAProfilerGpuStatusOk;
+            ex2.threadOsId = static_cast<uint32_t>(::GetCurrentThreadId());
+            ex2.backendNameUtf8 = "d3d12";
+            ex2.backendNameLen = 5u;
+            ex2.passCount = 2u;
+            ex2.passes = passes2;
+            REQUIRE(host.SubmitGpuExecution(sid1, ex2) == kCAProfilerGpuStatusOk);
+
+            // Duplicate submissionId rejected
+            REQUIRE(host.SubmitGpuExecution(sid1, ex2) == kCAProfilerGpuStatusDuplicateSubmission);
+
+            // Cross-session rejected without polluting session1 executions
+            CAProfilerGpuExecutionInput foreign = ex2;
+            foreign.sessionId = sid1 ^ 0x55AAull;
+            foreign.submissionId = 99ull;
+            REQUIRE(host.SubmitGpuExecution(foreign.sessionId, foreign) == kCAProfilerGpuStatusCrossSession);
+
+            // Now submit execution 1 (reverse order)
+            CAProfilerGpuPassInput passes1[1]{};
+            passes1[0] = { 0u, 0u, 1u, 0u, 5000100ull, 5000900ull, passName.c_str(), static_cast<uint32_t>(passName.size()), 0u };
+            CAProfilerGpuExecutionInput ex1 = ex2;
+            ex1.correlationId = 201ull;
+            ex1.submissionId = 1ull;
+            ex1.passCount = 1u;
+            ex1.passes = passes1;
+            REQUIRE(host.SubmitGpuExecution(sid1, ex1) == kCAProfilerGpuStatusOk);
+
+            // Overwrite stack string to prove deep-copy independence
+            passName.assign(passName.size(), 'X');
+        }
+
+        CAProfilerGpuStats liveGpu{};
+        REQUIRE(host.QueryLiveGpuStats(liveGpu));
+        REQUIRE(liveGpu.executionCount == 2u && liveGpu.passCount == 3u && liveGpu.calibrationCount == 1u);
+        REQUIRE(liveGpu.countOk == 2u && liveGpu.countDuplicateSubmission == 1u && liveGpu.countCrossSession == 1u);
+
+        CAProfilerBuiltinStats stats1{};
+        REQUIRE(host.StopAndUnload(toUtf8(tmpDir / "gpu_s1.capf"), 2000u, &stats1, err));
+        REQUIRE(stats1.drainedCleanly == 1u && stats1.usedBytes <= budget.maxBytes);
+        REQUIRE(::GetModuleHandleW(L"Profiler_Builtin.dll") == nullptr);
+
+        // CRITICAL HOST-GATING TEST: submit late GPU execution AFTER FreeLibrary!
+        // Host MUST reject safely without dereferencing any unloaded DLL pointer.
+        CAProfilerGpuExecutionInput late{};
+        late.structSize = sizeof(late);
+        late.sessionId = sid1;
+        late.backendInstanceId = 0xABCDEF01ull;
+        late.backendGeneration = 7u;
+        late.submissionId = 3ull;
+        REQUIRE(host.SubmitGpuExecution(sid1, late) == kCAProfilerGpuStatusLateAfterSessionStop);
+        REQUIRE(host.HostGpuRejections().lateAfterSessionStop >= 1u);
+        REQUIRE(host.HostGpuRejections().crossSession >= 1u);
+
+        // Tight budget GPU overflow test
+        CAProfilerBuiltinBudget tight{};
+        tight.structSize = sizeof(tight);
+        tight.maxBytes = 64ull * 1024ull;
+        tight.maxThreads = 4u;
+        tight.maxStackDepth = 8u;
+        tight.maxMarkers = 16u;
+        tight.maxAsyncActivities = 8u;
+        REQUIRE(host.Start(&runtime, dllPath, &tight, err));
+        uint64_t const sid2 = host.ActiveSessionId();
+        REQUIRE(sid2 != 0 && sid2 != sid1);
+        // Late submission from sid1 while sid2 is active -> CrossSession
+        REQUIRE(host.SubmitGpuExecution(sid1, late) == kCAProfilerGpuStatusCrossSession);
+        uint32_t dropped = 0;
+        for (uint64_t i = 1; i <= 200; ++i)
+        {
+            CAProfilerGpuExecutionInput flood{};
+            flood.structSize = sizeof(flood);
+            flood.sessionId = sid2;
+            flood.correlationId = i;
+            flood.backendInstanceId = 0x1111ull;
+            flood.backendGeneration = 1u;
+            flood.submissionId = i;
+            flood.cpuRequestNs = 100ull;
+            flood.cpuSubmitReturnNs = 150ull;
+            flood.cpuWaitBeginNs = 150ull;
+            flood.cpuWaitEndNs = 200ull;
+            flood.status = kCAProfilerGpuStatusOk;
+            flood.backendNameUtf8 = "vulkan";
+            flood.backendNameLen = 6u;
+            if (host.SubmitGpuExecution(sid2, flood) == kCAProfilerGpuStatusBudgetDropped)
+            {
+                ++dropped;
+            }
+        }
+        REQUIRE(dropped > 0u);
+        CAProfilerGpuStats tightGpu{};
+        REQUIRE(host.QueryLiveGpuStats(tightGpu));
+        REQUIRE(tightGpu.countBudgetDropped == dropped && tightGpu.countCrossSession >= 1u);
+        CAProfilerBuiltinStats stats2{};
+        REQUIRE(host.StopAndUnload(toUtf8(tmpDir / "gpu_tight.capf"), 2000u, &stats2, err));
+        REQUIRE(stats2.usedBytes <= tight.maxBytes);
+        REQUIRE(::GetModuleHandleW(L"Profiler_Builtin.dll") == nullptr);
+
+        Bind(nullptr);
+        std::error_code ec;
+        std::filesystem::remove_all(tmpDir, ec);
+    }
 }
 
 int main()
 {
+#if defined(_WIN32)
+    ::SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    ::_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
     cacore::CAModuleManager modules;
     cacore::IModuleManager* registry = &modules;
     REQUIRE(registry->GetInstance<caprof::IRuntime>() == nullptr);
@@ -926,6 +1099,7 @@ int main()
     BackendRejection(*runtime);
     StopAndDrain(*runtime);
     DllIsolation(*runtime, *separate);
+    GpuCorrelationHostGatingAndBoundedStorage(*runtime);
     BuiltinProfilerLifecycleStressAndTimeout(*runtime, *separate);
     std::puts("ProfilerTests PASS");
 }

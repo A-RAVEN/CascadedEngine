@@ -42,6 +42,34 @@ SEC_MARKS = 4
 SEC_COUNTERS = 5
 SEC_ASYNC = 6
 SEC_LOSS_AND_META = 7
+SEC_GPU_EXECUTIONS = 8
+SEC_GPU_PASSES = 9
+SEC_GPU_CALIBRATIONS = 10
+SEC_GPU_STATS = 11
+
+GPU_STATUS_NAMES = {
+    0: "Ok",
+    1: "Unavailable",
+    2: "Failed",
+    3: "LateAfterSessionStop",
+    4: "CrossSession",
+    5: "DuplicateSubmission",
+    6: "BudgetDropped",
+}
+
+GPU_QUEUE_NAMES = {
+    0: "None",
+    1: "Direct",
+    2: "Compute",
+    3: "Transfer",
+}
+
+GPU_PASS_TYPE_NAMES = {
+    0: "Render",
+    1: "Compute",
+}
+
+MAX_ALLOWED_CALIBRATION_DEVIATION_NS = 50_000_000  # 50 ms upper bound for trustworthy projection
 
 REQUIRED_SECTIONS = (
     SEC_THREADS,
@@ -332,6 +360,190 @@ def parse_capf(path: Path) -> dict[str, Any]:
         "outstandingAtStop": outstanding_at_stop,
     }
 
+    # Optional P5 GPU sections (CAPF v1.1; absent in v1.0 pure-CPU files).
+    gpu_executions: list[dict[str, Any]] = []
+    if SEC_GPU_EXECUTIONS in sections:
+        _sf, off, length, count = sections[SEC_GPU_EXECUTIONS]
+        pos = off
+        end = off + length
+        seen_keys: set[tuple[int, int, int, int]] = set()
+        for i in range(count):
+            if pos + 92 > end:
+                raise CapfFormatError("E_CAPF_TRUNCATED", f"GPU_EXECUTIONS record {i} header truncated")
+            (
+                g_sid,
+                g_corr,
+                g_inst,
+                g_sub,
+                g_req,
+                g_ret,
+                g_wb,
+                g_we,
+                g_gen,
+                g_status,
+                g_tid,
+                g_first_pass,
+                g_pass_cnt,
+                g_bname_len,
+                g_detail_len,
+            ) = struct.unpack_from("<8Q7I", data, pos)
+            pos += 92
+            if pos + g_bname_len + g_detail_len > end:
+                raise CapfFormatError("E_CAPF_TRUNCATED", f"GPU_EXECUTIONS record {i} strings truncated")
+            bname = _decode_utf8_strict(data[pos : pos + g_bname_len], f"GPU_EXECUTIONS[{i}].backendName")
+            pos += g_bname_len
+            detail = _decode_utf8_strict(data[pos : pos + g_detail_len], f"GPU_EXECUTIONS[{i}].statusDetail")
+            pos += g_detail_len
+            if g_ret < g_req or g_we < g_wb:
+                raise CapfFormatError("E_CAPF_NEGATIVE_DURATION", f"GPU_EXECUTIONS[{i}] has inverted CPU timestamps")
+            if g_sub != 0:
+                comp_key = (g_sid, g_inst, g_gen, g_sub)
+                if comp_key in seen_keys:
+                    raise CapfFormatError("E_CAPF_DUP_GPU_SUBMISSION", f"Duplicate GPU execution key {comp_key}")
+                seen_keys.add(comp_key)
+            gpu_executions.append(
+                {
+                    "executionIndex": i,
+                    "sessionId": g_sid,
+                    "correlationId": g_corr,
+                    "backendInstanceId": g_inst,
+                    "backendGeneration": g_gen,
+                    "submissionId": g_sub,
+                    "cpuRequestNs": g_req,
+                    "cpuSubmitReturnNs": g_ret,
+                    "cpuWaitBeginNs": g_wb,
+                    "cpuWaitEndNs": g_we,
+                    "status": g_status,
+                    "statusName": GPU_STATUS_NAMES.get(g_status, f"Unknown({g_status})"),
+                    "threadOsId": g_tid,
+                    "firstPassIndex": g_first_pass,
+                    "passCount": g_pass_cnt,
+                    "backendName": bname,
+                    "statusDetail": detail,
+                }
+            )
+        if pos != end:
+            raise CapfFormatError("E_CAPF_SECTION_TRAILING", f"GPU_EXECUTIONS section has {end - pos} trailing bytes")
+
+    gpu_passes: list[dict[str, Any]] = []
+    if SEC_GPU_PASSES in sections:
+        _sf, off, length, count = sections[SEC_GPU_PASSES]
+        pos = off
+        end = off + length
+        for i in range(count):
+            if pos + 40 > end:
+                raise CapfFormatError("E_CAPF_TRUNCATED", f"GPU_PASSES record {i} header truncated")
+            exec_idx, p_type, orig_idx, q_type, g_beg, g_end, n_len, _res = struct.unpack_from("<4I2Q2I", data, pos)
+            pos += 40
+            if pos + n_len > end:
+                raise CapfFormatError("E_CAPF_TRUNCATED", f"GPU_PASSES record {i} name truncated")
+            p_name = _decode_utf8_strict(data[pos : pos + n_len], f"GPU_PASSES[{i}].name")
+            pos += n_len
+            if exec_idx >= len(gpu_executions):
+                raise CapfFormatError("E_CAPF_DANGLING_REF", f"GPU_PASSES[{i}] references unknown executionIndex {exec_idx}")
+            if g_end < g_beg:
+                raise CapfFormatError("E_CAPF_NEGATIVE_DURATION", f"GPU_PASSES[{i}] gpuEndNs {g_end} < gpuBeginNs {g_beg}")
+            gpu_passes.append(
+                {
+                    "executionIndex": exec_idx,
+                    "passType": p_type,
+                    "passTypeName": GPU_PASS_TYPE_NAMES.get(p_type, f"Type({p_type})"),
+                    "originalPassIndex": orig_idx,
+                    "queueType": q_type,
+                    "queueName": GPU_QUEUE_NAMES.get(q_type, f"Queue({q_type})"),
+                    "gpuBeginNs": g_beg,
+                    "gpuEndNs": g_end,
+                    "name": p_name,
+                }
+            )
+        if pos != end:
+            raise CapfFormatError("E_CAPF_SECTION_TRAILING", f"GPU_PASSES section has {end - pos} trailing bytes")
+
+    for e in gpu_executions:
+        if e["firstPassIndex"] + e["passCount"] > len(gpu_passes):
+            raise CapfFormatError(
+                "E_CAPF_DANGLING_REF",
+                f"GPU_EXECUTIONS[{e['executionIndex']}] pass range exceeds GPU_PASSES ({len(gpu_passes)})",
+            )
+
+    gpu_calibrations: list[dict[str, Any]] = []
+    if SEC_GPU_CALIBRATIONS in sections:
+        _sf, off, length, count = sections[SEC_GPU_CALIBRATIONS]
+        pos = off
+        end = off + length
+        for i in range(count):
+            if pos + 76 > end:
+                raise CapfFormatError("E_CAPF_TRUNCATED", f"GPU_CLOCK_CALIBRATIONS record {i} header truncated")
+            (
+                c_sid,
+                c_inst,
+                c_cpu,
+                c_gpu,
+                c_dev,
+                c_rb,
+                c_re,
+                c_gen,
+                c_q,
+                c_valid,
+                c_bname_len,
+                c_reason_len,
+            ) = struct.unpack_from("<7Q5I", data, pos)
+            pos += 76
+            if pos + c_bname_len + c_reason_len > end:
+                raise CapfFormatError("E_CAPF_TRUNCATED", f"GPU_CLOCK_CALIBRATIONS record {i} strings truncated")
+            bname = _decode_utf8_strict(data[pos : pos + c_bname_len], f"GPU_CLOCK_CALIBRATIONS[{i}].backendName")
+            pos += c_bname_len
+            reason = _decode_utf8_strict(data[pos : pos + c_reason_len], f"GPU_CLOCK_CALIBRATIONS[{i}].reason")
+            pos += c_reason_len
+            if c_valid and c_re < c_rb:
+                raise CapfFormatError(
+                    "E_CAPF_NEGATIVE_DURATION",
+                    f"GPU_CLOCK_CALIBRATIONS[{i}] validRangeEndCpuNs {c_re} < validRangeBeginCpuNs {c_rb}",
+                )
+            gpu_calibrations.append(
+                {
+                    "sessionId": c_sid,
+                    "backendInstanceId": c_inst,
+                    "backendGeneration": c_gen,
+                    "queueType": c_q,
+                    "queueName": GPU_QUEUE_NAMES.get(c_q, f"Queue({c_q})"),
+                    "valid": bool(c_valid),
+                    "cpuTimestampNs": c_cpu,
+                    "gpuTimestampNs": c_gpu,
+                    "maxDeviationNs": c_dev,
+                    "validRangeBeginCpuNs": c_rb,
+                    "validRangeEndCpuNs": c_re,
+                    "backendName": bname,
+                    "unavailableReason": reason,
+                }
+            )
+        if pos != end:
+            raise CapfFormatError(
+                "E_CAPF_SECTION_TRAILING", f"GPU_CLOCK_CALIBRATIONS section has {end - pos} trailing bytes"
+            )
+
+    gpu_stats: dict[str, int] | None = None
+    if SEC_GPU_STATS in sections:
+        _sf, off, length, count = sections[SEC_GPU_STATS]
+        if count != 1 or length != 80:
+            raise CapfFormatError(
+                "E_CAPF_RECORD_SIZE",
+                f"GPU_STATS expected count=1 and byteLength=80, got count={count}, byteLength={length}",
+            )
+        vals = struct.unpack_from("<10Q", data, off)
+        gpu_stats = {
+            "executionCount": vals[0],
+            "passCount": vals[1],
+            "calibrationCount": vals[2],
+            "countOk": vals[3],
+            "countUnavailable": vals[4],
+            "countFailed": vals[5],
+            "countLateAfterSessionStop": vals[6],
+            "countCrossSession": vals[7],
+            "countDuplicateSubmission": vals[8],
+            "countBudgetDropped": vals[9],
+        }
+
     return {
         "header": {
             "major": major,
@@ -349,6 +561,12 @@ def parse_capf(path: Path) -> dict[str, Any]:
         "counters": counters,
         "async": async_events,
         "meta": meta,
+        "gpu": {
+            "executions": gpu_executions,
+            "passes": gpu_passes,
+            "calibrations": gpu_calibrations,
+            "stats": gpu_stats,
+        },
     }
 
 
@@ -520,6 +738,179 @@ def summarize_capf(doc: dict[str, Any], source_path: str = "") -> dict[str, Any]
         )
 
     drops = dict(meta["drops"])
+    gpu_raw = doc.get("gpu") or {"executions": [], "passes": [], "calibrations": [], "stats": None}
+    gpu_execs_raw = gpu_raw["executions"]
+    gpu_passes_raw = gpu_raw["passes"]
+    gpu_calibs_raw = gpu_raw["calibrations"]
+    gpu_stats_raw = gpu_raw["stats"]
+
+    # Index calibrations by (sessionId, backendInstanceId, backendGeneration, queueType).
+    calibs_by_key: dict[tuple[int, int, int, int], list[dict[str, Any]]] = defaultdict(list)
+    for c in gpu_calibs_raw:
+        key = (c["sessionId"], c["backendInstanceId"], c["backendGeneration"], c["queueType"])
+        calibs_by_key[key].append(c)
+
+    def select_calibration(exec_rec: dict[str, Any], queue_type: int) -> tuple[dict[str, Any] | None, str]:
+        key = (
+            exec_rec["sessionId"],
+            exec_rec["backendInstanceId"],
+            exec_rec["backendGeneration"],
+            queue_type,
+        )
+        cands = calibs_by_key.get(key)
+        if not cands:
+            return None, "no_calibration_sample"
+        win_start = exec_rec["cpuRequestNs"]
+        win_end = max(exec_rec["cpuSubmitReturnNs"], exec_rec["cpuWaitEndNs"])
+        valid_cands = [c for c in cands if c["valid"]]
+        if not valid_cands:
+            return None, cands[0]["unavailableReason"] or "calibration_unavailable"
+        covering = [
+            c for c in valid_cands if c["validRangeBeginCpuNs"] <= win_start and win_end <= c["validRangeEndCpuNs"]
+        ]
+        if not covering:
+            return None, "calibration_out_of_range"
+        bounded = [c for c in covering if c["maxDeviationNs"] <= MAX_ALLOWED_CALIBRATION_DEVIATION_NS]
+        if not bounded:
+            return None, "calibration_deviation_exceeded"
+        bounded.sort(key=lambda c: (c["maxDeviationNs"], abs(c["cpuTimestampNs"] - win_start)))
+        return bounded[0], "calibrated"
+
+    # Group passes by executionIndex and compute per-queue relative origin per (backend, gen, queue).
+    passes_by_exec: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    queue_min_gpu_ns: dict[tuple[int, int, int], int] = {}
+    for p in gpu_passes_raw:
+        passes_by_exec[p["executionIndex"]].append(p)
+        ex = gpu_execs_raw[p["executionIndex"]]
+        qk = (ex["backendInstanceId"], ex["backendGeneration"], p["queueType"])
+        cur_min = queue_min_gpu_ns.get(qk)
+        if cur_min is None or p["gpuBeginNs"] < cur_min:
+            queue_min_gpu_ns[qk] = p["gpuBeginNs"]
+
+    gpu_execution_summaries: list[dict[str, Any]] = []
+    for ex in gpu_execs_raw:
+        ex_passes = passes_by_exec.get(ex["executionIndex"], [])
+        per_queue_intervals: dict[int, list[tuple[int, int]]] = defaultdict(list)
+        per_queue_work: dict[int, int] = defaultdict(int)
+        per_queue_counts: dict[int, int] = defaultdict(int)
+        projected_intervals_all: list[tuple[int, int]] = []
+        all_passes_calibrated = bool(ex_passes)
+        pass_out: list[dict[str, Any]] = []
+
+        for p in ex_passes:
+            dur_ns = p["gpuEndNs"] - p["gpuBeginNs"]
+            qt = p["queueType"]
+            per_queue_intervals[qt].append((p["gpuBeginNs"], p["gpuEndNs"]))
+            per_queue_work[qt] += dur_ns
+            per_queue_counts[qt] += 1
+            qk = (ex["backendInstanceId"], ex["backendGeneration"], qt)
+            local_off_ns = p["gpuBeginNs"] - queue_min_gpu_ns.get(qk, p["gpuBeginNs"])
+
+            calib, align_reason = select_calibration(ex, qt)
+            if calib is not None:
+                proj_b = calib["cpuTimestampNs"] + (p["gpuBeginNs"] - calib["gpuTimestampNs"])
+                proj_e = calib["cpuTimestampNs"] + (p["gpuEndNs"] - calib["gpuTimestampNs"])
+                projected_intervals_all.append((proj_b, proj_e))
+                aligned = True
+                max_dev = calib["maxDeviationNs"]
+                cal_cpu = str(calib["cpuTimestampNs"])
+                cal_gpu = str(calib["gpuTimestampNs"])
+                cal_rb = str(calib["validRangeBeginCpuNs"])
+                cal_re = str(calib["validRangeEndCpuNs"])
+            else:
+                all_passes_calibrated = False
+                proj_b = None
+                proj_e = None
+                aligned = False
+                max_dev = None
+                cal_cpu = None
+                cal_gpu = None
+                cal_rb = None
+                cal_re = None
+
+            pass_out.append(
+                {
+                    "passType": p["passTypeName"],
+                    "originalPassIndex": p["originalPassIndex"],
+                    "queue": p["queueName"],
+                    "name": p["name"],
+                    "gpuBeginNs": str(p["gpuBeginNs"]),
+                    "gpuEndNs": str(p["gpuEndNs"]),
+                    "gpuDurationNs": dur_ns,
+                    "gpuDurationMs": _ns_to_ms(dur_ns),
+                    "queueLocalOffsetNs": local_off_ns,
+                    "alignedToCpu": aligned,
+                    "alignmentStatus": align_reason,
+                    "projectedCpuBeginNs": None if proj_b is None else str(proj_b),
+                    "projectedCpuEndNs": None if proj_e is None else str(proj_e),
+                    "maxDeviationNs": max_dev,
+                    "calibrationCpuNs": cal_cpu,
+                    "calibrationGpuNs": cal_gpu,
+                    "calibrationValidRangeBeginCpuNs": cal_rb,
+                    "calibrationValidRangeEndCpuNs": cal_re,
+                }
+            )
+
+        queue_summaries: list[dict[str, Any]] = []
+        parallel_work_ns = 0
+        for qt in sorted(per_queue_intervals.keys()):
+            q_work = per_queue_work[qt]
+            q_span = _union_duration_ns(per_queue_intervals[qt])
+            parallel_work_ns += q_work
+            calib, align_reason = select_calibration(ex, qt)
+            queue_summaries.append(
+                {
+                    "queue": GPU_QUEUE_NAMES.get(qt, f"Queue({qt})"),
+                    "passCount": per_queue_counts[qt],
+                    "gpuWorkTotalNs": q_work,
+                    "gpuWorkTotalMs": _ns_to_ms(q_work),
+                    "gpuQueueSpanNs": q_span,
+                    "gpuQueueSpanMs": _ns_to_ms(q_span),
+                    "calibrated": calib is not None,
+                    "alignmentStatus": align_reason,
+                    "maxDeviationNs": calib["maxDeviationNs"] if calib is not None else None,
+                }
+            )
+
+        # Wall-clock GPU span across queues is ONLY valid when all passes are projected onto the common CPU clock.
+        # Overlapping Direct & Compute intervals take their union, NEVER their sum!
+        proj_wall_span_ns = _union_duration_ns(projected_intervals_all) if all_passes_calibrated else None
+        submit_dur_ns = ex["cpuSubmitReturnNs"] - ex["cpuRequestNs"]
+        wait_dur_ns = ex["cpuWaitEndNs"] - ex["cpuWaitBeginNs"]
+
+        gpu_execution_summaries.append(
+            {
+                "executionIndex": ex["executionIndex"],
+                "sessionId": str(ex["sessionId"]),
+                "correlationId": str(ex["correlationId"]),
+                "backendName": ex["backendName"],
+                "backendInstanceId": str(ex["backendInstanceId"]),
+                "backendGeneration": ex["backendGeneration"],
+                "submissionId": str(ex["submissionId"]),
+                "status": ex["statusName"],
+                "statusDetail": ex["statusDetail"],
+                "threadOsId": ex["threadOsId"],
+                "cpuRequestNs": str(ex["cpuRequestNs"]),
+                "cpuSubmitReturnNs": str(ex["cpuSubmitReturnNs"]),
+                "cpuSubmitDurationMs": _ns_to_ms(submit_dur_ns),
+                "cpuWaitBeginNs": str(ex["cpuWaitBeginNs"]),
+                "cpuWaitEndNs": str(ex["cpuWaitEndNs"]),
+                "cpuWaitDurationMs": _ns_to_ms(wait_dur_ns),
+                "passCount": len(pass_out),
+                "allPassesCalibrated": all_passes_calibrated,
+                "gpuParallelWorkTotalNs": parallel_work_ns if pass_out else None,
+                "gpuParallelWorkTotalMs": _ns_to_ms(parallel_work_ns) if pass_out else None,
+                "gpuProjectedWallSpanNs": proj_wall_span_ns,
+                "gpuProjectedWallSpanMs": _ns_to_ms(proj_wall_span_ns),
+                "queues": queue_summaries,
+                "passes": pass_out,
+            }
+        )
+
+    gpu_budget_dropped = int((gpu_stats_raw or {}).get("countBudgetDropped", 0))
+    if gpu_budget_dropped > 0:
+        drops["gpuBudgetDropped"] = gpu_budget_dropped
+
     total_drops = sum(drops.values())
     drained_cleanly = bool(meta["drainedCleanly"])
     warnings: list[str] = []
@@ -534,6 +925,17 @@ def summarize_capf(doc: dict[str, Any], source_path: str = "") -> dict[str, Any]
         warnings.append(f"{incomplete_zone_count} zone(s) have incomplete parent linkage.")
     if incomplete_async_count > 0:
         warnings.append(f"{incomplete_async_count} async activity record(s) did not complete before seal (not zero-filled).")
+    if gpu_stats_raw:
+        for field_key, label in (
+            ("countUnavailable", "unavailable"),
+            ("countFailed", "failed"),
+            ("countLateAfterSessionStop", "late-after-stop"),
+            ("countCrossSession", "cross-session"),
+            ("countDuplicateSubmission", "duplicate-submission"),
+        ):
+            val = int(gpu_stats_raw.get(field_key, 0))
+            if val > 0:
+                warnings.append(f"GPU correlation recorded {val} {label} event(s).")
 
     lossy = bool((not drained_cleanly) or total_drops > 0 or incomplete_zone_count > 0 or incomplete_async_count > 0)
 
@@ -541,7 +943,7 @@ def summarize_capf(doc: dict[str, Any], source_path: str = "") -> dict[str, Any]
     global_wall_span_ns = _union_duration_ns(all_zone_intervals)
     capture_window_ns = meta["captureEndNs"] - meta["captureStartNs"]
 
-    return {
+    result = {
         "schemaVersion": 1,
         "format": f"CAPF v{hdr['major']}.{hdr['minor']}",
         "units": "ms",
@@ -559,6 +961,9 @@ def summarize_capf(doc: dict[str, Any], source_path: str = "") -> dict[str, Any]
             "marks": len(doc["marks"]),
             "counters": len(doc["counters"]),
             "asyncActivities": len(async_events),
+            "gpuExecutions": len(gpu_execution_summaries),
+            "gpuPasses": len(gpu_passes_raw),
+            "gpuCalibrations": len(gpu_calibs_raw),
             "parallelWorkTotalNs": total_parallel_work_ns,
             "parallelWorkTotalMs": _ns_to_ms(total_parallel_work_ns),
             "wallClockSpanNs": global_wall_span_ns,
@@ -579,7 +984,29 @@ def summarize_capf(doc: dict[str, Any], source_path: str = "") -> dict[str, Any]
         "markers": marker_summaries,
         "byMarkerThread": marker_thread_summaries,
         "asyncActivities": async_summaries,
+        "gpu": {
+            "stats": gpu_stats_raw,
+            "calibrations": [
+                {
+                    "sessionId": str(c["sessionId"]),
+                    "backendName": c["backendName"],
+                    "backendInstanceId": str(c["backendInstanceId"]),
+                    "backendGeneration": c["backendGeneration"],
+                    "queue": c["queueName"],
+                    "valid": c["valid"],
+                    "cpuTimestampNs": str(c["cpuTimestampNs"]),
+                    "gpuTimestampNs": str(c["gpuTimestampNs"]),
+                    "maxDeviationNs": c["maxDeviationNs"],
+                    "validRangeBeginCpuNs": str(c["validRangeBeginCpuNs"]),
+                    "validRangeEndCpuNs": str(c["validRangeEndCpuNs"]),
+                    "unavailableReason": c["unavailableReason"],
+                }
+                for c in gpu_calibs_raw
+            ],
+            "executions": gpu_execution_summaries,
+        },
     }
+    return result
 
 
 def _safe_json_for_script(obj: Any) -> str:
@@ -738,6 +1165,21 @@ td.num, th.num {{ text-align: right; font-variant-numeric: tabular-nums; }}
       </table>
     </div>
   </section>
+  <section class="card" id="gpuCard" style="display:none">
+    <h2>GPU Graph Timings &amp; Multi-Domain Calibration</h2>
+    <div id="gpuCalibInfo" style="color:var(--muted); margin-bottom:8px; font-size:12px;"></div>
+    <div class="scroll-table">
+      <table>
+        <thead><tr>
+          <th>Backend / Key</th><th>Status</th><th class="num">Passes</th>
+          <th class="num">CPU Submit (ms)</th><th class="num">CPU Wait (ms)</th>
+          <th class="num">GPU Parallel Work (ms)</th><th class="num">GPU Calibrated Wall (ms)</th>
+          <th>Calibration / Domain</th>
+        </tr></thead>
+        <tbody id="gpuBody"></tbody>
+      </table>
+    </div>
+  </section>
   <section class="card">
     <h2>Counters</h2>
     <label>Series: <select id="counterSelect"></select></label>
@@ -818,6 +1260,47 @@ function relNs(tsStr, originBig) {{
       tr.appendChild(td);
     }});
     aBody.appendChild(tr);
+  }}
+
+  // Populate GPU Graph Timings card (multi-domain honest view; click row to inspect & link).
+  const gpuInfo = summary.gpu || {{ executions: [], calibrations: [] }};
+  if ((gpuInfo.executions && gpuInfo.executions.length > 0) || (gpuInfo.calibrations && gpuInfo.calibrations.length > 0)) {{
+    document.getElementById("gpuCard").style.display = "block";
+    const calibParts = (gpuInfo.calibrations || []).map((c) =>
+      c.backendName + "/" + c.queue + ": " + (c.valid ? ("valid +/-" + (c.maxDeviationNs / 1e3).toFixed(1) + "us") : ("uncalibrated (" + (c.unavailableReason || "unsupported") + ")"))
+    );
+    document.getElementById("gpuCalibInfo").textContent = calibParts.length ? ("Clock Calibrations: " + calibParts.join(" | ")) : "Clock Calibrations: none";
+    const gBody = document.getElementById("gpuBody");
+    for (const ex of (gpuInfo.executions || [])) {{
+      const tr = document.createElement("tr");
+      tr.style.cursor = "pointer";
+      const keyLabel = ex.backendName + " gen=" + ex.backendGeneration + " sub=" + ex.submissionId + " corr=" + ex.correlationId;
+      const domainLabel = ex.allPassesCalibrated
+        ? "calibrated (projected CPU timeline)"
+        : ("uncalibrated per-queue tracks: " + (ex.queues || []).map((q) => q.queue + "=" + q.alignmentStatus).join(", "));
+      const vals = [keyLabel, ex.status, String(ex.passCount), fmt(ex.cpuSubmitDurationMs), fmt(ex.cpuWaitDurationMs),
+        fmt(ex.gpuParallelWorkTotalMs), fmt(ex.gpuProjectedWallSpanMs), domainLabel];
+      vals.forEach((txt, idx) => {{
+        const td = document.createElement("td");
+        if (idx >= 2 && idx <= 6) td.className = "num";
+        td.textContent = txt;
+        tr.appendChild(td);
+      }});
+      tr.addEventListener("click", () => {{
+        const passLines = (ex.passes || []).map((p) =>
+          "  [" + p.queue + "] " + p.passType + "#" + p.originalPassIndex + " " + p.name +
+          " gpu=" + fmt(p.gpuDurationMs) + "ms localOff=" + (p.queueLocalOffsetNs / 1e6).toFixed(3) + "ms " +
+          (p.alignedToCpu ? ("cpuProj=[" + p.projectedCpuBeginNs + ".." + p.projectedCpuEndNs + "] +/-" + p.maxDeviationNs + "ns") : ("uncalibrated:" + p.alignmentStatus))
+        );
+        document.getElementById("inspector").textContent =
+          "GPU Execution: " + keyLabel + " status=" + ex.status + (ex.statusDetail ? (" (" + ex.statusDetail + ")") : "") + "\\n" +
+          "CPU Submit: [" + ex.cpuRequestNs + ".." + ex.cpuSubmitReturnNs + "] (" + fmt(ex.cpuSubmitDurationMs) + " ms) | " +
+          "CPU Wait: [" + ex.cpuWaitBeginNs + ".." + ex.cpuWaitEndNs + "] (" + fmt(ex.cpuWaitDurationMs) + " ms)\\n" +
+          "GPU Parallel Work: " + fmt(ex.gpuParallelWorkTotalMs) + " ms | GPU Calibrated Wall Span: " + fmt(ex.gpuProjectedWallSpanMs) + " ms\\n" +
+          passLines.join("\\n");
+      }});
+      gBody.appendChild(tr);
+    }}
   }}
 
   // Preprocess zones with exact BigInt relative offsets.
