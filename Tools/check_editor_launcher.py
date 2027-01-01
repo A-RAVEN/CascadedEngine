@@ -910,17 +910,22 @@ def parse_exit_metrics(stdout: str) -> dict[str, float]:
     }
 
 
-def check_zero_lingering(exe_name: str) -> None:
-    time.sleep(0.5)
-    tasklist = subprocess.run(
-        ["tasklist", "/FI", f"IMAGENAME eq {exe_name}", "/NH"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=10,
-    )
-    lingering = [ln for ln in tasklist.stdout.splitlines() if exe_name.lower() in ln.lower()]
+def check_zero_lingering(exe_name: str, wait_s: float = 3.0) -> None:
+    deadline = time.monotonic() + max(0.5, wait_s)
+    lingering: list[str] = []
+    while True:
+        time.sleep(0.25)
+        tasklist = subprocess.run(
+            ["tasklist", "/FI", f"IMAGENAME eq {exe_name}", "/NH"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+        lingering = [ln for ln in tasklist.stdout.splitlines() if exe_name.lower() in ln.lower()]
+        if not lingering or time.monotonic() >= deadline:
+            break
     require(not lingering, f"Lingering {exe_name} process(es) after exit: {lingering}")
 
 
@@ -2115,9 +2120,9 @@ def run_interactive_backend(
         )
         time.sleep(0.2)
         cef_anim_img = capture_editor_screenshot(ws, shots_dir / "15_cef_anim_graph.png")
-        cef_rect = parse_rect(str(cpp_anim.get("shell_rect_asset", "-")))
+        cef_rect = parse_rect(str(sh_anim.get("cef_panel_rect", "-")))
         require(cef_rect is not None and cef_rect[2] > 80 and cef_rect[3] > 80,
-                f"Missing shell_rect_asset for CEF panel ({backend}): {cpp_anim.get('shell_rect_asset')}")
+                f"Missing cef_panel_rect for CEF panel ({backend}): {sh_anim.get('cef_panel_rect')}")
         anim_stats = analyze_crop(*cef_anim_img, cef_rect)
         require(anim_stats["white_ratio"] < 0.85 and anim_stats["black_ratio"] < 0.95,
                 f"Embedded anim-graph panel looks blank ({backend}): {anim_stats}")

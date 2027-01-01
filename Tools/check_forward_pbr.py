@@ -67,7 +67,7 @@ def run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None, timeout: i
     child_env = dict(os.environ if env is None else env)
     child_env.setdefault("PYTHONIOENCODING", "utf-8")
     child_env.setdefault("PYTHONUTF8", "1")
-    res = subprocess.run(cmd, cwd=cwd, env=child_env, text=True, capture_output=True, timeout=timeout)
+    res = subprocess.run(cmd, cwd=cwd, env=child_env, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=timeout)
     if res.returncode != 0:
         raise RuntimeError(
             f"Command failed (rc={res.returncode}): {' '.join(cmd)}\n"
@@ -302,6 +302,11 @@ internal sealed class PbrCheckPipeline : IViewportPipeline
     private static readonly AssetRef<PbrMaterial> SkinBodyMat = AssetRef<PbrMaterial>.FromKeyAndGuid("Materials/SkinBody.mat", null);
     private static readonly AssetRef<PbrMaterial> SkinCutoutMat = AssetRef<PbrMaterial>.FromKeyAndGuid("Materials/SkinCutout.mat", null);
     private static readonly AssetRef<PbrMaterial> SkinFallbackMat = AssetRef<PbrMaterial>.FromKeyAndGuid("Materials/SkinFallback.mat", null);
+    private static readonly Vector3 BodyBindCenter = new Vector3(-0.2f, 1.5f, 0.6f);
+    private static readonly Vector3 BodyRotateCenter = new Vector3(2.2f, 1.5f, 0.6f);
+    private static readonly Vector3 CutoutBindCenter = new Vector3(-3.2f, 1.55f, 0.85f);
+    private static readonly Vector3 CutoutRotateCenter = new Vector3(-2.5f, 1.55f, 0.85f);
+    private static readonly Vector3 LitGroundWorld = new Vector3(3.6f, 0f, 1.8f);
     private static readonly Mesh SkinnedQuad = BuildQuad(true);
     private static readonly Mesh EmptySkinQuad = BuildQuad(false);
     private static readonly Matrix4x4[] BindBodyMatrices = BuildBodyMatrices(false);
@@ -310,11 +315,6 @@ internal sealed class PbrCheckPipeline : IViewportPipeline
     private static readonly Matrix4x4[] RotateCutoutMatrices = BuildCutoutMatrices(true);
     private static readonly Matrix4x4 FallbackModel =
         Matrix4x4.CreateScale(1f, 1f, 1f) * Matrix4x4.CreateTranslation(3.6f, 1.45f, 0.4f);
-    private static readonly Vector3 BodyBindCenter = new Vector3(-0.2f, 1.5f, 0.6f);
-    private static readonly Vector3 BodyRotateCenter = new Vector3(2.2f, 1.5f, 0.6f);
-    private static readonly Vector3 CutoutBindCenter = new Vector3(-3.2f, 1.55f, 0.85f);
-    private static readonly Vector3 CutoutRotateCenter = new Vector3(-2.5f, 1.55f, 0.85f);
-    private static readonly Vector3 LitGroundWorld = new Vector3(3.6f, 0f, 1.8f);
 
     private readonly ForwardPbrRenderer renderer;
     private int frameIndex;
@@ -956,8 +956,12 @@ def verify_skinned_pose_pair(bind_shot: Path, bind_oracle: dict[str, object],
     rbx, rby, rbr = rotate_oracle["body"]
     bind_body_change = region_mean_abs_diff(bind_rgba, rot_rgba, w, h, bbx, bby, max(12, int(bbr)))
     rot_body_change = region_mean_abs_diff(bind_rgba, rot_rgba, w, h, rbx, rby, max(12, int(rbr)))
+    bind_at_rot = sample_region_rgb(bind_rgba, w, h, rbx, rby, 4)
+    rot_at_bind = sample_region_rgb(rot_rgba, w, h, bbx, bby, 4)
     assert bind_body_change > 25.0 and rot_body_change > 25.0, (
-        f"[{backend}:skinned] skinned body pose change not visible: bindRegionDiff={bind_body_change:.1f} rotRegionDiff={rot_body_change:.1f}"
+        f"[{backend}:skinned] skinned body pose change not visible: bindRegionDiff={bind_body_change:.1f} "
+        f"rotRegionDiff={rot_body_change:.1f} bindBody={bind_body} rotAtBind={rot_at_bind} "
+        f"rotBody={rot_body} bindAtRot={bind_at_rot} bBox=({bbx},{bby},{bbr}) rBox=({rbx},{rby},{rbr})"
     )
 
     # Dynamic main-light shadow: dark at the current pose's body shadow probe, lit at the other pose's probe,
@@ -1631,7 +1635,7 @@ def main() -> int:
                     f"[{backend}:{scene_name}] frame1 expected capacity=256 uploadedMatrices=3: {sk_lines[0]}"
                 )
                 assert (f2["capacity"], f2["uploadedMatrices"]) == (512, 300), (
-                    f"[{backend}:{scene_name}] frame2 expected capacity=512 uploadedMatrices=300: {[l for l in sk_lines if 'frame=2 ' in l or l.endswith('frame=2')][0]}"
+                    f"[{backend}:{scene_name}] frame2 expected capacity=512 uploadedMatrices=300: {f2}"
                 )
                 assert (final_o["capacity"], final_o["uploadedMatrices"]) == (1024, 600), (
                     f"[{backend}:{scene_name}] steady state expected capacity=1024 uploadedMatrices=600: {sk_lines[-1]}"

@@ -704,6 +704,7 @@ namespace Scripting.Managed.Editor
                 ["cef_url"] = s_url.Length == 0 ? "-" : s_url,
                 ["cef_started"] = s_started ? 1 : 0,
                 ["cef_tab_visible"] = s_tabVisible,
+                ["cef_panel_rect"] = s_hasLastRect ? RectText(s_lastRect) : "-",
                 ["cef_tree_files"] = s_treeFiles,
                 ["cef_tree_selected"] = s_treeSelected,
                 ["cef_tree_filter"] = s_treeFilter,

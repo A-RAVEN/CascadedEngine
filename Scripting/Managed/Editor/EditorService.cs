@@ -208,6 +208,7 @@ namespace Scripting.Managed.Editor
         // share the readings file with frame diagnostics and must remain unconditional.
         internal static bool FrameDiagnostics { get; private set; } = true;
         internal static bool FrameReadingsDue { get; private set; } = true;
+        private static bool s_perFrameReadings = true;
         private static long nextReadings;
         private static GameScriptCompiler compiler;
         private static string compilerError;
@@ -425,8 +426,8 @@ namespace Scripting.Managed.Editor
             {
                 // Keep a live snapshot for interactive inspection without polling CDP or writing every frame.
                 long now = Environment.TickCount64;
-                FrameReadingsDue = FrameDiagnostics || now >= nextReadings;
-                if (FrameReadingsDue && !FrameDiagnostics) nextReadings = now + 1000;
+                FrameReadingsDue = s_perFrameReadings || now >= nextReadings;
+                if (FrameReadingsDue && !s_perFrameReadings) nextReadings = now + 1000;
                 // agent 三命令（PROTOCOL.md 2.8）：把本 tick 的壳帧号写给 C++（ui-query 应答时原样回填，
                 // 作为「同 tick 对账」的锚），再收上一条请求的应答。
                 using (Profiler.Scope("Editor.ServiceEvents"))
@@ -500,9 +501,11 @@ namespace Scripting.Managed.Editor
             // 读数落盘（不依赖 --headless 的 stdout 重定向）：测试给一个文件路径，每帧追加一行。
             // 可见窗口模式（不带 --headless）也能读到读数行；未设置时只走宿主日志。
             s_readingsPath = Environment.GetEnvironmentVariable("CASCADED_EDITOR_READINGS_FILE") ?? string.Empty;
-            bool cdpOptIn = Environment.GetEnvironmentVariable("CASCADED_EDITOR_FRAME_DIAGNOSTICS") == "1" ||
+            bool explicitDiagnostics = Environment.GetEnvironmentVariable("CASCADED_EDITOR_FRAME_DIAGNOSTICS") == "1";
+            bool cdpOptIn = explicitDiagnostics ||
                 !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(CefPanelHost.CdpPortVariable));
             FrameDiagnostics = !ImGuiShellEnabled || cdpOptIn;
+            s_perFrameReadings = !ImGuiShellEnabled || explicitDiagnostics;
             FrameReadingsDue = true;
             nextReadings = Environment.TickCount64 + 1000;
             // 渲染原型通道（PROTOCOL.md §7）：只有门控开着才识别那三类消息；关着时它们按未知类型回
