@@ -165,6 +165,9 @@ internal sealed class ActionAnimAssets
 /// Code-first animation pipeline driver for the hero: declarative FSM + BlendSpace1D (SyncMarker + footstep
 /// events) + AnimMontage/MontageSlot + AnimNotifyState must-End contract + Inertializer + Component-Space
 /// TwoBoneIK foot placement, registered into AnimDebugRegistry through AnimPipelineRuntime.
+/// The per-update local pose is assembled in-sample from the public ANIM-03 building blocks and evaluated
+/// exactly once per update through <see cref="ActionSliceRig.EvaluatePoseWithFootIk"/> (single FK + optional
+/// slope TwoBoneIK + single skinning pass); AnimPipelineRuntime.Update is intentionally NOT called.
 /// </summary>
 internal sealed class ActionAnimDriver : IDisposable
 {
@@ -175,10 +178,13 @@ internal sealed class ActionAnimDriver : IDisposable
     private readonly PoseBuffer scratch = new(JointCount * 2);
     private readonly List<AnimationEvent> footstepEvents = new(8);
     private readonly JointLocalPose[] localPose = new JointLocalPose[JointCount];
+    private readonly JointLocalPose[] basePose = new JointLocalPose[JointCount];
+    private readonly JointLocalPose[] preInertialPose = new JointLocalPose[JointCount];
     private readonly Matrix4x4[] boneModelWorlds = new Matrix4x4[JointCount];
     private readonly Matrix4x4[] skinMatrices = new Matrix4x4[JointCount];
     private readonly BlendSpace1D blendSpace;
     private readonly AnimPipelineRuntime<ActionAnimState> runtime;
+    private readonly AnimationSamplingCursors stateCursors = new();
     private float blendClock;
     private bool disposed;
 
@@ -233,6 +239,8 @@ internal sealed class ActionAnimDriver : IDisposable
 
         // Prime bind pose into the working buffers so preview/first frame never sees zero matrices.
         AnimationSampler.FillBindPose(skeleton, localPose);
+        AnimationSampler.FillBindPose(skeleton, basePose);
+        AnimationSampler.FillBindPose(skeleton, preInertialPose);
         SkeletonPoseEvaluator.EvaluateComponentSpace(skeleton, localPose, boneModelWorlds);
         SkeletonPoseEvaluator.ComputeSkinMatricesFromComponentSpace(skeleton, boneModelWorlds, skinMatrices);
     }
@@ -308,7 +316,12 @@ internal sealed class ActionAnimDriver : IDisposable
     }
 
     /// <summary>
-    /// Advances the full animation pipeline by one frame and evaluates IK + skin matrices in one pass.
+    /// Advances one animation frame and evaluates IK + skin matrices in ONE pass.
+    /// Local pose only (zero FK / zero skinning here):
+    ///   StateMachine.Update → base pose (BlendSpace1D when in Locomotion, else state clip / bind pose)
+    ///   → Montage.Advance → Montage.Evaluate → Inertializer.Update → optional root drop.
+    /// Then <see cref="ActionSliceRig.EvaluatePoseWithFootIk"/> runs the single
+    /// EvaluateComponentSpace → (slope only: TwoBoneIK.Solve ×2) → ComputeSkinMatricesFromComponentSpace pass.
     /// Steady-state zero GC allocation.
     /// </summary>
     public void Update(float deltaSeconds, bool ikEnabled, Vector3 leftFootTarget, Vector3 rightFootTarget, float rootDrop)
@@ -322,6 +335,7 @@ internal sealed class ActionAnimDriver : IDisposable
         float loop = ActionSliceAnimGraph.ResolveLocomotionLoopDuration(Gait);
         runtime.BlendSpaceLoopDuration = loop;
 
+        float normalized = 0f;
         if (dt > 0f && locomotion)
         {
             float prevNorm = blendClock / loop;
@@ -337,17 +351,42 @@ internal sealed class ActionAnimDriver : IDisposable
                     OnFootstep?.Invoke(footstepEvents[i].Name);
                 }
             }
+            normalized = currNorm - MathF.Floor(currNorm);
         }
         else
         {
             blendClock += dt;
+            float raw = blendClock / loop;
+            normalized = raw - MathF.Floor(raw);
         }
 
-        runtime.Update(dt);
+        // 1) Local pose only (no FK, no skinning): mirrors the ANIM-03 pipeline stages through public APIs.
+        runtime.StateMachine.Update(dt);
+        int n = JointCount;
+        Span<JointLocalPose> baseSpan = basePose.AsSpan(0, n);
+        if (locomotion)
+        {
+            blendSpace.Evaluate(skeleton, Gait, normalized, baseSpan, scratch);
+        }
+        else
+        {
+            AnimationClip clip = runtime.Definition.GetStateClip(runtime.StateMachine.CurrentState);
+            if (clip != null)
+            {
+                float duration = clip.Duration;
+                float time = duration > 0f ? runtime.StateMachine.StateTime % duration : runtime.StateMachine.StateTime;
+                AnimationSampler.SampleClip(clip, skeleton, time, baseSpan, stateCursors);
+            }
+            else
+            {
+                AnimationSampler.FillBindPose(skeleton, baseSpan);
+            }
+        }
+        runtime.Montage.Advance(dt);
+        Span<JointLocalPose> preInertial = preInertialPose.AsSpan(0, n);
+        runtime.Montage.Evaluate(baseSpan, preInertial);
+        runtime.Inertializer.Update(preInertial, dt, localPose.AsSpan(0, n));
 
-        ReadOnlySpan<JointLocalPose> runtimePose = runtime.LocalPose;
-        int n = Math.Min(JointCount, runtimePose.Length);
-        for (int j = 0; j < n; ++j) localPose[j] = runtimePose[j];
         if (ikEnabled && rootDrop > 0f && n > ActionSliceSkeleton.Root)
         {
             JointLocalPose root = localPose[ActionSliceSkeleton.Root];
@@ -356,6 +395,7 @@ internal sealed class ActionAnimDriver : IDisposable
                 root.Rotation, root.Scale);
         }
 
+        // 2) The single FK (+ slope-only TwoBoneIK.Solve) + skinning pass for this update.
         var result = ActionSliceRig.EvaluatePoseWithFootIk(
             skeleton, localPose.AsSpan(0, n), boneModelWorlds.AsSpan(0, n), skinMatrices.AsSpan(0, n),
             ikEnabled, leftFootTarget, rightFootTarget, ActionSliceRig.KneePoleModelSpace, 1f);
