@@ -25,7 +25,8 @@
 | `cef_webview::ICefPanel` | 30 | `CefWebView/header/CefWebView/ICefPanel.h` |
 | `cef_webview::ICefPanelCallback` | 3 | `CefWebView/header/CefWebView/ICefPanel.h` |
 | `cs_script::IProfilerControl` | 4 | `Interface/ScriptHost/header/ScriptHost/IProfilerControl.h` |
-| **合计** | **220** | |
+| `cs_script::ICommandBus` | 10 | `Interface/ScriptHost/header/ScriptHost/ICommandBus.h` |
+| **合计** | **230** | |
 
 **谁实现（csharp-reverse-interface-binding 2.3）**：绑定面第一次出现"实现方在托管侧"的接口。主表 105 行**逐行加一列会让既有行的固定列号（`可绑性` / `理由或建议`）全部移位**，判据（`check_bindable_audit.py` 按固定下标读这两列）与人工核对都会更容易读错；所以"谁实现"按接口单列一张表，行级结论仍在主表。**这一列就是本批要求的"谁实现"列**，每个接口恰好一行。
 
@@ -42,6 +43,7 @@
 | `cef_webview::ICefPanel` | **引擎（C++）** | 正向：`IDisposable` 表面类 + `cef_webview__ICefPanelApi_v2` 函数表 | C# 只调、不实现；`CefPanel` 在 CefWebView 模块里实现（CEF 宿主 + 后端帧落点 + 原生鼠标输入），link 阶段经 `SetInterfaceInstance` 登记成默认实例（编号 17） |
 | `cef_webview::ICefPanelCallback` | **托管侧（C#）** | 反向：`ICefPanelCallbackBase` 抽象基类 + `cef_webview__ICefPanelCallbackProxy` 代理 + 注册 glue | C# 覆写 `OnFrameReady` / `OnLoadEnd` / `OnConsoleMessage`；C# 用生成的 `Create` 拿强句柄交给 `ICefPanel::SetCallback`（编号 16），CefWebView 每帧 `Pump` 末尾经宿主 `ResolveReverseInterface` 解出代理再回调（主线程） |
 | `cs_script::IProfilerControl` | **引擎（C++ 编辑器宿主）** | 正向：`IDisposable` 表面类 + `cs_script__IProfilerControlApi_v2` 函数表 | C# 仅在 `Scripting.Editor.dll` 中调用，不进入纯运行时 `Scripting.Managed.dll`；`Editor/Main.cpp` 实现并在帧外执行排空/落盘/卸载 |
+| `cs_script::ICommandBus` | **引擎（C++ 宿主）** | 正向：`IDisposable` 表面类 + `cs_script__ICommandBusApi_v2` 函数表 | 进入纯运行时 `Scripting.Managed.dll`，供编辑器与游戏脚本统一注册命令/CVar、只读查看待执行主线程请求及执行引擎命令；所有字符串返回方法均纯只读 |
 
 
 **列定义**：`拷贝` = 该调用是否需要一次额外的内存拷贝（视图与按值不算）；`谁分配` = 过界内存的分配方（调用方给缓冲区 / 投影层分配 + 配对释放 / 引擎持有 + 只读视图 / `—` 表示不过界内存）；`可绑性` = `可绑` / `需快路` / `不可绑`；`不可绑` 必须在"理由或建议"列给出理由与建议。
@@ -268,6 +270,16 @@
 | `cs_script::IProfilerControl::StartCapture` | `castl::string const&` + `uint64_t` → `bool` | UTF-8 字符串视图 + `uint64` → `int32` | 无 | — | 可绑 | 动态装载 `Profiler_Builtin.dll` 并开启内置性能采集会话 | 返回 false（状态 JSON 记录原因） |
 | `cs_script::IProfilerControl::StopCapture` | `uint32_t` → `bool` | `uint32` → `int32` | 无 | — | 可绑 | 仅关闭准入并入队帧外停采请求，避免 `Editor.OnFrame` 自锁 | 返回 false（状态 JSON 记录原因） |
 | `cs_script::IProfilerControl::StatusJson` | 返回 `castl::string` | 两段式（`Len` + `Copy`） | 一次 | 调用方给缓冲区 | 可绑 | 返回当前采集状态、输出路径、丢失计数与诊断 JSON | 不失败 |
+| `cs_script::ICommandBus::IsAvailable` | 返回 `bool` | `int32` | 无 | — | 可绑 | 查询宿主命令总线是否就绪 | 不失败 |
+| `cs_script::ICommandBus::RegisterCommand` | `castl::string const&` × 2 + `uint32_t` + `castl::string const&` → `uint64_t` | UTF-8 字符串视图 + `uint32` → `uint64` | 一次 | 调用方 | 可绑 | 按属主标签注册托管命令与参数 Schema，返回句柄（失败返回 0） | 返回 0 |
+| `cs_script::ICommandBus::RegisterCVar` | `castl::string const&` × 2 + `uint32_t` + `castl::string const&` → `uint64_t` | UTF-8 字符串视图 + `uint32` → `uint64` | 一次 | 调用方 | 可绑 | 按属主标签注册托管 CVar 与类型默认值，返回句柄（失败返回 0） | 返回 0 |
+| `cs_script::ICommandBus::UnregisterHandle` | `uint64_t` → `bool` | `uint64` → `int32` | 无 | — | 可绑 | 按句柄注销单条命令或 CVar | 不失败 |
+| `cs_script::ICommandBus::UnregisterOwner` | `castl::string const&` → `uint32_t` | UTF-8 字符串视图 → `uint32` | 一次 | 调用方 | 可绑 | 按属主标签批量注销命令与 CVar（用于程序集热重载与卸载清理） | 不失败 |
+| `cs_script::ICommandBus::PeekPendingCallJson` | 返回 `castl::string` | 两段式（`Len` + `Copy`） | 一次 | 调用方给缓冲区 | 可绑 | 纯只读查看队首待执行托管调用 JSON（直到 `CompleteCall` 才出队，规避双调用副作用） | 不失败 |
+| `cs_script::ICommandBus::CompleteCall` | `uint64_t` + `bool` + `castl::string const&` × 2 → `bool` | `uint64` + `int32` + UTF-8 字符串视图 → `int32` | 一次 | 调用方 | 可绑 | 完成并出队指定 `callId` 的托管命令调用，唤醒等待方 | 不失败 |
+| `cs_script::ICommandBus::ExecuteCommand` | `castl::string const&` × 2 → `uint64_t` | UTF-8 字符串视图 → `uint64` | 一次 | 调用方 | 可绑 | 单次执行引擎命令并把结果存入 64 槽环形结果表，返回标量 `resultId`（规避字符串双调用重入） | 返回 0 |
+| `cs_script::ICommandBus::GetExecuteResultJson` | `uint64_t` → `castl::string` | `uint64` + 两段式（`Len` + `Copy`） | 一次 | 调用方给缓冲区 | 可绑 | 纯只读读取指定 `resultId` 的执行结果 JSON | 不失败 |
+| `cs_script::ICommandBus::ListCommandsJson` | `castl::string const&` → `castl::string` | UTF-8 字符串视图 + 两段式（`Len` + `Copy`） | 一次 | 调用方给缓冲区 | 可绑 | 纯只读列举匹配前缀的已注册命令清单 JSON | 不失败 |
 
 ## 汇总：不可绑清单（RA-11 移除测试专用空钩）
 

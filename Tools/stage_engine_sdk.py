@@ -284,6 +284,9 @@ def main(argv: list[str] | None = None) -> int:
     tools_out = sdk_out / "tools"
     tools_out.mkdir(parents=True, exist_ok=True)
     for tool_name in (
+        "cascaded.py",
+        "cascaded.cmd",
+        "cli_manifest.json",
         "cascaded_project.py",
         "export_standalone.py",
         "build_project_shaders.py",

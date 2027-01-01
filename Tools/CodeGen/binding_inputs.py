@@ -91,6 +91,8 @@ CODEGEN_BINDINGS = [
      ["cs_script__IProfilerApi"]),
     ("Interface/ScriptHost/header/ScriptHost/IProfilerControl.h", "编辑器性能采集控制门面",
      ["cs_script__IProfilerControl"]),
+    ("Interface/ScriptHost/header/ScriptHost/ICommandBus.h", "引擎通用命令与CVar总线门面",
+     ["cs_script__ICommandBus"]),
 ]
 
 
@@ -147,6 +149,7 @@ CODEGEN_REGISTRIES = [
         ("CefWebView/header/CefWebView/ICefPanel.h", "cef-webview"),
         ("Interface/ScriptHost/header/ScriptHost/IProfilerApi.h", "cs-script-profiler-api"),
         ("Interface/ScriptHost/header/ScriptHost/IProfilerControl.h", "cs-script-profiler-control"),
+        ("Interface/ScriptHost/header/ScriptHost/ICommandBus.h", "cs-script-command-bus"),
     ]),
     # 夹具登记表（只做编号 / 拒绝 / 确定性与编号对账）：夹具专用号段 8/9。
     ("fixture", "fixture", [

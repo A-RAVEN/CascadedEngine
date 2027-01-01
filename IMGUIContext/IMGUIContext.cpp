@@ -1507,7 +1507,7 @@ namespace imgui_display
 					"三且世代信则化原参及合同吸处套姿子将崩库应形息意拒拖持挂据控整断来树此段溃点环禁离系绝联脱角解设调越跳身还释链问附题颜"
 					"串元分剪匀叠四地均坐奇差得截提欧求生矩精规轴逆量阵降"
 					"准发受向增备宽尔尚屏属度护报指摘既条析盘穿终裁要超高"
-					"Δ使偏像坏好批损操支直该速镜果浮排集诊核心仅允泛宽块序现许性采装制告丢区缓冲检绑"
+					"Δ使偏像坏好批损操支直该速镜果浮排集诊核心仅允泛宽块序现许性采装制告丢区缓冲检绑令执"
 					"·—…（）【】《》：；，。？！、⚠";
 				ImFontGlyphRangesBuilder glyphBuilder;
 				glyphBuilder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());

@@ -1,6 +1,8 @@
 #include <Windows.h>
 
 #include <CACore/CAModuleManager.h>
+#include <CommandBus/ICommandRegistry.h>
+#include <CommandBus/ScriptCommandBusAdapter.h>
 #include <Profiler/BuiltinHost.h>
 #include <Profiler/Profiler.h>
 #include <CAResource/ResourceManagingSystem.h>
@@ -45,11 +47,13 @@ struct PlayerOptions
 	int heightOverride = 0;
 	int headlessFrames = 0;
 	int fullscreenOverride = -1; // -1 = unset, 0 = --windowed, 1 = --fullscreen
+	bool enableCommandBus = false;
 	bool help = false;
 };
 
 struct PlayerManifest
 {
+	std::string profile = "release";
 	std::string projectName;
 	std::string windowTitle;
 	std::string defaultScene;
@@ -80,6 +84,7 @@ void PrintUsage(std::ostream& out)
 		<< "  --screenshot <pngPath>  Capture final headless frame backbuffer to PNG\n"
 		<< "  --profile-out <capf>    Capture built-in profiler trace (requires Profiler_Builtin.dll)\n"
 		<< "  --profile-budget-mb <N> Profiler memory budget in MiB (default 16, range [1, 512])\n"
+		<< "  --enable-command-bus    Explicitly enable local Named Pipe CommandBus (default on for development profile, off for release)\n"
 		<< "  --help                  Print this help message and exit\n";
 }
 
@@ -187,6 +192,10 @@ bool ParseArgs(int argc, char** argv, PlayerOptions& opt, std::string& error)
 			auto* v = needValue("--screenshot");
 			if (!v) return false;
 			opt.screenshotPath = v;
+		}
+		else if (arg == "--enable-command-bus")
+		{
+			opt.enableCommandBus = true;
 		}
 		else if (arg == "--profile-out")
 		{
@@ -509,12 +518,13 @@ bool LoadManifestFile(fs::path const& path, PlayerManifest& out, std::string& er
 			}
 			p.SkipWs();
 			if (key == "projectName" || key == "windowTitle" || key == "defaultScene" || key == "defaultBackend" ||
-				key == "gameAssembly" || key == "assetRoot")
+				key == "gameAssembly" || key == "assetRoot" || key == "profile")
 			{
 				if (p.pos < text.size() && text.compare(p.pos, 4, "null") == 0)
 				{
 					p.pos += 4;
 					if (key == "windowTitle") out.windowTitle.clear();
+					else if (key == "profile") out.profile = "release";
 				}
 				else
 				{
@@ -530,6 +540,15 @@ bool LoadManifestFile(fs::path const& path, PlayerManifest& out, std::string& er
 					else if (key == "defaultBackend") out.defaultBackend = std::move(val);
 					else if (key == "gameAssembly") out.gameAssembly = std::move(val);
 					else if (key == "assetRoot") out.assetRoot = std::move(val);
+					else if (key == "profile")
+					{
+						if (val != "release" && val != "development")
+						{
+							error = "Manifest field 'profile' must be 'release' or 'development': " + val;
+							return false;
+						}
+						out.profile = std::move(val);
+					}
 				}
 			}
 			else if (key == "fullscreen")
@@ -995,6 +1014,31 @@ int main(int argc, char** argv)
 		bool const showWindow = (opt.headlessFrames == 0);
 		pScriptHost->SetInterfaceInstance(kBindingInterfaceIdcawindow__IWindowSystem, "WindowSystem_GLFW", pWindowSystem);
 
+		// CLI-01: Release standalone packages keep Named Pipe & DevOnly/EditorOnly commands strictly disabled.
+		bool const enableCommandPipe = (manifest.profile == "development") || opt.enableCommandBus;
+		auto commandRegistry = cacmd::CreateCommandRegistry();
+		uint32_t const allowedFlags = enableCommandPipe
+			? (cacmd::ECommandFlags::ReadOnly | cacmd::ECommandFlags::Mutating | cacmd::ECommandFlags::DevOnly)
+			: (cacmd::ECommandFlags::ReadOnly | cacmd::ECommandFlags::Mutating);
+		commandRegistry->SetAllowedFlagsMask(allowedFlags);
+		cacmd::ScriptCommandBusAdapter commandBusAdapter(commandRegistry);
+		pScriptHost->SetInterfaceInstance(kBindingInterfaceIdcs_script__ICommandBus, nullptr, &commandBusAdapter);
+
+		auto commandPipeServer = cacmd::CreateCommandPipeServer();
+		if (enableCommandPipe && commandPipeServer)
+		{
+			cacmd::InstanceInfo pipeInfo;
+			pipeInfo.role = "player";
+			pipeInfo.backend = backend;
+			pipeInfo.projectRoot = baseDir.string();
+			pipeInfo.allowedFlagsMask = allowedFlags;
+			std::string pipeErr;
+			if (!commandPipeServer->Start(commandRegistry, pipeInfo, {}, pipeErr))
+			{
+				std::cerr << "[CascadedPlayer] Warning: CommandBus pipe failed to start: " << pipeErr << "\n";
+			}
+		}
+
 		auto isWindowMinimized = [&](castl::shared_ptr<cawindow::IWindow> const& win) -> bool {
 			if (!showWindow || !win) return false;
 			if (win->GetWindowMinimized()) return true;
@@ -1025,6 +1069,7 @@ int main(int argc, char** argv)
 			auto window = pWindowEnum->GetWindow(0).lock();
 			if (renderedFrames > 0 && (!window || window->WindowShouldClose())) break;
 			pThreadManager->PumpMainThread(64);
+			commandRegistry->PumpMainThread(32);
 
 			if (window && isWindowMinimized(window))
 			{
@@ -1117,6 +1162,8 @@ int main(int argc, char** argv)
 				break;
 		}
 
+		if (commandPipeServer) commandPipeServer->Stop();
+		pScriptHost->SetInterfaceInstance(kBindingInterfaceIdcs_script__ICommandBus, nullptr, nullptr);
 		pBackend->WaitIdle();
 		pScriptHost->Shutdown();
 		if (builtinProfiler.IsActive())

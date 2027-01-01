@@ -387,6 +387,7 @@ namespace Scripting.Managed
                 // 停监听、断客户端、join 监听线程、关 WebView2 控制器与窗口，全部先于 hostfxr_close。
                 // 门控未开时是空操作（零日志、零副作用）。
                 EditorHostBridge.Current?.Shutdown("Host.Shutdown");
+                EngineCommands.Shutdown();
                 // imgui-webview-spike：探针的 WebView2 控制器同样必须关在引擎窗口与后端表面之前
                 // （门控未开时是空操作：控制器/纹理都没建）。
                 // WebViewPanelProbe shutdown handled inside EditorHostBridge.Shutdown
@@ -671,6 +672,7 @@ namespace Scripting.Managed
                 }
                 // 渲染探针有独立的调用标记与开关（csharp-render-backend-triangle 任务 3.2）：
                 // 它不依赖 `OnEngineReady` 那一次，也不会被更早的脚本调用消耗。
+                EngineCommands.BindAndPump(s_api);
                 ProbeRender();
                 // 常量色探针同样独立（csharp-render-shader-constants 任务 3.2）。
                 ProbeConstantColor();

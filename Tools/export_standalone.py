@@ -2260,6 +2260,7 @@ def main(argv: list[str] | None = None) -> int:
     # 4. Write PlayerManifest.json (single assetRoot="CAAssets").
     player_manifest = {
         "schemaVersion": 1,
+        "profile": profile,
         "projectName": project_name,
         "defaultScene": default_scene,
         "defaultBackend": default_backend,

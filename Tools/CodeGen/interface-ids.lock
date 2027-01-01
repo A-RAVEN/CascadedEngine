@@ -29,7 +29,8 @@
 17	ICefPanel	cef_webview::ICefPanel	CefWebView/header/CefWebView/ICefPanel.h
 18	IProfilerApi	cs_script::IProfilerApi	Interface/ScriptHost/header/ScriptHost/IProfilerApi.h
 19	IProfilerControl	cs_script::IProfilerControl	Interface/ScriptHost/header/ScriptHost/IProfilerControl.h
-# high water 19
+20	ICommandBus	cs_script::ICommandBus	Interface/ScriptHost/header/ScriptHost/ICommandBus.h
+# high water 20
 # scope fixture
 8	IBindRegistry8	ca_bind_fixture::IBindRegistry8	Tools/CodeGen/BindableShapes.RenderRegistry.h
 9	IBindRegistry9	ca_bind_fixture::IBindRegistry9	Tools/CodeGen/BindableShapes.RenderRegistry.h

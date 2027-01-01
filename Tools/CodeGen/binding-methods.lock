@@ -382,6 +382,25 @@ cef_webview::ICefPanelCallback	reverse	0	live	OnFrameReady	OnFrameReady	cef_webv
 cef_webview::ICefPanelCallback	reverse	8	live	OnLoadEnd	OnLoadEnd	cef_webview::ICefPanelCallback::OnLoadEnd(int) -> void
 cef_webview::ICefPanelCallback	reverse	16	live	OnConsoleMessage	OnConsoleMessage	cef_webview::ICefPanelCallback::OnConsoleMessage() -> void
 cef_webview::ICefPanelCallback	reverse	24	live	TakeLastError	TakeLastError	@TakeLastError
+cs_script::ICommandBus	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode
+cs_script::ICommandBus	forward	16	live	LastErrorText	LastErrorText	@LastErrorText
+cs_script::ICommandBus	forward	24	live	ResolveHandle	ResolveHandle	@ResolveHandle
+cs_script::ICommandBus	forward	32	live	ReleaseHandle	ReleaseHandle	@ReleaseHandle
+cs_script::ICommandBus	forward	40	live	IsAvailable	IsAvailable	cs_script::ICommandBus::IsAvailable() const -> bool
+cs_script::ICommandBus	forward	48	live	RegisterCommand	RegisterCommand	cs_script::ICommandBus::RegisterCommand(const std::basic_string<char> &,const std::basic_string<char> &,unsigned int,const std::basic_string<char> &) -> unsigned long long
+cs_script::ICommandBus	forward	56	live	RegisterCVar	RegisterCVar	cs_script::ICommandBus::RegisterCVar(const std::basic_string<char> &,const std::basic_string<char> &,unsigned int,const std::basic_string<char> &) -> unsigned long long
+cs_script::ICommandBus	forward	64	live	UnregisterHandle	UnregisterHandle	cs_script::ICommandBus::UnregisterHandle(unsigned long long) -> bool
+cs_script::ICommandBus	forward	72	live	UnregisterOwner	UnregisterOwner	cs_script::ICommandBus::UnregisterOwner(const std::basic_string<char> &) -> unsigned int
+cs_script::ICommandBus	forward	80	live	PeekPendingCallJson	PeekPendingCallJsonLen	cs_script::ICommandBus::PeekPendingCallJson() const -> std::basic_string<char>
+cs_script::ICommandBus	forward	88	live	PeekPendingCallJson	CopyPeekPendingCallJson	cs_script::ICommandBus::PeekPendingCallJson() const -> std::basic_string<char>
+cs_script::ICommandBus	forward	96	live	CompleteCall	CompleteCall	cs_script::ICommandBus::CompleteCall(unsigned long long,bool,const std::basic_string<char> &,const std::basic_string<char> &) -> bool
+cs_script::ICommandBus	forward	104	live	ExecuteCommand	ExecuteCommand	cs_script::ICommandBus::ExecuteCommand(const std::basic_string<char> &,const std::basic_string<char> &) -> unsigned long long
+cs_script::ICommandBus	forward	112	live	GetExecuteResultJson	GetExecuteResultJsonLen	cs_script::ICommandBus::GetExecuteResultJson(unsigned long long) const -> std::basic_string<char>
+cs_script::ICommandBus	forward	120	live	GetExecuteResultJson	CopyGetExecuteResultJson	cs_script::ICommandBus::GetExecuteResultJson(unsigned long long) const -> std::basic_string<char>
+cs_script::ICommandBus	forward	128	live	ListCommandsJson	ListCommandsJsonLen	cs_script::ICommandBus::ListCommandsJson(const std::basic_string<char> &) const -> std::basic_string<char>
+cs_script::ICommandBus	forward	136	live	ListCommandsJson	CopyListCommandsJson	cs_script::ICommandBus::ListCommandsJson(const std::basic_string<char> &) const -> std::basic_string<char>
+cs_script::ICommandBus	forward	144	live	ResolveTargetHandle	ResolveTargetHandle	@ResolveTargetHandle
+cs_script::ICommandBus	forward	152	live	ReleaseTargetHandle	ReleaseTargetHandle	@ReleaseTargetHandle
 cs_script::IProfilerApi	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode
 cs_script::IProfilerApi	forward	16	live	LastErrorText	LastErrorText	@LastErrorText
 cs_script::IProfilerApi	forward	24	live	ResolveHandle	ResolveHandle	@ResolveHandle

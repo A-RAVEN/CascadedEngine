@@ -330,6 +330,13 @@ namespace Scripting.Managed.Editor
         private static volatile string s_exportLastOutputDir = string.Empty;
         private static bool s_publishDialogOpen;
         private static bool s_profilerWindowOpen;
+        private static bool s_commandPaletteOpen;
+        private static string s_commandPaletteFilter = string.Empty;
+        private static string s_commandPaletteSelected = string.Empty;
+        private static string s_commandPaletteArgs = "{}";
+        private static string s_commandPaletteOutput = string.Empty;
+        private static bool s_commandPaletteNeedsRefresh = true;
+        private static readonly System.Collections.Generic.List<(string Name, string Source, string Description)> s_commandPaletteItems = new();
         private static Scripting.Generated.Bindings.CsScript.IProfilerControl s_profilerControl;
         private static bool s_profilerControlProbed;
         private static bool s_profilerSelfTestStarted;
@@ -713,6 +720,7 @@ namespace Scripting.Managed.Editor
                 s_initialSceneError = string.Empty;
                 Environment.SetEnvironmentVariable("CASCADED_EDITOR_UI_HANDLE",
                     s_uiHandle.ToString(CultureInfo.InvariantCulture));
+                RegisterEditorCommands();
                 Write("shell_asset_source=cef");
                 Host.LogFromEditor("[ImGui 壳] 已启动：SceneView(id=" + SceneViewSceneId + ") + CEF 资产浏览器(id=" +
                                    CefPanelHost.SceneId + ") + Hierarchy/Console/Inspector 占位；IImGuiUI 句柄 " + s_uiHandle);
@@ -793,6 +801,14 @@ namespace Scripting.Managed.Editor
             s_profilerSelfTestStarted = false;
             s_profilerSelfTestStopped = false;
             s_profilerWindowOpen = false;
+            s_commandPaletteOpen = false;
+            s_commandPaletteFilter = string.Empty;
+            s_commandPaletteSelected = string.Empty;
+            s_commandPaletteArgs = "{}";
+            s_commandPaletteOutput = string.Empty;
+            s_commandPaletteItems.Clear();
+            s_commandPaletteNeedsRefresh = true;
+            EngineCommands.UnregisterOwner("editor.shell");
             s_consoleFilter = string.Empty;
             s_lastLoggedScriptStatus = string.Empty;
             s_lastLoggedShaderStatus = string.Empty;
@@ -1451,6 +1467,15 @@ namespace Scripting.Managed.Editor
                     s_imgui.RequestResetDockLayout();
                 }
                 s_imgui.Separator();
+                if (s_imgui.MenuItem("命令面板... (Ctrl+Shift+P)", s_commandPaletteOpen, true))
+                {
+                    s_commandPaletteOpen = !s_commandPaletteOpen;
+                    if (s_commandPaletteOpen)
+                    {
+                        s_commandPaletteNeedsRefresh = true;
+                        s_imgui.FocusWindow("命令面板##CommandPalette");
+                    }
+                }
                 if (s_imgui.MenuItem("性能采集...", s_profilerWindowOpen, true))
                 {
                     s_profilerWindowOpen = !s_profilerWindowOpen;
@@ -1896,6 +1921,277 @@ namespace Scripting.Managed.Editor
             s_imgui.End();
         }
 
+        private static bool TrySetPanelVisible(string rawName, bool visible, out string canonical)
+        {
+            canonical = (rawName ?? string.Empty).Trim().ToLowerInvariant();
+            switch (canonical)
+            {
+                case "sceneview":
+                case "scene":
+                    canonical = "sceneview";
+                    s_showSceneView = visible;
+                    if (visible) s_imgui?.FocusWindow(SceneViewWindow);
+                    return true;
+                case "game":
+                case "gameview":
+                    canonical = "game";
+                    s_showGameView = visible;
+                    if (visible) s_imgui?.FocusWindow(GameViewWindow);
+                    return true;
+                case "hierarchy":
+                    s_showHierarchy = visible;
+                    if (visible) s_imgui?.FocusWindow(HierarchyWindow);
+                    return true;
+                case "inspector":
+                    s_showInspector = visible;
+                    if (visible) s_imgui?.FocusWindow(InspectorWindow);
+                    return true;
+                case "assets":
+                case "assetbrowser":
+                    canonical = "assets";
+                    s_showAssetBrowser = visible;
+                    if (visible) s_imgui?.FocusWindow("资产浏览器");
+                    return true;
+                case "console":
+                    s_showConsole = visible;
+                    if (visible) s_imgui?.FocusWindow(ConsoleWindow);
+                    return true;
+                case "command_palette":
+                case "commands":
+                    canonical = "command_palette";
+                    s_commandPaletteOpen = visible;
+                    if (visible)
+                    {
+                        s_commandPaletteNeedsRefresh = true;
+                        s_imgui?.FocusWindow("命令面板##CommandPalette");
+                    }
+                    return true;
+                case "profiler":
+                    s_profilerWindowOpen = visible;
+                    if (visible) s_imgui?.FocusWindow("性能采集##ProfilerPanel");
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static void RegisterEditorCommands()
+        {
+            const string owner = "editor.shell";
+            EngineCommands.UnregisterOwner(owner);
+
+            EngineCommands.Register(
+                "ui.panel.list",
+                "List editor panels and their current open state.",
+                _ => EngineCommandResult.SuccessObject(new
+                {
+                    panels = new object[]
+                    {
+                        new { name = "sceneview", open = s_showSceneView },
+                        new { name = "game", open = s_showGameView },
+                        new { name = "hierarchy", open = s_showHierarchy },
+                        new { name = "inspector", open = s_showInspector },
+                        new { name = "assets", open = s_showAssetBrowser },
+                        new { name = "console", open = s_showConsole },
+                        new { name = "command_palette", open = s_commandPaletteOpen },
+                        new { name = "profiler", open = s_profilerWindowOpen },
+                    },
+                }),
+                EngineCommandFlags.ReadOnly | EngineCommandFlags.EditorOnly,
+                null,
+                owner);
+
+            var panelNameParam = new[]
+            {
+                new EngineCommandParam
+                {
+                    Name = "name",
+                    Type = "string",
+                    Required = true,
+                    Description = "Panel name (sceneview|game|hierarchy|inspector|assets|console|command_palette|profiler).",
+                },
+            };
+
+            EngineCommands.Register(
+                "ui.panel.open",
+                "Open and focus an editor panel by name.",
+                args =>
+                {
+                    string name = args.TryGetProperty("name", out var el) && el.ValueKind == System.Text.Json.JsonValueKind.String
+                        ? el.GetString() : string.Empty;
+                    if (!TrySetPanelVisible(name, true, out string canonical))
+                        return EngineCommandResult.Error("E_PANEL_NOT_FOUND", "Unknown panel: " + name);
+                    return EngineCommandResult.SuccessObject(new { name = canonical, open = true });
+                },
+                EngineCommandFlags.Mutating | EngineCommandFlags.EditorOnly,
+                panelNameParam,
+                owner);
+
+            EngineCommands.Register(
+                "ui.panel.close",
+                "Close an editor panel by name.",
+                args =>
+                {
+                    string name = args.TryGetProperty("name", out var el) && el.ValueKind == System.Text.Json.JsonValueKind.String
+                        ? el.GetString() : string.Empty;
+                    if (!TrySetPanelVisible(name, false, out string canonical))
+                        return EngineCommandResult.Error("E_PANEL_NOT_FOUND", "Unknown panel: " + name);
+                    return EngineCommandResult.SuccessObject(new { name = canonical, open = false });
+                },
+                EngineCommandFlags.Mutating | EngineCommandFlags.EditorOnly,
+                panelNameParam,
+                owner);
+
+            EngineCommands.Register(
+                "scene.info",
+                "Return current editor scene path, entity count, selection, dirty state, and play status.",
+                _ =>
+                {
+                    lock (Document)
+                    {
+                        return EngineCommandResult.SuccessObject(new
+                        {
+                            key = Document.Key ?? string.Empty,
+                            hasScene = Document.Instance != null,
+                            dirty = Document.Dirty,
+                            entityCount = Document.Instance?.Entities.Count ?? 0,
+                            selectedEntityId = Document.Selection ?? "-",
+                            playing = Document.Play.Busy,
+                            paused = Document.Play.Paused,
+                        });
+                    }
+                },
+                EngineCommandFlags.ReadOnly | EngineCommandFlags.EditorOnly,
+                null,
+                owner);
+
+            EngineCommands.Register(
+                "scene.play",
+                "Start Play mode for the current editor scene.",
+                _ =>
+                {
+                    lock (Document)
+                    {
+                        if (Document.Instance == null)
+                            return EngineCommandResult.Error("E_SCENE_NONE", "No open scene to play");
+                        if (Document.Play.Busy)
+                            return EngineCommandResult.SuccessObject(new { playing = true, alreadyPlaying = true });
+                        s_publishDialogOpen = false;
+                        Document.StartPlay();
+                        return EngineCommandResult.SuccessObject(new { playing = Document.Play.Busy });
+                    }
+                },
+                EngineCommandFlags.Mutating | EngineCommandFlags.EditorOnly,
+                null,
+                owner);
+
+            EngineCommands.Register(
+                "scene.stop",
+                "Stop active Play mode and return to editing.",
+                _ =>
+                {
+                    lock (Document)
+                    {
+                        if (!Document.Play.Busy)
+                            return EngineCommandResult.SuccessObject(new { playing = false, alreadyStopped = true });
+                        Document.Play.RequestStop();
+                        return EngineCommandResult.SuccessObject(new { playing = false, stopRequested = true });
+                    }
+                },
+                EngineCommandFlags.Mutating | EngineCommandFlags.EditorOnly,
+                null,
+                owner);
+        }
+
+        private static void RefreshCommandPaletteList()
+        {
+            s_commandPaletteNeedsRefresh = false;
+            s_commandPaletteItems.Clear();
+            string raw = EngineCommands.ListCommandsJson(string.Empty);
+            if (string.IsNullOrWhiteSpace(raw)) return;
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(raw);
+                if (!doc.RootElement.TryGetProperty("commands", out var arr) || arr.ValueKind != System.Text.Json.JsonValueKind.Array)
+                    return;
+                foreach (var el in arr.EnumerateArray())
+                {
+                    string name = el.TryGetProperty("name", out var nEl) && nEl.ValueKind == System.Text.Json.JsonValueKind.String
+                        ? nEl.GetString() ?? string.Empty : string.Empty;
+                    string src = el.TryGetProperty("source", out var sEl) && sEl.ValueKind == System.Text.Json.JsonValueKind.String
+                        ? sEl.GetString() ?? string.Empty : string.Empty;
+                    string desc = el.TryGetProperty("description", out var dEl) && dEl.ValueKind == System.Text.Json.JsonValueKind.String
+                        ? dEl.GetString() ?? string.Empty : string.Empty;
+                    if (!string.IsNullOrEmpty(name))
+                        s_commandPaletteItems.Add((name, src, desc));
+                }
+            }
+            catch (Exception) { }
+        }
+
+        private static void DrawCommandPaletteIfNeeded()
+        {
+            if (!s_commandPaletteOpen || s_imgui == null) return;
+            if (s_commandPaletteNeedsRefresh) RefreshCommandPaletteList();
+            if (!s_imgui.Begin("命令面板##CommandPalette", PublishDialogFlags))
+            {
+                s_imgui.End();
+                s_commandPaletteOpen = false;
+                return;
+            }
+
+            if (s_imgui.InputText("搜索命令##CmdPaletteFilter", s_commandPaletteFilter))
+                s_commandPaletteFilter = s_imgui.AcceptedText();
+            s_imgui.SameLine();
+            if (s_imgui.Button("刷新##CmdPaletteRefresh")) RefreshCommandPaletteList();
+
+            if (s_imgui.InputText("参数JSON##CmdPaletteArgs", s_commandPaletteArgs))
+                s_commandPaletteArgs = s_imgui.AcceptedText();
+
+            string filter = (s_commandPaletteFilter ?? string.Empty).Trim();
+            int shown = 0;
+            foreach (var item in s_commandPaletteItems)
+            {
+                if (!string.IsNullOrEmpty(filter) &&
+                    item.Name.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0 &&
+                    item.Description.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0)
+                    continue;
+                if (shown >= 16) break;
+                ++shown;
+                bool selected = string.Equals(s_commandPaletteSelected, item.Name, StringComparison.Ordinal);
+                if (s_imgui.Selectable($"{item.Name} [{item.Source}]##CmdItem_{item.Name}", selected))
+                {
+                    s_commandPaletteSelected = item.Name;
+                }
+                if (!string.IsNullOrEmpty(item.Description))
+                {
+                    s_imgui.Indent(16.0f);
+                    s_imgui.TextWrapped(item.Description);
+                    s_imgui.Unindent(16.0f);
+                }
+            }
+
+            s_imgui.Separator();
+            s_imgui.BeginDisabled(string.IsNullOrWhiteSpace(s_commandPaletteSelected));
+            if (s_imgui.Button("执行命令##CmdPaletteExec"))
+            {
+                var res = EngineCommands.Execute(s_commandPaletteSelected, s_commandPaletteArgs);
+                s_commandPaletteOutput = res.Ok
+                    ? ("OK: " + res.ResultJson)
+                    : ($"ERR [{res.ErrorCode}]: {res.ErrorMessage}");
+            }
+            s_imgui.EndDisabled();
+            s_imgui.SameLine();
+            if (s_imgui.Button("关闭##CmdPaletteClose")) s_commandPaletteOpen = false;
+
+            if (!string.IsNullOrEmpty(s_commandPaletteOutput))
+            {
+                s_imgui.Separator();
+                s_imgui.TextWrapped(s_commandPaletteOutput);
+            }
+            s_imgui.End();
+        }
+
         private static void DrawToolbar()
         {
             s_toolbarPlayRect = null;
@@ -1989,6 +2285,7 @@ namespace Scripting.Managed.Editor
             DrawToolbar();
             DrawProjectManagerConfirmIfNeeded(contentRoot);
             DrawPublishSettingsDialogIfNeeded(contentRoot);
+            DrawCommandPaletteIfNeeded();
             DrawProfilerWindowIfNeeded();
             TickProfilerSelfTest();
             if (s_focusGameFrames > 0)
@@ -2147,6 +2444,17 @@ namespace Scripting.Managed.Editor
         private static void ProcessEditorShortcuts(string contentRoot)
         {
             if (s_imgui == null || s_imgui.WantTextInput()) return;
+            const int KeyP = 80;
+            if (s_imgui.KeyChordPressed(KeyP, true, true, false))
+            {
+                s_commandPaletteOpen = !s_commandPaletteOpen;
+                if (s_commandPaletteOpen)
+                {
+                    s_commandPaletteNeedsRefresh = true;
+                    s_imgui.FocusWindow("命令面板##CommandPalette");
+                }
+                return;
+            }
             bool cefFocused = CefPanelHost.HasPanelRect && CefPanelHost.PanelRect.visible &&
                               (CefPanelHost.PanelRect.navFlags & SceneViewNavFocused) != 0;
             if (cefFocused) return;

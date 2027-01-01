@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "offlineGroups": {
+    "project": {
+      "script": "cascaded_project.py",
+      "description": "Create, inspect, and build external CascadedEngine projects"
+    },
+    "export": {
+      "script": "export_standalone.py",
+      "description": "Export standalone CascadedPlayer packages with asset and assembly pruning"
+    },
+    "profiler": {
+      "script": "profiler_cli.py",
+      "description": "Inspect, summarize, diff, and export offline CAPF profiler captures"
+    },
+    "assets": {
+      "script": "check_assets.py",
+      "description": "Validate CAResources/CAAssets layout, identity policies, and artifact hashes"
+    },
+    "shaders": {
+      "script": "build_project_shaders.py",
+      "description": "Compile project Slang shaders into Vulkan/D3D12 shader libraries"
+    },
+    "sdk": {
+      "script": "stage_engine_sdk.py",
+      "description": "Stage a self-contained read-only Engine SDK (source repository only)",
+      "sourceRepoOnly": true
+    }
+  }
+}

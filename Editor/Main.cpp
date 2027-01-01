@@ -2,6 +2,8 @@
 #include <shellapi.h>
 
 #include <CACore/CAModuleManager.h>
+#include <CommandBus/ICommandRegistry.h>
+#include <CommandBus/ScriptCommandBusAdapter.h>
 #include <Profiler/BuiltinHost.h>
 #include <Profiler/Profiler.h>
 #include <ScriptHost/IProfilerControl.h>
@@ -305,6 +307,8 @@ struct EditorOptions
 	bool projectManager = false;
 	bool importArtifacts = false;
 	bool pushCache = false;
+	bool noCommandPipe = false;
+	std::vector<std::string> execCommands;
 	bool help = false;
 };
 
@@ -322,6 +326,8 @@ void PrintUsage(std::ostream& out)
 		<< "  --width <px>            Window width in [320, 7680] (default: 1440, or 960 in Project Manager)\n"
 		<< "  --height <px>           Window height in [240, 4320] (default: 900, or 640 in Project Manager)\n"
 		<< "  --headless <frames>     Run N frames with hidden window and exit cleanly (for CI/smoke)\n"
+		<< "  --exec \"<cmd>\"          Queue an engine command to execute once editor initializes (repeatable)\n"
+		<< "  --no-command-pipe       Disable the local Named Pipe JSON-RPC server for this editor session\n"
 		<< "  --help                  Print this help message and exit\n";
 }
 
@@ -418,6 +424,20 @@ bool ParseArgs(std::vector<std::string> const& args, EditorOptions& opt, std::st
 				error = "Invalid --headless value (expected positive integer)";
 				return false;
 			}
+		}
+		else if (arg == "--exec")
+		{
+			auto* v = needValue("--exec");
+			if (!v || !*v)
+			{
+				error = "Invalid --exec value (expected non-empty command string)";
+				return false;
+			}
+			opt.execCommands.emplace_back(v);
+		}
+		else if (arg == "--no-command-pipe")
+		{
+			opt.noCommandPipe = true;
 		}
 		else
 		{
@@ -1803,6 +1823,106 @@ int main(int argc, char** argv)
 		pScriptHost->SetInterfaceInstance(kBindingInterfaceIdcawindow__IWindowSystem, "WindowSystem_GLFW", pWindowSystem);
 		pScriptHost->SetInterfaceInstance(kBindingInterfaceIdcs_script__IProfilerControl, nullptr, &profilerControl);
 
+		// CLI-01: Self-registering engine command bus + local Named Pipe JSON-RPC server.
+		auto commandRegistry = cacmd::CreateCommandRegistry();
+		cacmd::ScriptCommandBusAdapter commandBusAdapter(commandRegistry);
+		pScriptHost->SetInterfaceInstance(kBindingInterfaceIdcs_script__ICommandBus, nullptr, &commandBusAdapter);
+
+		// Register native profiler control commands (owned by Editor host).
+		std::vector<cacmd::CommandRegistration> nativeCmdGuards;
+		{
+			cacmd::CommandSpec st;
+			st.name = "profiler.status";
+			st.description = "Query built-in profiler capture availability, state, and drop statistics.";
+			st.thread = cacmd::ECommandThread::AnyThread;
+			st.flags = cacmd::ECommandFlags::ReadOnly | cacmd::ECommandFlags::EditorOnly;
+			st.ownerTag = "editor.native";
+			nativeCmdGuards.emplace_back(commandRegistry, commandRegistry->RegisterCommand(
+				st, [&profilerControl](std::string const&) {
+					castl::string s = profilerControl.StatusJson();
+					return cacmd::CommandResult::Ok(std::string(s.c_str(), s.size()));
+				}));
+
+			cacmd::CommandSpec startSpec;
+			startSpec.name = "profiler.start";
+			startSpec.description = "Start a built-in profiler capture to an optional .capf path.";
+			startSpec.thread = cacmd::ECommandThread::MainThread;
+			startSpec.flags = cacmd::ECommandFlags::Mutating | cacmd::ECommandFlags::EditorOnly;
+			startSpec.ownerTag = "editor.native";
+			startSpec.params.push_back({ "path", cacmd::EParamType::String, false, "\"\"", "Optional output .capf file path." });
+			startSpec.params.push_back({ "maxBytes", cacmd::EParamType::Int64, false, "16777216", "Optional memory budget in bytes." });
+			nativeCmdGuards.emplace_back(commandRegistry, commandRegistry->RegisterCommand(
+				startSpec, [&profilerControl](std::string const& args) {
+					std::string outPath;
+					uint64_t maxBytes = 16ull * 1024ull * 1024ull;
+					auto pPos = args.find("\"path\"");
+					if (pPos != std::string::npos)
+					{
+						auto q1 = args.find('"', args.find(':', pPos) + 1);
+						auto q2 = q1 != std::string::npos ? args.find('"', q1 + 1) : std::string::npos;
+						if (q1 != std::string::npos && q2 != std::string::npos)
+							outPath = args.substr(q1 + 1, q2 - q1 - 1);
+					}
+					auto mPos = args.find("\"maxBytes\"");
+					if (mPos != std::string::npos)
+					{
+						auto colon = args.find(':', mPos);
+						if (colon != std::string::npos)
+						{
+							unsigned long long v = std::strtoull(args.c_str() + colon + 1, nullptr, 10);
+							if (v > 0) maxBytes = v;
+						}
+					}
+					bool ok = profilerControl.StartCapture(outPath, maxBytes);
+					castl::string status = profilerControl.StatusJson();
+					if (!ok)
+						return cacmd::CommandResult::Error("E_PROFILER_START_FAILED", std::string(status.c_str(), status.size()));
+					return cacmd::CommandResult::Ok(std::string(status.c_str(), status.size()));
+				}));
+
+			cacmd::CommandSpec stopSpec;
+			stopSpec.name = "profiler.stop";
+			stopSpec.description = "Stop active built-in profiler capture and queue out-of-frame drain/seal.";
+			stopSpec.thread = cacmd::ECommandThread::MainThread;
+			stopSpec.flags = cacmd::ECommandFlags::Mutating | cacmd::ECommandFlags::EditorOnly;
+			stopSpec.ownerTag = "editor.native";
+			stopSpec.params.push_back({ "timeoutMs", cacmd::EParamType::Int64, false, "3000", "Drain timeout in milliseconds." });
+			nativeCmdGuards.emplace_back(commandRegistry, commandRegistry->RegisterCommand(
+				stopSpec, [&profilerControl](std::string const& args) {
+					uint32_t timeoutMs = 3000u;
+					auto tPos = args.find("\"timeoutMs\"");
+					if (tPos != std::string::npos)
+					{
+						auto colon = args.find(':', tPos);
+						if (colon != std::string::npos)
+						{
+							unsigned long v = std::strtoul(args.c_str() + colon + 1, nullptr, 10);
+							if (v > 0) timeoutMs = static_cast<uint32_t>(v);
+						}
+					}
+					bool ok = profilerControl.StopCapture(timeoutMs);
+					castl::string status = profilerControl.StatusJson();
+					if (!ok)
+						return cacmd::CommandResult::Error("E_PROFILER_STOP_FAILED", std::string(status.c_str(), status.size()));
+					return cacmd::CommandResult::Ok(std::string(status.c_str(), status.size()));
+				}));
+		}
+
+		auto commandPipeServer = cacmd::CreateCommandPipeServer();
+		if (!opt.noCommandPipe && commandPipeServer)
+		{
+			cacmd::InstanceInfo pipeInfo;
+			pipeInfo.role = "editor";
+			pipeInfo.backend = opt.backend;
+			pipeInfo.projectRoot = opt.projectManager ? "" : PathToUtf8(projectRoot);
+			std::string pipeErr;
+			if (!commandPipeServer->Start(commandRegistry, pipeInfo, {}, pipeErr))
+			{
+				std::cerr << "[CascadedEditor] Warning: CommandBus pipe failed to start: " << pipeErr << "\n";
+			}
+		}
+		bool execCommandsDispatched = opt.execCommands.empty();
+
 		{
 			auto scheduler = pThreadManager->NewScheduler();
 			auto initGraph = castl::make_shared<graphics_backend::GPUGraph>();
@@ -1882,6 +2002,7 @@ int main(int argc, char** argv)
 			if (window->WindowShouldClose()) break;
 
 			pThreadManager->PumpMainThread(64);
+			commandRegistry->PumpMainThread(32);
 			auto const t2 = SteadyClock::now();
 
 			double dt = 1.0 / 60.0;
@@ -1972,6 +2093,23 @@ int main(int argc, char** argv)
 
 			++renderedFrames;
 			if (callbackBound) ++boundFrames;
+			if (!execCommandsDispatched && callbackBound && boundFrames >= 1)
+			{
+				execCommandsDispatched = true;
+				for (auto const& rawExec : opt.execCommands)
+				{
+					std::string cmdName, argsJson, parseErr;
+					if (!cacmd::ParseExecCommandLine(rawExec, cmdName, argsJson, parseErr))
+					{
+						std::cerr << "[CascadedEditor] --exec parse error: " << parseErr << "\n";
+						continue;
+					}
+					if (!commandRegistry->EnqueueMainThread(cmdName, argsJson))
+					{
+						std::cerr << "[CascadedEditor] --exec failed to dispatch: " << rawExec << "\n";
+					}
+				}
+			}
 			profilerControl.FlushPendingStopOutOfFrame();
 
 			double const totalMs = toMs(t0, t5);
@@ -2028,10 +2166,13 @@ int main(int argc, char** argv)
 			pThreadManager->PumpMainThread(64);
 			(void)pScriptHost->Tick(0.016);
 		}
+		if (commandPipeServer) commandPipeServer->Stop();
+		nativeCmdGuards.clear();
 		pImGui->SetFrameCallback(nullptr);
 		pBackend->WaitIdle();
 		profilerControl.ShutdownAndFlush();
 		pScriptHost->SetInterfaceInstance(kBindingInterfaceIdcs_script__IProfilerControl, nullptr, nullptr);
+		pScriptHost->SetInterfaceInstance(kBindingInterfaceIdcs_script__ICommandBus, nullptr, nullptr);
 		pScriptHost->Shutdown();
 		caprof::Bind(nullptr);
 		pImGui->Release();

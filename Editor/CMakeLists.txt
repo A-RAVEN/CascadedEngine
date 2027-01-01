@@ -12,6 +12,7 @@ endif()
 
 target_link_libraries(${PROJECT_NAME} PRIVATE
     CACore
+    CommandBus
     ProfilerRuntime
     ThreadManager_Interface
     Rendering

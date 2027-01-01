@@ -72,6 +72,9 @@ INTERFACES = {
     # P4 (add-builtin-profiler-capture): 编辑器可选性能采集控制面（仅编入 Scripting.Editor.dll）。
     "cs_script::IProfilerControl": (
         "Interface/ScriptHost/header/ScriptHost/IProfilerControl.h", "IProfilerControl"),
+    # CLI-01 (add-engine-command-bus-and-cli): 引擎级通用自注册命令与 CVar 总线门面（进 Scripting.Managed.dll）。
+    "cs_script::ICommandBus": (
+        "Interface/ScriptHost/header/ScriptHost/ICommandBus.h", "ICommandBus"),
 }
 
 

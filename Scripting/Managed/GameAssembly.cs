@@ -138,8 +138,12 @@ namespace Scripting.Managed
                 initializing = new GameScriptVersion(path, EditorHostBridge.IsEditorEnabled);
                 using var registration = Assets.GeneratedAssetCodec.Stage(initializing.Context.IsCollectible ? initializing.Codecs : null);
                 using var capabilityStage = Assets.AssetTypeCapabilities.Stage(initializing.Instance);
+                using var commandStage = EngineCommands.StageVersion(initializing.Instance);
                 initializing.Instantiate(initializing.Discover(path));
+                foreach (var script in initializing.Scripts)
+                    EngineCommands.DiscoverAttributedCommands(script, initializing.Instance);
                 Assets.AssetTypeCapabilities.ActivateStage(initializing.Instance, 0);
+                EngineCommands.ActivateVersion(initializing.Instance, 0);
                 current = initializing;
                 if (current.Context.IsCollectible) Assets.GeneratedAssetCodec.Activate(current.Codecs);
             }
@@ -150,6 +154,7 @@ namespace Scripting.Managed
                     EditorHostBridge.Current?.ClearUndoForOwner(initializing.Instance);
                     Assets.AssetHotReloadHub.ClearForOwner(initializing.Instance);
                     Assets.AssetTypeCapabilities.ClearForOwner(initializing.Instance);
+                    EngineCommands.ClearVersion(initializing.Instance);
                 }
                 Retire(initializing);
                 error = $"加载游戏程序集失败 {path}：{ex.GetBaseException().Message}";
@@ -263,6 +268,7 @@ namespace Scripting.Managed
                 initializing = candidate;
                 using var registration = Assets.GeneratedAssetCodec.Stage(candidate.Codecs);
                 using var creatorStage = Assets.AssetTypeCapabilities.Stage(candidate.Instance);
+                using var commandStage = EngineCommands.StageVersion(candidate.Instance);
                 var implementations = candidate.Discover(path);
                 if (previous != null)
                 {
@@ -271,6 +277,8 @@ namespace Scripting.Managed
                 }
                 phase = "创建脚本实例";
                 candidate.Instantiate(implementations);
+                foreach (var script in candidate.Scripts)
+                    EngineCommands.DiscoverAttributedCommands(script, candidate.Instance);
                 if (previous != null)
                 {
                     phase = "校验场景组件";
@@ -313,6 +321,7 @@ namespace Scripting.Managed
                         transaction.Commit();
                         Assets.GeneratedAssetCodec.Activate(candidate.Codecs);
                         Assets.AssetTypeCapabilities.ActivateStage(candidate.Instance, previous?.Instance ?? 0);
+                        EngineCommands.ActivateVersion(candidate.Instance, previous?.Instance ?? 0);
                         current = candidate;
                         s_loaded = true;
                         if (runReady && s_readyCalls == 0) s_readyCalls = 1;
@@ -330,6 +339,7 @@ namespace Scripting.Managed
                     EditorHostBridge.Current?.ClearUndoForOwner(candidate.Instance);
                     Assets.AssetHotReloadHub.ClearForOwner(candidate.Instance);
                     Assets.AssetTypeCapabilities.ClearForOwner(candidate.Instance);
+                    EngineCommands.ClearVersion(candidate.Instance);
                 }
                 Retire(candidate);
                 string detail = ex.Message;
@@ -346,6 +356,7 @@ namespace Scripting.Managed
                 Assets.AssetHotReloadHub.ClearForOwner(previous.Instance);
                 Retire(previous);
                 Assets.AssetTypeCapabilities.ClearForOwner(previous.Instance);
+                EngineCommands.ClearVersion(previous.Instance);
             }
             s_assemblyPath = path;
             s_typeCount = current.TypeCount;
@@ -367,6 +378,7 @@ namespace Scripting.Managed
             Assets.AssetHotReloadHub.ClearAll();
             if (current.Context.IsCollectible) Assets.GeneratedAssetCodec.Activate(null);
             Assets.AssetTypeCapabilities.ClearCustom();
+            EngineCommands.ClearVersion(current.Instance);
             Retire(current);
             current = null;
             s_loaded = false;

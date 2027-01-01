@@ -8,6 +8,7 @@
 #include <ScriptHost/IScriptHost.h>
 #include <ScriptHost/IResourceRegistry.h>
 #include <ScriptHost/IProfilerApi.h>
+#include <ScriptHost/ICommandBus.h>
 #include <Profiler/Profiler.h>
 // csharp-resource-asset-foundation 1.3（design D7）：门面实现委托资源注册表，需要它的抽象类型。
 #include <CAResource/ResourceManagingSystem.h>
@@ -108,6 +109,7 @@ namespace cs_script
 		{ kBindingInterfaceIdcef_webview__ICefPanelCallback, false },
 		{ kBindingInterfaceIdcs_script__IProfilerApi, true },
 		{ kBindingInterfaceIdcs_script__IProfilerControl, true },
+		{ kBindingInterfaceIdcs_script__ICommandBus, true },
 	};
 	// 接口实例登记表的一项：键是 **(接口编号, 实例名)**（任务 5.4 / design D10）。
 	// 以前是一张 `void* s_interfaceInstances[8]`（下标就是编号），同一个接口登记第二份实现会
