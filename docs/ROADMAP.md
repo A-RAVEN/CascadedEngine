@@ -818,13 +818,27 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | ANIM-03 | [`2027-01-01-add-code-first-anim-pipeline-and-readonly-graph`](../openspec/changes/archive/2027-01-01-add-code-first-anim-pipeline-and-readonly-graph/evidence/verification.md) | 已归档（2027-01-01） | 强类型声明式 C# `AnimStateMachine<TState>`（自动条件表达式捕获、优先级防自打断、`AnimTrigger` 自动清零、`ValidateTopology()`）；`BlendSpace1D`（重复同名 SyncMarker 区间序数对齐 + 跨 Marker/跨循环单调事件展开 + 主权重过滤）、`AvatarMask` Override/Additive、`AnimMontage`（`[AssetType]` `.montage` + `RateScale`/段级剪辑 + `PKG-02` `.scene → .montage → .anim → .skel` 裁剪）/`MontageSlot`、`AnimNotifyState` 打断必 `End`、`Inertializer`（`-2.5*x/v` 严格无过冲五次多项式、热路径 0 B 分配）与 `TwoBoneIK`/`LookAt` 解析真值；`anim.inspect`（JSON + 多实体唯一全局 ID Mermaid）与编辑器只读实时拓扑监视器（`EditorWeb/anim-graph.html` 活跃边实时高亮），双配置构建/封装/GPU 蒙皮/双门禁/双复审全绿（零绑定锁变更）。 |
 | RENDER-01 | [`2027-01-01-add-basic-forward-pbr-lighting-and-shadows`](../openspec/changes/archive/2027-01-01-add-basic-forward-pbr-lighting-and-shadows/evidence/verification.md) | 已归档（2027-01-01） | 可选包 `Packages/Rendering`（`Cascaded.Rendering.dll`，2D 零载荷、`PKG-02` `.scene → .mat → .tex` 传递裁剪、`.mat` 不入 `AssetArtifacts.json`、单根无自冲突与双根同 GUID 严格拒绝）；`PbrMaterial`/`DirectionalLight`/`PbrMaterialBinding` 序列化与 `AssetDatabase` 公开解析链；单 `frame.Graph` 主方向光阴影 Pass + 前向 Cook-Torrance PBR Pass（BaseColor/Normal/MetallicRoughness 采样 + `1×1` `E_R32_SFLOAT` 兜底 + `DoubleSided` 背面剔除与 `SV_IsFrontFace` 法线翻转 + 3×3 PCF 与 3 流 AlphaTest 阴影裁剪），Vulkan/D3D12 双配置像素完全对齐（7/7 全项含法线/金属粗糙度/镂空阴影）、`extraSubmits=0`/`structAllocs=0`、Debug Validation Layer 0 报错、双复审全绿（零绑定锁变更）。 |
 
+#### 已立项（批次 J：蒙皮接入 Forward PBR 与内嵌动画拓扑 + 第三人称动作垂直切片 + 历史工具清账）
+
+> **背景与架构裁定（2027-01-01）**：
+> 承接批次 I（`ANIM-03` + `RENDER-01`），暂缓需物理手柄验证的 `INPUT-01`，按「渲染蒙皮闭环 + 消除外部浏览器弹窗 + 真实 3D 动作垂直切片 + 工具清账」四线并行推进（全程零 C++ `CA_BIND()` 绑定锁变更）：
+> 1. **蒙皮接入 Forward PBR + 主方向光动态阴影 + 编辑器内嵌只读 `anim-graph.html`（`RENDER-02`）**：在 `Packages/Rendering` 零静态依赖 `Packages/Animation` 的前提下新增纯数据 `ForwardPbrSkinnedDraw`/`CollectSkinnedDraws` 契约与共享 `PbrCommon.hslang` 的 `ForwardPbrSkinned.slang` / `ShadowDepthSkinned.slang`，让静态与蒙皮网格在同一 `frame.Graph` 统一投射/接收主方向光阴影并保持稳态 `extraSubmits=0`/`structAllocs=0`；彻底删除 `ImGuiEditorShell` 中外部浏览器 `Process.Start(UseShellExecute = true)`，复用单实例 `ICefPanel::Navigate` 在编辑器停靠面板内嵌切换 `assets.html ↔ anim-graph.html` 并补齐 `/anim-graph.html` 缺失 `503` 诊断页。
+> 2. **第三人称动作垂直切片样板（`GAME-01`）**：新增独立样板 `Samples/ActionVerticalSlice3D/`（零扰动 `PhysicsSandbox3D`），串联 `Jolt` 角色控制、`ANIM-03`（`AnimStateMachine`、`BlendSpace1D`+`SyncMarker`、攻击/闪避 `AnimMontage`+`AnimNotifyState` 必 `End`、`Inertializer`、斜坡 `TwoBoneIK`、`AnimDebugRegistry`）、`RENDER-02`（静/蒙皮 PBR + 动态阴影）、`Audio` 与同图 `RuntimeUI` HUD，并经 `Tools/check_action_vertical_slice.py` 走完「编辑器联调 → `PKG-02`/`PKG-03` 仓外裁剪导出 → 双后端 `CascadedPlayer.exe` 后台实玩」全链路验收。
+> 3. **工具链与测试器遗留小账清零（`HYGIENE-01`）**：一次性清理 `docs/backlog.md` 剩余全部 4+1 条仓内待修项（扩展 `check_hash_sources.py` 扫描容器元素/`hasher.hash(obj.member)`/宏与别名并通过 `vk::PushConstantRange` 真实负控、删除零调用点死代码 `PipelineStatesObject.{h,cpp}` 清空 `hash_source_exceptions.txt`、清理 `.claude/workflows/scripts/` 15 个悬空脚本与 1 处失效 glob 提示、嵌入 UTF-8 清单修复 `GPUBackendTester` 交互写图与中文路径 `--report`）。`HYGIENE-01` 与 `RENDER-02` 文件面 100% 正交可并行。
+
+| 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
+| --- | --- | --- | --- |
+| RENDER-02 | [`add-skinned-forward-pbr-and-editor-preview`](../openspec/changes/add-skinned-forward-pbr-and-editor-preview/proposal.md) | RENDER-01、ANIM-03 | `Packages/Rendering` 零耦合 `ForwardPbrSkinnedDraw`/`CollectSkinnedDraws`、单图蒙皮 PBR + 动态阴影（Opaque/AlphaTest/Normal/MR/DoubleSided/2× 扩容、稳态 `extraSubmits=0`/`structAllocs=0`、Vulkan/D3D12 像素一致）；删除外部浏览器 `Process.Start`，单实例 `ICefPanel` 内嵌切换 `assets.html ↔ anim-graph.html` + `/anim-graph.html` `503` 诊断页 + 双配置双门禁全绿（零绑定锁变更）。 |
+| GAME-01 | [`add-third-person-action-vertical-slice`](../openspec/changes/add-third-person-action-vertical-slice/proposal.md) | RENDER-02、ANIM-03、PKG-02 | 独立样板 `Samples/ActionVerticalSlice3D/`（零扰动 `PhysicsSandbox3D`），真实集成 `Jolt` + `ANIM-03` + `RENDER-02` + `Audio` + `RuntimeUI`；`Tools/check_action_vertical_slice.py` 完成资产校验、编辑器 PBR/内嵌拓扑联调、`PKG-02`/`PKG-03` 仓外裁剪导出与 Vulkan/D3D12 双后端独立播放器后台实玩全绿（零绑定锁变更）。 |
+| HYGIENE-01 | [`clear-tooling-and-tester-backlog`](../openspec/changes/clear-tooling-and-tester-backlog/proposal.md) | 无（可与 RENDER-02 并行） | `check_hash_sources.py` 覆盖容器元素/`hasher.hash(obj.member)`/宏与别名并通过 `vk::PushConstantRange` 真实负控；删除死代码 `PipelineStatesObject.{h,cpp}` 清空 `hash_source_exceptions.txt`（0 例外）；清理 `.claude/workflows/scripts/` 15 个悬空脚本与 1 处失效 glob（0 缺失）；嵌入 `CascadedUtf8.manifest` 修复 `GPUBackendTester` 交互写图与中文 `--report` 落盘；`docs/backlog.md` 仓内待修项清零。 |
+
 #### 后续候选 change
 
 下表为排期建议，尚未创建 OpenSpec 工件。前置列标明可以并行的部分。
 
 | 方向 | 编号与候选名 | 前置 | 预期结果 |
 | --- | --- | --- | --- |
-| 玩法与渲染内容层 | GAME-01（待立项） | ED-10、PKG-02 | 按内容需求排期通用光照/阴影、材质可视化编辑、空间音频及 `InputAction` 手柄/输入重绑定。 |
+| 手柄与输入重绑定 | INPUT-01（待立项） | 无 | 在既有 `GameInput`/`PlayerInputSnapshot` 基础上抽象统一 `InputAction`，接入 XInput/Gamepad 物理手柄模拟轴/断连与运行期键位重绑定及持久化。 |
 | 现代模型格式扩展与光追加速 | RT-01 / FBX-01（待立项） | ANIM-01、ANIM-02 | 按需接入新格式前端（如 `.fbx` 实现 `IModelFormatParser` 零后端重复），以及在 Vulkan/D3D12 后端消费 `CAMH` 分离位置流与 Submesh 标志构建本机硬件光追 BLAS/TLAS。 |
 
 **优先跑通试玩。** 资源身份和 Prefab 依次推进，这条线可与物理和角色控制并行，首个手工摆放的关卡无需等待两者。沙盒可玩后，按内容需要分别立项骨骼与动画采样、蒙皮接入、空间音频和运行时 UI。蒙皮与图形开发线共同核对接口。阶段 7 用同一工程验证独立发布。
