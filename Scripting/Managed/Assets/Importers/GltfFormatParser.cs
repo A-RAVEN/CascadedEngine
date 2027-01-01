@@ -754,7 +754,7 @@ namespace Scripting.Managed.Assets.Importers
                         : new Vector2[vCount];
                     Vector4[] tan = attrs.TryGetProperty("TANGENT", out var tEl) && tEl.TryGetInt32(out int tIdx)
                         ? ReadVec4Accessor(tIdx, buffers, bufferViews, accessors, path)
-                        : Enumerable.Repeat(new Vector4(1, 0, 0, 1), vCount).ToArray();
+                        : Enumerable.Repeat(new Vector4(1, 0, 0, 0), vCount).ToArray();
                     Vector3[] col = attrs.TryGetProperty("COLOR_0", out var cEl) && cEl.TryGetInt32(out int cIdx)
                         ? ReadColor3Accessor(cIdx, buffers, bufferViews, accessors, path)
                         : Enumerable.Repeat(Vector3.One, vCount).ToArray();

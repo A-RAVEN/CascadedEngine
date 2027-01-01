@@ -1,0 +1,139 @@
+﻿// Shared forward PBR lighting and main directional shadow helpers (RENDER-01).
+// Included by ForwardPbr.slang and ShadowDepth.slang for both Vulkan SPIR-V and D3D12 DXIL.
+
+#ifndef PBR_COMMON_HSLANG
+#define PBR_COMMON_HSLANG
+
+static const float PBR_PI = 3.14159265358979323846;
+static const float PBR_MIN_ROUGHNESS = 0.04;
+
+struct PbrSceneLight
+{
+    float4x4 viewProj;
+    float4x4 lightVP;
+    float4 cameraPosAmbientIntensity;    // xyz: camera world position, w: ambient intensity
+    float4 lightDirIntensity;            // xyz: normalised world-space light travel direction, w: intensity
+    float4 lightColorShadowTexel;        // rgb: light colour, w: 1.0 / shadowMapSize
+    float4 ambientColorShadowDepthBias;  // rgb: ambient colour, w: shadow depth bias
+    float4 shadowParams;                 // x: normal bias, y: shadow map size, z: shadows enabled (0/1), w: reserved
+};
+
+struct PbrObjectData
+{
+    float4x4 model;          // CPU model transposed for mul(model, position)
+    float4x4 normalMatrix;   // inverse(model) uploaded for mul(normalMatrix, normal)
+    float4 baseColorFactor;  // RGBA base colour factor
+    float4 materialParams;   // x: metallic, y: roughness, z: alpha cutoff, w: flags (bit0 = normal map, bit1 = receive shadows)
+};
+
+float3 PbrSrgbToLinear(float3 srgb)
+{
+    return pow(max(srgb, 0.0), 2.2);
+}
+
+float3 PbrLinearToSrgb(float3 linearColor)
+{
+    return pow(saturate(linearColor), 1.0 / 2.2);
+}
+
+float3 PbrAcesFilm(float3 x)
+{
+    const float a = 2.51;
+    const float b = 0.03;
+    const float c = 2.43;
+    const float d = 0.59;
+    const float e = 0.14;
+    return saturate((x * (a * x + b)) / (x * (c * x + d) + e));
+}
+
+float PbrDistributionGGX(float nDotH, float roughness)
+{
+    float alpha = roughness * roughness;
+    float alpha2 = alpha * alpha;
+    float denom = nDotH * nDotH * (alpha2 - 1.0) + 1.0;
+    return alpha2 / (PBR_PI * denom * denom + 1e-6);
+}
+
+float PbrGeometrySchlickGGX(float nDotX, float roughness)
+{
+    float r = roughness + 1.0;
+    float k = (r * r) / 8.0;
+    return nDotX / (nDotX * (1.0 - k) + k + 1e-6);
+}
+
+float PbrGeometrySmith(float nDotV, float nDotL, float roughness)
+{
+    return PbrGeometrySchlickGGX(nDotV, roughness) * PbrGeometrySchlickGGX(nDotL, roughness);
+}
+
+float3 PbrFresnelSchlick(float cosTheta, float3 f0)
+{
+    float f = pow(saturate(1.0 - cosTheta), 5.0);
+    return f0 + (1.0 - f0) * f;
+}
+
+// Cook-Torrance GGX specular + Lambert diffuse for a single directional light.
+float3 PbrDirectRadiance(
+    float3 albedo, float metallic, float roughness,
+    float3 worldNormal, float3 viewDir, float3 lightDir, float3 lightColor, float lightIntensity)
+{
+    float3 n = normalize(worldNormal);
+    float3 v = normalize(viewDir);
+    float3 l = normalize(lightDir);
+    float nDotL = max(dot(n, l), 0.0);
+    if (nDotL <= 0.0)
+        return float3(0.0, 0.0, 0.0);
+    float nDotV = max(dot(n, v), 1e-4);
+    float3 h = normalize(l + v);
+    float nDotH = max(dot(n, h), 0.0);
+    float vDotH = max(dot(v, h), 0.0);
+
+    float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metallic);
+    float d = PbrDistributionGGX(nDotH, roughness);
+    float g = PbrGeometrySmith(nDotV, nDotL, roughness);
+    float3 f = PbrFresnelSchlick(vDotH, f0);
+    float3 specular = (d * g * f) / (4.0 * nDotV * nDotL + 1e-4);
+    float3 kd = (float3(1.0, 1.0, 1.0) - f) * (1.0 - metallic);
+    return (kd * albedo / PBR_PI + specular) * nDotL * lightColor * lightIntensity;
+}
+
+// 3x3 PCF soft shadow sampling against the main directional shadow depth map.
+// Returns 1.0 fully lit (including outside the shadow frustum) and 0.0 fully occluded.
+float PbrShadowPcf(
+    Texture2D<float> shadowTex,
+    SamplerState shadowSamp,
+    float4x4 lightVP,
+    float3 worldPos,
+    float3 worldNormal,
+    float normalBias,
+    float depthBias,
+    float texelSize,
+    float shadowsEnabled)
+{
+    if (shadowsEnabled <= 0.5)
+        return 1.0;
+
+    float3 biasedPos = worldPos + normalize(worldNormal) * normalBias;
+    float4 lightClip = mul(lightVP, float4(biasedPos, 1.0));
+    float invW = abs(lightClip.w) > 1e-6 ? (1.0 / lightClip.w) : 1.0;
+    float3 ndc = lightClip.xyz * invW;
+    float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    float z = ndc.z - depthBias;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || z < 0.0 || z > 1.0)
+        return 1.0;
+
+    float occluded = 0.0;
+    for (int dy = -1; dy <= 1; ++dy)
+    {
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            float2 sampleUv = clamp(uv + float2(dx, dy) * texelSize,
+                float2(texelSize, texelSize), float2(1.0 - texelSize, 1.0 - texelSize));
+            float sampleDepth = shadowTex.SampleLevel(shadowSamp, sampleUv, 0.0);
+            if (z > sampleDepth)
+                occluded += 1.0;
+        }
+    }
+    return 1.0 - occluded / 9.0;
+}
+#endif
