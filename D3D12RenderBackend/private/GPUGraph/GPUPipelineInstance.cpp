@@ -18,6 +18,8 @@ static_assert(cacore::codegen::has_custom_hash_func<CPipelineStateObject, cacore
               "既有哈希入口看不到 CPipelineStateObject 的生成特化：哈希会退回整块字节");
 static_assert(cacore::codegen::has_custom_hash_func<RasterizerStates, cacore::codegen::hasher<>>,
               "既有哈希入口看不到 RasterizerStates 的生成特化：它的填充字节会进哈希");
+static_assert(cacore::codegen::has_custom_hash_func<ColorAttachmentsBlendStates, cacore::codegen::hasher<>>,
+              "既有哈希入口看不到 ColorAttachmentsBlendStates 的生成特化：它的填充字节会进哈希");
 
 // `GPUPipelineStateKey`：本文件的 `GPUPipelineManager::m_SharedDic`（`shared_dic<GPUPipelineStateKey, …>`）
 // 就是它的既有调用点。它原来靠手写哈希特化，现在由生成物提供 —— 字段表与哈希特化两条都要在，

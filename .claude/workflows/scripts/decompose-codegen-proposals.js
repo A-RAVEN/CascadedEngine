@@ -47,7 +47,7 @@ const RESEARCHERS = [
     key: 'openspec-convention',
     prompt:
       'You are grounding the OpenSpec task/decomposition CONVENTION. Read this archived change tasks file:\n' + FILES.archivedTasks + '\nand its proposal: ' + FILES.archiveProposal + '\n' +
-      'Also list and skim a few more archived tasks files if quick (glob openspec/changes/archive/0000-*/tasks.md) to see the range.\n' +
+      'Also list and skim a few more archived tasks files under openspec/changes/archive/ to see the range.\n' +
       'Extract as {facts:[{key,value}]} the conventions that a NEW series of proposals must follow: (1) how a proposal is scoped to a capability/change vs the delta spec(s) it writes; (2) typical task granularity and numbering (x.y sections, one task = one checkbox, how big a section is); (3) what "verifiable" looks like in these tasks (build via python build.py, headless run, exit code, PNG/byte compare, validation-log/VUID checks, a hard assert vs a soft log); (4) the mandatory Review & Adversarial Verify closure task and the [AUDIT-] loop; (5) how tasks reference API doc URLs or MCP verification. Give concrete examples of a well-sized task vs an oversized one from the files you read.',
   },
 ]

@@ -14,6 +14,10 @@ set(Header_List
 
 add_executable(${PROJECT_NAME} ${Header_List} ${Source_List})
 
+if(MSVC)
+    target_sources(${PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/Editor/CascadedUtf8.manifest)
+endif()
+
 # Only the integration client and its owner share the optional test contract.
 target_compile_definitions(CSharpHost PRIVATE CA_HOST_TABLE_DRIVER=1)
 target_include_directories(CSharpHost PRIVATE ${CMAKE_SOURCE_DIR}/CSharpHost/tests)

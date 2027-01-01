@@ -14,52 +14,15 @@
 
 ---
 
-## [2026-10-15] 哈希来源盘点脚本扫不到三类位置｜`require-explicit-hash-source` 后续
-
-**状态：未修（工具边界；今天靠编译器兜底）**
-
-**问题**：`Tools/CodeGen/check_hash_sources.py` 按**写法**扫（`HashObj<X>` / `cacore::hash<X>` / `unordered_map<X,` / `HashDictionary<X,` 等）。**扫不到**三处：① 容器元素位置（`castl::vector<X>`）；② 手写特化体里 `hasher.hash(obj.<成员>)` 的成员类型；③ 宏包一层与别名。
-**实测**：本 change 收尾时 `vk::VertexInputBindingDescription` / `vk::VertexInputAttributeDescription` / `vk::PushConstantRange` 三个类型是**编译器**报出来的，脚本同一状态报 `命中 0 个来源不明的键类型`（把 `CA_HASH_BY_BYTES(::vk::PushConstantRange)` 注释掉，脚本仍报 0）。
-**改法**：把上述三类位置扫进去（至少 `castl::vector<X>` 与 `hasher.hash(obj.member)`）。
-**验收口径**：注释掉 `VulkanRenderBackendNew/private/Utils/VulkanIncludes.h` 里那一行声明，脚本必须**非零退出并点名 `vk::PushConstantRange`**（今天只有编译器报红）。
-**相关**：`Tools/CodeGen/check_hash_sources.py`、`Tools/CodeGen/README.md` 第十一节（边界已写明）、`openspec/changes/archive/2026-10-15-require-explicit-hash-source/`。
-
----
-
-## [2026-10-15] PipelineStateDesc 那条链没有哈希来源（盘点脚本的例外清单）｜`require-explicit-hash-source` 后续
-
-**状态：未修（今天不会静默算错：有人真用那个字典就当场编不过）**
-
-**问题**：`PipelineStateDesc` 与它的成员链（`D3DVertexBindingSlot` / `D3DVertexBindingData` / `ShaderStateDescriptor` / `CRenderPassInfo`）既没进接入清单、也没有手写特化。它唯一的用户是 `D3D12RenderBackend/private/GPUObjects/PipelineStatesObject.h` 末尾的 `using PipelineStatesDic = HashDictionary<PipelineStateDesc, PipelineStates>;`，而它**全仓零调用点**（死代码），所以挂在盘点脚本的例外清单上。
-**改法**：补齐这条链的字段级特化（`PipelineStateDesc` 的成员含 `HashObj<…>` 与容器）。
-**验收口径**：`Tools/CodeGen/hash_source_exceptions.txt` 清空、`python Tools/CodeGen/check_hash_sources.py` 仍 `命中 0`、`python build.py --config Debug` → `BUILD SUCCESSFUL`。
-**相关**：`D3D12RenderBackend/private/GPUObjects/PipelineStatesObject.h`、`Interface/RenderInterface/header/CNativeRenderPassInfo.h`、`Tools/CodeGen/hash_source_exceptions.txt`。
-
----
-
-## [2026-10-15] 22 处 workflow 脚本引用已归档（不存在）的 change 路径｜`.claude/workflows/scripts`
-
-**状态：未修（悬空引用；脚本一跑就读空文件）**。**2026-11-20 重测**：15 个脚本 / 22 处（原记 14 个 / 21 处，新增 `imgui-font-proposal-artifact-verify.js` 指向 `fix-imgui-font-whitebox` 1 处）。
-
-**问题**：15 个 `.claude/workflows/scripts/*.js` 里共 **22 处** `openspec/changes/<名字>/…` 指向已归档的 change（`engine-codegen-framework` 7 处、`harden-readback-carrier` 6 处、`fix-vulkan-dedup-key-identity` 4 处、`fix-vulkan-descriptor-registration` 2 处、`unify-depth-clamp-switch` 2 处、`fix-imgui-font-whitebox` 1 处），逐条 `Test-Path` 均为假（2026-11-20 实测）。
-**改法**：路径补上 `archive/<日期>-` 前缀（真路径可查 `openspec/changes/archive/`），或把这些一次性脚本删掉。
-**验收口径**：把这些脚本里出现的每个 `openspec/changes/...` 路径逐个 `Test-Path`，全部为真。
-**相关**：`.claude/workflows/scripts/`（2026-11-20 实测清单：`audit-readback-carrier.js`、`audit-readback-implementation.js`、`describe-readback-interface.js`、`imgui-font-proposal-artifact-verify.js`、`imgui-multiwin-final-verify.js`、`imgui-multiwin-proposal-verify.js`、`reverify-audit1-readback-implementation.js`、`reverify-readback-carrier.js`、`review-codegen-marker-attribute-design.js`、`tasks-adversarial-vote.js`、`unify-depth-clamp-impl-verify.js`、`unify-depth-clamp-verify.js`、`verify-codegen-tasks-order.js`、`verify-dedup-impl.js`、`vulkan-descriptor-adversarial-verify.js`）。
-
----
-
-## [2026-11-20] 交互模式 capture 写图静默失败（目录缺失/写盘失败无信号）｜`Test/GPUBackendTester`
-
-**状态**：未修（failure-visibility-hygiene 对抗复核实测发现，该批只在警告文本里带上前提，不扩修）。
-
-**问题**：非 headless 运行不调 `createDirectoryIfNeeded("test_output")`（仅 headless 分支内创建），交互 `TestReadback --capture 0` 写 PNG 依赖目录已存在；且 `WriteReadbackPNG` 不检查 stbi 写返回值——目录缺失或写盘失败时静默无图。
-**改法**：交互路径写图前确保目录存在；`WriteReadbackPNG` 检查写返回值并在失败时 stderr 点名。
-**验收口径**：删掉 test_output 目录后交互跑 `TestReadback --capture 0`，PNG 仍写出或 stderr 有失败点名（今天静默）。
-**相关**：`Test/GPUBackendTester/Main.cpp`（`WriteReadbackPNG`、headless 分支的 `createDirectoryIfNeeded`）。
-
----
-
 # 已解决记录（保留供追溯；对应条目上移至待办后此区为空可清理）
+
+## [2027-01-01] 工具链、死代码例外清单、悬空脚本与 `GPUBackendTester` 小账清零（已解决：`HYGIENE-01`）
+
+**状态**：已解决（`clear-tooling-and-tester-backlog`，2027-01-01）。一次清空此前全部 5 条仓内待修项：
+1. **`Tools/CodeGen/check_hash_sources.py`**：升级为两阶段静态扫描，覆盖 `custom_hash_trait<Owner>` 内 `hasher.hash(obj.<member>)` 成员回溯、容器元素（`castl::vector<X>`/`std::vector<X>`/`castl::array<X, N>` 等）、`using`/`typedef`/单行宏间接层，同时剥离 `//` 与 `/* */` 注释并收紧 `*Includes.h` 仅认显式非注释声明；行/块注释 `VulkanIncludes.h` 中 `CA_HASH_BY_BYTES(::vk::PushConstantRange)` 实测均返回 `1` 并点名 `vk::PushConstantRange`，`--self-test` 全通过，同步更新 `Tools/CodeGen/README.md`。
+2. **`PipelineStatesObject.{h,cpp}` 与例外清单清零**：删除全仓零调用点死代码 `D3D12RenderBackend/private/GPUObjects/PipelineStatesObject.{h,cpp}`，将 `ColorAttachmentsBlendStates` `static_assert` 迁入活路径 `GPUPipelineInstance.cpp`，清空 `Tools/CodeGen/hash_source_exceptions.txt`（全仓例外归 `0`），并同步更新 `pipeline-depth-clamp` 规范。
+3. **`.claude/workflows/scripts/` 悬空路径清零**：删除 15 个含 22 处已归档悬空固定路径的一次性旧脚本，保留并修正 `decompose-codegen-proposals.js` 的 1 处失效 glob 提示，剩余 9 个脚本所有 `openspec/changes/...` 引用 `Test-Path` 缺失数为 `0`。
+4. **`Test/GPUBackendTester` 交互写图与 UTF-8 `--report`**：`WriteReadbackPNG` 写盘前确保 `test_output/` 存在并检查 `stbi_write_png` 返回值，失败时 `stderr` 明确点名返回 `false`；`CMakeLists.txt` 嵌入 `Editor/CascadedUtf8.manifest`，`--report` 按 UTF-8 转宽路径自动建父目录并在打开/写盘失败时报错返回非零。
 
 <a id="review-20261217"></a>
 
@@ -256,5 +219,3 @@
 **审查闭环**：3 轮对抗验证（4 审查者 / 轮，逐 claim 投票）——第二轮修正 C10（跨别名内存依赖改诚实 submission-local 记录 + 移除不成立 compute 分支）、C11（IMGUI 归因更正）；第三轮收敛（mustFix 清空，bottomLine "TRUSTWORTHY and behaviorally COMPLETE"）。**诚实声明**：C10 跨别名内存依赖为 submission-local best-effort——真正跨批次内存依赖需提交模型改动（单 submit 全批次 / 批间 semaphore），超范围未 overclaim；跨批次正确性依赖既有 waitForFences 串行化 + 设备一致性。
 
 **归档**：`openspec/changes/archive/2026-08-30-fix-vulkan-descriptor-registration/`；delta spec 已同步主 spec。
-
-- GPUBackendTester 的 --report 用窄字符 ofstream 打开路径，中文路径静默不写 JSON（dock-drop-retarget apply 期发现，当时用 tmp ASCII 路径绕过）；修法=改宽字符/UTF-8 打开，验收=中文路径 report 落盘。状态：未修。

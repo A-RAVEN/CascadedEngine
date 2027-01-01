@@ -944,15 +944,16 @@ MSVC 自己会折叠那个模式，clang 不会 —— 于是生成物里的 `st
 | 内置档 | 标量 / 枚举、指针与句柄、容器、包装类型，或该名字在某个模块的 `*Includes.h` 里出现过（第三方类型在那里声明） |
 | 无 | **来源不明** —— 这正是要抓的 |
 
-**不做**（边界，必须一起看）：
+**覆盖与边界**（HYGIENE-01 更新）：
 
-- 它是**按写法扫**的：只认 `HashObj<X>` / `cacore::hash<X>` / `cacore::hash_256<X>` / `unordered_map<X,` /
-  `unordered_set<X,` / `shared_dic<X,` / `HashDictionary<X,` 这几种拼写。**扫不到**：容器元素位置上的类型
-  （`castl::vector<X>`）、手写特化体内部 `hasher.hash(obj.member)` 里的成员类型、别名与宏包一层的写法、
-  以及"写了但拼错"的名字。
-- 它**不编译**，所以也判不出"这个类型到底会不会被实例化"。真正的保证来自编译器：漏了来源的类型会在
-  **用到它的那个编译单元**里当场静态断言失败（错误信息里点名类型与三条出路）。
-- 注释里的写法不算数（行尾 `//` 之后整段忽略）：**例外清单**要能被"把某一行注释掉"验证成红色。
+- 现采用两阶段轻量静态扫描，除直接键写法（`HashObj<X>` / `cacore::hash<X>` / `cacore::hash_256<X>` /
+  `unordered_map<X,` / `unordered_set<X,` / `shared_dic<X,` / `HashDictionary<X,`）外，同时覆盖：
+  ① `custom_hash_trait<Owner>` 体内的 `hasher.hash(obj.<member>)` 成员类型回溯；
+  ② 哈希链路（`CODEGEN_ANNOTATED` 与已触达成员）中的容器元素类型（`castl::vector<X>` / `std::vector<X>` / `castl::array<X, N>` 等）；
+  ③ `using` / `typedef` 转发别名与单行宏间接层。
+- 同时剥离 `//` 行注释与 `/* ... */` 块注释，仅认可非注释显式声明（`CA_HASH_BY_BYTES` / `custom_hash_trait`），
+  不再因 `*Includes.h` 中普通类型提及而漏检。
+- 它仍**不编译**，不替代编译器的实例化检查；真正的硬保底来自各编译单元内的静态断言。
 
 ### 参数
 
@@ -960,6 +961,7 @@ MSVC 自己会折叠那个模式，clang 不会 —— 于是生成物里的 `st
 |---|---|
 | 无 | 只打印汇总与来源不明的那些（CI 用的就是这一档） |
 | `--list-all` | 把每个键类型与它的来源都列出来（排查用） |
+| `--self-test` | 在隔离临时仓库运行正例与全部负控（未知结构体、行/块注释 `CA_HASH_BY_BYTES`、别名转发、容器元素） |
 
 ### 退出码
 
@@ -972,8 +974,8 @@ MSVC 自己会折叠那个模式，clang 不会 —— 于是生成物里的 `st
 ### 例外清单 `hash_source_exceptions.txt`
 
 一行一个 `类型名  # 理由`。**往这里加一行等于当众宣布"这个类型今天仍然没有来源"**，所以每条都要写清
-为什么、谁来收尾；每次运行都会把它逐条打印出来。当前只有一条（`PipelineStateDesc`：它唯一的用户
-`PipelineStatesDic` 是死代码，补它要连带三个没有特化、也没有清单行的类型）。
+为什么、谁来收尾；每次运行都会把它逐条打印出来。当前例外数为 **0**（原 `PipelineStateDesc` 死代码链已在
+`HYGIENE-01` 移除）。
 
 ### 直接复制运行的示例（本机实跑，输出逐字照抄）
 

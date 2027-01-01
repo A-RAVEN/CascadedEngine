@@ -271,8 +271,55 @@ static ImageHandle CreateCaptureRT(TestContext& ctx, uint32_t w, uint32_t h)
 	return ImageHandle(tex);
 }
 
+// Ensure a directory exists (accepting already-existing directories); returns false on failure.
+static bool createDirectoryIfNeeded(const char* path)
+{
+	if (!path || path[0] == '\0')
+	{
+		return false;
+	}
+	std::error_code ec;
+	std::filesystem::path dirPath(path);
+	if (std::filesystem::is_directory(dirPath, ec))
+	{
+		return true;
+	}
+	ec.clear();
+	if (std::filesystem::create_directories(dirPath, ec))
+	{
+		return true;
+	}
+	ec.clear();
+	return std::filesystem::is_directory(dirPath, ec);
+}
+
+static bool Utf8ToFilesystemPath(std::string_view utf8, std::filesystem::path& outPath)
+{
+	if (utf8.empty())
+	{
+		return false;
+	}
+#ifdef _WIN32
+	int wideLen = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+	if (wideLen <= 0)
+	{
+		return false;
+	}
+	std::wstring wide(static_cast<size_t>(wideLen), L'\0');
+	if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), static_cast<int>(utf8.size()), wide.data(), wideLen) <= 0)
+	{
+		return false;
+	}
+	outPath = std::filesystem::path(wide);
+	return true;
+#else
+	outPath = std::filesystem::path(utf8);
+	return true;
+#endif
+}
+
 // Read back an external offscreen RT and export it to a backend-tagged PNG so vulkan/d3d12 outputs
-// coexist: <baseName>_<backend>.png. Returns false if the backend rejected the readback.
+// coexist: <baseName>_<backend>.png. Returns false if the backend rejected the readback or PNG write failed.
 static bool WriteReadbackPNG(TestContext& ctx, ImageHandle const& rt, int w, int h, char const* baseName)
 {
 	// Carrier size = the SOLE public source GetImageByteSize (do NOT derive W*H*4 by hand).
@@ -286,8 +333,18 @@ static bool WriteReadbackPNG(TestContext& ctx, ImageHandle const& rt, int w, int
 	token->Wait();
 	bool nonEmpty = false;
 	for (auto b : px) { if (b != 0) { nonEmpty = true; break; } }
+	if (!createDirectoryIfNeeded("test_output"))
+	{
+		std::cerr << "[capture] " << baseName << ": failed to ensure output directory 'test_output'" << std::endl;
+		return false;
+	}
 	castl::string pngPath = castl::string("test_output/") + baseName + "_" + ctx.backendName + ".png";
-	stbi_write_png(pngPath.c_str(), w, h, 4, px.data(), w * 4);
+	int wrote = stbi_write_png(pngPath.c_str(), w, h, 4, px.data(), w * 4);
+	if (wrote == 0)
+	{
+		std::cerr << "[capture] " << baseName << ": stbi_write_png failed for " << pngPath.c_str() << std::endl;
+		return false;
+	}
 	std::cout << baseName << ": wrote " << pngPath.c_str()
 		<< " pixelBytes=" << px.size()
 		<< " nonEmpty=" << (nonEmpty ? "true" : "false") << std::endl;
@@ -2457,11 +2514,6 @@ void TestIOErrorChannel(TestContext& ctx)
 }
 
 // ---- Helpers (added for diagnostics) ----
-
-static void createDirectoryIfNeeded(const char* path)
-{
-	CreateDirectoryA(path, NULL);
-}
 
 // 任务 2.1（design D3）：headless 跑前只清 `test_output/*.log` —— 同名日志跨运行 / 跨后端串味是病根；
 // json/png 是跨运行累积产物（C# 像素判据多 run 对账、跨后端 PNG 对比依赖它们），不能删。
@@ -25974,11 +26026,11 @@ int main(int argc, char* argv[])
 		SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", "1");
 	}
 	// 任务 2.2（design D4）：非 headless 带 --capture —— 写图仅在 headless 生效，但交互模式
-	// TestReadback 的单帧路径确实会写 PNG（依赖 test_output 目录已存在），所以只警告、不拒绝。
+	// TestReadback 的单帧路径会自动确保 test_output 目录存在并写 PNG，所以只警告、不拒绝。
 	if (headlessFrames <= 0 && captureFrame >= 0)
 	{
 		std::cerr << "[capture] 警告：--capture 的写图仅在 headless 生效；交互模式只有 TestReadback 的单帧路径会写 PNG"
-		             "（依赖 test_output 目录已存在），其余测试只建回读 RT 不写图。" << std::endl;
+		             "，其余测试只建回读 RT 不写图。" << std::endl;
 	}
 
 	// Task 2.4: Headless default JSON path
@@ -26484,9 +26536,33 @@ int main(int argc, char* argv[])
 	// ---- JSON report setup ----
 	std::ofstream jsonFile;
 	bool jsonFirst = true;
-	if (!reportPath.empty())
+	bool reportRequested = !reportPath.empty();
+	bool reportWriteFailed = false;
+	if (reportRequested)
 	{
-		jsonFile.open(reportPath.c_str(), std::ios::out | std::ios::trunc);
+		std::filesystem::path reportFsPath;
+		if (!Utf8ToFilesystemPath(std::string_view(reportPath.c_str(), reportPath.size()), reportFsPath))
+		{
+			std::cerr << "Error: --report path is not valid UTF-8: " << reportPath.c_str() << std::endl;
+			return EXIT_FAILURE;
+		}
+		if (reportFsPath.has_parent_path())
+		{
+			std::error_code dirEc;
+			std::filesystem::create_directories(reportFsPath.parent_path(), dirEc);
+			if (dirEc && !std::filesystem::is_directory(reportFsPath.parent_path()))
+			{
+				std::cerr << "Error: failed to create parent directory for --report: " << reportPath.c_str()
+				          << " (" << dirEc.message() << ")" << std::endl;
+				return EXIT_FAILURE;
+			}
+		}
+		jsonFile.open(reportFsPath, std::ios::out | std::ios::trunc);
+		if (!jsonFile.is_open())
+		{
+			std::cerr << "Error: failed to open --report output file: " << reportPath.c_str() << std::endl;
+			return EXIT_FAILURE;
+		}
 	}
 
 	// ---- Test runner with diagnostics wrapper ----
@@ -26685,6 +26761,16 @@ int main(int argc, char* argv[])
 
 	// Task 2.5: Close JSON array
 	closeJsonArray(jsonFile, jsonFirst);
+	if (reportRequested)
+	{
+		jsonFile.flush();
+		if (!jsonFile.good())
+		{
+			std::cerr << "Error: failed writing --report output file: " << reportPath.c_str() << std::endl;
+			reportWriteFailed = true;
+		}
+		jsonFile.close();
+	}
 
 	// 托管运行时的关闭由 CSharpHost 实例的析构负责（在模块被卸载之前），这里只打一行读数
 	if (auto* pScriptHost = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>())
@@ -26693,6 +26779,6 @@ int main(int argc, char* argv[])
 			pScriptHost->IsAvailable() ? "true" : "false");
 	}
 
-	// vulkan-gpu-queries 任务 1.2：有测试失败时进程退出码为 1（见 `anyTestFailed` 那段注释）。
-	return anyTestFailed ? EXIT_FAILURE : EXIT_SUCCESS;
+	// vulkan-gpu-queries 任务 1.2：有测试失败或报告写盘失败时进程退出码为 1。
+	return (anyTestFailed || reportWriteFailed) ? EXIT_FAILURE : EXIT_SUCCESS;
 }
