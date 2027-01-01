@@ -152,8 +152,21 @@ public static class ForwardPbrPipelines
     {
         ArgumentNullException.ThrowIfNull(pipelines);
         Func<ForwardPbrRenderer> create = factory ?? (() => new ForwardPbrRenderer());
-        pipelines.RegisterGraph(ViewportPurpose.Preview, () => create());
-        pipelines.RegisterGraph(ViewportPurpose.Game, () => create());
+        Register(pipelines, () => create(), () => create());
+    }
+
+    /// <summary>
+    /// RENDER-02 D4: optional per-purpose factory overload. Lets projects inject an orbit Preview camera
+    /// with ViewportFrame.AnimationPreview skinned draws while keeping the Game viewport on its gameplay
+    /// camera / RuntimeUI overlay, without Scripting.Editor statically referencing Cascaded.Rendering.
+    /// </summary>
+    public static void Register(RenderPipelines pipelines, Func<IViewportPipeline> previewFactory, Func<IViewportPipeline> gameFactory)
+    {
+        ArgumentNullException.ThrowIfNull(pipelines);
+        Func<IViewportPipeline> preview = previewFactory ?? (() => new ForwardPbrRenderer());
+        Func<IViewportPipeline> game = gameFactory ?? (() => new ForwardPbrRenderer());
+        pipelines.RegisterGraph(ViewportPurpose.Preview, preview);
+        pipelines.RegisterGraph(ViewportPurpose.Game, game);
     }
 }
 
@@ -168,14 +181,20 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
 {
     public const string DefaultForwardShaderPath = "Shaders/ForwardPbr";
     public const string DefaultShadowShaderPath = "Shaders/ShadowDepth";
+    public const string DefaultSkinnedForwardShaderPath = "Shaders/ForwardPbrSkinned";
+    public const string DefaultSkinnedShadowShaderPath = "Shaders/ShadowDepthSkinned";
     public const string ForwardParamBlockName = "pbrParams";
     public const string ShadowParamBlockName = "shadowParams";
+    public const string SkinnedForwardParamBlockName = "pbrSkinnedParams";
+    public const string SkinnedShadowParamBlockName = "shadowSkinnedParams";
     public const string ShadowDepthImageName = "forward_pbr_shadow_depth";
     public const string ShadowLinearDepthImageName = "forward_pbr_shadow_linear_depth";
     public const string ForwardDepthImageName = "forward_pbr_depth";
     public const uint ShadowMapSize = 2048;
 
     private const uint InitialObjectCapacity = 64;
+    internal const uint InitialSkinMatrixCapacity = 256;
+    internal const uint InitialSkinnedObjectCapacity = 64;
     private const int DeferredRetireFrames = 4;
     private const int UnresolvedRetryFrames = 30;
 
@@ -202,14 +221,36 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         [FieldOffset(144)] public Vector4 MaterialParams;
     }
 
+    // RENDER-02: 176-byte skinned object record matching PbrCommon.hslang's PbrSkinnedObjectData
+    // (model / normalMatrix / baseColorFactor / materialParams + uint4 skinInfo).
+    [StructLayout(LayoutKind.Explicit, Size = 176)]
+    private struct SkinnedObjectUniform
+    {
+        public const uint Stride = 176;
+        [FieldOffset(0)] public Matrix4x4 Model;
+        [FieldOffset(64)] public Matrix4x4 NormalMatrix;
+        [FieldOffset(128)] public Vector4 BaseColorFactor;
+        [FieldOffset(144)] public Vector4 MaterialParams;
+        [FieldOffset(160)] public uint SkinMatrixOffset;
+        [FieldOffset(164)] public uint JointCount;
+        [FieldOffset(168)] public uint SkinPad0;
+        [FieldOffset(172)] public uint SkinPad1;
+    }
+
     private sealed class CachedMesh
     {
         public Gfx.GPUBuffer PositionBuffer;
         public Gfx.GPUBuffer AttributeBuffer;
+        public Gfx.GPUBuffer SkinBuffer;
         public Gfx.GPUBuffer IndexBuffer;
         public int VertexCount;
         public uint IndexCount;
         public long Stamp;
+        public Mesh SourceMesh;
+        public int UploadedPositionLength;
+        public int UploadedAttributeLength;
+        public int UploadedIndexLength;
+        public int UploadedSkinLength;
     }
 
     private sealed class CachedTexture
@@ -238,11 +279,28 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         public AssetRef<Texture2D> MetallicRoughnessTexture;
         public Gfx.ShaderStruct ForwardParams;
         public Gfx.ShaderStruct ShadowParams;
+        public Gfx.ShaderStruct SkinnedForwardParams;
+        public Gfx.ShaderStruct SkinnedShadowParams;
         public Gfx.GPUTexture BoundBaseColor;
         public Gfx.GPUTexture BoundNormal;
         public Gfx.GPUTexture BoundMetallicRoughness;
         public Gfx.GPUTexture ShadowBoundBaseColor;
+        public Gfx.GPUTexture SkinnedBoundBaseColor;
+        public Gfx.GPUTexture SkinnedBoundNormal;
+        public Gfx.GPUTexture SkinnedBoundMetallicRoughness;
+        public Gfx.GPUTexture SkinnedShadowBoundBaseColor;
         public byte ShadowBinding;
+        public byte SkinnedShadowBinding;
+        public int SkinnedForwardObjectGeneration = -1;
+        public int SkinnedForwardSkinGeneration = -1;
+        public int SkinnedShadowObjectGeneration = -1;
+        public int SkinnedShadowSkinGeneration = -1;
+        // Per-frame resolved textures/flags (avoids re-resolving when a material is shared by static + skinned draws).
+        public int FramePrepared = -1;
+        public Gfx.GPUTexture FrameBaseColor;
+        public Gfx.GPUTexture FrameNormal;
+        public Gfx.GPUTexture FrameMetallicRoughness;
+        public bool FrameHasNormal;
         public float MaterialFlags;
     }
 
@@ -253,19 +311,36 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         public CachedMaterial Material;
     }
 
+    private struct SkinnedDrawEntry
+    {
+        public CachedMesh Mesh;
+        public Matrix4x4 Model;
+        public CachedMaterial Material;
+        public ReadOnlyMemory<Matrix4x4> CpuSkinMatrices;
+    }
+
     private readonly string m_forwardShaderPath;
     private readonly string m_shadowShaderPath;
+    private readonly string m_skinnedForwardShaderPath;
+    private readonly string m_skinnedShadowShaderPath;
     private readonly ShaderInfo m_forwardShaderInfo;
     private readonly ShaderInfo m_shadowShaderInfo;
+    private readonly ShaderInfo m_skinnedForwardShaderInfo;
+    private readonly ShaderInfo m_skinnedShadowShaderInfo;
     private readonly Dictionary<string, CachedMesh> m_meshes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CachedMesh> m_memoryMeshes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CachedTexture> m_textures = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CachedMaterial> m_materials = new(StringComparer.Ordinal);
     private readonly List<DrawEntry> m_draws = new();
+    private readonly List<ForwardPbrSkinnedDraw> m_skinnedDraws = new();
+    private readonly List<SkinnedDrawEntry> m_skinnedEntries = new();
     private readonly Queue<(int RetireAt, Gfx.GPUBuffer Buffer)> m_retiredBuffers = new();
     private readonly Queue<(int RetireAt, Gfx.GPUTexture Texture)> m_retiredTextures = new();
 
     private string m_forwardStructTypeName;
     private string m_shadowStructTypeName;
+    private string m_skinnedForwardStructTypeName;
+    private string m_skinnedShadowStructTypeName;
     private string m_contentRoot;
     private AssetDatabase m_assetDatabase;
 
@@ -275,6 +350,18 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
     private uint m_objectCapacity;
     private ObjectUniform[] m_stagingObjects = Array.Empty<ObjectUniform>();
     private uint[] m_drawIndices = Array.Empty<uint>();
+
+    // RENDER-02: single on-demand 2x-growing skin matrix buffer + skinned object/draw-index buffers.
+    private Gfx.GPUBuffer m_skinMatrixBuffer;
+    private Gfx.GPUBuffer m_skinnedObjectBuffer;
+    private Gfx.GPUBuffer m_skinnedDrawIndexBuffer;
+    private uint m_skinMatrixCapacity;
+    private uint m_skinnedObjectCapacity;
+    private int m_skinMatrixBufferGeneration;
+    private int m_skinnedObjectBufferGeneration;
+    private Matrix4x4[] m_stagingSkinMatrices = Array.Empty<Matrix4x4>();
+    private SkinnedObjectUniform[] m_stagingSkinnedObjects = Array.Empty<SkinnedObjectUniform>();
+    private uint[] m_skinnedDrawIndices = Array.Empty<uint>();
 
     private Gfx.GPUTexture m_whiteTexture;
     private Gfx.GPUTexture m_flatNormalTexture;
@@ -377,21 +464,52 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         },
     };
 
-    public ForwardPbrRenderer(string forwardShaderPath = DefaultForwardShaderPath, string shadowShaderPath = DefaultShadowShaderPath)
+    // 24B Mesh.SkinStream: 4 x ushort joints packed as two eR32_UInt attributes + float4 weights
+    // (identical to SkinnedMeshGpuRenderer, zero C++ RHI format changes).
+    private static readonly VertexInputsDescriptor SkinStreamLayout = new()
+    {
+        stride = Mesh.SkinStreamStride,
+        perInstance = false,
+        attributes = new[]
+        {
+            new VertexAttribute { semanticName = "BLENDINDICES", format = VertexInputFormat.eR32_UInt, offset = 0, sematicIndex = 0 },
+            new VertexAttribute { semanticName = "BLENDINDICES", format = VertexInputFormat.eR32_UInt, offset = 4, sematicIndex = 1 },
+            new VertexAttribute { semanticName = "BLENDWEIGHT", format = VertexInputFormat.eR32G32B32A32_SFloat, offset = 8, sematicIndex = 0 },
+        },
+    };
+
+    public ForwardPbrRenderer(string forwardShaderPath = DefaultForwardShaderPath, string shadowShaderPath = DefaultShadowShaderPath,
+        string skinnedForwardShaderPath = DefaultSkinnedForwardShaderPath, string skinnedShadowShaderPath = DefaultSkinnedShadowShaderPath)
     {
         m_forwardShaderPath = string.IsNullOrWhiteSpace(forwardShaderPath) ? DefaultForwardShaderPath : forwardShaderPath;
         m_shadowShaderPath = string.IsNullOrWhiteSpace(shadowShaderPath) ? DefaultShadowShaderPath : shadowShaderPath;
+        m_skinnedForwardShaderPath = string.IsNullOrWhiteSpace(skinnedForwardShaderPath) ? DefaultSkinnedForwardShaderPath : skinnedForwardShaderPath;
+        m_skinnedShadowShaderPath = string.IsNullOrWhiteSpace(skinnedShadowShaderPath) ? DefaultSkinnedShadowShaderPath : skinnedShadowShaderPath;
         m_forwardShaderInfo = new ShaderInfo { path = m_forwardShaderPath };
         m_shadowShaderInfo = new ShaderInfo { path = m_shadowShaderPath };
+        m_skinnedForwardShaderInfo = new ShaderInfo { path = m_skinnedForwardShaderPath };
+        m_skinnedShadowShaderInfo = new ShaderInfo { path = m_skinnedShadowShaderPath };
     }
 
     /// <summary>Optional camera provider; defaults to a scene Camera entity or <see cref="ForwardPbrCamera.Default"/>.</summary>
     public Func<ViewportFrame, Scene, ForwardPbrCamera> CameraProvider { get; set; }
 
+    /// <summary>
+    /// RENDER-02 D1: optional zero-allocation collector for pure-data skinned PBR draws. The renderer clears its
+    /// internal reused list then invokes this callback once per frame (same frame.Graph static + skinned merge).
+    /// </summary>
+    public Action<ViewportFrame, Scene, List<ForwardPbrSkinnedDraw>> CollectSkinnedDraws { get; set; }
+
     /// <summary>Color attachment clear color for the forward pass.</summary>
     public Vector3 ClearColor { get; set; } = new Vector3(0.02f, 0.03f, 0.05f);
 
+    /// <summary>When false the forward pass loads the existing color attachment (for RuntimeUI / debug overlays).</summary>
+    public bool ClearColorTarget { get; set; } = true;
+
     public int LastDrawCount { get; private set; }
+    public int LastSkinnedDrawCount { get; private set; }
+    public int LastUploadedSkinMatrixCount { get; private set; }
+    public uint SkinMatrixBufferCapacity => m_skinMatrixCapacity;
     public int LastShadowCasterCount { get; private set; }
     public bool LastShadowEnabled { get; private set; }
     /// <summary>Extra synchronous GPU submissions outside frame.Graph; always 0.</summary>
@@ -412,6 +530,8 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         LastExtraUploadSubmissions = 0;
         int structAllocs = 0;
         LastShaderStructAllocations = 0;
+        LastSkinnedDrawCount = 0;
+        LastUploadedSkinMatrixCount = 0;
 
         string forwardType = ResolveStructTypeName(device, ref m_forwardStructTypeName, m_forwardShaderPath, ForwardParamBlockName);
         string shadowType = ResolveStructTypeName(device, ref m_shadowStructTypeName, m_shadowShaderPath, ShadowParamBlockName);
@@ -435,45 +555,125 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         int drawCount = m_draws.Count;
         LastDrawCount = drawCount;
 
-        if (drawCount == 0)
+        // RENDER-02: collect pure-data skinned submissions (reused list -> zero steady-state allocations).
+        m_skinnedDraws.Clear();
+        CollectSkinnedDraws?.Invoke(frame, scene, m_skinnedDraws);
+        m_skinnedEntries.Clear();
+        for (int i = 0; i < m_skinnedDraws.Count; ++i)
+        {
+            ForwardPbrSkinnedDraw submission = m_skinnedDraws[i];
+            if (!IsFiniteMatrix(submission.Model)) continue;
+            CachedMesh skinnedMesh = ResolveSkinnedMesh(device, graph, submission);
+            if (skinnedMesh == null) continue;
+            m_skinnedEntries.Add(new SkinnedDrawEntry
+            {
+                Mesh = skinnedMesh,
+                Model = submission.Model,
+                Material = GetOrLoadMaterial(m_assetDatabase, m_contentRoot, submission.Material),
+                CpuSkinMatrices = submission.CpuSkinMatrices,
+            });
+        }
+        int skinnedCount = m_skinnedEntries.Count;
+        LastSkinnedDrawCount = skinnedCount;
+
+        string skinnedForwardType = null;
+        string skinnedShadowType = null;
+        if (skinnedCount > 0)
+        {
+            skinnedForwardType = ResolveStructTypeName(device, ref m_skinnedForwardStructTypeName, m_skinnedForwardShaderPath, SkinnedForwardParamBlockName);
+            skinnedShadowType = ResolveStructTypeName(device, ref m_skinnedShadowStructTypeName, m_skinnedShadowShaderPath, SkinnedShadowParamBlockName);
+            if (string.IsNullOrEmpty(skinnedForwardType) || string.IsNullOrEmpty(skinnedShadowType))
+            {
+                frame.Diagnostic = "ForwardPbr: skinned shader root parameter block not found";
+                return false;
+            }
+        }
+
+        if (drawCount == 0 && skinnedCount == 0)
         {
             LastShadowCasterCount = 0;
             LastShadowEnabled = false;
             Vector3 clear = ClearColor;
-            graph.Rast(RenderPass.New(frame.Color,
-                AttachmentConfig.Clear(GraphicsClearValue.ClearColor(clear.X, clear.Y, clear.Z, 1f))));
+            if (ClearColorTarget)
+            {
+                graph.Rast(RenderPass.New(frame.Color,
+                    AttachmentConfig.Clear(GraphicsClearValue.ClearColor(clear.X, clear.Y, clear.Z, 1f))));
+            }
+            else
+            {
+                graph.Rast(RenderPass.New(frame.Color,
+                    AttachmentConfig.Create(EAttachmentLoadOp.eLoad, EAttachmentStoreOp.eStore)));
+            }
             return true;
         }
 
         int casterCount = 0;
         for (int i = 0; i < drawCount; ++i)
             if (m_draws[i].Material.CastShadows) casterCount++;
+        for (int i = 0; i < skinnedCount; ++i)
+            if (m_skinnedEntries[i].Material.CastShadows) casterCount++;
         bool shadowsActive = light.CastShadows && casterCount > 0;
         LastShadowCasterCount = casterCount;
         LastShadowEnabled = shadowsActive;
 
         Matrix4x4 lightVP = ForwardPbrMath.CreateLightViewProjection(lightDir, camera.Target, light.ShadowOrthoExtent, ShadowMapSize);
 
-        EnsureUniformBuffers(device, graph, drawCount, out bool objectsRebuilt);
-        Gfx.BufferHandle sceneLightHandle = Gfx.BufferHandle.FromGPUBuffer(m_sceneLightBuffer);
-        Gfx.BufferHandle objectHandle = Gfx.BufferHandle.FromGPUBuffer(m_objectBuffer);
-        Gfx.BufferHandle drawIndexHandle = Gfx.BufferHandle.FromGPUBuffer(m_drawIndexBuffer);
-        if (objectsRebuilt)
+        if (m_sceneLightBuffer == null)
         {
-            foreach (CachedMaterial cached in m_materials.Values)
+            m_sceneLightBuffer = device.CreateGPUBuffer(
+                EBufferUsage.eStructuredBuffer | EBufferUsage.eDataDst, 1, SceneLightUniform.Stride);
+        }
+        Gfx.BufferHandle sceneLightHandle = Gfx.BufferHandle.FromGPUBuffer(m_sceneLightBuffer);
+        Gfx.BufferHandle objectHandle = default;
+        Gfx.BufferHandle drawIndexHandle = default;
+        if (drawCount > 0)
+        {
+            EnsureUniformBuffers(device, graph, drawCount, out bool objectsRebuilt);
+            objectHandle = Gfx.BufferHandle.FromGPUBuffer(m_objectBuffer);
+            drawIndexHandle = Gfx.BufferHandle.FromGPUBuffer(m_drawIndexBuffer);
+            if (objectsRebuilt)
             {
-                cached.ForwardParams?.SetBuffer("objects", objectHandle, 0u);
-                cached.ShadowParams?.SetBuffer("objects", objectHandle, 0u);
+                foreach (CachedMaterial cached in m_materials.Values)
+                {
+                    cached.ForwardParams?.SetBuffer("objects", objectHandle, 0u);
+                    cached.ShadowParams?.SetBuffer("objects", objectHandle, 0u);
+                }
             }
+        }
+
+        // RENDER-02: on-demand skinned buffers; a single 2x-growing skin matrix buffer + skinned objects.
+        Gfx.BufferHandle skinnedObjectHandle = default;
+        Gfx.BufferHandle skinMatrixHandle = default;
+        Gfx.BufferHandle skinnedDrawIndexHandle = default;
+        if (skinnedCount > 0)
+        {
+            EnsureSkinnedBuffers(device, graph, skinnedCount, out bool skinRebuilt, out bool skinnedObjectsRebuilt);
+            skinnedObjectHandle = Gfx.BufferHandle.FromGPUBuffer(m_skinnedObjectBuffer);
+            skinMatrixHandle = Gfx.BufferHandle.FromGPUBuffer(m_skinMatrixBuffer);
+            skinnedDrawIndexHandle = Gfx.BufferHandle.FromGPUBuffer(m_skinnedDrawIndexBuffer);
+            if (skinRebuilt || skinnedObjectsRebuilt)
+                RebindSkinnedMaterialBuffers(skinnedObjectHandle, skinMatrixHandle, skinnedObjectsRebuilt, skinRebuilt);
         }
 
         EnsureFallbackTextures(device, graph);
 
-        // Resolve material textures and ShaderStructs (steady-state zero allocations).
+        // Resolve material textures/flags once per material per frame (shared by static + skinned draws).
+        for (int i = 0; i < drawCount; ++i)
+            EnsureMaterialFrameResources(device, graph, m_draws[i].Material);
+        for (int i = 0; i < skinnedCount; ++i)
+            EnsureMaterialFrameResources(device, graph, m_skinnedEntries[i].Material);
+
+        // Create static / skinned ShaderStructs lazily (steady-state zero allocations; static-only scenes never
+        // allocate skinned structs, and skinned-only scenes never allocate static structs).
         for (int i = 0; i < drawCount; ++i)
         {
-            EnsureMaterialParamsGraph(device, graph, m_draws[i].Material, forwardType, shadowType,
+            EnsureStaticMaterialParams(device, m_draws[i].Material, forwardType, shadowType,
                 sceneLightHandle, objectHandle, shadowsActive, ref structAllocs);
+        }
+        for (int i = 0; i < skinnedCount; ++i)
+        {
+            EnsureSkinnedMaterialParams(device, m_skinnedEntries[i].Material, skinnedForwardType, skinnedShadowType,
+                sceneLightHandle, skinnedObjectHandle, skinMatrixHandle, shadowsActive, ref structAllocs);
         }
 
         // Upload global scene light uniform.
@@ -490,20 +690,48 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         };
         graph.ScheduleData(sceneLightHandle, MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref lightData, 1)), 0);
 
-        // Upload per-instance object uniforms (model / normal matrix / material params).
-        for (int i = 0; i < drawCount; ++i)
+        // Upload per-instance static object uniforms (model / normal matrix / material params).
+        if (drawCount > 0)
         {
-            DrawEntry draw = m_draws[i];
-            CachedMaterial material = draw.Material;
-            m_stagingObjects[i] = new ObjectUniform
+            for (int i = 0; i < drawCount; ++i)
             {
-                Model = Matrix4x4.Transpose(draw.Model),
-                NormalMatrix = ForwardPbrMath.ComputeNormalMatrixUpload(draw.Model),
-                BaseColorFactor = material.BaseColorFactor,
-                MaterialParams = new Vector4(material.MetallicFactor, material.RoughnessFactor, material.AlphaCutoff, material.MaterialFlags),
-            };
+                DrawEntry draw = m_draws[i];
+                CachedMaterial material = draw.Material;
+                m_stagingObjects[i] = new ObjectUniform
+                {
+                    Model = Matrix4x4.Transpose(draw.Model),
+                    NormalMatrix = ForwardPbrMath.ComputeNormalMatrixUpload(draw.Model),
+                    BaseColorFactor = material.BaseColorFactor,
+                    MaterialParams = new Vector4(material.MetallicFactor, material.RoughnessFactor, material.AlphaCutoff, material.MaterialFlags),
+                };
+            }
+            graph.ScheduleData(objectHandle, MemoryMarshal.AsBytes(m_stagingObjects.AsSpan(0, drawCount)), 0);
         }
-        graph.ScheduleData(objectHandle, MemoryMarshal.AsBytes(m_stagingObjects.AsSpan(0, drawCount)), 0);
+
+        if (skinnedCount > 0)
+        {
+            // Pack skinned objects + skin matrices into reusable staging arrays: each CPU (row-vector) skin
+            // matrix is transposed exactly once before upload; empty slices fall back to one identity slot.
+            int matrixCursor = 0;
+            for (int i = 0; i < skinnedCount; ++i)
+            {
+                SkinnedDrawEntry draw = m_skinnedEntries[i];
+                uint jointCount = PackSkinMatricesForUpload(draw.CpuSkinMatrices.Span, m_stagingSkinMatrices.AsSpan(matrixCursor));
+                m_stagingSkinnedObjects[i] = new SkinnedObjectUniform
+                {
+                    Model = Matrix4x4.Transpose(draw.Model),
+                    NormalMatrix = ForwardPbrMath.ComputeNormalMatrixUpload(draw.Model),
+                    BaseColorFactor = draw.Material.BaseColorFactor,
+                    MaterialParams = new Vector4(draw.Material.MetallicFactor, draw.Material.RoughnessFactor, draw.Material.AlphaCutoff, draw.Material.MaterialFlags),
+                    SkinMatrixOffset = (uint)matrixCursor,
+                    JointCount = jointCount,
+                };
+                matrixCursor += (int)jointCount;
+            }
+            LastUploadedSkinMatrixCount = matrixCursor;
+            graph.ScheduleData(skinMatrixHandle, MemoryMarshal.AsBytes(m_stagingSkinMatrices.AsSpan(0, matrixCursor)), 0);
+            graph.ScheduleData(skinnedObjectHandle, MemoryMarshal.AsBytes(m_stagingSkinnedObjects.AsSpan(0, skinnedCount)), 0);
+        }
 
         // Pass 1: main directional shadow depth pass: a real E_D32_SFLOAT depth attachment with explicit
         // depth test/write/eLess, plus a minimal single-channel E_R32_SFLOAT linear-depth color attachment.
@@ -580,6 +808,43 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
                 batch.DrawCall(call);
             }
             for (int i = 0; i < shadowBatchOrder.Count; ++i) shadowPass.Batch(shadowBatchOrder[i]);
+
+            // RENDER-02: skinned shadow batches recorded into the same Pass 1 / same 2048x2048 depth map.
+            // Opaque uses 3 streams (Position+aliased UV, SkinStream, DrawIndex); AlphaTest adds ShadowUvStream.
+            var skinnedShadowBatches = new Dictionary<CachedMaterial, DrawCallBatch>();
+            var skinnedShadowBatchOrder = new List<DrawCallBatch>();
+            for (int i = 0; i < skinnedCount; ++i)
+            {
+                SkinnedDrawEntry draw = m_skinnedEntries[i];
+                CachedMaterial material = draw.Material;
+                if (!material.CastShadows || material.SkinnedShadowParams == null || draw.Mesh.SkinBuffer == null) continue;
+
+                if (!skinnedShadowBatches.TryGetValue(material, out DrawCallBatch batch))
+                {
+                    bool alphaTest = material.AlphaCutoff > 0f;
+                    batch = DrawCallBatch.New()
+                        .SetPipelineState(material.DoubleSided ? shadowStatesDoubleSided : shadowStatesCulled)
+                        .SetShaderInfo(m_skinnedShadowShaderInfo)
+                        .SetParam(SkinnedShadowParamBlockName, material.SkinnedShadowParams)
+                        .VertexStream("positions", alphaTest ? PositionStreamLayout : OpaqueShadowPositionLayout)
+                        .VertexStream("skin", SkinStreamLayout)
+                        .VertexStream("drawIdx", DrawIndexStreamLayout);
+                    if (alphaTest) batch.VertexStream("uvs", ShadowUvStreamLayout);
+                    skinnedShadowBatches[material] = batch;
+                    skinnedShadowBatchOrder.Add(batch);
+                }
+
+                DrawCall call = DrawCall.New()
+                    .SetVertexBuffer("positions", Gfx.BufferHandle.FromGPUBuffer(draw.Mesh.PositionBuffer))
+                    .SetVertexBuffer("skin", Gfx.BufferHandle.FromGPUBuffer(draw.Mesh.SkinBuffer))
+                    .SetIndexBuffer(EIndexBufferType.e32, Gfx.BufferHandle.FromGPUBuffer(draw.Mesh.IndexBuffer));
+                if (material.AlphaCutoff > 0f)
+                    call.SetVertexBuffer("uvs", Gfx.BufferHandle.FromGPUBuffer(draw.Mesh.AttributeBuffer));
+                call.SetVertexBuffer("drawIdx", skinnedDrawIndexHandle)
+                    .DrawIndexed(draw.Mesh.IndexCount, 1u, 0u, 0, (uint)i);
+                batch.DrawCall(call);
+            }
+            for (int i = 0; i < skinnedShadowBatchOrder.Count; ++i) shadowPass.Batch(skinnedShadowBatchOrder[i]);
             graph.Rast(shadowPass);
         }
 
@@ -605,8 +870,9 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         statesDoubleSided.rasterizationStates.cullMode = ECullMode.eNone;
 
         Vector3 clearColor = ClearColor;
-        var colorAttach = AttachmentConfig.Clear(
-            GraphicsClearValue.ClearColor(clearColor.X, clearColor.Y, clearColor.Z, 1f));
+        var colorAttach = ClearColorTarget
+            ? AttachmentConfig.Clear(GraphicsClearValue.ClearColor(clearColor.X, clearColor.Y, clearColor.Z, 1f))
+            : AttachmentConfig.Create(EAttachmentLoadOp.eLoad, EAttachmentStoreOp.eStore);
         var pass = RenderPass.New(frame.Color, depth, colorAttach, AttachmentConfig.ClearDepthStencil())
             .SetPipelineState(statesCulled);
 
@@ -639,6 +905,40 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
             batch.DrawCall(call);
         }
         for (int i = 0; i < forwardBatchOrder.Count; ++i) pass.Batch(forwardBatchOrder[i]);
+
+        // RENDER-02: skinned forward PBR batches recorded into the same Pass 2 color/depth target.
+        var skinnedForwardBatches = new Dictionary<CachedMaterial, DrawCallBatch>();
+        var skinnedForwardBatchOrder = new List<DrawCallBatch>();
+        for (int i = 0; i < skinnedCount; ++i)
+        {
+            SkinnedDrawEntry draw = m_skinnedEntries[i];
+            CachedMaterial material = draw.Material;
+            if (material.SkinnedForwardParams == null || draw.Mesh.SkinBuffer == null) continue;
+
+            if (!skinnedForwardBatches.TryGetValue(material, out DrawCallBatch batch))
+            {
+                batch = DrawCallBatch.New()
+                    .SetPipelineState(material.DoubleSided ? statesDoubleSided : statesCulled)
+                    .SetShaderInfo(m_skinnedForwardShaderInfo)
+                    .SetParam(SkinnedForwardParamBlockName, material.SkinnedForwardParams)
+                    .VertexStream("positions", PositionStreamLayout)
+                    .VertexStream("attributes", AttributeStreamLayout)
+                    .VertexStream("skin", SkinStreamLayout)
+                    .VertexStream("drawIdx", DrawIndexStreamLayout);
+                skinnedForwardBatches[material] = batch;
+                skinnedForwardBatchOrder.Add(batch);
+            }
+
+            DrawCall call = DrawCall.New()
+                .SetVertexBuffer("positions", Gfx.BufferHandle.FromGPUBuffer(draw.Mesh.PositionBuffer))
+                .SetVertexBuffer("attributes", Gfx.BufferHandle.FromGPUBuffer(draw.Mesh.AttributeBuffer))
+                .SetVertexBuffer("skin", Gfx.BufferHandle.FromGPUBuffer(draw.Mesh.SkinBuffer))
+                .SetVertexBuffer("drawIdx", skinnedDrawIndexHandle)
+                .SetIndexBuffer(EIndexBufferType.e32, Gfx.BufferHandle.FromGPUBuffer(draw.Mesh.IndexBuffer))
+                .DrawIndexed(draw.Mesh.IndexCount, 1u, 0u, 0, (uint)i);
+            batch.DrawCall(call);
+        }
+        for (int i = 0; i < skinnedForwardBatchOrder.Count; ++i) pass.Batch(skinnedForwardBatchOrder[i]);
 
         graph.Rast(pass);
         LastShaderStructAllocations = structAllocs;
@@ -908,12 +1208,116 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
             VertexCount = vertexCount,
             IndexCount = indexCount,
             Stamp = stamp,
+            SourceMesh = mesh,
+            UploadedPositionLength = positions.Length,
+            UploadedAttributeLength = attributes.Length,
+            UploadedIndexLength = mesh.IndexData.Length,
+            UploadedSkinLength = mesh.HasSkinning ? mesh.SkinStream.Length : 0,
         };
         graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(entry.PositionBuffer), positions.AsSpan(0, vertexCount * (int)Mesh.PositionStreamStride), 0);
         graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(entry.AttributeBuffer), attributes.AsSpan(0, vertexCount * (int)Mesh.AttributeStreamStride), 0);
         graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(entry.IndexBuffer), mesh.IndexData.AsSpan(0, (int)indexCount * sizeof(uint)), 0);
         m_meshes[key] = entry;
         return entry;
+    }
+
+    private CachedMesh ResolveSkinnedMesh(Gfx.CRenderBackend device, Gfx.GPUGraph graph, in ForwardPbrSkinnedDraw submission)
+    {
+        CachedMesh mesh;
+        if (submission.Mesh != null)
+        {
+            string memoryKey = NormalizeKey(submission.MeshKey);
+            if (memoryKey.Length == 0)
+                memoryKey = "#" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(submission.Mesh)
+                    .ToString(System.Globalization.CultureInfo.InvariantCulture);
+            mesh = ResolveMemoryMesh(device, graph, memoryKey, submission.Mesh);
+        }
+        else
+        {
+            string diskKey = NormalizeKey(submission.MeshKey);
+            if (diskKey.Length == 0) return null;
+            mesh = ResolveMesh(device, graph, diskKey);
+        }
+        if (mesh == null) return null;
+        if (!EnsureSkinBuffer(device, graph, mesh)) return null;
+        return mesh;
+    }
+
+    private CachedMesh ResolveMemoryMesh(Gfx.CRenderBackend device, Gfx.GPUGraph graph, string key, Mesh mesh)
+    {
+        if (mesh == null || mesh.VertexCount <= 0 || mesh.IndexCount <= 0) return null;
+        if (m_memoryMeshes.TryGetValue(key, out CachedMesh cached) && IsSameMemoryMesh(cached, mesh))
+            return cached;
+
+        int vertexCount = mesh.VertexCount;
+        uint indexCount = (uint)mesh.IndexCount;
+        byte[] positions = mesh.HasPositionStream ? mesh.PositionStream : ExtractPositionsFromV1(mesh);
+        if (positions == null || positions.Length < vertexCount * (int)Mesh.PositionStreamStride) return null;
+        byte[] attributes = mesh.HasAttributeStream && mesh.AttributeStream.Length >= vertexCount * (int)Mesh.AttributeStreamStride
+            ? mesh.AttributeStream
+            : BuildDefaultAttributes(vertexCount);
+        if (mesh.IndexData == null || mesh.IndexData.Length < (int)indexCount * sizeof(uint)) return null;
+
+        if (cached != null)
+        {
+            RetireMesh(cached);
+            m_memoryMeshes.Remove(key);
+        }
+
+        var entry = new CachedMesh
+        {
+            PositionBuffer = device.CreateGPUBuffer(EBufferUsage.eVertexBuffer | EBufferUsage.eDataDst, (ulong)vertexCount, Mesh.PositionStreamStride),
+            AttributeBuffer = device.CreateGPUBuffer(EBufferUsage.eVertexBuffer | EBufferUsage.eDataDst, (ulong)vertexCount, Mesh.AttributeStreamStride),
+            IndexBuffer = device.CreateGPUBuffer(EBufferUsage.eIndexBuffer | EBufferUsage.eDataDst, indexCount, sizeof(uint)),
+            VertexCount = vertexCount,
+            IndexCount = indexCount,
+            Stamp = 0,
+            SourceMesh = mesh,
+            UploadedPositionLength = positions.Length,
+            UploadedAttributeLength = attributes.Length,
+            UploadedIndexLength = mesh.IndexData.Length,
+            UploadedSkinLength = mesh.HasSkinning ? mesh.SkinStream.Length : 0,
+        };
+        graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(entry.PositionBuffer), positions.AsSpan(0, vertexCount * (int)Mesh.PositionStreamStride), 0);
+        graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(entry.AttributeBuffer), attributes.AsSpan(0, vertexCount * (int)Mesh.AttributeStreamStride), 0);
+        graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(entry.IndexBuffer), mesh.IndexData.AsSpan(0, (int)indexCount * sizeof(uint)), 0);
+        m_memoryMeshes[key] = entry;
+        return entry;
+    }
+
+    private static bool IsSameMemoryMesh(CachedMesh cached, Mesh mesh)
+    {
+        if (cached == null || cached.SourceMesh == null || !ReferenceEquals(cached.SourceMesh, mesh)) return false;
+        if (cached.VertexCount != mesh.VertexCount || cached.IndexCount != (uint)mesh.IndexCount) return false;
+        if (cached.UploadedPositionLength != (mesh.HasPositionStream ? mesh.PositionStream.Length : 0)) return false;
+        if (cached.UploadedAttributeLength != (mesh.HasAttributeStream ? mesh.AttributeStream.Length : 0)) return false;
+        if (cached.UploadedIndexLength != (mesh.IndexData?.Length ?? 0)) return false;
+        if (cached.UploadedSkinLength != (mesh.HasSkinning ? mesh.SkinStream.Length : 0)) return false;
+        return true;
+    }
+
+    private bool EnsureSkinBuffer(Gfx.CRenderBackend device, Gfx.GPUGraph graph, CachedMesh mesh)
+    {
+        if (mesh == null || mesh.VertexCount <= 0) return false;
+        if (mesh.SkinBuffer != null) return true;
+        int requiredBytes = mesh.VertexCount * (int)Mesh.SkinStreamStride;
+        Mesh source = mesh.SourceMesh;
+        byte[] skin = source != null && source.HasSkinning && source.SkinStream != null && source.SkinStream.Length >= requiredBytes
+            ? source.SkinStream
+            : BuildIdentitySkinStream(mesh.VertexCount);
+        mesh.SkinBuffer = device.CreateGPUBuffer(
+            EBufferUsage.eVertexBuffer | EBufferUsage.eDataDst, (ulong)mesh.VertexCount, Mesh.SkinStreamStride);
+        graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(mesh.SkinBuffer), skin.AsSpan(0, requiredBytes), 0);
+        return true;
+    }
+
+    private static byte[] BuildIdentitySkinStream(int vertexCount)
+    {
+        byte[] dst = new byte[vertexCount * (int)Mesh.SkinStreamStride];
+        Span<byte> span = dst;
+        for (int i = 0; i < vertexCount; ++i)
+            BinaryPrimitives.WriteSingleLittleEndian(span.Slice(i * (int)Mesh.SkinStreamStride + 8), 1f); // weight.x = 1 on joint 0
+        return dst;
     }
 
     private static byte[] ExtractPositionsFromV1(Mesh mesh)
@@ -1186,15 +1590,137 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         objectsRebuilt = true;
     }
 
-    private void EnsureMaterialParamsGraph(
-        Gfx.CRenderBackend device, Gfx.GPUGraph graph, CachedMaterial material,
+    internal static uint NextBufferCapacity(uint currentCapacity, uint requiredCount, uint initialCapacity)
+    {
+        if (requiredCount <= currentCapacity) return currentCapacity;
+        return currentCapacity == 0
+            ? Math.Max(initialCapacity, requiredCount)
+            : Math.Max(requiredCount, currentCapacity * 2u);
+    }
+
+    internal static uint PackSkinMatricesForUpload(ReadOnlySpan<Matrix4x4> cpuSkinMatrices, Span<Matrix4x4> destination)
+    {
+        if (cpuSkinMatrices.Length <= 0)
+        {
+            if (destination.Length < 1) throw new ArgumentException("Skin matrix staging slice too small", nameof(destination));
+            destination[0] = Matrix4x4.Identity;
+            return 1u;
+        }
+        if (destination.Length < cpuSkinMatrices.Length)
+            throw new ArgumentException("Skin matrix staging slice too small", nameof(destination));
+        for (int i = 0; i < cpuSkinMatrices.Length; ++i)
+            destination[i] = Matrix4x4.Transpose(cpuSkinMatrices[i]);
+        return (uint)cpuSkinMatrices.Length;
+    }
+
+    private void EnsureSkinnedBuffers(Gfx.CRenderBackend device, Gfx.GPUGraph graph, int skinnedCount,
+        out bool skinRebuilt, out bool objectsRebuilt)
+    {
+        int totalSkinMatrices = 0;
+        for (int i = 0; i < skinnedCount; ++i)
+        {
+            int length = m_skinnedEntries[i].CpuSkinMatrices.Length;
+            totalSkinMatrices += length > 0 ? length : 1;
+        }
+        uint requiredMatrices = (uint)Math.Max(1, totalSkinMatrices);
+        uint requiredObjects = (uint)Math.Max(1, skinnedCount);
+
+        skinRebuilt = false;
+        if (m_skinMatrixBuffer == null || m_skinMatrixCapacity < requiredMatrices)
+        {
+            uint nextCap = NextBufferCapacity(m_skinMatrixCapacity, requiredMatrices, InitialSkinMatrixCapacity);
+            if (m_skinMatrixBuffer != null)
+                m_retiredBuffers.Enqueue((m_frameCounter + DeferredRetireFrames, m_skinMatrixBuffer));
+            m_skinMatrixBuffer = device.CreateGPUBuffer(
+                EBufferUsage.eStructuredBuffer | EBufferUsage.eDataDst, nextCap, 64);
+            m_skinMatrixCapacity = nextCap;
+            m_stagingSkinMatrices = new Matrix4x4[nextCap];
+            ++m_skinMatrixBufferGeneration;
+            skinRebuilt = true;
+        }
+
+        objectsRebuilt = false;
+        if (m_skinnedObjectBuffer == null || m_skinnedObjectCapacity < requiredObjects)
+        {
+            uint nextCap = NextBufferCapacity(m_skinnedObjectCapacity, requiredObjects, InitialSkinnedObjectCapacity);
+            if (m_skinnedObjectBuffer != null)
+                m_retiredBuffers.Enqueue((m_frameCounter + DeferredRetireFrames, m_skinnedObjectBuffer));
+            if (m_skinnedDrawIndexBuffer != null)
+                m_retiredBuffers.Enqueue((m_frameCounter + DeferredRetireFrames, m_skinnedDrawIndexBuffer));
+            m_skinnedObjectBuffer = device.CreateGPUBuffer(
+                EBufferUsage.eStructuredBuffer | EBufferUsage.eDataDst, nextCap, SkinnedObjectUniform.Stride);
+            m_skinnedDrawIndexBuffer = device.CreateGPUBuffer(
+                EBufferUsage.eVertexBuffer | EBufferUsage.eDataDst, nextCap, sizeof(uint));
+            m_skinnedObjectCapacity = nextCap;
+            m_stagingSkinnedObjects = new SkinnedObjectUniform[nextCap];
+            m_skinnedDrawIndices = new uint[nextCap];
+            for (uint i = 0; i < nextCap; ++i) m_skinnedDrawIndices[i] = i;
+            ++m_skinnedObjectBufferGeneration;
+            objectsRebuilt = true;
+            graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(m_skinnedDrawIndexBuffer), MemoryMarshal.AsBytes(m_skinnedDrawIndices.AsSpan()), 0);
+        }
+    }
+
+    private void RebindSkinnedMaterialBuffers(Gfx.BufferHandle skinnedObjectHandle, Gfx.BufferHandle skinMatrixHandle,
+        bool objectsRebuilt, bool skinRebuilt)
+    {
+        foreach (CachedMaterial cached in m_materials.Values)
+        {
+            if (cached.SkinnedForwardParams != null)
+            {
+                if (objectsRebuilt)
+                {
+                    cached.SkinnedForwardParams.SetBuffer("objects", skinnedObjectHandle, 0u);
+                    cached.SkinnedForwardObjectGeneration = m_skinnedObjectBufferGeneration;
+                }
+                if (skinRebuilt)
+                {
+                    cached.SkinnedForwardParams.SetBuffer("skinMatrices", skinMatrixHandle, 0u);
+                    cached.SkinnedForwardSkinGeneration = m_skinMatrixBufferGeneration;
+                }
+            }
+            if (cached.SkinnedShadowParams != null)
+            {
+                if (objectsRebuilt)
+                {
+                    cached.SkinnedShadowParams.SetBuffer("objects", skinnedObjectHandle, 0u);
+                    cached.SkinnedShadowObjectGeneration = m_skinnedObjectBufferGeneration;
+                }
+                if (skinRebuilt)
+                {
+                    cached.SkinnedShadowParams.SetBuffer("skinMatrices", skinMatrixHandle, 0u);
+                    cached.SkinnedShadowSkinGeneration = m_skinMatrixBufferGeneration;
+                }
+            }
+        }
+    }
+
+    private void EnsureMaterialFrameResources(Gfx.CRenderBackend device, Gfx.GPUGraph graph, CachedMaterial material)
+    {
+        if (material.FramePrepared == m_frameCounter) return;
+        Gfx.GPUTexture baseColor = ResolveMaterialTexture(m_assetDatabase, m_contentRoot, device, graph, material.BaseColorTexture, m_whiteTexture, out _);
+        Gfx.GPUTexture normal = ResolveMaterialTexture(m_assetDatabase, m_contentRoot, device, graph, material.NormalTexture, m_flatNormalTexture, out bool hasNormal);
+        Gfx.GPUTexture metallicRoughness = ResolveMaterialTexture(m_assetDatabase, m_contentRoot, device, graph, material.MetallicRoughnessTexture, m_whiteTexture, out _);
+        material.FrameBaseColor = baseColor;
+        material.FrameNormal = normal;
+        material.FrameMetallicRoughness = metallicRoughness;
+        material.FrameHasNormal = hasNormal;
+        uint flags = 0u;
+        if (hasNormal) flags |= 1u;
+        if (material.ReceiveShadows) flags |= 2u;
+        material.MaterialFlags = flags;
+        material.FramePrepared = m_frameCounter;
+    }
+
+    private void EnsureStaticMaterialParams(
+        Gfx.CRenderBackend device, CachedMaterial material,
         string forwardStructType, string shadowStructType,
         Gfx.BufferHandle sceneLightHandle, Gfx.BufferHandle objectHandle,
         bool shadowsActive, ref int structAllocs)
     {
-        Gfx.GPUTexture baseColor = ResolveMaterialTexture(m_assetDatabase, m_contentRoot, device, graph, material.BaseColorTexture, m_whiteTexture, out _);
-        Gfx.GPUTexture normal = ResolveMaterialTexture(m_assetDatabase, m_contentRoot, device, graph, material.NormalTexture, m_flatNormalTexture, out bool hasNormal);
-        Gfx.GPUTexture metallicRoughness = ResolveMaterialTexture(m_assetDatabase, m_contentRoot, device, graph, material.MetallicRoughnessTexture, m_whiteTexture, out _);
+        Gfx.GPUTexture baseColor = material.FrameBaseColor;
+        Gfx.GPUTexture normal = material.FrameNormal;
+        Gfx.GPUTexture metallicRoughness = material.FrameMetallicRoughness;
 
         if (material.ForwardParams == null)
         {
@@ -1262,11 +1788,113 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
                 material.ShadowBoundBaseColor = baseColor;
             }
         }
+    }
 
-        uint flags = 0u;
-        if (hasNormal) flags |= 1u;
-        if (material.ReceiveShadows) flags |= 2u;
-        material.MaterialFlags = flags;
+    private void EnsureSkinnedMaterialParams(
+        Gfx.CRenderBackend device, CachedMaterial material,
+        string skinnedForwardStructType, string skinnedShadowStructType,
+        Gfx.BufferHandle sceneLightHandle, Gfx.BufferHandle skinnedObjectHandle, Gfx.BufferHandle skinMatrixHandle,
+        bool shadowsActive, ref int structAllocs)
+    {
+        Gfx.GPUTexture baseColor = material.FrameBaseColor;
+        Gfx.GPUTexture normal = material.FrameNormal;
+        Gfx.GPUTexture metallicRoughness = material.FrameMetallicRoughness;
+
+        if (material.SkinnedForwardParams == null)
+        {
+            Gfx.ShaderStruct param = device.CreateShaderStruct(skinnedForwardStructType);
+            param.SetBuffer("sceneLight", sceneLightHandle, 0u);
+            param.SetBuffer("objects", skinnedObjectHandle, 0u);
+            param.SetBuffer("skinMatrices", skinMatrixHandle, 0u);
+            param.SetSampler("texSampler", MaterialSampler, 0u);
+            param.SetSampler("shadowSampler", ShadowSampler, 0u);
+            param.SetImage("baseColorTex", baseColor, 0u);
+            param.SetImage("normalTex", normal, 0u);
+            param.SetImage("metallicRoughnessTex", metallicRoughness, 0u);
+            param.SetImage("shadowTex", m_shadowFallbackTexture, 0u);
+            material.SkinnedForwardParams = param;
+            material.SkinnedBoundBaseColor = baseColor;
+            material.SkinnedBoundNormal = normal;
+            material.SkinnedBoundMetallicRoughness = metallicRoughness;
+            material.SkinnedShadowBinding = 1;
+            material.SkinnedForwardObjectGeneration = m_skinnedObjectBufferGeneration;
+            material.SkinnedForwardSkinGeneration = m_skinMatrixBufferGeneration;
+            ++structAllocs;
+        }
+        else
+        {
+            if (!ReferenceEquals(material.SkinnedBoundBaseColor, baseColor))
+            {
+                material.SkinnedForwardParams.SetImage("baseColorTex", baseColor, 0u);
+                material.SkinnedBoundBaseColor = baseColor;
+            }
+            if (!ReferenceEquals(material.SkinnedBoundNormal, normal))
+            {
+                material.SkinnedForwardParams.SetImage("normalTex", normal, 0u);
+                material.SkinnedBoundNormal = normal;
+            }
+            if (!ReferenceEquals(material.SkinnedBoundMetallicRoughness, metallicRoughness))
+            {
+                material.SkinnedForwardParams.SetImage("metallicRoughnessTex", metallicRoughness, 0u);
+                material.SkinnedBoundMetallicRoughness = metallicRoughness;
+            }
+            if (material.SkinnedForwardObjectGeneration != m_skinnedObjectBufferGeneration)
+            {
+                material.SkinnedForwardParams.SetBuffer("objects", skinnedObjectHandle, 0u);
+                material.SkinnedForwardObjectGeneration = m_skinnedObjectBufferGeneration;
+            }
+            if (material.SkinnedForwardSkinGeneration != m_skinMatrixBufferGeneration)
+            {
+                material.SkinnedForwardParams.SetBuffer("skinMatrices", skinMatrixHandle, 0u);
+                material.SkinnedForwardSkinGeneration = m_skinMatrixBufferGeneration;
+            }
+        }
+
+        byte desiredShadowBinding = shadowsActive ? (byte)2 : (byte)1;
+        if (material.SkinnedShadowBinding != desiredShadowBinding)
+        {
+            if (shadowsActive)
+                material.SkinnedForwardParams.SetImage("shadowTex", Gfx.ImageHandle.FromName(ShadowDepthImageName), ShadowDepthView, 0u);
+            else
+                material.SkinnedForwardParams.SetImage("shadowTex", m_shadowFallbackTexture, 0u);
+            material.SkinnedShadowBinding = desiredShadowBinding;
+        }
+
+        if (shadowsActive && material.CastShadows)
+        {
+            if (material.SkinnedShadowParams == null)
+            {
+                Gfx.ShaderStruct shadowParam = device.CreateShaderStruct(skinnedShadowStructType);
+                shadowParam.SetBuffer("sceneLight", sceneLightHandle, 0u);
+                shadowParam.SetBuffer("objects", skinnedObjectHandle, 0u);
+                shadowParam.SetBuffer("skinMatrices", skinMatrixHandle, 0u);
+                shadowParam.SetSampler("texSampler", MaterialSampler, 0u);
+                shadowParam.SetImage("baseColorTex", baseColor, 0u);
+                material.SkinnedShadowParams = shadowParam;
+                material.SkinnedShadowBoundBaseColor = baseColor;
+                material.SkinnedShadowObjectGeneration = m_skinnedObjectBufferGeneration;
+                material.SkinnedShadowSkinGeneration = m_skinMatrixBufferGeneration;
+                ++structAllocs;
+            }
+            else
+            {
+                if (!ReferenceEquals(material.SkinnedShadowBoundBaseColor, baseColor))
+                {
+                    material.SkinnedShadowParams.SetImage("baseColorTex", baseColor, 0u);
+                    material.SkinnedShadowBoundBaseColor = baseColor;
+                }
+                if (material.SkinnedShadowObjectGeneration != m_skinnedObjectBufferGeneration)
+                {
+                    material.SkinnedShadowParams.SetBuffer("objects", skinnedObjectHandle, 0u);
+                    material.SkinnedShadowObjectGeneration = m_skinnedObjectBufferGeneration;
+                }
+                if (material.SkinnedShadowSkinGeneration != m_skinMatrixBufferGeneration)
+                {
+                    material.SkinnedShadowParams.SetBuffer("skinMatrices", skinMatrixHandle, 0u);
+                    material.SkinnedShadowSkinGeneration = m_skinMatrixBufferGeneration;
+                }
+            }
+        }
     }
 
     private void DrainRetired()
@@ -1283,6 +1911,7 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         int retireAt = m_frameCounter + DeferredRetireFrames;
         if (mesh.PositionBuffer != null) m_retiredBuffers.Enqueue((retireAt, mesh.PositionBuffer));
         if (mesh.AttributeBuffer != null) m_retiredBuffers.Enqueue((retireAt, mesh.AttributeBuffer));
+        if (mesh.SkinBuffer != null) m_retiredBuffers.Enqueue((retireAt, mesh.SkinBuffer));
         if (mesh.IndexBuffer != null) m_retiredBuffers.Enqueue((retireAt, mesh.IndexBuffer));
     }
 
@@ -1300,12 +1929,16 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         while (m_retiredTextures.Count > 0) m_retiredTextures.Dequeue().Texture?.Dispose();
         foreach (CachedMesh mesh in m_meshes.Values) RetireMeshDispose(mesh);
         m_meshes.Clear();
+        foreach (CachedMesh mesh in m_memoryMeshes.Values) RetireMeshDispose(mesh);
+        m_memoryMeshes.Clear();
         foreach (CachedTexture texture in m_textures.Values) texture.Texture?.Dispose();
         m_textures.Clear();
         foreach (CachedMaterial material in m_materials.Values)
         {
             material.ForwardParams?.Dispose();
             material.ShadowParams?.Dispose();
+            material.SkinnedForwardParams?.Dispose();
+            material.SkinnedShadowParams?.Dispose();
         }
         m_materials.Clear();
         m_whiteTexture?.Dispose();
@@ -1320,15 +1953,31 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         m_objectBuffer = null;
         m_drawIndexBuffer?.Dispose();
         m_drawIndexBuffer = null;
+        m_skinMatrixBuffer?.Dispose();
+        m_skinMatrixBuffer = null;
+        m_skinnedObjectBuffer?.Dispose();
+        m_skinnedObjectBuffer = null;
+        m_skinnedDrawIndexBuffer?.Dispose();
+        m_skinnedDrawIndexBuffer = null;
         m_objectCapacity = 0;
+        m_skinMatrixCapacity = 0;
+        m_skinnedObjectCapacity = 0;
+        m_skinMatrixBufferGeneration = 0;
+        m_skinnedObjectBufferGeneration = 0;
         m_stagingObjects = Array.Empty<ObjectUniform>();
         m_drawIndices = Array.Empty<uint>();
+        m_stagingSkinMatrices = Array.Empty<Matrix4x4>();
+        m_stagingSkinnedObjects = Array.Empty<SkinnedObjectUniform>();
+        m_skinnedDrawIndices = Array.Empty<uint>();
+        m_skinnedDraws.Clear();
+        m_skinnedEntries.Clear();
     }
 
     private static void RetireMeshDispose(CachedMesh mesh)
     {
         mesh?.PositionBuffer?.Dispose();
         mesh?.AttributeBuffer?.Dispose();
+        mesh?.SkinBuffer?.Dispose();
         mesh?.IndexBuffer?.Dispose();
     }
 }

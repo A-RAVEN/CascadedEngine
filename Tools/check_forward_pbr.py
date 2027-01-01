@@ -25,6 +25,13 @@ Verifies end-to-end without stealing OS focus:
    path-only material and missing refs) resolve through the public AssetDatabase.ResolveReference /
    Prepare contracts and render the expected red/green/blue/yellow swatches (default fallback for
    missing material), with shadows disabled (1x1 R32 fallback texture) and steady-state metrics.
+7. RENDER-02 skinned forward PBR on BOTH Vulkan and D3D12: ForwardPbrSkinned.slang /
+   ShadowDepthSkinned.slang compile cleanly; skinned PBR body + AlphaTest cutout casters render in
+   bind vs rotated poses with dynamic main-light shadow / cutout shadow movement, empty-skin
+   fallback renders with a synthesized identity skin stream, the single skin-matrix buffer grows
+   2x (frame1 256/3 -> frame2 512/300 -> frame3+ 1024/600) with extraSubmits == 0 and
+   structAllocs == 0, skinned-only casters enable shadows, and the Rendering-only export carries
+   zero Cascaded.Animation.dll.
 """
 
 import argparse
@@ -250,9 +257,12 @@ def build_sphere_glb() -> bytes:
 
 GAME_SCRIPT_CS = r"""
 using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.Numerics;
 using Cascaded.Rendering;
 using Scripting.Managed;
+using Scripting.Managed.Assets;
 using Scripting.Managed.Scene;
 
 namespace PbrCheck;
@@ -263,15 +273,21 @@ public sealed class PbrCheckProject : IGameScript, IProjectRendering, IProjectSc
 
     public void RegisterPipelines(RenderPipelines registrations)
     {
-        registrations.RegisterGraph(ViewportPurpose.Preview, () => CreatePipeline());
-        registrations.RegisterGraph(ViewportPurpose.Game, () => CreatePipeline());
+        // RENDER-02 D4: exercises the per-purpose factory overload (Preview/Game factories).
+        ForwardPbrPipelines.Register(registrations, () => CreatePipeline(), () => CreatePipeline());
     }
 
-    private static IViewportPipeline CreatePipeline() => new PbrCheckPipeline(new ForwardPbrRenderer
+    private static IViewportPipeline CreatePipeline()
     {
-        ClearColor = new Vector3(0.02f, 0.03f, 0.08f),
-        CameraProvider = (frame, scene) => PbrCheckPipeline.Camera,
-    });
+        var renderer = new ForwardPbrRenderer
+        {
+            ClearColor = new Vector3(0.02f, 0.03f, 0.08f),
+            CameraProvider = (frame, scene) => PbrCheckPipeline.Camera,
+        };
+        var pipeline = new PbrCheckPipeline(renderer);
+        renderer.CollectSkinnedDraws = pipeline.CollectSkinned;
+        return pipeline;
+    }
 
     public void OnEngineReady() { }
     public void OnStart() { }
@@ -283,14 +299,199 @@ internal sealed class PbrCheckPipeline : IViewportPipeline
     internal static readonly ForwardPbrCamera Camera = new(
         new Vector3(0f, 2.6f, 8.5f), new Vector3(0f, 1.2f, 0f), Vector3.UnitY, 55f, 0.1f, 100f);
 
+    private static readonly AssetRef<PbrMaterial> SkinBodyMat = AssetRef<PbrMaterial>.FromKeyAndGuid("Materials/SkinBody.mat", null);
+    private static readonly AssetRef<PbrMaterial> SkinCutoutMat = AssetRef<PbrMaterial>.FromKeyAndGuid("Materials/SkinCutout.mat", null);
+    private static readonly AssetRef<PbrMaterial> SkinFallbackMat = AssetRef<PbrMaterial>.FromKeyAndGuid("Materials/SkinFallback.mat", null);
+    private static readonly Mesh SkinnedQuad = BuildQuad(true);
+    private static readonly Mesh EmptySkinQuad = BuildQuad(false);
+    private static readonly Matrix4x4[] BindBodyMatrices = BuildBodyMatrices(false);
+    private static readonly Matrix4x4[] RotateBodyMatrices = BuildBodyMatrices(true);
+    private static readonly Matrix4x4[] BindCutoutMatrices = BuildCutoutMatrices(false);
+    private static readonly Matrix4x4[] RotateCutoutMatrices = BuildCutoutMatrices(true);
+    private static readonly Matrix4x4 FallbackModel =
+        Matrix4x4.CreateScale(1f, 1f, 1f) * Matrix4x4.CreateTranslation(3.6f, 1.45f, 0.4f);
+    private static readonly Vector3 BodyBindCenter = new Vector3(-0.2f, 1.5f, 0.6f);
+    private static readonly Vector3 BodyRotateCenter = new Vector3(2.2f, 1.5f, 0.6f);
+    private static readonly Vector3 CutoutBindCenter = new Vector3(-3.2f, 1.55f, 0.85f);
+    private static readonly Vector3 CutoutRotateCenter = new Vector3(-2.5f, 1.55f, 0.85f);
+    private static readonly Vector3 LitGroundWorld = new Vector3(3.6f, 0f, 1.8f);
+
     private readonly ForwardPbrRenderer renderer;
     private int frameIndex;
+    private string currentSkinnedScene = string.Empty;
+    private bool skinnedRotated;
+    private ReadOnlyMemory<Matrix4x4> bodySlice;
+    private ReadOnlyMemory<Matrix4x4> cutoutSlice;
 
     public PbrCheckPipeline(ForwardPbrRenderer renderer) => this.renderer = renderer;
+
+    private static void WriteFloat(byte[] buffer, int offset, float value) =>
+        BinaryPrimitives.WriteSingleLittleEndian(buffer.AsSpan(offset), value);
+
+    private static Mesh BuildQuad(bool withSkin)
+    {
+        var mesh = new Mesh
+        {
+            VertexCount = 4,
+            IndexCount = 6,
+            PositionStream = new byte[4 * (int)Mesh.PositionStreamStride],
+            AttributeStream = new byte[4 * (int)Mesh.AttributeStreamStride],
+            IndexData = new byte[6 * sizeof(uint)],
+            SkinStream = withSkin ? new byte[4 * (int)Mesh.SkinStreamStride] : Array.Empty<byte>(),
+        };
+        Vector3[] positions =
+        {
+            new Vector3(-0.5f, -0.5f, 0f), new Vector3(0.5f, -0.5f, 0f),
+            new Vector3(0.5f, 0.5f, 0f), new Vector3(-0.5f, 0.5f, 0f),
+        };
+        Vector2[] uvs = { new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(1f, 0f), new Vector2(0f, 0f) };
+        uint[] indices = { 0u, 1u, 2u, 0u, 2u, 3u };
+        for (int i = 0; i < 4; ++i)
+        {
+            int po = i * (int)Mesh.PositionStreamStride;
+            WriteFloat(mesh.PositionStream, po, positions[i].X);
+            WriteFloat(mesh.PositionStream, po + 4, positions[i].Y);
+            WriteFloat(mesh.PositionStream, po + 8, positions[i].Z);
+            int ao = i * (int)Mesh.AttributeStreamStride;
+            WriteFloat(mesh.AttributeStream, ao, 0f);
+            WriteFloat(mesh.AttributeStream, ao + 4, 0f);
+            WriteFloat(mesh.AttributeStream, ao + 8, 1f);
+            WriteFloat(mesh.AttributeStream, ao + 12, uvs[i].X);
+            WriteFloat(mesh.AttributeStream, ao + 16, uvs[i].Y);
+            WriteFloat(mesh.AttributeStream, ao + 20, 1f);
+            WriteFloat(mesh.AttributeStream, ao + 24, 0f);
+            WriteFloat(mesh.AttributeStream, ao + 28, 0f);
+            WriteFloat(mesh.AttributeStream, ao + 32, 1f);
+            if (withSkin)
+            {
+                int so = i * (int)Mesh.SkinStreamStride;
+                // Joint 0 weight 1; unused joints are deliberately out of range to exercise shader clamping.
+                BinaryPrimitives.WriteUInt32LittleEndian(mesh.SkinStream.AsSpan(so), 0u | (5u << 16));
+                BinaryPrimitives.WriteUInt32LittleEndian(mesh.SkinStream.AsSpan(so + 4), 7u | (9u << 16));
+                WriteFloat(mesh.SkinStream, so + 8, 1f);
+                WriteFloat(mesh.SkinStream, so + 12, 0f);
+                WriteFloat(mesh.SkinStream, so + 16, 0f);
+                WriteFloat(mesh.SkinStream, so + 20, 0f);
+            }
+        }
+        for (int i = 0; i < indices.Length; ++i)
+            BinaryPrimitives.WriteUInt32LittleEndian(mesh.IndexData.AsSpan(i * sizeof(uint)), indices[i]);
+        return mesh;
+    }
+
+    private static Matrix4x4[] BuildBodyMatrices(bool rotated)
+    {
+        var matrices = new Matrix4x4[600];
+        for (int i = 0; i < matrices.Length; ++i) matrices[i] = Matrix4x4.Identity;
+        Matrix4x4 pose = Matrix4x4.CreateScale(1.6f, 1.6f, 1f);
+        if (rotated) pose *= Matrix4x4.CreateRotationZ(0.9f);
+        pose *= Matrix4x4.CreateTranslation(rotated ? BodyRotateCenter : BodyBindCenter);
+        matrices[0] = pose;
+        return matrices;
+    }
+
+    private static Matrix4x4[] BuildCutoutMatrices(bool rotated)
+    {
+        var matrices = new Matrix4x4[1];
+        Matrix4x4 pose = Matrix4x4.CreateScale(1.6f, 1.6f, 1f);
+        if (rotated) pose *= Matrix4x4.CreateRotationZ(0.6f);
+        pose *= Matrix4x4.CreateTranslation(rotated ? CutoutRotateCenter : CutoutBindCenter);
+        matrices[0] = pose;
+        return matrices;
+    }
+
+    private void PrepareSkinned(string sceneName)
+    {
+        skinnedRotated = sceneName == "SkinnedRotate" || sceneName == "SkinnedAlpha";
+        // Frame 1: 1 body matrix + 1 cutout + 1 empty-slice fallback = 3 uploaded;
+        // Frame 2: 298 + 1 + 1 = 300 -> 256 grows to 512; Frame 3+: 598 + 1 + 1 = 600 -> 512 grows to 1024.
+        int bodyCount = frameIndex <= 1 ? 1 : (frameIndex == 2 ? 298 : 598);
+        Matrix4x4[] body = skinnedRotated ? RotateBodyMatrices : BindBodyMatrices;
+        bodySlice = new ReadOnlyMemory<Matrix4x4>(body, 0, bodyCount);
+        Matrix4x4[] cut = skinnedRotated ? RotateCutoutMatrices : BindCutoutMatrices;
+        cutoutSlice = new ReadOnlyMemory<Matrix4x4>(cut, 0, 1);
+    }
+
+    internal void CollectSkinned(ViewportFrame frame, Scene scene, List<ForwardPbrSkinnedDraw> list)
+    {
+        if (currentSkinnedScene.Length == 0) return;
+        if (currentSkinnedScene == "SkinnedAlpha")
+        {
+            list.Add(new ForwardPbrSkinnedDraw(null, SkinnedQuad, Matrix4x4.Identity, SkinCutoutMat, cutoutSlice));
+            return;
+        }
+        list.Add(new ForwardPbrSkinnedDraw(null, SkinnedQuad, Matrix4x4.Identity, SkinBodyMat, bodySlice));
+        list.Add(new ForwardPbrSkinnedDraw(null, SkinnedQuad, Matrix4x4.Identity, SkinCutoutMat, cutoutSlice));
+        list.Add(new ForwardPbrSkinnedDraw("#fallback", EmptySkinQuad, FallbackModel, SkinFallbackMat, ReadOnlyMemory<Matrix4x4>.Empty));
+    }
+
+    private void PrintSkinnedOracle(ViewportFrame frame, string sceneName)
+    {
+        Matrix4x4 vp = Camera.CreateViewProjection(frame.Width, frame.Height);
+        static (int X, int Y) Project(Vector3 world, Matrix4x4 viewProj, uint w, uint h)
+        {
+            Vector4 clip = Vector4.Transform(new Vector4(world, 1f), viewProj);
+            float ndcX = clip.X / clip.W;
+            float ndcY = clip.Y / clip.W;
+            return ((int)MathF.Round((ndcX * 0.5f + 0.5f) * w), (int)MathF.Round((0.5f - ndcY * 0.5f) * h));
+        }
+        static int PixelRadius(Vector3 center, float radius, Matrix4x4 viewProj, uint h)
+        {
+            Vector4 clip = Vector4.Transform(new Vector4(center, 1f), viewProj);
+            float tanHalf = MathF.Tan(55f * MathF.PI / 360f);
+            float ndcRadius = radius / (clip.W * tanHalf);
+            return (int)MathF.Round(ndcRadius * (h * 0.5f));
+        }
+
+        Vector3 lightDir = ForwardPbrMath.GetLightDirection(new Transform
+        {
+            Rotation = SceneValues.Vec(-0.9f, -0.45f, 0f),
+            Scale = SceneValues.Vec(1f, 1f, 1f),
+        });
+        (int X, int Y) lit = Project(LitGroundWorld, vp, frame.Width, frame.Height);
+
+        Matrix4x4 cutPose = skinnedRotated ? RotateCutoutMatrices[0] : BindCutoutMatrices[0];
+        Vector3 cutCenterW = Vector3.Transform(new Vector3(0f, 0f, 0f), cutPose);
+        Vector3 cutBorderW = Vector3.Transform(new Vector3(-0.36f, 0f, 0f), cutPose);
+        Vector3 cutHoleG = cutCenterW + lightDir * (cutCenterW.Y / -lightDir.Y);
+        Vector3 cutBorderG = cutBorderW + lightDir * (cutBorderW.Y / -lightDir.Y);
+        (int X, int Y) cutHole = Project(cutHoleG, vp, frame.Width, frame.Height);
+        (int X, int Y) cutBorder = Project(cutBorderG, vp, frame.Width, frame.Height);
+        (int X, int Y) cutCenterP = Project(cutCenterW, vp, frame.Width, frame.Height);
+
+        (int X, int Y) bodyP = (0, 0);
+        int bodyR = 0;
+        (int X, int Y) bodyShadow = (0, 0);
+        (int X, int Y) fallbackP = (0, 0);
+        if (sceneName != "SkinnedAlpha")
+        {
+            Matrix4x4 bodyPose = skinnedRotated ? RotateBodyMatrices[0] : BindBodyMatrices[0];
+            Vector3 bodyCenter = Vector3.Transform(new Vector3(0f, 0f, 0f), bodyPose);
+            Vector3 bodyShadowW = bodyCenter + lightDir * (bodyCenter.Y / -lightDir.Y);
+            bodyP = Project(bodyCenter, vp, frame.Width, frame.Height);
+            bodyR = PixelRadius(bodyCenter, 0.8f, vp, frame.Height);
+            bodyShadow = Project(bodyShadowW, vp, frame.Width, frame.Height);
+            fallbackP = Project(new Vector3(3.6f, 1.45f, 0.4f), vp, frame.Width, frame.Height);
+        }
+        Console.WriteLine(
+            $"PBR_SKINNED scene={sceneName} body=({bodyP.X},{bodyP.Y},{bodyR}) shadow=({bodyShadow.X},{bodyShadow.Y}) " +
+            $"fallback=({fallbackP.X},{fallbackP.Y}) cutHole=({cutHole.X},{cutHole.Y}) cutBorder=({cutBorder.X},{cutBorder.Y}) " +
+            $"cutCenter=({cutCenterP.X},{cutCenterP.Y}) lit=({lit.X},{lit.Y}) " +
+            $"skinDraws={renderer.LastSkinnedDrawCount} uploadedMatrices={renderer.LastUploadedSkinMatrixCount} " +
+            $"capacity={renderer.SkinMatrixBufferCapacity} extraSubmits={renderer.LastExtraUploadSubmissions} " +
+            $"structAllocs={renderer.LastShaderStructAllocations} shadowEnabled={(renderer.LastShadowEnabled ? 1 : 0)} " +
+            $"shadowCasters={renderer.LastShadowCasterCount} draws={renderer.LastDrawCount} frame={frameIndex} size={frame.Width}x{frame.Height}");
+        Console.Out.Flush();
+    }
 
     public bool Render(ViewportFrame frame)
     {
         frameIndex++;
+        Scene scene = frame.GetSceneSnapshot();
+        string sceneName = scene != null ? (scene.Name ?? string.Empty) : string.Empty;
+        bool skinnedScene = sceneName == "SkinnedBind" || sceneName == "SkinnedRotate" || sceneName == "SkinnedAlpha";
+        currentSkinnedScene = skinnedScene ? sceneName : string.Empty;
+        if (skinnedScene) PrepareSkinned(sceneName);
         bool ok = renderer.Render(frame);
         if (ok && frame.Width > 0 && frame.Height > 0)
         {
@@ -377,6 +578,7 @@ internal sealed class PbrCheckPipeline : IViewportPipeline
                 $"extraSubmits={renderer.LastExtraUploadSubmissions} structAllocs={renderer.LastShaderStructAllocations} " +
                 $"shadowEnabled={(renderer.LastShadowEnabled ? 1 : 0)} draws={renderer.LastDrawCount} " +
                 $"frame={frameIndex} size={frame.Width}x{frame.Height}");
+            if (skinnedScene) PrintSkinnedOracle(frame, sceneName);
             Console.Out.Flush();
         }
         return ok;
@@ -649,6 +851,206 @@ def verify_features_png(png_path: Path, feat: dict[str, object], backend: str) -
     )
 
 
+def parse_skinned(line: str) -> dict[str, object]:
+    result: dict[str, object] = {"scene": line.split("scene=")[1].split()[0]}
+    for tag in ("body", "shadow", "fallback", "cutHole", "cutBorder", "cutCenter", "lit"):
+        token = line.split(f"{tag}=(")[1].split(")")[0]
+        result[tag] = tuple(int(v) for v in token.split(","))
+    for key in ("skinDraws", "uploadedMatrices", "capacity", "extraSubmits", "structAllocs",
+                "shadowEnabled", "shadowCasters", "draws", "frame"):
+        result[key] = int(line.split(f"{key}=")[1].split()[0])
+    return result
+
+
+def mean_abs_rgb_diff(rgba_a: bytes, rgba_b: bytes) -> float:
+    assert len(rgba_a) == len(rgba_b), "images must have identical pixel counts"
+    total = 0
+    count = 0
+    for off in range(0, len(rgba_a), 4):
+        total += (
+            abs(rgba_a[off] - rgba_b[off])
+            + abs(rgba_a[off + 1] - rgba_b[off + 1])
+            + abs(rgba_a[off + 2] - rgba_b[off + 2])
+        )
+        count += 3
+    return total / max(1, count)
+
+
+def region_mean_abs_diff(rgba_a: bytes, rgba_b: bytes, w: int, h: int, cx: int, cy: int, radius: int) -> float:
+    total = 0
+    count = 0
+    for py in range(max(0, cy - radius), min(h, cy + radius + 1)):
+        row = py * w * 4
+        for px in range(max(0, cx - radius), min(w, cx + radius + 1)):
+            off = row + px * 4
+            total += (
+                abs(rgba_a[off] - rgba_b[off])
+                + abs(rgba_a[off + 1] - rgba_b[off + 1])
+                + abs(rgba_a[off + 2] - rgba_b[off + 2])
+            )
+            count += 3
+    assert count > 0, f"region around ({cx},{cy}) outside {w}x{h}"
+    return total / count
+
+
+def dark_centroid(rgba: bytes, w: int, h: int, cx: int, cy: int, radius: int, threshold: float) -> tuple[float, float, int] | None:
+    sx = sy = 0.0
+    cnt = 0
+    for py in range(max(0, cy - radius), min(h, cy + radius + 1)):
+        for px in range(max(0, cx - radius), min(w, cx + radius + 1)):
+            off = (py * w + px) * 4
+            if luma((rgba[off], rgba[off + 1], rgba[off + 2])) < threshold:
+                sx += px
+                sy += py
+                cnt += 1
+    if cnt == 0:
+        return None
+    return sx / cnt, sy / cnt, cnt
+
+
+def verify_skinned_pose_pair(bind_shot: Path, bind_oracle: dict[str, object],
+                             rotate_shot: Path, rotate_oracle: dict[str, object], backend: str) -> str:
+    w, h, bind_rgba = read_png_rgba(bind_shot)
+    w2, h2, rot_rgba = read_png_rgba(rotate_shot)
+    assert (w, h) == (w2, h2), f"[{backend}:skinned] bind/rotate screenshot size mismatch"
+
+    for tag, rgba in (("bind", bind_rgba), ("rotate", rot_rgba)):
+        r_bg, g_bg, b_bg = sample_region_rgb(rgba, w, h, 8, 8)
+        assert r_bg < 50 and g_bg < 50 and b_bg < 110 and b_bg > r_bg + 4, (
+            f"[{backend}:skinned:{tag}] background expected dark blue clear, got RGB=({r_bg:.1f},{g_bg:.1f},{b_bg:.1f})"
+        )
+
+    def lit_luma(rgba: bytes, oracle: dict[str, object]) -> float:
+        lx, ly = oracle["lit"]
+        return luma(sample_region_rgb(rgba, w, h, lx, ly, 3))
+
+    bind_lit = lit_luma(bind_rgba, bind_oracle)
+    rot_lit = lit_luma(rot_rgba, rotate_oracle)
+    assert bind_lit > 90.0 and rot_lit > 90.0, (
+        f"[{backend}:skinned] lit ground reference too dark: bind={bind_lit:.1f} rotate={rot_lit:.1f}"
+    )
+
+    # Skinned PBR body: textured albedo (blue-ish) + normal/MR textures sampled through the skinned param block.
+    def body_center_rgb(rgba: bytes, oracle: dict[str, object]) -> tuple[float, float, float]:
+        bx, by, br = oracle["body"]
+        return sample_region_rgb(rgba, w, h, bx, by, max(2, min(6, int(br) // 8)))
+
+    bind_body = body_center_rgb(bind_rgba, bind_oracle)
+    rot_body = body_center_rgb(rot_rgba, rotate_oracle)
+    for tag, rgb in (("bind", bind_body), ("rotate", rot_body)):
+        r, g, b = rgb
+        assert b > r + 20.0 and b > 60.0 and luma(rgb) > 35.0, (
+            f"[{backend}:skinned:{tag}] skinned body expected blue-ish textured PBR pixel, got RGB=({r:.1f},{g:.1f},{b:.1f})"
+        )
+
+    # Empty-matrix + empty-SkinStream fallback quad renders with synthesized identity skin stream.
+    for tag, rgba, oracle in (("bind", bind_rgba, bind_oracle), ("rotate", rot_rgba, rotate_oracle)):
+        fx, fy = oracle["fallback"]
+        fr, fg, fb = sample_region_rgb(rgba, w, h, fx, fy, 3)
+        assert fr > 70.0 and fg > 60.0 and fr > fb + 25.0 and fg > fb + 15.0, (
+            f"[{backend}:skinned:{tag}] empty-skin fallback quad expected yellow-ish pixel, got RGB=({fr:.1f},{fg:.1f},{fb:.1f})"
+        )
+
+    # Bind vs rotated pose: body pixels change strongly at the bind body probe.
+    bbx, bby, bbr = bind_oracle["body"]
+    rbx, rby, rbr = rotate_oracle["body"]
+    bind_body_change = region_mean_abs_diff(bind_rgba, rot_rgba, w, h, bbx, bby, max(12, int(bbr)))
+    rot_body_change = region_mean_abs_diff(bind_rgba, rot_rgba, w, h, rbx, rby, max(12, int(rbr)))
+    assert bind_body_change > 25.0 and rot_body_change > 25.0, (
+        f"[{backend}:skinned] skinned body pose change not visible: bindRegionDiff={bind_body_change:.1f} rotRegionDiff={rot_body_change:.1f}"
+    )
+
+    # Dynamic main-light shadow: dark at the current pose's body shadow probe, lit at the other pose's probe,
+    # and dark-pixel centroid inside the shadow region shifts with the skeleton pose.
+    bind_shadow_pt = tuple(bind_oracle["shadow"])
+    rot_shadow_pt = tuple(rotate_oracle["shadow"])
+    assert math.dist(bind_shadow_pt, rot_shadow_pt) > 40.0, (
+        f"[{backend}:skinned] expected body shadow probes to move with pose: bind={bind_shadow_pt} rotate={rot_shadow_pt}"
+    )
+    bind_at_bind = luma(sample_region_rgb(bind_rgba, w, h, bind_shadow_pt[0], bind_shadow_pt[1], 2))
+    bind_at_rot = luma(sample_region_rgb(bind_rgba, w, h, rot_shadow_pt[0], rot_shadow_pt[1], 2))
+    rot_at_bind = luma(sample_region_rgb(rot_rgba, w, h, bind_shadow_pt[0], bind_shadow_pt[1], 2))
+    rot_at_rot = luma(sample_region_rgb(rot_rgba, w, h, rot_shadow_pt[0], rot_shadow_pt[1], 2))
+    assert bind_at_bind < bind_lit * 0.72 and rot_at_rot < rot_lit * 0.72, (
+        f"[{backend}:skinned] body shadow probes not dark: bindAtBind={bind_at_bind:.1f}/{bind_lit:.1f} rotAtRot={rot_at_rot:.1f}/{rot_lit:.1f}"
+    )
+    assert bind_at_rot > rot_at_rot + 25.0, (
+        f"[{backend}:skinned] rotate shadow probe unexpectedly dark in bind pose: bindAtRot={bind_at_rot:.1f} rotAtRot={rot_at_rot:.1f}"
+    )
+    assert rot_at_bind > bind_at_bind + 25.0, (
+        f"[{backend}:skinned] bind shadow probe still dark in rotate pose: rotAtBind={rot_at_bind:.1f} bindAtBind={bind_at_bind:.1f}"
+    )
+    bind_centroid = dark_centroid(bind_rgba, w, h, bind_shadow_pt[0], bind_shadow_pt[1], 55, min(105.0, bind_lit * 0.72))
+    rot_centroid = dark_centroid(rot_rgba, w, h, rot_shadow_pt[0], rot_shadow_pt[1], 55, min(105.0, rot_lit * 0.72))
+    assert bind_centroid is not None and bind_centroid[2] >= 80 and rot_centroid is not None and rot_centroid[2] >= 80, (
+        f"[{backend}:skinned] not enough dark shadow pixels around body shadow probes: bind={bind_centroid} rotate={rot_centroid}"
+    )
+    centroid_shift = math.dist(bind_centroid[:2], rot_centroid[:2])
+    assert centroid_shift > 30.0, (
+        f"[{backend}:skinned] dynamic shadow centroid did not move enough: shift={centroid_shift:.1f}px "
+        f"bindCentroid=({bind_centroid[0]:.1f},{bind_centroid[1]:.1f}) rotCentroid=({rot_centroid[0]:.1f},{rot_centroid[1]:.1f})"
+    )
+
+    # AlphaTest skinned cutout: hole ground lit, border ground shadowed, forward hole discarded; both move with pose.
+    for tag, rgba, oracle in (("bind", bind_rgba, bind_oracle), ("rotate", rot_rgba, rotate_oracle)):
+        hx, hy = oracle["cutHole"]
+        bx, by = oracle["cutBorder"]
+        cxp, cyp = oracle["cutCenter"]
+        hole_l = luma(sample_region_rgb(rgba, w, h, hx, hy, 2))
+        border_l = luma(sample_region_rgb(rgba, w, h, bx, by, 2))
+        assert border_l < 90.0 and hole_l > border_l + 30.0, (
+            f"[{backend}:skinned:{tag}] AlphaTest skinned shadow cutout failed: "
+            f"hole={hole_l:.1f} border={border_l:.1f} holePos=({hx},{hy}) borderPos=({bx},{by})"
+        )
+        cr, cg, cb = sample_region_rgb(rgba, w, h, cxp, cyp, 2)
+        assert cr - cb < 45.0, (
+            f"[{backend}:skinned:{tag}] AlphaTest forward discard failed at skinned cutout center: RGB=({cr:.1f},{cg:.1f},{cb:.1f})"
+        )
+    cut_probe_shift = math.dist(tuple(bind_oracle["cutBorder"]), tuple(rotate_oracle["cutBorder"]))
+    assert cut_probe_shift > 15.0, (
+        f"[{backend}:skinned] AlphaTest cutout shadow probes did not move with pose: shift={cut_probe_shift:.1f}px"
+    )
+    bind_cut_border = tuple(bind_oracle["cutBorder"])
+    rot_cut_border = tuple(rotate_oracle["cutBorder"])
+    cut_shadow_change = max(
+        region_mean_abs_diff(bind_rgba, rot_rgba, w, h, bind_cut_border[0], bind_cut_border[1], 16),
+        region_mean_abs_diff(bind_rgba, rot_rgba, w, h, rot_cut_border[0], rot_cut_border[1], 16),
+    )
+    assert cut_shadow_change > 8.0, (
+        f"[{backend}:skinned] AlphaTest skinned cutout shadow pixels did not change with pose: diff={cut_shadow_change:.1f}"
+    )
+    return (
+        f"bodyDiff={bind_body_change:.0f}/{rot_body_change:.0f} shadowShift={centroid_shift:.0f}px "
+        f"bindShadowLuma={bind_at_bind:.0f} rotShadowLuma={rot_at_rot:.0f} cutProbeShift={cut_probe_shift:.0f}px "
+        f"cutShadowDiff={cut_shadow_change:.0f}"
+    )
+
+
+def verify_skinned_alpha_png(png_path: Path, oracle: dict[str, object], backend: str) -> str:
+    w, h, rgba = read_png_rgba(png_path)
+    r_bg, g_bg, b_bg = sample_region_rgb(rgba, w, h, 8, 8)
+    assert r_bg < 50 and g_bg < 50 and b_bg < 110 and b_bg > r_bg + 4, (
+        f"[{backend}:skinnedalpha] background expected dark blue clear, got RGB=({r_bg:.1f},{g_bg:.1f},{b_bg:.1f})"
+    )
+    lx, ly = oracle["lit"]
+    lit_l = luma(sample_region_rgb(rgba, w, h, lx, ly, 3))
+    hx, hy = oracle["cutHole"]
+    bx, by = oracle["cutBorder"]
+    cxp, cyp = oracle["cutCenter"]
+    hole_l = luma(sample_region_rgb(rgba, w, h, hx, hy, 2))
+    border_l = luma(sample_region_rgb(rgba, w, h, bx, by, 2))
+    assert lit_l > 90.0, f"[{backend}:skinnedalpha] lit ground too dark: {lit_l:.1f}"
+    assert border_l < 90.0 and hole_l > border_l + 30.0, (
+        f"[{backend}:skinnedalpha] skinned-only caster AlphaTest cutout shadow failed: "
+        f"hole={hole_l:.1f} border={border_l:.1f} holePos=({hx},{hy}) borderPos=({bx},{by})"
+    )
+    cr, cg, cb = sample_region_rgb(rgba, w, h, cxp, cyp, 2)
+    assert cr - cb < 45.0, (
+        f"[{backend}:skinnedalpha] AlphaTest forward discard failed at cutout center: RGB=({cr:.1f},{cg:.1f},{cb:.1f})"
+    )
+    return f"holeGround={hole_l:.0f} borderShadow={border_l:.0f} lit={lit_l:.0f}"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="RENDER-01 dual-backend forward PBR & shadow pixel oracle")
     parser.add_argument("--config", default="RelWithDebInfo", choices=["RelWithDebInfo", "Debug"])
@@ -671,9 +1073,10 @@ def main() -> int:
         ], REPO_ROOT)
         rendering_sdk = sdk_dir / "sdk" / "packages" / "Rendering"
         assert (rendering_sdk / "Cascaded.Rendering.dll").is_file(), "SDK missing Cascaded.Rendering.dll"
-        for shader in ("ForwardPbr.slang", "ShadowDepth.slang", "PbrCommon.hslang"):
+        for shader in ("ForwardPbr.slang", "ShadowDepth.slang", "PbrCommon.hslang",
+                       "ForwardPbrSkinned.slang", "ShadowDepthSkinned.slang"):
             assert (rendering_sdk / "resources" / "Shaders" / shader).is_file(), f"SDK missing Rendering shader {shader}"
-        print("[RENDER-01] 1/6 SDK staged with Rendering package + shaders", flush=True)
+        print("[RENDER-01/02] 1/9 SDK staged with Rendering package + static/skinned shaders", flush=True)
 
         # 2. Create external 3D project with Math3D,Rendering and author programmatic assets.
         proj_dir = tmp_root / "PbrDemo"
@@ -682,7 +1085,8 @@ def main() -> int:
             "new", str(proj_dir), "--name", "PbrDemo", "--template", "3d",
             "--packages", "Math3D,Rendering", "--engine-sdk", str(sdk_dir),
         ], REPO_ROOT)
-        for shader in ("ForwardPbr.slang", "ShadowDepth.slang", "PbrCommon.hslang"):
+        for shader in ("ForwardPbr.slang", "ShadowDepth.slang", "PbrCommon.hslang",
+                       "ForwardPbrSkinned.slang", "ShadowDepthSkinned.slang"):
             assert (proj_dir / "CAResources" / "Shaders" / shader).is_file(), f"project missing package shader {shader}"
 
         tex_src = proj_dir / "CAResources" / "Textures"
@@ -714,6 +1118,9 @@ def main() -> int:
                 off = (py * 64 + px) * 4
                 cutout_rgba[off : off + 4] = bytes([230, 25, 25, 0 if in_hole else 255])
         write_png_rgba(tex_src / "CutoutFrame.png", 64, 64, bytes(cutout_rgba))
+        # RENDER-02 skinned PBR fixture textures: neutral tangent-space normal + blue-ish albedo.
+        write_png_rgba(tex_src / "FlatNormal.png", 2, 2, bytes([128, 128, 255, 255]) * 4)
+        write_png_rgba(tex_src / "SkinAlbedo.png", 2, 2, bytes([60, 140, 255, 255]) * 4)
 
         model_src = proj_dir / "CAResources" / "Models"
         model_src.mkdir(parents=True, exist_ok=True)
@@ -741,6 +1148,8 @@ def main() -> int:
         mr_metal_entry = find_manifest_product(entries, "Textures/MrMetal.png", ".tex")
         mr_rough_entry = find_manifest_product(entries, "Textures/MrRough.png", ".tex")
         cutout_entry = find_manifest_product(entries, "Textures/CutoutFrame.png", ".tex")
+        flat_normal_entry = find_manifest_product(entries, "Textures/FlatNormal.png", ".tex")
+        skin_albedo_entry = find_manifest_product(entries, "Textures/SkinAlbedo.png", ".tex")
         ref_mat_guids = {k: str(uuid.uuid4()) for k in ("alpha", "beta", "gamma", "delta")}
         feat_mat_guids = {k: str(uuid.uuid4()) for k in ("flatN", "tiltN", "metalTex", "roughTex", "cutout")}
 
@@ -792,6 +1201,18 @@ def main() -> int:
                        cast_shadows=False, receive_shadows=False, base_texture=None,
                        metallic_roughness_texture={"guid": mr_rough_entry["assetGuid"], "path": mr_rough_entry["productPath"]})
         write_material(mats_dir / "FeatCutout.mat", feat_mat_guids["cutout"], [1.0, 1.0, 1.0, 1.0], 0.0, 0.9,
+                       cast_shadows=True, receive_shadows=False,
+                       base_texture={"guid": cutout_entry["assetGuid"], "path": cutout_entry["productPath"]},
+                       alpha_cutoff=0.5, double_sided=True)
+        # RENDER-02 skinned PBR materials (path-only AssetRefs resolved from the scene content root).
+        write_material(mats_dir / "SkinBody.mat", str(uuid.uuid4()), [1.0, 1.0, 1.0, 1.0], 0.0, 0.6,
+                       cast_shadows=True, receive_shadows=True,
+                       base_texture={"guid": skin_albedo_entry["assetGuid"], "path": skin_albedo_entry["productPath"]},
+                       normal_texture={"guid": flat_normal_entry["assetGuid"], "path": flat_normal_entry["productPath"]},
+                       metallic_roughness_texture={"guid": mr_rough_entry["assetGuid"], "path": mr_rough_entry["productPath"]})
+        write_material(mats_dir / "SkinFallback.mat", str(uuid.uuid4()), [0.9, 0.75, 0.15, 1.0], 0.1, 0.7,
+                       cast_shadows=False, receive_shadows=False, base_texture=None)
+        write_material(mats_dir / "SkinCutout.mat", str(uuid.uuid4()), [1.0, 1.0, 1.0, 1.0], 0.0, 0.9,
                        cast_shadows=True, receive_shadows=False,
                        base_texture={"guid": cutout_entry["assetGuid"], "path": cutout_entry["productPath"]},
                        alpha_cutoff=0.5, double_sided=True)
@@ -940,6 +1361,29 @@ def main() -> int:
         (proj_dir / "CAAssets" / "Scenes" / "Features.scene").write_text(
             json.dumps(features_scene_doc, indent=2), encoding="utf-8")
 
+        # RENDER-02 skinned PBR scenes (the pipeline submits pure-data ForwardPbrSkinnedDraw records:
+        # skinned PBR body with textures, empty-skin fallback quad, AlphaTest cutout caster).
+        def write_skinned_scene(scene_name: str, index_base: int) -> None:
+            doc = {
+                "formatVersion": 5,
+                "assetGuid": str(uuid.uuid4()),
+                "scene": {
+                    "name": scene_name,
+                    "entities": [
+                        entity(index_base, "Sun", [0.0, 3.0, 0.0], list(LIGHT_ROTATION), [1.0, 1.0, 1.0],
+                               None, None, components=sun_components),
+                        entity(index_base + 1, "Ground", [0.0, 0.0, 0.0], [-math.pi / 2.0, 0.0, 0.0], [9.0, 6.0, 1.0],
+                               quad_entry, "Ground"),
+                    ],
+                },
+            }
+            (proj_dir / "CAAssets" / "Scenes" / f"{scene_name}.scene").write_text(
+                json.dumps(doc, indent=2), encoding="utf-8")
+
+        write_skinned_scene("SkinnedBind", 30)
+        write_skinned_scene("SkinnedRotate", 40)
+        write_skinned_scene("SkinnedAlpha", 50)
+
         # Explicit zero-warning shader compilation on BOTH hosts (cache outside the shader source tree).
         slc = bin_dir / "ShaderLibraryCompiler.exe"
         for host in ("Vulkan", "D3D12"):
@@ -953,7 +1397,7 @@ def main() -> int:
             assert "warning" not in shader_log and "error" not in shader_log, (
                 f"[{host}] ForwardPbr/ShadowDepth shader compile produced warnings/errors:\n{res.stdout}\n{res.stderr}"
             )
-        print("[RENDER-01] 2/6 ForwardPbr.slang + ShadowDepth.slang compiled cleanly on Vulkan SPIR-V & D3D12 DXIL", flush=True)
+        print("[RENDER-01/02] 2/9 ForwardPbr/ShadowDepth (+Skinned) shaders compiled cleanly on Vulkan SPIR-V & D3D12 DXIL", flush=True)
 
         # 3. Validate assets & build the project (compiles game scripts against Cascaded.Rendering.dll + project shaders).
         run([sys.executable, "-B", str(sdk_dir / "tools" / "check_assets.py"),
@@ -973,6 +1417,10 @@ def main() -> int:
             "--backend", "all", "--prune-assets", "--engine-sdk", str(sdk_dir),
         ], REPO_ROOT)
         assert (export_dir / "Game" / "Cascaded.Rendering.dll").is_file(), "Missing Cascaded.Rendering.dll in exported game"
+        # PKG-03: Rendering export must never pull in Cascaded.Animation.dll.
+        assert not any(p.name.lower() == "cascaded.animation.dll" for p in export_dir.rglob("*.dll")), (
+            "Cascaded.Animation.dll leaked into Rendering-only export"
+        )
         exported_assets = export_dir / "CAAssets"
         for rel in ("Scenes/Main.scene", quad_entry["productPath"], sphere_entry["productPath"],
                     "Materials/Checker.mat", "Materials/Metal.mat", "Materials/Rough.mat",
@@ -1001,10 +1449,12 @@ def main() -> int:
             "--backend", "vulkan", "--engine-sdk", str(sdk_dir),
         ], REPO_ROOT)
         assert not list(export_2d.rglob("*Rendering*")), "Cascaded.Rendering leaked into clean 2D export"
+        assert not list(export_2d.rglob("*Animation*")), "Cascaded.Animation leaked into clean 2D export"
         print("[RENDER-01] 4/6 Standalone export pruning (.scene->.mat->.tex) & PKG-03 2D purity PASS", flush=True)
 
         # 5. Dual-backend (Vulkan & D3D12) GPU pixel oracle, steady-state metrics, validation layer & background input.
         clean_env = {k: v for k, v in os.environ.items() if not k.upper().startswith("CASCADED_")}
+        skinned_shots: dict[str, dict[str, Path]] = {}
         for backend in ("vulkan", "d3d12"):
             shot_path = tmp_root / f"pbr_{backend}.png"
             player_res = run([
@@ -1149,8 +1599,101 @@ def main() -> int:
             feat_summary = verify_features_png(feat_shot, feat, backend)
             print(f"[RENDER-01] 7/7 [{backend}] NormalTexture + MetallicRoughnessTexture + AlphaTest shadow PASS: {feat_summary}", flush=True)
 
+            # 8. RENDER-02 skinned PBR: bind vs rotated pose body/shadow/AlphaTest cutout, 2x matrix growth
+            #    (frame1 256/3 -> frame2 512/300 -> frame3+ 1024/600) and empty-skin fallback.
+            skinned_runs: dict[str, tuple[Path, dict[str, object], list[dict[str, object]]]] = {}
+            for scene_name in ("SkinnedBind", "SkinnedRotate"):
+                sk_shot = tmp_root / f"pbr_{scene_name.lower()}_{backend}.png"
+                sk_res = run([
+                    str(bin_dir / "CascadedPlayer.exe"),
+                    "--project", str(proj_dir),
+                    "--scene", f"Scenes/{scene_name}.scene",
+                    "--assembly", str(dev_assembly),
+                    "--backend", backend,
+                    "--headless", "6",
+                    "--screenshot", str(sk_shot),
+                ], proj_dir, env=clean_env, timeout=120)
+                sk_text = sk_res.stdout + "\n" + sk_res.stderr
+                assert_no_validation_errors(sk_text, backend, scene_name.lower())
+                sk_lines = [ln.strip() for ln in sk_text.splitlines() if "PBR_SKINNED" in ln]
+                assert sk_lines, f"[{backend}:{scene_name}] Missing PBR_SKINNED output:\n{sk_text}"
+                sk_oracles = [parse_skinned(ln) for ln in sk_lines]
+                by_frame = {int(o["frame"]): o for o in sk_oracles}
+                final_o = sk_oracles[-1]
+                assert final_o["scene"] == scene_name, (
+                    f"[{backend}:{scene_name}] wrong PBR_SKINNED scene tag: {sk_lines[-1]}"
+                )
+                assert 1 in by_frame and 2 in by_frame and int(final_o["frame"]) >= 3, (
+                    f"[{backend}:{scene_name}] expected frames 1,2,>=3, got {[o['frame'] for o in sk_oracles]}"
+                )
+                f1, f2 = by_frame[1], by_frame[2]
+                assert (f1["capacity"], f1["uploadedMatrices"]) == (256, 3), (
+                    f"[{backend}:{scene_name}] frame1 expected capacity=256 uploadedMatrices=3: {sk_lines[0]}"
+                )
+                assert (f2["capacity"], f2["uploadedMatrices"]) == (512, 300), (
+                    f"[{backend}:{scene_name}] frame2 expected capacity=512 uploadedMatrices=300: {[l for l in sk_lines if 'frame=2 ' in l or l.endswith('frame=2')][0]}"
+                )
+                assert (final_o["capacity"], final_o["uploadedMatrices"]) == (1024, 600), (
+                    f"[{backend}:{scene_name}] steady state expected capacity=1024 uploadedMatrices=600: {sk_lines[-1]}"
+                )
+                assert final_o["skinDraws"] == 3 and final_o["draws"] == 1 and final_o["shadowCasters"] == 2 and final_o["shadowEnabled"] == 1, (
+                    f"[{backend}:{scene_name}] unexpected skinned/static/shadow counts: {sk_lines[-1]}"
+                )
+                assert final_o["extraSubmits"] == 0 and final_o["structAllocs"] == 0, (
+                    f"[{backend}:{scene_name}] steady-state metrics regressed: {sk_lines[-1]}"
+                )
+                skinned_runs[scene_name] = (sk_shot, final_o, sk_oracles)
+            skinned_shots.setdefault(backend, {})
+            skinned_shots[backend]["SkinnedBind"] = skinned_runs["SkinnedBind"][0]
+            skinned_shots[backend]["SkinnedRotate"] = skinned_runs["SkinnedRotate"][0]
+            sk_summary = verify_skinned_pose_pair(
+                skinned_runs["SkinnedBind"][0], skinned_runs["SkinnedBind"][1],
+                skinned_runs["SkinnedRotate"][0], skinned_runs["SkinnedRotate"][1], backend,
+            )
+            print(f"[RENDER-01/02] 8/9 [{backend}] skinned PBR bind->rotate pose + dynamic shadow + 256->512->1024 matrix growth PASS: {sk_summary}", flush=True)
+
+            # 9. SkinnedAlpha: skinned-only shadow caster enables the pass, AlphaTest cutout clips skinned shadow depth.
+            alpha_shot = tmp_root / f"pbr_skinnedalpha_{backend}.png"
+            alpha_res = run([
+                str(bin_dir / "CascadedPlayer.exe"),
+                "--project", str(proj_dir),
+                "--scene", "Scenes/SkinnedAlpha.scene",
+                "--assembly", str(dev_assembly),
+                "--backend", backend,
+                "--headless", "6",
+                "--screenshot", str(alpha_shot),
+            ], proj_dir, env=clean_env, timeout=120)
+            alpha_text = alpha_res.stdout + "\n" + alpha_res.stderr
+            assert_no_validation_errors(alpha_text, backend, "skinnedalpha")
+            alpha_lines = [ln.strip() for ln in alpha_text.splitlines() if "PBR_SKINNED" in ln]
+            assert alpha_lines, f"[{backend}:SkinnedAlpha] Missing PBR_SKINNED output:\n{alpha_text}"
+            alpha_oracle = parse_skinned(alpha_lines[-1])
+            assert alpha_oracle["scene"] == "SkinnedAlpha", f"[{backend}:SkinnedAlpha] wrong scene tag: {alpha_lines[-1]}"
+            assert alpha_oracle["frame"] >= 2, f"[{backend}:SkinnedAlpha] expected steady-state frame: {alpha_lines[-1]}"
+            assert alpha_oracle["skinDraws"] == 1 and alpha_oracle["draws"] == 1 and alpha_oracle["shadowCasters"] == 1 and alpha_oracle["shadowEnabled"] == 1, (
+                f"[{backend}:SkinnedAlpha] skinned-only caster must enable direct shadow pass: {alpha_lines[-1]}"
+            )
+            assert alpha_oracle["uploadedMatrices"] == 1 and alpha_oracle["capacity"] == 256 and alpha_oracle["extraSubmits"] == 0 and alpha_oracle["structAllocs"] == 0, (
+                f"[{backend}:SkinnedAlpha] skinned metrics regressed: {alpha_lines[-1]}"
+            )
+            alpha_summary = verify_skinned_alpha_png(alpha_shot, alpha_oracle, backend)
+            skinned_shots[backend]["SkinnedAlpha"] = alpha_shot
+            print(f"[RENDER-01/02] 9/9 [{backend}] skinned-only caster shadow + AlphaTest skinned cutout PASS: {alpha_summary}", flush=True)
+
+        # RENDER-02: Vulkan vs D3D12 pixel parity for all skinned PBR scenes.
+        assert "vulkan" in skinned_shots and "d3d12" in skinned_shots, "missing skinned backend screenshots"
+        backend_diffs: list[str] = []
+        for scene_name in ("SkinnedBind", "SkinnedRotate", "SkinnedAlpha"):
+            w_v, h_v, rgba_v = read_png_rgba(skinned_shots["vulkan"][scene_name])
+            w_d, h_d, rgba_d = read_png_rgba(skinned_shots["d3d12"][scene_name])
+            assert (w_v, h_v) == (w_d, h_d), f"skinned {scene_name} Vulkan/D3D12 screenshot size mismatch"
+            mad = mean_abs_rgb_diff(rgba_v, rgba_d)
+            assert mad <= 6.0, f"skinned {scene_name} Vulkan/D3D12 mean abs RGB diff too high: {mad:.2f}"
+            backend_diffs.append(f"{scene_name}={mad:.2f}")
+        print(f"[RENDER-01/02] Vulkan/D3D12 skinned pixel parity PASS: {', '.join(backend_diffs)}", flush=True)
+
         print("PASS check_forward_pbr: dual-backend forward PBR + main shadow oracle, prune closure, PKG-03 purity, "
-              "validation layer & dev-mode dual-root AssetRef resolution verified")
+              "validation layer, dev-mode dual-root AssetRef resolution & RENDER-02 skinned PBR dynamic shadows verified")
         return 0
     finally:
         if os.environ.get("CASCADED_RENDER01_KEEP") == "1":

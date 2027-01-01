@@ -29,6 +29,10 @@ internal static class ForwardPbrTests
             CameraViewProjection_DepthRangeAndSanitize();
             Pkg02Prune_SceneToMaterialToTextureClosure(root);
             RendererAssetRefResolution_DualAndSingleRoot(root);
+            SkinnedDraw_ContractAndUploadHelpers();
+            SkinnedShaders_AndPkg03_AndEditorNoExternalBrowser();
+            EditorProtocol_SetCefMode_AndCefPanelHostMode();
+            Console.WriteLine("PASS: RENDER-02 ForwardPbrSkinnedTests (skinned draw contract, single-transpose skin upload, empty identity fallback, 2x capacity growth, PKG-03 purity, editor embedded mode switches)");
             Console.WriteLine("PASS: RENDER-01 ForwardPbrTests (7 suites incl. PBR asset codec, component round-trip, shadow math, PKG-02 prune closure & renderer AssetRef resolution chain)");
         }
         finally
@@ -616,5 +620,262 @@ internal static class ForwardPbrTests
             cur = Path.GetDirectoryName(cur);
         }
         throw new DirectoryNotFoundException("Cannot locate repo root");
+    }
+
+    private static int CountOccurrences(string text, string needle)
+    {
+        int count = 0;
+        int index = 0;
+        while (index < text.Length)
+        {
+            int hit = text.IndexOf(needle, index, StringComparison.Ordinal);
+            if (hit < 0) break;
+            ++count;
+            index = hit + needle.Length;
+        }
+        return count;
+    }
+
+    // Column-vector M * v, exactly like HLSL/Slang mul(M, v) in the skinned shaders.
+    private static Vector4 MulColumn(Matrix4x4 m, Vector4 v)
+    {
+        return new Vector4(
+            m.M11 * v.X + m.M12 * v.Y + m.M13 * v.Z + m.M14 * v.W,
+            m.M21 * v.X + m.M22 * v.Y + m.M23 * v.Z + m.M24 * v.W,
+            m.M31 * v.X + m.M32 * v.Y + m.M33 * v.Z + m.M34 * v.W,
+            m.M41 * v.X + m.M42 * v.Y + m.M43 * v.Z + m.M44 * v.W);
+    }
+
+    private static void SkinnedDraw_ContractAndUploadHelpers()
+    {
+        Check(ForwardPbrRenderer.DefaultSkinnedForwardShaderPath == "Shaders/ForwardPbrSkinned" &&
+              ForwardPbrRenderer.DefaultSkinnedShadowShaderPath == "Shaders/ShadowDepthSkinned" &&
+              ForwardPbrRenderer.SkinnedForwardParamBlockName == "pbrSkinnedParams" &&
+              ForwardPbrRenderer.SkinnedShadowParamBlockName == "shadowSkinnedParams",
+              "skinned shader path/param-block constants");
+
+        Matrix4x4[] mats =
+        {
+            Matrix4x4.CreateTranslation(1f, 2f, 3f),
+            Matrix4x4.CreateScale(2f, 3f, 4f),
+        };
+        var material = AssetRef<PbrMaterial>.FromKeyAndGuid("Materials/Hero.mat", Guid.NewGuid().ToString());
+        var draw = new ForwardPbrSkinnedDraw("Hero.mesh", null, Matrix4x4.CreateTranslation(4f, 5f, 6f), material, mats);
+        Check(draw.MeshKey == "Hero.mesh" && draw.Mesh == null && draw.Model.M41 == 4f &&
+              draw.Material.Key == "Materials/Hero.mat" && draw.CpuSkinMatrices.Length == 2,
+              "ForwardPbrSkinnedDraw exposes pure-data fields");
+        var copy = draw with { MeshKey = "Other.mesh" };
+        Check(copy.MeshKey == "Other.mesh" && draw.MeshKey == "Hero.mesh", "ForwardPbrSkinnedDraw record with-copy");
+        Check(draw == new ForwardPbrSkinnedDraw(draw.MeshKey, draw.Mesh, draw.Model, draw.Material, mats),
+              "ForwardPbrSkinnedDraw record value equality");
+        var emptyDraw = default(ForwardPbrSkinnedDraw);
+        Check(emptyDraw.MeshKey == null && emptyDraw.Mesh == null && emptyDraw.CpuSkinMatrices.IsEmpty,
+              "default ForwardPbrSkinnedDraw is safe (empty matrices)");
+
+        var destination = new Matrix4x4[2];
+        uint uploaded = ForwardPbrRenderer.PackSkinMatricesForUpload(mats, destination);
+        Check(uploaded == 2u && destination[0] == Matrix4x4.Transpose(mats[0]) &&
+              destination[1] == Matrix4x4.Transpose(mats[1]),
+              "PackSkinMatricesForUpload transposes each CPU row-vector matrix exactly once");
+        Check(destination[0] != mats[0], "asymmetric translation matrix must actually be transposed");
+        Vector4 transformed = MulColumn(destination[0], new Vector4(0f, 0f, 0f, 1f));
+        Check(MathF.Abs(transformed.X - 1f) < 1e-5f && MathF.Abs(transformed.Y - 2f) < 1e-5f &&
+              MathF.Abs(transformed.Z - 3f) < 1e-5f && MathF.Abs(transformed.W - 1f) < 1e-5f,
+              "uploaded transpose matches shader mul(M, v) column-vector convention");
+
+        var identityDestination = new Matrix4x4[1];
+        uint identityCount = ForwardPbrRenderer.PackSkinMatricesForUpload(ReadOnlySpan<Matrix4x4>.Empty, identityDestination);
+        Check(identityCount == 1u && identityDestination[0] == Matrix4x4.Identity,
+              "empty skin matrix slice safely falls back to one identity slot");
+        bool threwSmall = false;
+        try { ForwardPbrRenderer.PackSkinMatricesForUpload(mats, new Matrix4x4[1]); }
+        catch (ArgumentException) { threwSmall = true; }
+        Check(threwSmall, "too-small staging slice must throw ArgumentException");
+
+        Check(ForwardPbrRenderer.InitialSkinMatrixCapacity == 256 &&
+              ForwardPbrRenderer.InitialSkinnedObjectCapacity == 64, "initial skinned capacities 256 / 64");
+        Check(ForwardPbrRenderer.NextBufferCapacity(0, 1, ForwardPbrRenderer.InitialSkinMatrixCapacity) == 256 &&
+              ForwardPbrRenderer.NextBufferCapacity(0, 300, ForwardPbrRenderer.InitialSkinMatrixCapacity) == 300,
+              "initial capacity honors max(initial, required)");
+        Check(ForwardPbrRenderer.NextBufferCapacity(256, 256, 256) == 256,
+              "capacity stays stable whenever required fits");
+        Check(ForwardPbrRenderer.NextBufferCapacity(256, 257, 256) == 512 &&
+              ForwardPbrRenderer.NextBufferCapacity(512, 600, 256) == 1024 &&
+              ForwardPbrRenderer.NextBufferCapacity(256, 300, 256) == 512,
+              "capacity grows geometrically 256 -> 512 -> 1024 (2x next=max(required, cur*2))");
+    }
+
+    private static void SkinnedShaders_AndPkg03_AndEditorNoExternalBrowser()
+    {
+        string[] renderingRefs = typeof(ForwardPbrRenderer).Assembly.GetReferencedAssemblies()
+            .Select(a => a.Name ?? string.Empty).ToArray();
+        Check(!renderingRefs.Contains("Cascaded.Animation"),
+            "Cascaded.Rendering.dll must have zero static reference to Cascaded.Animation: " + string.Join(",", renderingRefs));
+
+        var editorAssembly = typeof(Scripting.Managed.Editor.EditorHostBootstrap).Assembly;
+        Check(editorAssembly.GetName().Name == "Scripting.Editor", "EditorHostBootstrap lives in Scripting.Editor");
+        string[] editorRefs = editorAssembly.GetReferencedAssemblies()
+            .Select(a => a.Name ?? string.Empty).ToArray();
+        Check(!editorRefs.Contains("Cascaded.Rendering") && !editorRefs.Contains("Cascaded.Animation"),
+            "Scripting.Editor.dll must have zero static reference to Rendering/Animation: " + string.Join(",", editorRefs));
+
+        string repo = FindRepoRoot();
+        string shaderDir = Path.Combine(repo, "Packages", "Rendering", "Resources", "Shaders");
+        string common = File.ReadAllText(Path.Combine(shaderDir, "PbrCommon.hslang"));
+        string forward = File.ReadAllText(Path.Combine(shaderDir, "ForwardPbr.slang"));
+        string forwardSkinned = File.ReadAllText(Path.Combine(shaderDir, "ForwardPbrSkinned.slang"));
+        string shadowSkinned = File.ReadAllText(Path.Combine(shaderDir, "ShadowDepthSkinned.slang"));
+        Check(common.Contains("struct PbrSkinnedObjectData") && common.Contains("skinInfo") &&
+              common.Contains("PbrCofactor3x3") && common.Contains("PbrEvaluateSkinMatrix") &&
+              common.Contains("PbrShadeSurface"),
+            "PbrCommon.hslang provides shared skinning + PBR shading helpers");
+        Check(forward.Contains("PbrShadeSurface("), "ForwardPbr.slang reuses shared PbrShadeSurface");
+        Check(forwardSkinned.Contains("struct PbrSkinnedParameters") &&
+              forwardSkinned.Contains("ParameterBlock<PbrSkinnedParameters> pbrSkinnedParams") &&
+              forwardSkinned.Contains("skinMatrices") && forwardSkinned.Contains("BLENDINDICES") &&
+              forwardSkinned.Contains("BLENDWEIGHT") && forwardSkinned.Contains("PbrEvaluateSkinMatrix") &&
+              forwardSkinned.Contains("PbrCofactor3x3") && forwardSkinned.Contains("PbrShadeSurface("),
+            "ForwardPbrSkinned.slang independent parameter block + skinning streams + shading call");
+        Check(shadowSkinned.Contains("struct ShadowSkinnedParameters") &&
+              shadowSkinned.Contains("ParameterBlock<ShadowSkinnedParameters> shadowSkinnedParams") &&
+              shadowSkinned.Contains("skinMatrices") && shadowSkinned.Contains("BLENDINDICES") &&
+              shadowSkinned.Contains("BLENDWEIGHT") && shadowSkinned.Contains("PbrEvaluateSkinMatrix") &&
+              shadowSkinned.Contains("discard"),
+            "ShadowDepthSkinned.slang independent parameter block + AlphaTest discard");
+
+        string renderingCsproj = File.ReadAllText(Path.Combine(repo, "Packages", "Rendering", "Cascaded.Rendering.csproj"));
+        Check(!renderingCsproj.Contains("Cascaded.Animation"), "Cascaded.Rendering.csproj must not reference Cascaded.Animation");
+        string editorCsproj = File.ReadAllText(Path.Combine(repo, "Scripting", "Editor", "Scripting.Editor.csproj"));
+        Check(!editorCsproj.Contains("Cascaded.Rendering") && !editorCsproj.Contains("Packages\\Rendering"),
+            "Scripting.Editor.csproj must not reference Packages/Rendering");
+        string managedCsproj = File.ReadAllText(Path.Combine(repo, "Scripting", "Managed", "Scripting.Managed.csproj"));
+        Check(!managedCsproj.Contains("Cascaded.Rendering") && !managedCsproj.Contains("Packages\\Rendering"),
+            "Scripting.Managed.csproj must not reference Packages/Rendering");
+
+        string editorDir = Path.Combine(repo, "Scripting", "Managed", "Editor");
+        string shell = File.ReadAllText(Path.Combine(editorDir, "ImGuiEditorShell.cs"));
+        Check(!shell.Contains("OpenAnimTopologyUrl"), "ImGuiEditorShell must not define OpenAnimTopologyUrl");
+        Check(!shell.Contains("ProcessStartInfo(url)") && !shell.Contains("ProcessStartInfo(topologyUrl)"),
+            "no generic URL external-browser launch remains");
+        int shellExternalShell = CountOccurrences(shell, "UseShellExecute = true");
+        Check(shellExternalShell == 2,
+            "ImGuiEditorShell must keep exactly 2 UseShellExecute=true calls (RevealAsset + OpenPublishDirectory), got " + shellExternalShell);
+        Check(shell.Contains("\"内置只读动画拓扑图\"") && shell.Contains("\"视图\"") &&
+              shell.Contains("SwitchCefPanelMode") && shell.Contains("EnsureAssetPanelVisible"),
+            "View menu + shared mode switch helper present");
+        Check(shell.Contains("AnimOpenTopology") && shell.Contains("AnimBackToAssets") &&
+              shell.Contains("在内置面板查看拓扑图") && shell.Contains("切回资产浏览器"),
+            "anim monitor provides embedded topology + back-to-assets buttons");
+        Check(shell.Contains("\"editor.panel.mode\"") && shell.Contains("menu_view_rect") &&
+              shell.Contains("menu_view_anim_graph_rect") && shell.Contains("anim_monitor_open_topology_rect") &&
+              shell.Contains("anim_monitor_back_assets_rect"),
+            "CommandBus editor.panel.mode + UI rect readouts present");
+        foreach (string csFile in Directory.GetFiles(editorDir, "*.cs"))
+        {
+            string text = File.ReadAllText(csFile);
+            Check(!text.Contains("OpenAnimTopologyUrl"), Path.GetFileName(csFile) + " must not open anim-graph externally");
+        }
+        string cefHost = File.ReadAllText(Path.Combine(editorDir, "CefPanelHost.cs"));
+        Check(cefHost.Contains("internal enum PanelMode") && cefHost.Contains("AnimGraphPagePath") &&
+              cefHost.Contains("AssetsModeKey") && cefHost.Contains("AnimGraphModeKey") &&
+              cefHost.Contains("cef_mode\", CurrentModeKey"),
+            "CefPanelHost owns PanelMode single source of truth + cef_mode readout");
+        Check(!cefHost.Contains("\"cef\")"), "cef_mode readout no longer hard-coded to legacy cef value");
+        string editorService = File.ReadAllText(Path.Combine(editorDir, "EditorService.cs"));
+        Check(editorService.Contains("\"/anim-graph.html\"") && editorService.Contains("s_animGraphStaticErrorLogged") &&
+              editorService.Contains("command.Name == \"set-cef-mode\""),
+            "EditorService adds /anim-graph.html 503 diagnostic page + set-cef-mode dispatch");
+
+        string webDir = Path.Combine(repo, "EditorWeb");
+        string animHtml = File.ReadAllText(Path.Combine(webDir, "anim-graph.html"));
+        string animTs = File.ReadAllText(Path.Combine(webDir, "src", "anim-graph.ts"));
+        Check(animHtml.Contains("id=\"anim-back-assets\"") && animHtml.Contains("返回资产浏览器"),
+            "anim-graph.html top bar has back-to-assets button");
+        Check(animTs.Contains("anim-back-assets") && animTs.Contains("set-cef-mode") &&
+              animTs.Contains("mode: 'assets'") && animTs.Contains("pendingModeRequestId") &&
+              !animTs.Contains("window.open") && !animTs.Contains("location.href"),
+            "anim-graph.ts sends standard set-cef-mode command without external navigation");
+    }
+
+    private static void EditorProtocol_SetCefMode_AndCefPanelHostMode()
+    {
+        bool parsed = Scripting.Managed.Editor.EditorProtocol.TryParse(
+            "{\"type\":\"command\",\"requestId\":7,\"command\":\"set-cef-mode\",\"args\":{\"mode\":\"assets\"}}",
+            out Scripting.Managed.Editor.EditorInbound inbound, out int requestId, out string code, out string message);
+        Check(parsed && requestId == 7 && code == string.Empty && inbound.Command.Name == "set-cef-mode" &&
+              inbound.Command.CefMode == "assets", "set-cef-mode assets parses: " + message);
+
+        parsed = Scripting.Managed.Editor.EditorProtocol.TryParse(
+            "{\"type\":\"command\",\"requestId\":8,\"command\":\"set-cef-mode\",\"args\":{\"mode\":\" ANIM-GRAPH \"}}",
+            out inbound, out requestId, out code, out message);
+        Check(parsed && inbound.Command.CefMode == "anim-graph", "set-cef-mode anim-graph normalizes case/space");
+
+        Check(!Scripting.Managed.Editor.EditorProtocol.TryParse(
+                  "{\"type\":\"command\",\"requestId\":9,\"command\":\"set-cef-mode\"}",
+                  out _, out requestId, out code, out _) &&
+              code == Scripting.Managed.Editor.EditorProtocol.ErrorBadMessage && requestId == 9,
+            "set-cef-mode without args = E_BAD_MESSAGE");
+        Check(!Scripting.Managed.Editor.EditorProtocol.TryParse(
+                  "{\"type\":\"command\",\"requestId\":10,\"command\":\"set-cef-mode\",\"args\":{}}",
+                  out _, out _, out code, out _) &&
+              code == Scripting.Managed.Editor.EditorProtocol.ErrorInvalidArg,
+            "set-cef-mode missing args.mode = E_INVALID_ARG");
+        Check(!Scripting.Managed.Editor.EditorProtocol.TryParse(
+                  "{\"type\":\"command\",\"requestId\":11,\"command\":\"set-cef-mode\",\"args\":{\"mode\":3}}",
+                  out _, out _, out code, out _) &&
+              code == Scripting.Managed.Editor.EditorProtocol.ErrorInvalidArg,
+            "set-cef-mode non-string mode = E_INVALID_ARG");
+        Check(!Scripting.Managed.Editor.EditorProtocol.TryParse(
+                  "{\"type\":\"command\",\"requestId\":12,\"command\":\"set-cef-mode\",\"args\":{\"mode\":\"other\"}}",
+                  out _, out _, out code, out _) &&
+              code == Scripting.Managed.Editor.EditorProtocol.ErrorInvalidArg,
+            "set-cef-mode invalid mode = E_INVALID_ARG");
+
+        string resultJson = Scripting.Managed.Editor.EditorProtocol.BuildSetCefModeResult(13, "anim-graph");
+        using (System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(resultJson))
+        {
+            var root = doc.RootElement;
+            Check(root.GetProperty("type").GetString() == "result" && root.GetProperty("requestId").GetInt32() == 13 &&
+                  root.GetProperty("ok").GetBoolean() &&
+                  root.GetProperty("value").GetProperty("mode").GetString() == "anim-graph",
+                "BuildSetCefModeResult envelope {type:result,requestId,ok,value:{mode}}");
+        }
+
+        string oldUrl = Environment.GetEnvironmentVariable(Scripting.Managed.Editor.CefPanelHost.UrlVariable);
+        string oldPort = Environment.GetEnvironmentVariable("CASCADED_EDITOR_PORT");
+        try
+        {
+            Environment.SetEnvironmentVariable(Scripting.Managed.Editor.CefPanelHost.UrlVariable, null);
+            Environment.SetEnvironmentVariable("CASCADED_EDITOR_PORT", "18399");
+            Scripting.Managed.Editor.CefPanelHost.SetMode(Scripting.Managed.Editor.CefPanelHost.PanelMode.AssetBrowser);
+            Check(Scripting.Managed.Editor.CefPanelHost.CurrentModeKey == "assets" &&
+                  Scripting.Managed.Editor.CefPanelHost.ResolveUrl() == "http://localhost:18399/assets.html",
+                "default CefPanelHost mode resolves /assets.html: " + Scripting.Managed.Editor.CefPanelHost.ResolveUrl());
+            Check(Scripting.Managed.Editor.CefPanelHost.SetMode(Scripting.Managed.Editor.CefPanelHost.PanelMode.AnimGraph),
+                "SetMode(AnimGraph) reports a change");
+            Check(!Scripting.Managed.Editor.CefPanelHost.SetMode(Scripting.Managed.Editor.CefPanelHost.PanelMode.AnimGraph),
+                "SetMode(AnimGraph) repeated reports no change");
+            Check(Scripting.Managed.Editor.CefPanelHost.CurrentMode == Scripting.Managed.Editor.CefPanelHost.PanelMode.AnimGraph &&
+                  Scripting.Managed.Editor.CefPanelHost.CurrentModeKey == "anim-graph" &&
+                  Scripting.Managed.Editor.CefPanelHost.ResolveUrl() == "http://localhost:18399/anim-graph.html",
+                "AnimGraph mode resolves /anim-graph.html: " + Scripting.Managed.Editor.CefPanelHost.ResolveUrl());
+            var shellSnapshot = Scripting.Managed.Editor.CefPanelHost.AgentShellSnapshot();
+            Check(shellSnapshot.ContainsKey("cef_mode") && (string)shellSnapshot["cef_mode"] == "anim-graph" &&
+                  shellSnapshot.ContainsKey("cef_url"), "CefPanelHost AgentShellSnapshot exposes cef_mode/cef_url");
+
+            Environment.SetEnvironmentVariable(Scripting.Managed.Editor.CefPanelHost.UrlVariable, "http://127.0.0.1:9/custom.html");
+            Check(Scripting.Managed.Editor.CefPanelHost.ResolveUrl() == "http://127.0.0.1:9/custom.html",
+                "CASCADED_CEF_PANEL_URL override wins in AnimGraph mode");
+            Environment.SetEnvironmentVariable(Scripting.Managed.Editor.CefPanelHost.UrlVariable, null);
+            Check(Scripting.Managed.Editor.CefPanelHost.SetMode(Scripting.Managed.Editor.CefPanelHost.PanelMode.AssetBrowser) &&
+                  Scripting.Managed.Editor.CefPanelHost.ResolveUrl() == "http://localhost:18399/assets.html",
+                "switching back to AssetBrowser resolves /assets.html");
+        }
+        finally
+        {
+            Scripting.Managed.Editor.CefPanelHost.SetMode(Scripting.Managed.Editor.CefPanelHost.PanelMode.AssetBrowser);
+            Environment.SetEnvironmentVariable(Scripting.Managed.Editor.CefPanelHost.UrlVariable, oldUrl);
+            Environment.SetEnvironmentVariable("CASCADED_EDITOR_PORT", oldPort);
+        }
     }
 }

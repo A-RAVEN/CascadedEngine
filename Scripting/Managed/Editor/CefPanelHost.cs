@@ -31,8 +31,20 @@ namespace Scripting.Managed.Editor
 {
     internal static unsafe class CefPanelHost
     {
+        /// <summary>RENDER-02: single CEF panel instance switches between the asset browser and the read-only anim graph page.</summary>
+        internal enum PanelMode
+        {
+            AssetBrowser = 0,
+            AnimGraph = 1,
+        }
+
         /// <summary>窗口名（**必须与 IMGUIContext.cpp 的 DockBuilder 名单逐字一致**）。</summary>
         internal const string WindowTitle = "资产浏览器";
+
+        internal const string AssetsPagePath = "/assets.html";
+        internal const string AnimGraphPagePath = "/anim-graph.html";
+        internal const string AssetsModeKey = "assets";
+        internal const string AnimGraphModeKey = "anim-graph";
 
         /// <summary>scene id（0 留给 SceneView；C++ 用例按 1 读内容区矩形）。</summary>
         internal const int SceneId = 1;
@@ -67,6 +79,7 @@ namespace Scripting.Managed.Editor
         private static ulong s_callbackHandle;
         private static string s_readingsPath = string.Empty;
         private static string s_url = string.Empty;
+        private static PanelMode s_mode = PanelMode.AssetBrowser;
         private static string s_error = string.Empty;
         private static string s_oracleError = string.Empty;
         private static bool s_started;
@@ -157,6 +170,9 @@ namespace Scripting.Managed.Editor
         private static string s_mouseError = "-";
 
         internal static bool Active => s_started && !s_shutdown;
+        internal static PanelMode CurrentMode => s_mode;
+        internal static string CurrentModeKey => s_mode == PanelMode.AnimGraph ? AnimGraphModeKey : AssetsModeKey;
+        internal static string CurrentUrl => s_url;
         internal static double LastTickMs { get; private set; }
         internal static string LastError => s_error;
         internal static bool Displayed => s_display != 0;
@@ -279,6 +295,47 @@ namespace Scripting.Managed.Editor
             }
         }
 
+        /// <summary>
+        /// RENDER-02: switch the single CEF panel between asset browser and read-only anim graph.
+        /// The next <see cref="Tick"/> navigates via <see cref="ResolveUrl"/>; tree oracle state is reset so
+        /// stale asset-tree readings never leak across page kinds. Returns true when the mode changed.
+        /// </summary>
+        internal static bool SetMode(PanelMode mode)
+        {
+            if (s_mode == mode)
+            {
+                return false;
+            }
+            s_mode = mode;
+            ResetTreeOracleState();
+            s_oracleError = string.Empty;
+            s_evalLastScript = string.Empty;
+            s_waitingForReflect = false;
+            s_inputTimeout = 0;
+            Write("cef_mode_switch=" + CurrentModeKey);
+            return true;
+        }
+
+        private static void ResetTreeOracleState()
+        {
+            s_treeFiles = "-";
+            s_treeVisible = "-";
+            s_treeTop = "-";
+            s_treeOpen = "-";
+            s_treeSummary = "-";
+            s_treePresent = "0";
+            s_treeDirRects = "-";
+            s_treeRefreshRect = "-";
+            s_treeRect = "-";
+            s_connectionStatus = "-";
+            s_treeSelected = "-";
+            s_treeDetailsPath = "-";
+            s_treeDetailsText = "-";
+            s_treeModuleCounts = "-";
+            s_treeFilter = "-";
+            s_treeFirstFile = "-";
+        }
+
         /// <summary>每帧推进（壳的 Tick 调一次；在 Host.Tick 之前已调过 OnFrame？本方法自己泵 CEF）。</summary>
         internal static void Tick()
         {
@@ -298,8 +355,8 @@ namespace Scripting.Managed.Editor
                     s_url = desired;
                     s_panel.Navigate(s_url);
                     s_loadEndStatus = -1;
-                    s_treeFiles = "-";
-                    s_treeOpen = "-";
+                    ResetTreeOracleState();
+                    s_waitingForReflect = false;
                     Write("cef_navigated=1");
                     Write("cef_url=" + s_url);
                     Host.LogFromEditor("[CEF 面板] 页面切换：" + s_url);
@@ -452,6 +509,8 @@ namespace Scripting.Managed.Editor
                 return;
             }
             s_shutdown = true;
+            s_mode = PanelMode.AssetBrowser;
+            ResetTreeOracleState();
             if (s_fallback)
             {
                 AssetBrowserProbe.Shutdown();
@@ -641,6 +700,8 @@ namespace Scripting.Managed.Editor
         {
             return new Dictionary<string, object>(StringComparer.Ordinal)
             {
+                ["cef_mode"] = CurrentModeKey,
+                ["cef_url"] = s_url.Length == 0 ? "-" : s_url,
                 ["cef_started"] = s_started ? 1 : 0,
                 ["cef_tab_visible"] = s_tabVisible,
                 ["cef_tree_files"] = s_treeFiles,
@@ -666,27 +727,37 @@ namespace Scripting.Managed.Editor
                 s_oracleError = "E_CEF_ORACLE_CDP：" + s_cdpError;
                 return;
             }
-            string text;
-            using (Profiler.Scope("Editor.CefAssetTree"))
-                text = s_cdp.Evaluate(AssetBrowserProbe.AssetTreeScript, 3000);
             ++s_oraclePolls;
-            if (string.IsNullOrEmpty(text))
-            {
-                s_oracleError = "E_CEF_ORACLE_EVAL：" + s_cdp.LastError;
-                return;
-            }
-            if (!ApplyOracle(text))
-            {
-                s_oracleError = "E_CEF_ORACLE_PARSE：读数段数不对（" + text.Length + " 字节）";
-                return;
-            }
             s_oracleError = string.Empty;
-            // 输入帧号判据的"反映检测"：点击后第一次看到 details.open 串变化 ⇒ 记反映帧号。
-            if (s_waitingForReflect && s_inputBaselineOpen.Length != 0 &&
-                !string.Equals(s_treeOpen, s_inputBaselineOpen, StringComparison.Ordinal))
+            if (s_mode == PanelMode.AssetBrowser)
             {
-                s_inputReflectFrame = s_panel.FrameCount();
-                s_waitingForReflect = false;
+                string text;
+                using (Profiler.Scope("Editor.CefAssetTree"))
+                    text = s_cdp.Evaluate(AssetBrowserProbe.AssetTreeScript, 3000);
+                if (string.IsNullOrEmpty(text))
+                {
+                    s_oracleError = "E_CEF_ORACLE_EVAL：" + s_cdp.LastError;
+                }
+                else if (!ApplyOracle(text))
+                {
+                    s_oracleError = "E_CEF_ORACLE_PARSE：读数段数不对（" + text.Length + " 字节）";
+                }
+                else
+                {
+                    // 输入帧号判据的"反映检测"：点击后第一次看到 details.open 串变化 ⇒ 记反映帧号。
+                    if (s_waitingForReflect && s_inputBaselineOpen.Length != 0 &&
+                        !string.Equals(s_treeOpen, s_inputBaselineOpen, StringComparison.Ordinal))
+                    {
+                        s_inputReflectFrame = s_panel.FrameCount();
+                        s_waitingForReflect = false;
+                    }
+                }
+            }
+            else
+            {
+                // Anim graph page has no #asset-tree: keep tree oracle fields reset and skip
+                // AssetTreeScript (it would return "none" and log a parse/oracle failure).
+                ResetTreeOracleState();
             }
             // 视图跟随判据的 oracle（3.3）：window.innerWidth/innerHeight。与资产树分开求值，因为
             // AssetTreeScript 在没有 #asset-tree 的页（D1a）里直接返回 "none"、拿不到视口尺寸。
@@ -960,7 +1031,8 @@ namespace Scripting.Managed.Editor
                 return;
             }
             var block = new StringBuilder(1600);
-            Append(block, "cef_mode", "cef");
+            Append(block, "cef_mode", CurrentModeKey);
+            Append(block, "cef_url", s_url.Length == 0 ? "-" : Sanitize(s_url));
             Append(block, "cef_fallback", s_fallback ? 1 : 0);
             Append(block, "cef_started", s_started ? 1 : 0);
             Append(block, "cef_frame_count", s_frameCount);
@@ -1142,14 +1214,15 @@ namespace Scripting.Managed.Editor
             return (1, 1);
         }
 
-        private static string ResolveUrl()
+        internal static string ResolveUrl()
         {
             string explicitUrl = Environment.GetEnvironmentVariable(UrlVariable);
             if (!string.IsNullOrEmpty(explicitUrl))
             {
                 return explicitUrl;
             }
-            return "http://localhost:" + EditorPort().ToString(CultureInfo.InvariantCulture) + "/assets.html";
+            string page = s_mode == PanelMode.AnimGraph ? AnimGraphPagePath : AssetsPagePath;
+            return "http://localhost:" + EditorPort().ToString(CultureInfo.InvariantCulture) + page;
         }
 
         private static int EditorPort()

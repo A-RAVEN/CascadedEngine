@@ -2,6 +2,8 @@
 // tangent-space normal map (safe vertex-normal fallback when tangent.w == 0 / degenerate / no map),
 // metallic-roughness (G=Roughness, B=Metallic), 3x3 PCF main directional shadow, hemisphere ambient,
 // ACES filmic tone mapping, sRGB output and consistent AlphaTest clipping.
+// RENDER-02 D2: the surface shading body lives in PbrCommon.hslang (PbrShadeSurface) and is shared
+// verbatim with ForwardPbrSkinned.slang so static and skinned draws stay pixel-identical.
 #include "PbrCommon.hslang"
 
 struct PbrParameters
@@ -60,74 +62,19 @@ ForwardVertexOutput vert(ForwardVertexInput v)
 [shader("fragment")]
 float4 frag(ForwardVertexOutput v, bool isFrontFace : SV_IsFrontFace) : SV_TARGET0
 {
-    PbrSceneLight light = pbrParams.sceneLight[0];
-
-    float4 baseTexel = pbrParams.baseColorTex.SampleLevel(pbrParams.texSampler, v.uv0, 0.0);
-    float alpha = baseTexel.a * v.baseColorFactor.a;
-    float alphaCutoff = v.materialParams.z;
-    if (alphaCutoff > 0.0 && alpha < alphaCutoff)
-        discard;
-
-    float3 albedo = PbrSrgbToLinear(baseTexel.rgb) * v.baseColorFactor.rgb;
-    float metallicFactor = v.materialParams.x;
-    float roughnessFactor = v.materialParams.y;
-    uint flags = (uint)(v.materialParams.w + 0.5);
-    bool useNormalMap = (flags & 1u) != 0u;
-    bool receiveShadows = (flags & 2u) != 0u;
-
-    float3 geomN = normalize(v.worldNormal);
-    if (!isFrontFace)
-        geomN = -geomN;
-    float3 n = geomN;
-    float3 tangentWorld = v.worldTangent.xyz;
-    float tangentLenSq = dot(tangentWorld, tangentWorld);
-    if (useNormalMap && abs(v.worldTangent.w) > 0.5 && tangentLenSq > 1e-8)
-    {
-        float3 t = tangentWorld - geomN * dot(geomN, tangentWorld);
-        float tLenSq = dot(t, t);
-        if (tLenSq > 1e-8)
-        {
-            t = t / sqrt(tLenSq);
-            float3 b = cross(geomN, t) * (v.worldTangent.w < 0.0 ? -1.0 : 1.0);
-            float3 nTS = pbrParams.normalTex.SampleLevel(pbrParams.texSampler, v.uv0, 0.0).xyz * 2.0 - 1.0;
-            float3 mapped = t * nTS.x + b * nTS.y + geomN * nTS.z;
-            float mappedLenSq = dot(mapped, mapped);
-            if (mappedLenSq > 1e-8)
-                n = mapped / sqrt(mappedLenSq);
-        }
-    }
-
-    float4 mrTexel = pbrParams.metallicRoughnessTex.SampleLevel(pbrParams.texSampler, v.uv0, 0.0);
-    float metallic = saturate(mrTexel.b * metallicFactor);
-    float roughness = clamp(mrTexel.g * roughnessFactor, PBR_MIN_ROUGHNESS, 1.0);
-
-    float3 viewDir = light.cameraPosAmbientIntensity.xyz - v.worldPos;
-    float3 lightDir = -light.lightDirIntensity.xyz;
-    float3 direct = PbrDirectRadiance(albedo, metallic, roughness, n, viewDir, lightDir,
-        light.lightColorShadowTexel.rgb, light.lightDirIntensity.w);
-
-    float shadow = 1.0;
-    if (receiveShadows)
-    {
-        float shadowsEnabled = light.shadowParams.z;
-        shadow = PbrShadowPcf(
-            pbrParams.shadowTex,
-            pbrParams.shadowSampler,
-            light.lightVP,
-            v.worldPos,
-            geomN,
-            light.shadowParams.x,
-            light.ambientColorShadowDepthBias.w,
-            light.lightColorShadowTexel.w,
-            shadowsEnabled);
-    }
-
-    float hemi = n.y * 0.5 + 0.5;
-    float3 ambientColor = light.ambientColorShadowDepthBias.rgb * light.cameraPosAmbientIntensity.w;
-    float3 ambient = ambientColor * lerp(0.65, 1.0, hemi) * albedo * (1.0 - metallic * 0.5);
-
-    float3 color = ambient + direct * shadow;
-    color = PbrAcesFilm(color);
-    color = PbrLinearToSrgb(color);
-    return float4(saturate(color), 1.0);
+    return PbrShadeSurface(
+        pbrParams.sceneLight,
+        pbrParams.baseColorTex,
+        pbrParams.normalTex,
+        pbrParams.metallicRoughnessTex,
+        pbrParams.shadowTex,
+        pbrParams.texSampler,
+        pbrParams.shadowSampler,
+        v.worldPos,
+        v.worldNormal,
+        v.uv0,
+        v.worldTangent,
+        v.baseColorFactor,
+        v.materialParams,
+        isFrontFace);
 }

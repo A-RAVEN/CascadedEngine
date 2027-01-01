@@ -125,10 +125,12 @@ const statusEl = must<HTMLSpanElement>('#anim-status');
 const entitySelect = must<HTMLSelectElement>('#anim-entity');
 const detailsEl = must<HTMLDivElement>('#anim-details');
 const resetViewButton = must<HTMLButtonElement>('#anim-reset-view');
+const backAssetsButton = must<HTMLButtonElement>('#anim-back-assets');
 
 let socket: WebSocket | null = null;
 let nextRequestId = 1;
 let pendingRequestId: number | null = null;
+let pendingModeRequestId: number | null = null;
 let pollTimer: number | null = null;
 let reconnectTimer: number | null = null;
 let snapshots = new Map<string, AnimSnapshot>();
@@ -558,7 +560,21 @@ function handleServerMessage(raw: string): void {
     return;
   }
   if (!isRecord(parsed) || parsed.type !== 'result') return;
-  if (typeof parsed.requestId !== 'number' || parsed.requestId !== pendingRequestId) return;
+  if (typeof parsed.requestId !== 'number') return;
+  if (pendingModeRequestId !== null && parsed.requestId === pendingModeRequestId) {
+    pendingModeRequestId = null;
+    if (parsed.ok === true) {
+      setStatus('已切回资产浏览器', 'ok');
+    } else {
+      let message = '未知错误';
+      if (isRecord(parsed.error) && typeof parsed.error.message === 'string') {
+        message = parsed.error.message;
+      }
+      setStatus('set-cef-mode 失败: ' + message, 'error');
+    }
+    return;
+  }
+  if (parsed.requestId !== pendingRequestId) return;
   pendingRequestId = null;
   if (parsed.ok === true) {
     const list = extractSnapshots(parsed.value);
@@ -598,6 +614,22 @@ function requestInspect(): void {
   }));
 }
 
+function requestBackToAssets(): void {
+  if (socket === null || socket.readyState !== WebSocket.OPEN) {
+    setStatus('未连接，无法切回资产浏览器', 'error');
+    return;
+  }
+  const requestId = nextRequestId++;
+  pendingModeRequestId = requestId;
+  socket.send(JSON.stringify({
+    type: 'command',
+    requestId,
+    command: 'set-cef-mode',
+    args: { mode: 'assets' },
+  }));
+  setStatus('正在切回资产浏览器…', '');
+}
+
 function connect(): void {
   if (reconnectTimer !== null) {
     window.clearTimeout(reconnectTimer);
@@ -626,6 +658,7 @@ function connect(): void {
   ws.onclose = () => {
     if (socket === ws) socket = null;
     pendingRequestId = null;
+    pendingModeRequestId = null;
     if (pollTimer !== null) {
       window.clearTimeout(pollTimer);
       pollTimer = null;
@@ -686,6 +719,10 @@ canvas.addEventListener('pointercancel', endDrag);
 
 resetViewButton.addEventListener('click', () => {
   fitViewToLayout();
+});
+
+backAssetsButton.addEventListener('click', () => {
+  requestBackToAssets();
 });
 
 entitySelect.addEventListener('change', () => {
