@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cascaded 动画拓扑（只读）</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #1e1f22;
+        --bar: #262930;
+        --card: #2a2d34;
+        --card-hover: #333741;
+        --line: #343842;
+        --text: #e6e8ec;
+        --muted: #9aa0aa;
+        --accent: #5fa8ff;
+        --active-fill: #234566;
+        --active-stroke: #7fc0ff;
+        --warn: #e5bd7d;
+        --danger: #ff9c97;
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; overflow: hidden; }
+      body {
+        display: flex;
+        flex-direction: column;
+        background: var(--bg);
+        color: var(--text);
+        font: 12px/1.4 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+        user-select: none;
+      }
+      .toolbar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 34px;
+        min-height: 34px;
+        padding: 0 10px;
+        background: var(--bar);
+        border-bottom: 1px solid var(--line);
+      }
+      .toolbar .title { font-weight: 600; }
+      .toolbar .badge {
+        padding: 1px 6px;
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        color: var(--muted);
+      }
+      .toolbar select, .toolbar button {
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 3px 8px;
+        background: var(--card);
+        color: var(--text);
+        font: inherit;
+      }
+      .toolbar button { cursor: pointer; }
+      .toolbar button:hover { background: var(--card-hover); }
+      .toolbar .spacer { flex: 1 1 auto; }
+      #anim-status { color: var(--muted); white-space: nowrap; }
+      #anim-status.error { color: var(--danger); }
+      #anim-status.ok { color: #65d6a6; }
+      .workspace { display: flex; flex: 1 1 auto; min-height: 0; }
+      #anim-canvas {
+        position: relative;
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        cursor: grab;
+        background:
+          radial-gradient(circle at 1px 1px, #2b2f38 1px, transparent 0) 0 0 / 22px 22px,
+          var(--bg);
+      }
+      #anim-canvas.dragging { cursor: grabbing; }
+      #anim-svg { width: 100%; height: 100%; display: block; }
+      #anim-side {
+        flex: 0 0 272px;
+        max-width: 300px;
+        overflow: auto;
+        padding: 10px 12px;
+        background: #23252a;
+        border-left: 1px solid var(--line);
+        scrollbar-width: thin;
+      }
+      #anim-side h2 { margin: 0 0 6px; font-size: 12px; color: var(--accent); }
+      #anim-side .kv { margin: 2px 0; color: var(--text); overflow-wrap: anywhere; }
+      #anim-side .muted { color: var(--muted); }
+      #anim-side .warn { color: var(--warn); }
+      #anim-side .danger { color: var(--danger); }
+      #anim-side hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0; }
+      .node rect.box { fill: var(--card); stroke: var(--line); stroke-width: 1.2; }
+      .node.terminal rect.box { stroke-dasharray: 5 3; }
+      .node.active rect.box { fill: var(--active-fill); stroke: var(--active-stroke); stroke-width: 2; }
+      .node text.label { fill: var(--text); font-size: 12px; font-weight: 500; }
+      .node text.sub { fill: var(--muted); font-size: 9.5px; }
+      .node rect.progress-bg { fill: #1b1d21; }
+      .node rect.progress-fill { fill: var(--accent); }
+      .edge path.line { fill: none; stroke: #5b6270; stroke-width: 1.4; marker-end: url(#arrow); }
+      .edge.active path.line { stroke: var(--active-stroke); stroke-width: 2.2; marker-end: url(#arrow-active); }
+      .edge text.label { fill: #aeb5c0; font-size: 10px; }
+      .edge.active text.label { fill: var(--active-stroke); }
+      .legend {
+        position: absolute;
+        left: 10px;
+        bottom: 8px;
+        padding: 4px 8px;
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        background: rgba(30, 31, 34, 0.82);
+        color: var(--muted);
+        font-size: 11px;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="toolbar">
+      <span class="title">动画拓扑</span>
+      <span class="badge">只读</span>
+      <label for="anim-entity" class="muted">实体</label>
+      <select id="anim-entity" aria-label="选择动画实体"></select>
+      <button id="anim-reset-view" type="button" title="重置缩放平移">重置视图</button>
+      <span class="spacer"></span>
+      <span id="anim-status" role="status">未连接</span>
+    </div>
+    <div class="workspace">
+      <div id="anim-canvas">
+        <svg id="anim-svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="动画状态机只读拓扑图"></svg>
+        <div class="legend">滚轮缩放 · 拖拽平移 · 高亮 = 活跃状态 / 最近转换边（严格只读，零编辑落盘）</div>
+      </div>
+      <aside id="anim-side">
+        <h2>实时运行态</h2>
+        <div id="anim-details" class="muted">等待 anim-inspect 数据…</div>
+      </aside>
+    </div>
+    <script type="module" src="./src/anim-graph.ts"></script>
+  </body>
+</html>

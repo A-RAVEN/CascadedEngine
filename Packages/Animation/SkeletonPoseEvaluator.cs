@@ -307,24 +307,45 @@ public static class SkeletonPoseEvaluator
         }
     }
 
+    /// <summary>
+    /// 单趟拓扑序 FK 进入模型空间（ANIM-03 D6）：只计算 boneModelWorlds（无重复 skin 矩阵乘法）。
+    /// 与 <see cref="ComputeSkinMatricesFromComponentSpace"/> 组合支持 Component-Space IK 后处理零冗余 FK。
+    /// </summary>
+    public static void EvaluateComponentSpace(
+        Skeleton skeleton,
+        ReadOnlySpan<JointLocalPose> localPoses,
+        Span<Matrix4x4> boneModelWorlds)
+    {
+        int n = skeleton.JointCount;
+        var parents = skeleton.ParentIndices;
+        for (int j = 0; j < n; ++j)
+        {
+            Matrix4x4 localM = ComposeLocalMatrix(localPoses[j]);
+            int p = parents[j];
+            boneModelWorlds[j] = p < 0 ? localM : (localM * boneModelWorlds[p]);
+        }
+    }
+
+    /// <summary>单趟由模型空间骨骼矩阵生成蒙皮矩阵：skinM[j] = invBind[j] * worldM[j]（ANIM-03 D6）。</summary>
+    public static void ComputeSkinMatricesFromComponentSpace(
+        Skeleton skeleton,
+        ReadOnlySpan<Matrix4x4> boneModelWorlds,
+        Span<Matrix4x4> skinMatrices)
+    {
+        int n = skeleton.JointCount;
+        var ibms = skeleton.InverseBindMatrices;
+        for (int j = 0; j < n; ++j)
+            skinMatrices[j] = ibms[j] * boneModelWorlds[j];
+    }
+
     public static void EvaluateForwardKinematics(
         Skeleton skeleton,
         ReadOnlySpan<JointLocalPose> localPoses,
         Span<Matrix4x4> boneModelWorlds,
         Span<Matrix4x4> skinMatrices)
     {
-        int n = skeleton.JointCount;
-        var parents = skeleton.ParentIndices;
-        var ibms = skeleton.InverseBindMatrices;
-
-        for (int j = 0; j < n; ++j)
-        {
-            Matrix4x4 localM = ComposeLocalMatrix(localPoses[j]);
-            int p = parents[j];
-            Matrix4x4 worldM = p < 0 ? localM : (localM * boneModelWorlds[p]);
-            boneModelWorlds[j] = worldM;
-            skinMatrices[j] = ibms[j] * worldM;
-        }
+        EvaluateComponentSpace(skeleton, localPoses, boneModelWorlds);
+        ComputeSkinMatricesFromComponentSpace(skeleton, boneModelWorlds, skinMatrices);
     }
 
     /// <summary>将行向量 skinMatrices 经单次 Transpose 打包为 GPU 列向量乘（mul(skinM, pos)）布局。</summary>

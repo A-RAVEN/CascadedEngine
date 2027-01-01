@@ -15,6 +15,11 @@ Verifies end-to-end without stealing OS focus:
    - Verifies GPU-rendered pixels at the exact screen coordinates predicted by the CPU reference
      skinning oracle (SkeletonPoseEvaluator.ComputeCpuReferenceSkinnedPosition) match expected colors
      AND old undeformed tip position is background clear color (proving exact matrix order & GPU skinning!).
+5. ANIM-03 real-render regression on BOTH Vulkan and D3D12:
+   - Inertializer quintic decay pose (magenta), TwoBoneIK analytical 3-bone chain solution (orange) and
+     MontageSlot section playback/HitboxActive notification (white) are rendered via real GPU skinning
+     and verified against the CPU oracle coordinates (anim03=1 checks finite/unit quats, IK error < 1e-3,
+     bone lengths, unreachable-target straightening, montage weight and interrupt must-End contract).
 """
 from __future__ import annotations
 
@@ -295,6 +300,16 @@ internal sealed class AnimCheckPipeline : IViewportPipeline
     private readonly List<AnimatorInstance> crowdSerialRef = new();
     private int frameIndex;
     private bool loggedOracle;
+    private Matrix4x4[] inertializerSkin;
+    private Matrix4x4[] ikSkin;
+    private Matrix4x4[] montageSlotSkin;
+    private int anim03Ok = 1;
+
+    private static bool AllFinite(Matrix4x4 m) =>
+        float.IsFinite(m.M11) && float.IsFinite(m.M12) && float.IsFinite(m.M13) && float.IsFinite(m.M14) &&
+        float.IsFinite(m.M21) && float.IsFinite(m.M22) && float.IsFinite(m.M23) && float.IsFinite(m.M24) &&
+        float.IsFinite(m.M31) && float.IsFinite(m.M32) && float.IsFinite(m.M33) && float.IsFinite(m.M34) &&
+        float.IsFinite(m.M41) && float.IsFinite(m.M42) && float.IsFinite(m.M43) && float.IsFinite(m.M44);
 
     private void EnsureLoaded()
     {
@@ -355,6 +370,122 @@ internal sealed class AnimCheckPipeline : IViewportPipeline
             crowdInstances.Add(a);
             crowdSerialRef.Add(b);
         }
+
+        // ---- ANIM-03: Inertializer + TwoBoneIK + MontageSlot real-render verification ----
+        int nJoints = skeleton.JointCount;
+
+        // 1) Inertializer: quintic decay from +90 deg Z hold to bind over 1.0s, sampled at t=0.25s (~80.7 deg Z).
+        {
+            var hold90 = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2f);
+            var fromPose = new JointLocalPose[nJoints];
+            AnimationSampler.FillBindPose(skeleton, fromPose);
+            fromPose[0] = new JointLocalPose(Vector3.Zero, hold90, Vector3.One);
+            var toPose = new JointLocalPose[nJoints];
+            AnimationSampler.FillBindPose(skeleton, toPose);
+
+            var inertializer = new Inertializer();
+            inertializer.EnsureCapacity(nJoints);
+            var inertOut = new JointLocalPose[nJoints];
+            inertializer.Update(fromPose, 0.016f, inertOut);
+            inertializer.Update(fromPose, 0.016f, inertOut);
+            inertializer.Request(1.0f);
+            inertializer.Update(toPose, 0.25f, inertOut);
+            if (!inertializer.IsActive || MathF.Abs(inertializer.Duration - 1.0f) > 1e-3f) anim03Ok = 0;
+            for (int j = 0; j < nJoints; ++j)
+            {
+                Quaternion q = inertOut[j].Rotation;
+                if (!float.IsFinite(q.X) || !float.IsFinite(q.Y) || !float.IsFinite(q.Z) || !float.IsFinite(q.W) ||
+                    MathF.Abs(q.Length() - 1f) > 1e-3f) anim03Ok = 0;
+            }
+            var inertWorlds = new Matrix4x4[nJoints];
+            inertializerSkin = new Matrix4x4[nJoints];
+            SkeletonPoseEvaluator.EvaluateComponentSpace(skeleton, inertOut, inertWorlds);
+            SkeletonPoseEvaluator.ComputeSkinMatricesFromComponentSpace(skeleton, inertWorlds, inertializerSkin);
+        }
+
+        // 2) TwoBoneIK: programmatic 3-bone chain (Root->Mid->Eff, each length 1.0) reaches (0.9, 1.0, 0) in XY plane.
+        {
+            var ikSkel = new Skeleton
+            {
+                ParentIndices = new[] { -1, 0, 1 },
+                JointNames = new[] { "IKRoot", "IKMid", "IKEff" },
+                BindLocalTranslations = new[] { Vector3.Zero, new Vector3(0, 1, 0), new Vector3(0, 1, 0) },
+                BindLocalRotations = new[] { Quaternion.Identity, Quaternion.Identity, Quaternion.Identity },
+                BindLocalScales = new[] { Vector3.One, Vector3.One, Vector3.One },
+                InverseBindMatrices = new[]
+                {
+                    Matrix4x4.Identity,
+                    Matrix4x4.CreateTranslation(0, -1, 0),
+                    Matrix4x4.CreateTranslation(0, -2, 0),
+                },
+            };
+            var ikLocal = new JointLocalPose[3];
+            AnimationSampler.FillBindPose(ikSkel, ikLocal);
+            var ikWorlds = new Matrix4x4[3];
+            SkeletonPoseEvaluator.EvaluateComponentSpace(ikSkel, ikLocal, ikWorlds);
+            var ikTarget = new Vector3(0.9f, 1.0f, 0.0f);
+            var ikPole = new Vector3(0.2f, 0.5f, 0.0f);
+            if (!TwoBoneIK.Solve(ikSkel, ikWorlds, 0, 1, 2, ikTarget, ikPole, 1f)) anim03Ok = 0;
+            if (Vector3.Distance(ikTarget, ikWorlds[2].Translation) > 1e-3f) anim03Ok = 0;
+            if (MathF.Abs(Vector3.Distance(ikWorlds[0].Translation, ikWorlds[1].Translation) - 1f) > 1e-3f) anim03Ok = 0;
+            if (MathF.Abs(Vector3.Distance(ikWorlds[1].Translation, ikWorlds[2].Translation) - 1f) > 1e-3f) anim03Ok = 0;
+            if (!AllFinite(ikWorlds[0]) || !AllFinite(ikWorlds[1]) || !AllFinite(ikWorlds[2])) anim03Ok = 0;
+
+            // Unreachable target (0, 10, 0) must straighten along target direction without NaN/Inf.
+            var ikFarWorlds = new Matrix4x4[3];
+            SkeletonPoseEvaluator.EvaluateComponentSpace(ikSkel, ikLocal, ikFarWorlds);
+            if (!TwoBoneIK.Solve(ikSkel, ikFarWorlds, 0, 1, 2, new Vector3(0, 10, 0), new Vector3(1, 0, 0), 1f)) anim03Ok = 0;
+            if (!AllFinite(ikFarWorlds[0]) || !AllFinite(ikFarWorlds[1]) || !AllFinite(ikFarWorlds[2])) anim03Ok = 0;
+            Vector3 farDir = ikFarWorlds[2].Translation - ikFarWorlds[0].Translation;
+            if (farDir.Y < 1.99f || MathF.Abs(farDir.X) > 0.02f || MathF.Abs(farDir.Z) > 0.02f) anim03Ok = 0;
+
+            ikSkin = new Matrix4x4[3];
+            SkeletonPoseEvaluator.ComputeSkinMatricesFromComponentSpace(ikSkel, ikWorlds, ikSkin);
+        }
+
+        // 3) MontageSlot: code-first Attack montage with HitboxActive [0.1, 0.4], advance to 0.192s,
+        //    verify weight=1 + notify active, then interrupt with Hit montage -> immediate End.
+        {
+            var rotNeg90 = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -MathF.PI / 2f);
+            var montageClip = new AnimationClip
+            {
+                Duration = 0.6f,
+                Tracks = new[]
+                {
+                    new AnimationJointTrack
+                    {
+                        JointName = "Root", JointIndex = 0,
+                        RotationTimes = new[] { 0f, 0.6f },
+                        RotationValues = new[] { rotNeg90, rotNeg90 },
+                    },
+                },
+            };
+            var attackMontage = AnimMontage.CreateCodeFirst("Attack", montageClip, blendIn: 0f, blendOut: 0.1f);
+            attackMontage.AddSection("Attack1", 0f, 0.6f).AddNotifyState("HitboxActive", 0.1f, 0.4f);
+            var hitMontage = AnimMontage.CreateCodeFirst("Hit", montageClip, blendIn: 0f, blendOut: 0.1f);
+            int notifyActive = 0;
+            var slot = new MontageSlot("ActionSlot", skeleton);
+            slot.SetNotifyCallbacks(
+                name => { if (name == "HitboxActive") notifyActive++; },
+                (name, dt, progress) => { },
+                name => { if (name == "HitboxActive") notifyActive--; });
+            if (!slot.Play(attackMontage, "Attack1", 1f)) anim03Ok = 0;
+            for (int i = 0; i < 12; ++i) slot.Advance(0.016f); // 0.192s inside HitboxActive [0.1, 0.4)
+            if (notifyActive != 1) anim03Ok = 0;
+            if (MathF.Abs(slot.Weight - 1f) > 1e-3f) anim03Ok = 0;
+            var montageBase = new JointLocalPose[nJoints];
+            AnimationSampler.FillBindPose(skeleton, montageBase);
+            var montagePose = new JointLocalPose[nJoints];
+            slot.Evaluate(montageBase, montagePose);
+            var montageWorlds = new Matrix4x4[nJoints];
+            montageSlotSkin = new Matrix4x4[nJoints];
+            SkeletonPoseEvaluator.EvaluateComponentSpace(skeleton, montagePose, montageWorlds);
+            SkeletonPoseEvaluator.ComputeSkinMatricesFromComponentSpace(skeleton, montageWorlds, montageSlotSkin);
+            // Interrupt with hit montage: old HitboxActive.End must fire synchronously.
+            if (!slot.Play(hitMontage, null, 1f)) anim03Ok = 0;
+            if (notifyActive != 0) anim03Ok = 0;
+            slot.Dispose();
+        }
     }
 
     public bool Render(ViewportFrame frame)
@@ -388,12 +519,15 @@ internal sealed class AnimCheckPipeline : IViewportPipeline
         var modelFade = Matrix4x4.CreateTranslation(0.0f, 0.5f, 0f);
         var modelUnbound = Matrix4x4.CreateTranslation(-3.8f, -3.0f, 0f);
 
-        var subs = new List<SkinnedDrawSubmission>(144)
+        var subs = new List<SkinnedDrawSubmission>(147)
         {
             new SkinnedDrawSubmission("arm", mesh, modelBind, new Vector4(1f, 0.1f, 0.1f, 1f), instBind.SkinMatrices.ToArray()),
             new SkinnedDrawSubmission("arm", mesh, modelRot, new Vector4(0.1f, 1f, 0.1f, 1f), instRotated.SkinMatrices.ToArray()),
             new SkinnedDrawSubmission("arm", mesh, modelFade, new Vector4(1f, 1f, 0.1f, 1f), instCrossfade.SkinMatrices.ToArray()),
             new SkinnedDrawSubmission("arm", mesh, modelUnbound, new Vector4(0.1f, 1f, 1f, 1f), Array.Empty<Matrix4x4>()),
+            new SkinnedDrawSubmission("arm", mesh, Matrix4x4.CreateTranslation(-1.5f, -3.0f, 0f), new Vector4(1f, 0.1f, 1f, 1f), inertializerSkin ?? Array.Empty<Matrix4x4>()),
+            new SkinnedDrawSubmission("arm", mesh, Matrix4x4.CreateTranslation(1.0f, -2.8f, 0f), new Vector4(1f, 0.5f, 0.1f, 1f), ikSkin ?? Array.Empty<Matrix4x4>()),
+            new SkinnedDrawSubmission("arm", mesh, Matrix4x4.CreateTranslation(2.2f, -3.0f, 0f), new Vector4(1f, 1f, 1f, 1f), montageSlotSkin ?? Array.Empty<Matrix4x4>()),
         };
 
         // Frame 1 allocates initial 256-matrix palette; Frame 2+ adds 140 crowd instances (287 > 256)
@@ -442,9 +576,25 @@ internal sealed class AnimCheckPipeline : IViewportPipeline
             var pOld = Project(cpuOldTipWorld, vp, frame.Width, frame.Height);
             var pFade = Project(cpuFadeWorld, vp, frame.Width, frame.Height);
             var pUnbound = Project(cpuUnboundWorld, vp, frame.Width, frame.Height);
+
+            // ANIM-03: CPU oracle coordinates for Inertializer (magenta), TwoBoneIK (orange) & MontageSlot (white).
+            Vector3 cpuInertLocal = SkeletonPoseEvaluator.ComputeCpuReferenceSkinnedPosition(
+                new Vector3(0f, 2f, 0f), 1, 0, 0, 0, new Vector4(1, 0, 0, 0), inertializerSkin);
+            Vector3 cpuIkLocal = SkeletonPoseEvaluator.ComputeCpuReferenceSkinnedPosition(
+                new Vector3(0f, 2f, 0f), 1, 0, 0, 0, new Vector4(1, 0, 0, 0), ikSkin);
+            Vector3 cpuMontageLocal = SkeletonPoseEvaluator.ComputeCpuReferenceSkinnedPosition(
+                new Vector3(0f, 2f, 0f), 1, 0, 0, 0, new Vector4(1, 0, 0, 0), montageSlotSkin);
+            var modelInert = Matrix4x4.CreateTranslation(-1.5f, -3.0f, 0f);
+            var modelIk = Matrix4x4.CreateTranslation(1.0f, -2.8f, 0f);
+            var modelMontage = Matrix4x4.CreateTranslation(2.2f, -3.0f, 0f);
+            var pInert = Project(Vector3.Transform(cpuInertLocal, modelInert), vp, frame.Width, frame.Height);
+            var pIk = Project(Vector3.Transform(cpuIkLocal, modelIk), vp, frame.Width, frame.Height);
+            var pMontage = Project(Vector3.Transform(cpuMontageLocal, modelMontage), vp, frame.Width, frame.Height);
+
             Console.WriteLine(
                 $"SKIN_ORACLE bind=({pBind.X},{pBind.Y}) rot=({pRot.X},{pRot.Y}) old=({pOld.X},{pOld.Y}) " +
                 $"fade=({pFade.X},{pFade.Y}) unbound=({pUnbound.X},{pUnbound.Y}) " +
+                $"inert=({pInert.X},{pInert.Y}) ik=({pIk.X},{pIk.Y}) montage=({pMontage.X},{pMontage.Y}) anim03={anim03Ok} " +
                 $"extraSubmits={gpu.LastExtraUploadSubmissions} structAllocs={gpu.LastShaderStructAllocations} " +
                 $"paletteCap={gpu.SkinMatrixBufferCapacity} taskScopeUsed={taskScopeUsed} parallelExact={parallelExact}");
             Console.Out.Flush();
@@ -604,6 +754,7 @@ def main() -> int:
             assert "structAllocs=0" in oracle_line, f"[{backend}] Expected steady structAllocs=0: {oracle_line}"
             assert "taskScopeUsed=1" in oracle_line, f"[{backend}] Expected real ScriptTaskScope used: {oracle_line}"
             assert "parallelExact=1" in oracle_line, f"[{backend}] Expected serial vs ScriptTaskScope bit-exact: {oracle_line}"
+            assert "anim03=1" in oracle_line, f"[{backend}] Expected ANIM-03 Inertializer/TwoBoneIK/MontageSlot checks pass: {oracle_line}"
             palette_cap = int(oracle_line.split("paletteCap=")[1].split()[0])
             assert palette_cap >= 512, f"[{backend}] Expected 2x palette growth >=512, got {palette_cap}: {oracle_line}"
 
@@ -617,6 +768,9 @@ def main() -> int:
             ox, oy = parse_xy("old")
             fx, fy = parse_xy("fade")
             ux, uy = parse_xy("unbound")
+            inx, iny = parse_xy("inert")
+            kx, ky = parse_xy("ik")
+            mx, my = parse_xy("montage")
 
             def verify_oracle_png(png_path: Path, mode_label: str) -> str:
                 w, h, rgba = read_png_rgba(png_path)
@@ -625,6 +779,9 @@ def main() -> int:
                 r_old, g_old, b_old = sample_region_rgb(rgba, w, h, ox, oy)
                 r_fade, g_fade, b_fade = sample_region_rgb(rgba, w, h, fx, fy)
                 r_unb, g_unb, b_unb = sample_region_rgb(rgba, w, h, ux, uy)
+                r_in, g_in, b_in = sample_region_rgb(rgba, w, h, inx, iny)
+                r_ik, g_ik, b_ik = sample_region_rgb(rgba, w, h, kx, ky)
+                r_mt, g_mt, b_mt = sample_region_rgb(rgba, w, h, mx, my)
 
                 assert r_bind > g_bind + 60 and r_bind > b_bind + 40, (
                     f"[{backend}:{mode_label}] bind({bx},{by}) expected RED, got RGB=({r_bind:.1f},{g_bind:.1f},{b_bind:.1f})"
@@ -641,12 +798,24 @@ def main() -> int:
                 assert g_unb > r_unb + 50 and b_unb > r_unb + 50, (
                     f"[{backend}:{mode_label}] unbound({ux},{uy}) expected CYAN bind-pose fallback, got RGB=({r_unb:.1f},{g_unb:.1f},{b_unb:.1f})"
                 )
+                assert r_in > g_in + 60 and b_in > g_in + 60 and b_in > 100, (
+                    f"[{backend}:{mode_label}] inert({inx},{iny}) expected MAGENTA inertialized pose, got RGB=({r_in:.1f},{g_in:.1f},{b_in:.1f})"
+                )
+                assert r_ik > b_ik + 80 and g_ik > b_ik + 30 and r_ik > g_ik + 25, (
+                    f"[{backend}:{mode_label}] ik({kx},{ky}) expected ORANGE TwoBoneIK pose, got RGB=({r_ik:.1f},{g_ik:.1f},{b_ik:.1f})"
+                )
+                assert r_mt > 120 and g_mt > 120 and b_mt > 130, (
+                    f"[{backend}:{mode_label}] montage({mx},{my}) expected WHITE MontageSlot pose, got RGB=({r_mt:.1f},{g_mt:.1f},{b_mt:.1f})"
+                )
                 return (
                     f"bind=RGB({r_bind:.0f},{g_bind:.0f},{b_bind:.0f}) "
                     f"rot=RGB({r_rot:.0f},{g_rot:.0f},{b_rot:.0f}) "
                     f"fade=RGB({r_fade:.0f},{g_fade:.0f},{b_fade:.0f}) "
                     f"unbound=RGB({r_unb:.0f},{g_unb:.0f},{b_unb:.0f}) "
-                    f"old=RGB({r_old:.0f},{g_old:.0f},{b_old:.0f})"
+                    f"old=RGB({r_old:.0f},{g_old:.0f},{b_old:.0f}) "
+                    f"inert=RGB({r_in:.0f},{g_in:.0f},{b_in:.0f}) "
+                    f"ik=RGB({r_ik:.0f},{g_ik:.0f},{b_ik:.0f}) "
+                    f"montage=RGB({r_mt:.0f},{g_mt:.0f},{b_mt:.0f})"
                 )
 
             headless_summary = verify_oracle_png(shot_path, "headless")

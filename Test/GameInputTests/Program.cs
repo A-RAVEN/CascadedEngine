@@ -190,6 +190,10 @@ internal static class Program
         // ANIM-02: Step/Linear/CubicSpline, crossfade, loop boundary, FK/socket, ScriptTaskScope.ParallelFor & Preview override
         SkeletalAnimationTests.Run();
 
+        // ANIM-03: declarative FSM, BlendSpace1D sync markers, AvatarMask/PoseOps, Montage/NotifyState must-End,
+        // Inertializer quintic decay, TwoBoneIK/LookAt, zero-alloc pipeline runtime & anim.inspect JSON/Mermaid
+        AnimPipelineTests.Run();
+
         Console.WriteLine("PASS: windowless source, two scripts, short press, snapshot retention, target switch, 5-action input, standalone nav, split-root authoring, editor async export, project manager store, auto-reimport, undo/redo, entity behaviors, asset thumbnails and ED-09 level authoring");
     }
 

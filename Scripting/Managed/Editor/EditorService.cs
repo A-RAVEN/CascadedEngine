@@ -18,6 +18,7 @@ using System.Linq;
 using System.Net;
 using System.Net.WebSockets;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Scripting.Generated.Bindings.Cawindow;
@@ -104,6 +105,8 @@ namespace Scripting.Managed.Editor
         private static int s_state;
         private static bool s_started;
         private static int s_port;
+        /// <summary>当前监听端口（未启动时为 0）；供编辑器只读拓扑页入口拼 URL。</summary>
+        internal static int ListeningPort => s_port;
         private static int s_panelWidth;
         private static int s_dockHeight;
         private static int s_tick;
@@ -1296,6 +1299,13 @@ namespace Scripting.Managed.Editor
                     return;
                 }
 
+                if (command.Name == "anim-inspect")
+                {
+                    // ANIM-03 US4：只读动画拓扑自省（非对象作用域），主线程分发到 CLI 只读命令 anim.inspect。
+                    ExecuteAnimInspect(client, command);
+                    return;
+                }
+
                 if (command.Name == "ui-screenshot" || command.Name == "ui-action" || command.Name == "ui-query")
                 {
                     // agent 三命令（editor-agent-control 1.1 / PROTOCOL.md 2.8）：门控关时零原生调用直接拒。
@@ -1676,6 +1686,35 @@ namespace Scripting.Managed.Editor
             var db = Host.GameAssets();
             if (db == null || !db.Registry.HasResource(relativePath)) return;
             db.Load(relativePath);
+        }
+
+        private static void ExecuteAnimInspect(EditorClient client, EditorCommand command)
+        {
+            try
+            {
+                Scripting.Managed.Commands.AnimInspectCommand.Register();
+                var sb = new StringBuilder();
+                sb.Append('{');
+                bool first = true;
+                if (!string.IsNullOrEmpty(command.AnimEntityId))
+                {
+                    sb.Append("\"entityId\":");
+                    sb.Append(JsonSerializer.Serialize(command.AnimEntityId));
+                    first = false;
+                }
+                if (!first) sb.Append(',');
+                sb.Append("\"format\":");
+                sb.Append(JsonSerializer.Serialize(string.IsNullOrEmpty(command.AnimFormat) ? "json" : command.AnimFormat));
+                sb.Append('}');
+                EngineCommandResult result = EngineCommands.Execute(
+                    Scripting.Managed.Commands.AnimInspectCommand.CommandName, sb.ToString());
+                Enqueue(client, EditorProtocol.BuildAnimInspectResult(
+                    command.RequestId, result.Ok, result.ResultJson, result.ErrorCode, result.ErrorMessage));
+            }
+            catch (Exception ex)
+            {
+                Enqueue(client, EditorProtocol.BuildError(command.RequestId, "E_ANIM_INSPECT", ex.Message));
+            }
         }
 
         private static void ExecuteListAssets(EditorClient client, EditorCommand command)
