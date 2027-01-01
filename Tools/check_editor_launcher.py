@@ -1161,6 +1161,7 @@ def wait_scene_rt_sync(
     timeout_s: float = 1.0,
     min_client_w: int | None = None,
     max_client_w: int | None = None,
+    min_sv_w: float | None = None,
 ) -> tuple[dict, dict, float]:
     t0 = time.monotonic()
     last_cpp, last_shell = {}, {}
@@ -1173,6 +1174,7 @@ def wait_scene_rt_sync(
             size_ok = (
                 (min_client_w is None or client_sz[0] >= min_client_w)
                 and (max_client_w is None or client_sz[0] <= max_client_w)
+                and (min_sv_w is None or sv_rect[2] >= min_sv_w)
             )
             rt_matches = abs(rt_sz[0] - round(sv_rect[2])) <= 2 and abs(rt_sz[1] - round(sv_rect[3])) <= 2
             if size_ok and rt_matches:
@@ -1311,7 +1313,7 @@ def run_interactive_backend(
 
         # 2. Maximize -> <= 1.0s RT/layout sync + GPU screenshot
         drv.window_state("maximize")
-        cpp_max, shell_max, max_elapsed = wait_scene_rt_sync(ws, timeout_s=1.0, min_client_w=init_client[0] + 100)
+        cpp_max, shell_max, max_elapsed = wait_scene_rt_sync(ws, timeout_s=1.0, min_client_w=init_client[0] + 100, min_sv_w=sv_rect[2] + 50)
         max_img = capture_editor_screenshot(ws, shots_dir / "02_maximized.png")
         max_sv = parse_rect(str(shell_max["shell_rect_sceneview"]))
         require(max_sv is not None and max_sv[2] > sv_rect[2] + 50, f"SceneView did not expand on maximize: {sv_rect} -> {max_sv}")

@@ -2080,6 +2080,28 @@ namespace imgui_display
 			monitor.DpiScale = monitorHandle.m_DPIScale;
 			platform_io.Monitors.push_back(monitor);
 		}
+		if (platform_io.Monitors.empty())
+		{
+			ImGuiPlatformMonitor fallback;
+			int wx = 0, wy = 0, ww = 1280, wh = 720;
+			if (ImGuiViewport* mainVp = ImGui::GetMainViewport())
+			{
+				if (auto* vpData = static_cast<IMGUIViewportContext*>(mainVp->PlatformUserData);
+				    vpData != nullptr && vpData->pWindowHandle)
+				{
+					vpData->pWindowHandle->GetWindowPos(wx, wy);
+					vpData->pWindowHandle->GetWindowSize(ww, wh);
+				}
+			}
+			if (ww <= 0) ww = 1280;
+			if (wh <= 0) wh = 720;
+			fallback.MainPos = ImVec2(static_cast<float>(wx), static_cast<float>(wy));
+			fallback.MainSize = ImVec2(static_cast<float>(ww), static_cast<float>(wh));
+			fallback.WorkPos = fallback.MainPos;
+			fallback.WorkSize = fallback.MainSize;
+			fallback.DpiScale = 1.0f;
+			platform_io.Monitors.push_back(fallback);
+		}
 	}
 
 	void IMGUIContext::PrepareSingleViewGUIResources(ImGuiViewport* viewPort, GPUGraph* renderGraph)

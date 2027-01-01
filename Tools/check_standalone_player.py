@@ -894,6 +894,8 @@ def run_interactive_backend(build_dir: Path, backend: str, shots_dir: Path, inpu
             require(img0 is not None, f"CascadedPlayer ({backend}) never presented a non-blank frame within 15s")
             if not is_bg:
                 require(user32.GetForegroundWindow() == hwnd, f"Could not bring CascadedPlayer ({backend}) to foreground")
+                time.sleep(0.35)
+                img0 = capture_frame(shots_dir / "01_initial.png")
 
             # 1. Baseline 3D + HUD frame
             w0, h0, _ = img0

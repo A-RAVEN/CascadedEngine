@@ -26,6 +26,7 @@ namespace imgui_dynamic_cjk_test
 		constexpr int kH = 160;
 		auto mainWin = windowSystem->NewWindow(kW, kH, "ImGui Dynamic CJK Test", false).lock();
 		Require(bool(mainWin), "failed to create hidden window");
+		windowSystem->UpdateSystem();
 
 		auto initGraph = castl::make_shared<GPUGraph>();
 		imgui->Initialize(ctx.editorConfigPath, mainWin, initGraph.get(), uiShader);
