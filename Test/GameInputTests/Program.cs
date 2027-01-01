@@ -187,6 +187,9 @@ internal static class Program
         // ANIM-01: decoupled glTF 2.0/OBJ IR pipeline, CAMH v2, CASK, CAAN, 1:N manifest, rename/delete, drop & adversarial
         ModelImportPipelineTests.Run();
 
+        // RENDER-01: PBR material codec, directional light/binding components, shadow projection math & PKG-02 prune closure
+        ForwardPbrTests.Run();
+
         // ANIM-02: Step/Linear/CubicSpline, crossfade, loop boundary, FK/socket, ScriptTaskScope.ParallelFor & Preview override
         SkeletalAnimationTests.Run();
 

@@ -491,7 +491,7 @@ namespace Scripting.Managed.Assets.Importers
                 float nLen = n.Length();
                 n = nLen > 1e-6f ? n / nLen : Vector3.UnitY;
                 Vector2 uv = i < src.TexCoords0.Length ? src.TexCoords0[i] : Vector2.Zero;
-                Vector4 tan = i < src.Tangents.Length ? src.Tangents[i] : new Vector4(1, 0, 0, 1);
+                Vector4 tan = i < src.Tangents.Length ? src.Tangents[i] : new Vector4(1, 0, 0, 0);
 
                 // v1 compatible stream (24B: pos + color)
                 int v1Off = i * (int)Mesh.VertexStride;

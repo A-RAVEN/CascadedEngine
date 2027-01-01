@@ -36,7 +36,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ENGINE_VERSION = "0.1.0"
-SUPPORTED_PACKAGES = ("Math3D", "Jolt", "Audio", "RuntimeUI", "Animation")
+SUPPORTED_PACKAGES = ("Math3D", "Jolt", "Audio", "RuntimeUI", "Animation", "Rendering")
 
 SKIP_BIN_PREFIXES = (
     "gamescripts.",
@@ -210,6 +210,10 @@ def audit_sdk(sdk_root: Path) -> list[str]:
         "sdk/packages/RuntimeUI/resources/Shaders/RuntimeUi.slang",
         "sdk/packages/Animation/Cascaded.Animation.dll",
         "sdk/packages/Animation/resources/Shaders/SkinnedLit.slang",
+        "sdk/packages/Rendering/Cascaded.Rendering.dll",
+        "sdk/packages/Rendering/resources/Shaders/ForwardPbr.slang",
+        "sdk/packages/Rendering/resources/Shaders/PbrCommon.hslang",
+        "sdk/packages/Rendering/resources/Shaders/ShadowDepth.slang",
         "sdk/docs/SDK-Quickstart.md",
         "sdk/docs/project-rendering.md",
         "sdk/docs/RuntimeUI.md",
@@ -339,7 +343,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         shutil.copy2(gen_out / "Cascaded.AssetGenerator.dll", managed_out / "Cascaded.AssetGenerator.dll")
 
-        # 5. Stage sdk/packages/{Math3D,Jolt,Audio,RuntimeUI}/
+        # 5. Stage sdk/packages/{Math3D,Jolt,Audio,RuntimeUI,Animation,Rendering}/
         for pkg in SUPPORTED_PACKAGES:
             pkg_csproj = REPO_ROOT / "Packages" / pkg / f"Cascaded.{pkg}.csproj"
             pkg_stage = tmp_dir / f"pkg-{pkg}"

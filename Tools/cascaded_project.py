@@ -65,6 +65,7 @@ CANONICAL_PACKAGES = {
     "audio": "Audio",
     "runtimeui": "RuntimeUI",
     "animation": "Animation",
+    "rendering": "Rendering",
 }
 TEMPLATE_DEFAULT_PACKAGES = {
     "empty": [],
@@ -1277,7 +1278,7 @@ def main(argv: list[str] | None = None) -> int:
         "--packages",
         action="append",
         default=None,
-        help="Optional package names (repeatable or comma/semicolon-separated: Math3D,Jolt,Audio,RuntimeUI,Animation)",
+        help="Optional package names (repeatable or comma/semicolon-separated: Math3D,Jolt,Audio,RuntimeUI,Animation,Rendering)",
     )
     p_new.add_argument("--engine-sdk", default=None, help="Explicit Engine SDK directory")
     p_new.add_argument("--force", action="store_true", help="Allow writing into a non-empty directory")
