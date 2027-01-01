@@ -13,7 +13,8 @@
         "Name": "Dodge",
         "StartTime": 0.0,
         "EndTime": 0.45,
-        "RateScale": 1.0
+        "RateScale": 1.0,
+        "Clip": null
       }
     ],
     "NotifyStates": [

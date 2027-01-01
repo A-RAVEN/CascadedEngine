@@ -621,12 +621,12 @@ def write_authored_assets(sample_dir: Path, entries: list[dict]) -> dict:
     montages = ca / "Animations"
     write_json(montages / "AttackLight.montage", montage_doc(
         "AttackLight", "AttackLight",
-        [{"Name": "Attack", "StartTime": 0.0, "EndTime": 0.6, "RateScale": 1.0}],
+        [{"Name": "Attack", "StartTime": 0.0, "EndTime": 0.6, "RateScale": 1.0, "Clip": None}],
         [{"Name": "HitboxActive", "StartTime": 0.12, "EndTime": 0.35}],
         0.05, 0.12))
     write_json(montages / "Dodge.montage", montage_doc(
         "Dodge", "Dodge",
-        [{"Name": "Dodge", "StartTime": 0.0, "EndTime": 0.45, "RateScale": 1.0}],
+        [{"Name": "Dodge", "StartTime": 0.0, "EndTime": 0.45, "RateScale": 1.0, "Clip": None}],
         [{"Name": "Invulnerable", "StartTime": 0.05, "EndTime": 0.30}],
         0.04, 0.10))
 
