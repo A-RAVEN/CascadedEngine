@@ -13,4 +13,4 @@
 ## 3. Before/After Verification, Backlog Closure & Gates
 
 - [x] 3.1 [US1-2] 使用同一 `Tools/check_editor_frame_pacing.py` 在优化后复跑全部三组对照（Vulkan & D3D12），确认稳态引擎侧 `>= 100 ms` 长帧为 `0`、冷启动与 P95/P99/Max 明确改善，将完整前后对比与最慢帧时间线摘要写入 `evidence/verification.md`。
-- [ ] 3.2 [US1-2] 前台执行双配置 `python build.py --config RelWithDebInfo` 与 `Debug`（验证绑定锁 0 变更、0 问题），运行全套回归门禁（`check_interface_encapsulation.py` 双配置、`check_gpu_timing.py`、`check_project_manager.py`、`check_standalone_player.py`、`check_external_project.py`、`test_command_bus_cli.py`、`GameInputTests`、`check_editor_launcher.py` 静默 + 后台 `--interactive` + 显式 `--interactive --input-mode foreground` 真实桌面门禁），将 `docs/backlog.md` 中 `[2026-12-17]` 长帧条目移入已解决记录。
+- [x] 3.2 [US1-2] 前台执行双配置 `python build.py --config RelWithDebInfo` 与 `Debug`（验证绑定锁 0 变更、0 问题），运行全套回归门禁（`check_interface_encapsulation.py` 双配置、`check_gpu_timing.py`、`check_project_manager.py`、`check_standalone_player.py`、`check_external_project.py`、`test_command_bus_cli.py`、`GameInputTests`、`check_editor_launcher.py` 静默 + 后台 `--interactive` + 显式 `--interactive --input-mode foreground` 真实桌面门禁），将 `docs/backlog.md` 中 `[2026-12-17]` 长帧条目移入已解决记录。

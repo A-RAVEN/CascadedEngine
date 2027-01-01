@@ -15,4 +15,4 @@
 
 - [x] 3.1 [US5] 在 `Scripting.Editor.dll` Inspector 支持 `SkinnedMeshRenderer`/`Animator` `AssetRef<T>` 字段展示与 `ANIM-01` 展开子资产拖放绑定，并实现非破坏性剪辑预览（播放/暂停/时间轴 Scrub，不污染 `.scene` 脏状态与存盘）。
 - [x] 3.2 [US1-5] 新增 CPU 单元测试（`SkeletalAnimationTests`：三种插值解析真值含 `Step` 边界与 `CubicSpline` 切线 $\Delta t$、跨半球最短路径 `Slerp`、Crossfade + 绑定态回退、跨循环事件、非对称两级骨骼挂点、多角色 `ScriptTaskScope.ParallelFor` vs 串行逐比特一致）及 Vulkan/D3D12 双后端 GPU 蒙皮离屏像素回归（对照 CPU 参考蒙皮验证绑定态/关键帧/淡入中点/多实例独立姿势 + 零额外提交计数 + Validation 0 errors）。
-- [ ] 3.3 [US5] 端到端验证含骨骼动画工程经 `Tools/export_standalone.py --prune-assets` 导出后在 `CascadedPlayer.exe`（Vulkan + D3D12 + `--background-input`）正常渲染且零 `.glb` 残留，确认无动画工程零 `Cascaded.Animation.dll` 泄漏；完成双配置构建（验证绑定锁 0 变更）、全套静默 + 后台 `--interactive` + 显式 `--input-mode foreground` 门禁与双独立复审后归档。
+- [x] 3.3 [US5] 端到端验证含骨骼动画工程经 `Tools/export_standalone.py --prune-assets` 导出后在 `CascadedPlayer.exe`（Vulkan + D3D12 + `--background-input`）正常渲染且零 `.glb` 残留，确认无动画工程零 `Cascaded.Animation.dll` 泄漏；完成双配置构建（验证绑定锁 0 变更）、全套静默 + 后台 `--interactive` + 显式 `--input-mode foreground` 门禁与双独立复审后归档。

@@ -782,7 +782,7 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | P6 | [`2027-01-01-add-editor-engine-stats-monitor`](../openspec/changes/archive/2027-01-01-add-editor-engine-stats-monitor/evidence/verification.md) | 已归档（2027-01-01） | 零外部浏览器弹窗、零耦合 `CascadedPlayer` 的编辑器内原生实时「性能监视器」（8 个零领域耦合 `IImGui` 原语、300 帧聚合+CSV 均耗 `0.0783 ms`、真实 `EntityBehavior` 归因与点击行直选并聚焦 Inspector、显存 `disabled`/`ok` 诚实回报、`monitor.*` 命令、普通 `ExecuteGraph` 零计时污染）；双配置构建、双独立复审与双后端零抢焦点交互门禁（13/13 + 13/13 及 `12/13/14` 截图目视核验）全绿。 |
 | UI-PERF | [`2027-01-01-optimize-runtime-ui-gpu-renderer`](../openspec/changes/archive/2027-01-01-optimize-runtime-ui-gpu-renderer/evidence/verification.md) | 已归档（2027-01-01） | 零 C++ 锁变更重构 `RuntimeUiGpuRenderer.cs` 并同步升级两处 `RuntimeUi.slang`；220+ 动态控件双配置双后端压测稳态 `draws=222, batches=1, extraUploads=0, shaderStructAllocs=0`、负坐标 `Scissor` 与屏外剔除像素断言通过、Vulkan/D3D12 全部 6 帧 `max_diff=0`；`check_standalone_player.py`、`check_external_project.py`（10/10 含 `7e`）、双独立复审与双后端交互门禁全绿。 |
 
-#### 已立项（批次 G：编辑器百毫秒长帧治理、播放器后台交互通道与动态 CJK 字形图集）
+#### 已归档（批次 G：编辑器百毫秒长帧治理、播放器后台交互通道与动态 CJK 字形图集）
 
 > **背景与架构裁定（2027-01-01）**：
 > 在切入动画管线之前，先用刚落地的 `P4/P5/P6` 性能工具链与零抢焦点后台通道集中收口三项长期底座挂账（零 `CA_BIND()` 绑定锁变更）：
@@ -791,10 +791,10 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
-| PERF-01 | [`diagnose-and-fix-editor-long-frames`](../openspec/changes/diagnose-and-fix-editor-long-frames/tasks.md) | P6、CLI-01（已立项） | 零抢焦点 `Tools/check_editor_frame_pacing.py` 三组对照基线与优化前后量化对比；稳态窗口（跳过前 60 帧）引擎侧 `>=100 ms` 长帧归零、冷启动与 P95/P99/Max 明确改善；双配置构建、全套静默与后台交互门禁零回归并关闭 `backlog` 长帧挂账。 |
-| ED-11 | [`unify-background-interactive-and-dynamic-cjk`](../openspec/changes/unify-background-interactive-and-dynamic-cjk/tasks.md) | CLI-01（可与 PERF-01 顺序/并行，已立项） | `CascadedPlayer.exe` 显式门控 `--no-activate`/`--background-input` + `player.screenshot` 与 `check_standalone_player.py --interactive` 双后端零抢焦点通过（`release` 零暴露不变）；`WindowSystem` 后台隔离回归测试；`IMGUIContext` 动态按需 CJK 图集重建与双后端 `TestImGuiDynamicCjk`（生僻字 `饕餮鎏` 像素非 `?`/非白块）通过并关闭 `backlog` 字形挂账。 |
+| PERF-01 | [`2027-01-01-diagnose-and-fix-editor-long-frames`](../openspec/changes/archive/2027-01-01-diagnose-and-fix-editor-long-frames/evidence/verification.md) | 已归档（2027-01-01） | 零抢焦点 `Tools/check_editor_frame_pacing.py` 7 场景 × 30s 稳态对照与 128 MiB 无损 CAPF 归因；落地 `.shlib` 元数据缓存（`Editor.ServiceEvents` P95 `15–17 ms → 0.059–0.089 ms`）、`CefPanelHost.WriteBlock` 无读数早退与 `SandboxRenderer` 网格/参数缓存+动态缓冲差量跳过+同图合并上传（`Editor.RenderDocument` `5.10 → 0.96–1.36 ms/f`）；全部 7 场景稳态 `>50 ms = 0`、`>=100 ms = 0`、`focus_stolen = 0`；双配置构建、双复审与双门禁全绿并已移入 `backlog` 已解决记录。 |
+| ED-11 | [`2027-01-01-unify-background-interactive-and-dynamic-cjk`](../openspec/changes/archive/2027-01-01-unify-background-interactive-and-dynamic-cjk/evidence/verification.md) | 已归档（2027-01-01） | `CascadedPlayer.exe` 显式门控 `--no-activate`/`--background-input` + `player.screenshot`（`release` 零管道暴露真值表全项通过）与 `check_standalone_player.py --interactive`（默认后台 0 抢焦点 + 显式 `--input-mode foreground`）双后端全绿；`TestWindowBackgroundIsolation`（含 `GetKeyTransitionCount`、隔离态拒 OS 干扰与解除恢复）双配置通过；`IMGUIContext` 按需动态 CJK 字形图集与双后端/双配置 `TestImGuiDynamicCjk`（`饕餮鎏` 像素非 `?`/非白块、稳态 0 重建）全绿并已移入 `backlog` 已解决记录。 |
 
-#### 已立项（批次 H：前后端分离模型/动画导入管线、1:N 子资产与双后端 GPU 蒙皮）
+#### 已归档（批次 H：前后端分离模型/动画导入管线、1:N 子资产与双后端 GPU 蒙皮）
 
 > **背景与架构裁定（2027-01-01）**：
 > 紧接批次 G 推进骨骼动画与现代 3D 模型资产闭环，采用 **前后端彻底分离** 与 **纯托管可选包** 路线（全程零 C++ `CA_BIND()` 绑定锁变更）：
@@ -803,8 +803,8 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
-| ANIM-01 | [`add-gltf-import-and-skeletal-assets`](../openspec/changes/add-gltf-import-and-skeletal-assets/tasks.md) | ASSET-06、ED-11（已立项） | `IModelFormatParser → ImportedSceneIR → ModelAssetCompiler` 前后端解耦（`.obj` 薄前端零回归 + 纯 C# `.gltf`/`.glb` 静态/骨骼/纯动作三形态与外部 `.bin`/贴图依赖失效）；严守 `.scene`/`.mat` 禁令；`CAMH` v2（分离位置流/Submesh 标志/24B `SkinStream`）+ `CASK`（`.skel`）+ `CAAN`（`.anim`）与 `AssetRef`/`ReferenceFields` 二进制校验；全链（C#/Python）`1:N` 稳定 GUID、`I2` 剪辑差集清理与 `targetSkeletonGuid` 重映射；资产浏览器默认折叠/展开拖放/搜索/Extract 副本与 `PKG-02` 单剪辑粒度裁剪（零绑定锁变更）。 |
-| ANIM-02 | [`add-skeletal-animation-and-gpu-skinning`](../openspec/changes/add-skeletal-animation-and-gpu-skinning/tasks.md) | ANIM-01（已立项） | 可选包 `Packages/Animation`（`Cascaded.Animation.dll`，接入 `stage_engine_sdk.py` & `cascaded_project.py`、零绑定锁变更与 `PKG-03` 可裁剪）；`AssetRef<T>` 双写引用、`Step`/`Linear`/`CubicSpline` 采样、Crossfade、跨循环事件、骨骼挂点与 `ScriptTaskScope.ParallelFor` 多核拓扑 FK；单 `StructuredBuffer` 同图合并上传（0 额外同步提交）与双后端 `SkinnedLit.slang` GPU 蒙皮（`eR32_UInt` 打包解包、CPU 参考真值 + Vulkan/D3D12 像素一致）；Inspector 非破坏性预览与 `CascadedPlayer.exe` 独立发布动画渲染验证。 |
+| ANIM-01 | [`2027-01-01-add-gltf-import-and-skeletal-assets`](../openspec/changes/archive/2027-01-01-add-gltf-import-and-skeletal-assets/evidence/verification.md) | 已归档（2027-01-01） | `IModelFormatParser → ImportedSceneIR → ModelAssetCompiler` 前后端解耦（`.obj` 薄前端零回归 + 纯 C# `.gltf`/`.glb` 静态/骨骼/纯动作三形态与外部 `.bin`/贴图依赖失效）；严守 `.scene`/`.mat` 禁令；`CAMH` v2（分离位置流/Submesh 标志/24B `SkinStream`）+ `CASK`（`.skel`）+ `CAAN`（`.anim`）与 `AssetRef`/`ReferenceFields` 二进制校验；全链（C#/Python）`1:N` 稳定 GUID、重命名迁移与整源/差集 `I2` 清理及 `targetSkeletonGuid` 重映射；资产浏览器默认折叠/展开拖放/搜索/`importSettings`/Extract 副本与 `PKG-02` 单剪辑粒度裁剪；`GameInputTests`（8 套）与 `check_external_project.py`（10/10）、双复审与双门禁全绿（零绑定锁变更）。 |
+| ANIM-02 | [`2027-01-01-add-skeletal-animation-and-gpu-skinning`](../openspec/changes/archive/2027-01-01-add-skeletal-animation-and-gpu-skinning/evidence/verification.md) | 已归档（2027-01-01） | 可选包 `Packages/Animation`（`Cascaded.Animation.dll`，接入 `stage_engine_sdk.py` & `cascaded_project.py`、零绑定锁变更与 `PKG-03` 零泄漏）；`AssetRef<T>` 双写引用、`Step`/`Linear`/`CubicSpline` 采样、Crossfade、跨循环 0 B 分配边界事件、骨骼挂点与真实 `ScriptTaskScope.ParallelFor` 多核拓扑 FK；单 `StructuredBuffer` 动态 2× 扩容（`256 → 512`）同图合并上传（`extraSubmits=0, structAllocs=0`）与双后端 `SkinnedLit.slang` GPU 蒙皮（`bind`/`rot`/`fade`/`unbound`/`old` 像素级双后端一致）；非破坏性 Inspector `SliderFloat` + `ViewportFrame.AnimationPreview` 预览与 `CascadedPlayer.exe`（`--headless` + `--background-input`）双配置双复审全绿。 |
 
 #### 后续候选 change
 

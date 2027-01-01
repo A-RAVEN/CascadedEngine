@@ -12,4 +12,4 @@
 
 ## 3. Dual-Config Build, Encapsulation & Full Dual-Gate Verification
 
-- [ ] 3.1 [US1-2] 前台执行双配置 `python build.py --config RelWithDebInfo` 与 `Debug`（验证绑定锁 0 变更、0 问题），运行双配置 `check_interface_encapsulation.py`、`GPUBackendTester` 双后端 `TestImGuiDynamicCjk` & `TestImGuiBinding`、`check_project_manager.py`、`test_command_bus_cli.py`、`check_standalone_player.py`（静默 + 双后端后台 `--interactive` + 显式 `--input-mode foreground`）、`check_external_project.py` 与 `check_editor_launcher.py`（静默 + 后台 `--interactive` + 显式 `--input-mode foreground`），整理证据后归档。
+- [x] 3.1 [US1-2] 前台执行双配置 `python build.py --config RelWithDebInfo` 与 `Debug`（验证绑定锁 0 变更、0 问题），运行双配置 `check_interface_encapsulation.py`、`GPUBackendTester` 双后端 `TestImGuiDynamicCjk` & `TestImGuiBinding`、`check_project_manager.py`、`test_command_bus_cli.py`、`check_standalone_player.py`（静默 + 双后端后台 `--interactive` + 显式 `--input-mode foreground`）、`check_external_project.py` 与 `check_editor_launcher.py`（静默 + 后台 `--interactive` + 显式 `--input-mode foreground`），整理证据后归档。
