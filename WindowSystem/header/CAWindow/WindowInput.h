@@ -59,6 +59,9 @@ namespace cawindow
 	{
 	public:
 		virtual void QueueInput(WindowEvent event) = 0;
+		// Isolates this window from OS platform input/focus callbacks and polls routed synthetic state instead.
+		virtual void SetSyntheticInputIsolated(bool enabled) = 0;
+		virtual bool IsSyntheticInputIsolated() const = 0;
 		WindowInputSink* inputSink{};
 		uint64_t textEpoch{};
 	protected:

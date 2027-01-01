@@ -20,6 +20,8 @@ namespace cawindow
 		castl::weak_ptr<IWindow> NewWindow(int width, int height, castl::string_view const& windowName, bool visible, bool focused, bool decorate, bool floating) override;
 		int GetWindowCount() const override;
 		castl::weak_ptr<IWindow> GetWindow(int index) const override;
+		void SetNoActivateMode(bool enabled) override { m_NoActivateMode = enabled; }
+		bool IsNoActivateMode() const override { return m_NoActivateMode; }
 		int GetMonitorCount() const override;
 		void UpdateSystem() override;
 		MonitorInfo GetMonitor(int monitorID) const override;
@@ -44,6 +46,7 @@ namespace cawindow
 #endif
 		castl::vector<MonitorInfo> m_Monitors;
 		castl::vector<castl::shared_ptr<IWindow>> m_Windows;
+		bool m_NoActivateMode = false;
 	public:
 		castl::function<void(IWindow*, bool)> 					m_WindowFocusCallback = nullptr;
 		castl::function<void(IWindow*, bool)> 					m_CursorEnterCallback = nullptr;

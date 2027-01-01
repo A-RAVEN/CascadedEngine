@@ -11,6 +11,8 @@
 #include <DebugUtils.h>
 #include <CAResource/ResourceImportingSystem.h>
 #include <CAResource/ResourceManagingSystem.h>
+#include <CAWindow/IWindowEnumeration.h>
+#include <CAWindow/WindowInput.h>
 #include <CAWindow/WindowSystem.h>
 #include <CRenderBackend.h>
 #include <GPUGraph.h>
@@ -425,6 +427,8 @@ struct EditorOptions
 	bool importArtifacts = false;
 	bool pushCache = false;
 	bool noCommandPipe = false;
+	bool noActivate = false;
+	bool backgroundInput = false;
 	std::vector<std::string> execCommands;
 	bool help = false;
 };
@@ -445,6 +449,8 @@ void PrintUsage(std::ostream& out)
 		<< "  --headless <frames>     Run N frames with hidden window and exit cleanly (for CI/smoke)\n"
 		<< "  --exec \"<cmd>\"          Queue an engine command to execute once editor initializes (repeatable)\n"
 		<< "  --no-command-pipe       Disable the local Named Pipe JSON-RPC server for this editor session\n"
+		<< "  --no-activate           Open visible windows in the background without stealing OS foreground focus\n"
+		<< "  --background-input      Enable isolated background input channel via CommandBus (implies --no-activate)\n"
 		<< "  --help                  Print this help message and exit\n";
 }
 
@@ -555,6 +561,15 @@ bool ParseArgs(std::vector<std::string> const& args, EditorOptions& opt, std::st
 		else if (arg == "--no-command-pipe")
 		{
 			opt.noCommandPipe = true;
+		}
+		else if (arg == "--no-activate")
+		{
+			opt.noActivate = true;
+		}
+		else if (arg == "--background-input")
+		{
+			opt.backgroundInput = true;
+			opt.noActivate = true;
 		}
 		else
 		{
@@ -1925,10 +1940,15 @@ int main(int argc, char** argv)
 		}
 
 		bool const showWindow = (opt.headlessFrames == 0);
+		if (opt.noActivate || opt.backgroundInput)
+		{
+			if (auto* winEnum = dynamic_cast<cawindow::IWindowEnumeration*>(pWindowSystem))
+				winEnum->SetNoActivateMode(true);
+		}
 		std::string const title = opt.projectManager
 			? ("CascadedEditor - Project Manager [" + opt.backend + "]")
 			: ("CascadedEditor - " + PathToUtf8(projectRoot.filename()) + " [" + opt.backend + "]");
-		auto weakWin = pWindowSystem->NewWindow(opt.width, opt.height, title, showWindow, showWindow);
+		auto weakWin = pWindowSystem->NewWindow(opt.width, opt.height, title, showWindow, showWindow && !opt.noActivate);
 		auto window = weakWin.lock();
 		if (!window)
 		{
@@ -2088,6 +2108,253 @@ int main(int argc, char** argv)
 						return cacmd::CommandResult::Error("E_PROFILER_STOP_FAILED", std::string(status.c_str(), status.size()));
 					return cacmd::CommandResult::Ok(std::string(status.c_str(), status.size()));
 				}));
+
+			// Opt-in background non-activating input & window channel (registered ONLY when --background-input is set).
+			if (opt.backgroundInput)
+			{
+				auto parseJsonDoubleField = [](std::string const& jsonText, char const* key, double& outVal, bool& found) -> bool {
+					found = false;
+					std::string needle = std::string("\"") + key + "\"";
+					size_t pos = jsonText.find(needle);
+					if (pos == std::string::npos) return true;
+					size_t colon = jsonText.find(':', pos + needle.size());
+					if (colon == std::string::npos) return false;
+					char const* start = jsonText.c_str() + colon + 1;
+					while (*start == ' ' || *start == '\t' || *start == '\r' || *start == '\n') ++start;
+					char* endPtr = nullptr;
+					errno = 0;
+					double v = std::strtod(start, &endPtr);
+					if (endPtr == start || errno == ERANGE || !std::isfinite(v)) return false;
+					found = true;
+					outVal = v;
+					return true;
+				};
+				auto parseJsonBoolField = [](std::string const& jsonText, char const* key, bool& outVal, bool& found) -> bool {
+					found = false;
+					std::string needle = std::string("\"") + key + "\"";
+					size_t pos = jsonText.find(needle);
+					if (pos == std::string::npos) return true;
+					size_t colon = jsonText.find(':', pos + needle.size());
+					if (colon == std::string::npos) return false;
+					size_t i = colon + 1;
+					while (i < jsonText.size() && (jsonText[i] == ' ' || jsonText[i] == '\t' || jsonText[i] == '\r' || jsonText[i] == '\n')) ++i;
+					if (jsonText.compare(i, 4, "true") == 0) { found = true; outVal = true; return true; }
+					if (jsonText.compare(i, 5, "false") == 0) { found = true; outVal = false; return true; }
+					return false;
+				};
+				auto* inputEndpoint = dynamic_cast<cawindow::WindowInputEndpoint*>(window.get());
+				uint32_t const bgFlags = cacmd::ECommandFlags::Mutating | cacmd::ECommandFlags::EditorOnly | cacmd::ECommandFlags::DevOnly;
+
+				// input.mouse_move
+				{
+					cacmd::CommandSpec spec;
+					spec.name = "input.mouse_move";
+					spec.description = "Inject a client-space mouse move event into the isolated background input channel.";
+					spec.thread = cacmd::ECommandThread::MainThread;
+					spec.flags = bgFlags;
+					spec.ownerTag = "editor.bg_input";
+					spec.params.push_back({ "x", cacmd::EParamType::Double, true, "0", "Client-space X coordinate." });
+					spec.params.push_back({ "y", cacmd::EParamType::Double, true, "0", "Client-space Y coordinate." });
+					spec.params.push_back({ "mods", cacmd::EParamType::Int64, false, "0", "Optional GLFW modifier bitmask." });
+					nativeCmdGuards.emplace_back(commandRegistry, commandRegistry->RegisterCommand(
+						spec, [inputEndpoint, parseJsonDoubleField, parseJsonInt64Field](std::string const& args) {
+							if (!inputEndpoint) return cacmd::CommandResult::Error("E_INPUT_UNAVAILABLE", "WindowInputEndpoint unavailable");
+							double x = 0.0, y = 0.0;
+							int64_t mods = 0;
+							bool fx = false, fy = false, fm = false;
+							if (!parseJsonDoubleField(args, "x", x, fx) || !fx ||
+								!parseJsonDoubleField(args, "y", y, fy) || !fy ||
+								!parseJsonInt64Field(args, "mods", mods, fm))
+								return cacmd::CommandResult::Error("E_CMD_INVALID_ARGS", "Invalid x/y/mods for input.mouse_move");
+							cawindow::WindowEvent ev{ cawindow::InputKind::Move };
+							ev.x = static_cast<float>(x);
+							ev.y = static_cast<float>(y);
+							ev.mods = static_cast<int>(mods);
+							inputEndpoint->QueueInput(std::move(ev));
+							return cacmd::CommandResult::Ok("{\"queued\":true}");
+						}));
+				}
+				// input.mouse_button
+				{
+					cacmd::CommandSpec spec;
+					spec.name = "input.mouse_button";
+					spec.description = "Inject a client-space mouse button down/up event into the isolated background input channel.";
+					spec.thread = cacmd::ECommandThread::MainThread;
+					spec.flags = bgFlags;
+					spec.ownerTag = "editor.bg_input";
+					spec.params.push_back({ "button", cacmd::EParamType::Int64, false, "0", "Mouse button (0=left, 1=right, 2=middle)." });
+					spec.params.push_back({ "action", cacmd::EParamType::String, true, "\"down\"", "Action: down or up." });
+					spec.params.push_back({ "x", cacmd::EParamType::Double, true, "0", "Client-space X coordinate." });
+					spec.params.push_back({ "y", cacmd::EParamType::Double, true, "0", "Client-space Y coordinate." });
+					spec.params.push_back({ "mods", cacmd::EParamType::Int64, false, "0", "Optional GLFW modifier bitmask." });
+					nativeCmdGuards.emplace_back(commandRegistry, commandRegistry->RegisterCommand(
+						spec, [inputEndpoint, parseJsonStringField, parseJsonDoubleField, parseJsonInt64Field](std::string const& args) {
+							if (!inputEndpoint) return cacmd::CommandResult::Error("E_INPUT_UNAVAILABLE", "WindowInputEndpoint unavailable");
+							int64_t button = 0, mods = 0;
+							double x = 0.0, y = 0.0;
+							std::string action;
+							bool fb = false, fa = false, fx = false, fy = false, fm = false;
+							if (!parseJsonInt64Field(args, "button", button, fb) || button < 0 || button > 7 ||
+								!parseJsonStringField(args, "action", action, fa) || !fa || (action != "down" && action != "up") ||
+								!parseJsonDoubleField(args, "x", x, fx) || !fx ||
+								!parseJsonDoubleField(args, "y", y, fy) || !fy ||
+								!parseJsonInt64Field(args, "mods", mods, fm))
+								return cacmd::CommandResult::Error("E_CMD_INVALID_ARGS", "Invalid parameters for input.mouse_button");
+							cawindow::WindowEvent ev{ cawindow::InputKind::Button };
+							ev.key = static_cast<int>(button);
+							ev.action = (action == "down") ? 1 : 0;
+							ev.x = static_cast<float>(x);
+							ev.y = static_cast<float>(y);
+							ev.mods = static_cast<int>(mods);
+							inputEndpoint->QueueInput(std::move(ev));
+							return cacmd::CommandResult::Ok("{\"queued\":true}");
+						}));
+				}
+				// input.mouse_wheel
+				{
+					cacmd::CommandSpec spec;
+					spec.name = "input.mouse_wheel";
+					spec.description = "Inject a client-space mouse wheel scroll event into the isolated background input channel.";
+					spec.thread = cacmd::ECommandThread::MainThread;
+					spec.flags = bgFlags;
+					spec.ownerTag = "editor.bg_input";
+					spec.params.push_back({ "dx", cacmd::EParamType::Double, false, "0", "Horizontal scroll delta (notches)." });
+					spec.params.push_back({ "dy", cacmd::EParamType::Double, true, "0", "Vertical scroll delta (notches)." });
+					spec.params.push_back({ "x", cacmd::EParamType::Double, true, "0", "Client-space X coordinate." });
+					spec.params.push_back({ "y", cacmd::EParamType::Double, true, "0", "Client-space Y coordinate." });
+					spec.params.push_back({ "mods", cacmd::EParamType::Int64, false, "0", "Optional GLFW modifier bitmask." });
+					nativeCmdGuards.emplace_back(commandRegistry, commandRegistry->RegisterCommand(
+						spec, [inputEndpoint, parseJsonDoubleField, parseJsonInt64Field](std::string const& args) {
+							if (!inputEndpoint) return cacmd::CommandResult::Error("E_INPUT_UNAVAILABLE", "WindowInputEndpoint unavailable");
+							double dx = 0.0, dy = 0.0, x = 0.0, y = 0.0;
+							int64_t mods = 0;
+							bool fdx = false, fdy = false, fx = false, fy = false, fm = false;
+							if (!parseJsonDoubleField(args, "dx", dx, fdx) ||
+								!parseJsonDoubleField(args, "dy", dy, fdy) || !fdy ||
+								!parseJsonDoubleField(args, "x", x, fx) || !fx ||
+								!parseJsonDoubleField(args, "y", y, fy) || !fy ||
+								!parseJsonInt64Field(args, "mods", mods, fm))
+								return cacmd::CommandResult::Error("E_CMD_INVALID_ARGS", "Invalid parameters for input.mouse_wheel");
+							cawindow::WindowEvent ev{ cawindow::InputKind::Wheel };
+							ev.dx = static_cast<float>(dx);
+							ev.dy = static_cast<float>(dy);
+							ev.x = static_cast<float>(x);
+							ev.y = static_cast<float>(y);
+							ev.mods = static_cast<int>(mods);
+							inputEndpoint->QueueInput(std::move(ev));
+							return cacmd::CommandResult::Ok("{\"queued\":true}");
+						}));
+				}
+				// input.key
+				{
+					cacmd::CommandSpec spec;
+					spec.name = "input.key";
+					spec.description = "Inject a GLFW key down/up event into the isolated background input channel.";
+					spec.thread = cacmd::ECommandThread::MainThread;
+					spec.flags = bgFlags;
+					spec.ownerTag = "editor.bg_input";
+					spec.params.push_back({ "key", cacmd::EParamType::Int64, true, "0", "GLFW keycode (e.g. 87='W', 32=Space, 256=Escape)." });
+					spec.params.push_back({ "action", cacmd::EParamType::String, true, "\"down\"", "Action: down or up." });
+					spec.params.push_back({ "mods", cacmd::EParamType::Int64, false, "0", "Optional GLFW modifier bitmask." });
+					nativeCmdGuards.emplace_back(commandRegistry, commandRegistry->RegisterCommand(
+						spec, [inputEndpoint, parseJsonStringField, parseJsonInt64Field](std::string const& args) {
+							if (!inputEndpoint) return cacmd::CommandResult::Error("E_INPUT_UNAVAILABLE", "WindowInputEndpoint unavailable");
+							int64_t key = 0, mods = 0;
+							std::string action;
+							bool fk = false, fa = false, fm = false;
+							if (!parseJsonInt64Field(args, "key", key, fk) || !fk || key < 0 || key > 348 ||
+								!parseJsonStringField(args, "action", action, fa) || !fa || (action != "down" && action != "up") ||
+								!parseJsonInt64Field(args, "mods", mods, fm))
+								return cacmd::CommandResult::Error("E_CMD_INVALID_ARGS", "Invalid parameters for input.key");
+							cawindow::WindowEvent ev{ cawindow::InputKind::Key };
+							ev.key = static_cast<int>(key);
+							ev.physicalKey = static_cast<int>(key);
+							ev.action = (action == "down") ? 1 : 0;
+							ev.mods = static_cast<int>(mods);
+							inputEndpoint->QueueInput(std::move(ev));
+							return cacmd::CommandResult::Ok("{\"queued\":true}");
+						}));
+				}
+				// input.focus
+				{
+					cacmd::CommandSpec spec;
+					spec.name = "input.focus";
+					spec.description = "Inject a synthetic window focus gain/loss event without changing OS foreground focus.";
+					spec.thread = cacmd::ECommandThread::MainThread;
+					spec.flags = bgFlags;
+					spec.ownerTag = "editor.bg_input";
+					spec.params.push_back({ "focused", cacmd::EParamType::Bool, true, "true", "Synthetic focus state." });
+					nativeCmdGuards.emplace_back(commandRegistry, commandRegistry->RegisterCommand(
+						spec, [inputEndpoint, parseJsonBoolField](std::string const& args) {
+							if (!inputEndpoint) return cacmd::CommandResult::Error("E_INPUT_UNAVAILABLE", "WindowInputEndpoint unavailable");
+							bool focused = true, ff = false;
+							if (!parseJsonBoolField(args, "focused", focused, ff) || !ff)
+								return cacmd::CommandResult::Error("E_CMD_INVALID_ARGS", "Invalid boolean 'focused' for input.focus");
+							cawindow::WindowEvent ev{ cawindow::InputKind::Focus };
+							ev.action = focused ? 1 : 0;
+							inputEndpoint->QueueInput(std::move(ev));
+							return cacmd::CommandResult::Ok("{\"queued\":true}");
+						}));
+				}
+				// window.state (non-activating Win32 maximize/minimize/restore/resize)
+				{
+					cacmd::CommandSpec spec;
+					spec.name = "window.state";
+					spec.description = "Change main editor window geometry/state without activating or stealing OS foreground focus.";
+					spec.thread = cacmd::ECommandThread::MainThread;
+					spec.flags = bgFlags;
+					spec.ownerTag = "editor.bg_input";
+					spec.params.push_back({ "action", cacmd::EParamType::String, true, "\"restore\"", "Action: maximize, minimize, restore, resize." });
+					spec.params.push_back({ "width", cacmd::EParamType::Int64, false, "0", "Target outer width for resize." });
+					spec.params.push_back({ "height", cacmd::EParamType::Int64, false, "0", "Target outer height for resize." });
+					nativeCmdGuards.emplace_back(commandRegistry, commandRegistry->RegisterCommand(
+						spec, [window, parseJsonStringField, parseJsonInt64Field](std::string const& args) {
+							std::string action;
+							int64_t width = 0, height = 0;
+							bool fa = false, fw = false, fh = false;
+							if (!parseJsonStringField(args, "action", action, fa) || !fa ||
+								!parseJsonInt64Field(args, "width", width, fw) ||
+								!parseJsonInt64Field(args, "height", height, fh))
+								return cacmd::CommandResult::Error("E_CMD_INVALID_ARGS", "Invalid parameters for window.state");
+							HWND hwnd = nullptr;
+							if (auto* hp = static_cast<HWND*>(window->GetNativeWindowHandle())) hwnd = *hp;
+							if (!hwnd) return cacmd::CommandResult::Error("E_WINDOW_UNAVAILABLE", "Main HWND unavailable");
+							if (action == "maximize")
+							{
+								HMONITOR mon = ::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+								MONITORINFO mi{};
+								mi.cbSize = sizeof(mi);
+								if (!::GetMonitorInfoW(mon, &mi))
+									return cacmd::CommandResult::Error("E_WINDOW_FAILED", "GetMonitorInfoW failed");
+								int const mw = mi.rcWork.right - mi.rcWork.left;
+								int const mh = mi.rcWork.bottom - mi.rcWork.top;
+								::ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+								::SetWindowPos(hwnd, HWND_BOTTOM, mi.rcWork.left, mi.rcWork.top, mw, mh, SWP_NOACTIVATE);
+							}
+							else if (action == "minimize")
+							{
+								::ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+							}
+							else if (action == "restore")
+							{
+								::ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+								::SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+							}
+							else if (action == "resize")
+							{
+								if (width < 320 || width > 7680 || height < 240 || height > 4320)
+									return cacmd::CommandResult::Error("E_CMD_INVALID_ARGS", "Resize width/height out of bounds");
+								::ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+								::SetWindowPos(hwnd, HWND_BOTTOM, 80, 60, static_cast<int>(width), static_cast<int>(height), SWP_NOACTIVATE);
+							}
+							else
+							{
+								return cacmd::CommandResult::Error("E_CMD_INVALID_ARGS", "Unknown action (expected maximize/minimize/restore/resize)");
+							}
+							return cacmd::CommandResult::Ok("{\"applied\":true}");
+						}));
+				}
+			}
 		}
 
 		auto commandPipeServer = cacmd::CreateCommandPipeServer();
@@ -2110,6 +2377,11 @@ int main(int argc, char** argv)
 			auto initGraph = castl::make_shared<graphics_backend::GPUGraph>();
 			pImGui->Initialize(PathToGenericUtf8(editorConfigDir), window, initGraph.get(), uiShader);
 			pBackend->ExecuteGraph(scheduler.get(), initGraph);
+		}
+		if (opt.backgroundInput)
+		{
+			if (auto* ep = dynamic_cast<cawindow::WindowInputEndpoint*>(window.get()))
+				ep->SetSyntheticInputIsolated(true);
 		}
 		ImGui::GetIO().IniFilename = nullptr;
 

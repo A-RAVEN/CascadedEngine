@@ -276,6 +276,157 @@ def send_key(vk: int, hold_s: float = 0.05) -> None:
     _send_inputs([up])
 
 
+
+_VK_TO_GLFW = {
+    0x1B: 256,  # VK_ESCAPE -> GLFW_KEY_ESCAPE
+    0x0D: 257,  # VK_RETURN -> GLFW_KEY_ENTER
+    0x09: 258,  # VK_TAB -> GLFW_KEY_TAB
+    0x08: 259,  # VK_BACK -> GLFW_KEY_BACKSPACE
+    0x2E: 261,  # VK_DELETE -> GLFW_KEY_DELETE
+    0x27: 262,  # VK_RIGHT -> GLFW_KEY_RIGHT
+    0x25: 263,  # VK_LEFT -> GLFW_KEY_LEFT
+    0x28: 264,  # VK_DOWN -> GLFW_KEY_DOWN
+    0x26: 265,  # VK_UP -> GLFW_KEY_UP
+    0x10: 340,  # VK_SHIFT -> GLFW_KEY_LEFT_SHIFT
+    0x11: 341,  # VK_CONTROL -> GLFW_KEY_LEFT_CONTROL
+    0x12: 342,  # VK_MENU -> GLFW_KEY_LEFT_ALT
+}
+
+
+def vk_to_glfw_key(vk: int) -> int:
+    if vk in _VK_TO_GLFW:
+        return _VK_TO_GLFW[vk]
+    return vk  # Space (32), 0-9 (48-57), A-Z (65-90) match GLFW identically
+
+
+def get_foreground_pid() -> int:
+    fg = user32.GetForegroundWindow()
+    if not fg:
+        return 0
+    pid = ctypes.c_ulong(0)
+    user32.GetWindowThreadProcessId(ctypes.c_void_p(fg), ctypes.byref(pid))
+    return int(pid.value)
+
+
+def wait_for_command_pipe(inst_dir: Path, pid: int, timeout_s: float = 20.0) -> str:
+    inst_file = inst_dir / f"inst-{pid}.json"
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if inst_file.is_file():
+            try:
+                data = json.loads(inst_file.read_text(encoding="utf-8"))
+                pipe = str(data.get("pipeName", ""))
+                if pipe:
+                    return pipe
+            except Exception:
+                pass
+        time.sleep(0.08)
+    raise RuntimeError(f"Timed out waiting for CommandBus instance file {inst_file}")
+
+
+class InteractiveInputDriver:
+    """Unified input & window controller supporting zero-focus-steal background mode and foreground SendInput mode."""
+
+    def __init__(self, mode: str, main_hwnd: int, proc_pid: int, pipe_name: str | None = None):
+        self.mode = mode
+        self.main_hwnd = main_hwnd
+        self.proc_pid = proc_pid
+        self.pipe_name = pipe_name
+        self._rpc = None
+        if mode == "background":
+            tools_dir = str(Path(__file__).resolve().parent)
+            if tools_dir not in sys.path:
+                sys.path.insert(0, tools_dir)
+            import cascaded as cascaded_cli
+            self._rpc = cascaded_cli.rpc_call
+            require(bool(self.pipe_name), "Background input mode requires CommandBus pipe_name")
+
+    def _call(self, method: str, params: dict) -> dict:
+        resp = self._rpc(self.pipe_name, method, params, 5000)
+        require("error" not in resp, f"Background RPC {method} failed: {resp}")
+        return resp.get("result", {})
+
+    def ensure_ready(self, label: str, timeout_s: float = 2.0) -> bool:
+        if self.mode == "background":
+            fg_pid = get_foreground_pid()
+            require(
+                fg_pid != self.proc_pid,
+                f"Background mode stole OS foreground focus during '{label}' (fg_pid={fg_pid}, editor_pid={self.proc_pid})",
+            )
+            return True
+        return try_bring_foreground(self.main_hwnd, timeout_s=timeout_s)
+
+    def window_state(self, action: str, width: int = 0, height: int = 0) -> None:
+        if self.mode == "background":
+            params: dict = {"action": action}
+            if width > 0:
+                params["width"] = int(width)
+            if height > 0:
+                params["height"] = int(height)
+            self._call("window.state", params)
+            self.ensure_ready(f"window.state:{action}")
+            return
+        if action == "maximize":
+            user32.ShowWindow(ctypes.c_void_p(self.main_hwnd), SW_MAXIMIZE)
+        elif action == "minimize":
+            user32.ShowWindow(ctypes.c_void_p(self.main_hwnd), SW_MINIMIZE)
+        elif action == "restore":
+            user32.ShowWindow(ctypes.c_void_p(self.main_hwnd), SW_RESTORE)
+        elif action == "resize":
+            user32.ShowWindow(ctypes.c_void_p(self.main_hwnd), SW_SHOWNORMAL)
+            user32.SetWindowPos(ctypes.c_void_p(self.main_hwnd), None, 80, 60, int(width), int(height), SWP_NOZORDER)
+
+    def click_client(self, cx: float, cy: float, button: str = "left", hold_s: float = 0.05) -> None:
+        if self.mode == "background":
+            btn_idx = 0 if button == "left" else (1 if button == "right" else 2)
+            self._call("input.mouse_move", {"x": float(cx), "y": float(cy)})
+            time.sleep(0.04)
+            self._call("input.mouse_button", {"button": btn_idx, "action": "down", "x": float(cx), "y": float(cy)})
+            time.sleep(max(hold_s, 0.05))
+            self._call("input.mouse_button", {"button": btn_idx, "action": "up", "x": float(cx), "y": float(cy)})
+            time.sleep(0.04)
+            return
+        sx, sy = client_to_screen(self.main_hwnd, cx, cy)
+        send_mouse_click(sx, sy, button=button, hold_s=hold_s)
+
+    def drag_client(self, cx0: float, cy0: float, cx1: float, cy1: float, button: str = "right", steps: int = 12) -> None:
+        if self.mode == "background":
+            btn_idx = 0 if button == "left" else (1 if button == "right" else 2)
+            self._call("input.mouse_move", {"x": float(cx0), "y": float(cy0)})
+            time.sleep(0.03)
+            self._call("input.mouse_button", {"button": btn_idx, "action": "down", "x": float(cx0), "y": float(cy0)})
+            time.sleep(0.04)
+            for i in range(1, steps + 1):
+                t = i / steps
+                self._call("input.mouse_move", {"x": float(cx0 + (cx1 - cx0) * t), "y": float(cy0 + (cy1 - cy0) * t)})
+                time.sleep(0.018)
+            self._call("input.mouse_button", {"button": btn_idx, "action": "up", "x": float(cx1), "y": float(cy1)})
+            time.sleep(0.04)
+            return
+        sx0, sy0 = client_to_screen(self.main_hwnd, cx0, cy0)
+        sx1, sy1 = client_to_screen(self.main_hwnd, cx1, cy1)
+        send_mouse_drag(sx0, sy0, sx1, sy1, button=button, steps=steps)
+
+    def wheel_client(self, cx: float, cy: float, delta: int) -> None:
+        if self.mode == "background":
+            self._call("input.mouse_move", {"x": float(cx), "y": float(cy)})
+            time.sleep(0.03)
+            self._call("input.mouse_wheel", {"dx": 0.0, "dy": float(delta) / 120.0, "x": float(cx), "y": float(cy)})
+            time.sleep(0.04)
+            return
+        sx, sy = client_to_screen(self.main_hwnd, cx, cy)
+        send_mouse_wheel(sx, sy, delta)
+
+    def key(self, vk: int, hold_s: float = 0.05) -> None:
+        if self.mode == "background":
+            gkey = vk_to_glfw_key(vk)
+            self._call("input.key", {"key": gkey, "action": "down"})
+            time.sleep(max(hold_s, 0.05))
+            self._call("input.key", {"key": gkey, "action": "up"})
+            time.sleep(0.04)
+            return
+        send_key(vk, hold_s=hold_s)
+
 def list_visible_windows_for_pid(pid: int) -> list[tuple[int, str]]:
     found: list[tuple[int, str]] = []
 
@@ -1040,6 +1191,7 @@ def run_interactive_backend(
     backend: str,
     shots_dir: Path,
     simulate_blocked: bool = False,
+    input_mode: str = "background",
 ) -> int:
     sandbox_assets = repo_root / "Samples" / "PhysicsSandbox3D" / "CAAssets"
     sandbox_resources = repo_root / "Samples" / "PhysicsSandbox3D" / "CAResources"
@@ -1058,21 +1210,25 @@ def run_interactive_backend(
         shutil.rmtree(shots_dir, ignore_errors=True)
     shots_dir.mkdir(parents=True, exist_ok=True)
 
+    bg_inst_dir = shots_dir / "_cmd_instances"
+    bg_inst_dir.mkdir(parents=True, exist_ok=True)
     env = clean_env()
     env["CASCADED_EDITOR_AGENT"] = "1"
     env["CASCADED_EDITOR_PORT"] = str(port)
     env["CASCADED_EDITOR_READINGS_FILE"] = str(readings_file)
-    # Isolate interactive runs from previous editor preference files so every round starts clean.
     env["CASCADED_EDITOR_NO_PREFS"] = "1"
-    # Keep CASCADED_EDITOR_FRAME_DIAGNOSTICS and CASCADED_CEF_CDP_PORT unset -> CDP stays OFF!
+    env["CASCADED_INSTANCE_DIR"] = str(bg_inst_dir)
 
     orig_cursor = get_cursor_pos()
     stdout_log_path = shots_dir / "editor_stdout.log"
     stderr_log_path = shots_dir / "editor_stderr.log"
     stdout_f = open(stdout_log_path, "w", encoding="utf-8", errors="replace")
     stderr_f = open(stderr_log_path, "w", encoding="utf-8", errors="replace")
+    cmd = [str(exe), "--project", "Samples/PhysicsSandbox3D", "--backend", backend, "--width", "1280", "--height", "720"]
+    if input_mode == "background":
+        cmd.append("--background-input")
     proc = subprocess.Popen(
-        [str(exe), "--project", "Samples/PhysicsSandbox3D", "--backend", backend, "--width", "1280", "--height", "720"],
+        cmd,
         cwd=repo_root,
         env=env,
         stdout=stdout_f,
@@ -1122,8 +1278,9 @@ def run_interactive_backend(
             f"Editor ({backend}) toolbar_play_rect not ready: shell={shell}",
         )
 
-        # Foreground desktop guard -> ENVIRONMENT_BLOCKED (exit code 3) if locked/denied
-        if simulate_blocked or not try_bring_foreground(main_hwnd, timeout_s=3.0):
+        pipe_name = wait_for_command_pipe(bg_inst_dir, proc.pid, timeout_s=20.0) if input_mode == "background" else None
+        drv = InteractiveInputDriver(input_mode, main_hwnd, proc.pid, pipe_name)
+        if simulate_blocked or not drv.ensure_ready("initial", timeout_s=3.0):
             print(f"[interactive:{backend}] ENVIRONMENT_BLOCKED: cannot acquire foreground focus for SendInput")
             return EXIT_ENVIRONMENT_BLOCKED
 
@@ -1153,7 +1310,7 @@ def run_interactive_backend(
         print(f"[interactive:{backend}] 1_initial_and_dpi=PASS (dpi={dpi:.2f}, client={init_client}, rt={shell['shell_scene_rt']})")
 
         # 2. Maximize -> <= 1.0s RT/layout sync + GPU screenshot
-        user32.ShowWindow(ctypes.c_void_p(main_hwnd), SW_MAXIMIZE)
+        drv.window_state("maximize")
         cpp_max, shell_max, max_elapsed = wait_scene_rt_sync(ws, timeout_s=1.0, min_client_w=init_client[0] + 100)
         max_img = capture_editor_screenshot(ws, shots_dir / "02_maximized.png")
         max_sv = parse_rect(str(shell_max["shell_rect_sceneview"]))
@@ -1163,7 +1320,7 @@ def run_interactive_backend(
         print(f"[interactive:{backend}] 2_maximize_sync=PASS (elapsed={max_elapsed:.3f}s, client={cpp_max['shell_client']}, rt={shell_max['shell_scene_rt']})")
 
         # 3. Minimize 1.0s (alive + CPU throttled) -> Restore
-        user32.ShowWindow(ctypes.c_void_p(main_hwnd), SW_MINIMIZE)
+        drv.window_state("minimize")
         time.sleep(0.25)
         require(bool(user32.IsIconic(ctypes.c_void_p(main_hwnd))), f"Window did not enter iconic state ({backend})")
         cpu0 = get_process_cpu_seconds(proc.pid)
@@ -1171,14 +1328,13 @@ def run_interactive_backend(
         require(proc.poll() is None, f"Editor crashed while minimized ({backend})")
         cpu_delta = get_process_cpu_seconds(proc.pid) - cpu0
         require(cpu_delta < 0.60, f"Minimize CPU spin detected ({backend}): cpu_delta={cpu_delta:.3f}s in 1.0s wall")
-        user32.ShowWindow(ctypes.c_void_p(main_hwnd), SW_RESTORE)
-        require(try_bring_foreground(main_hwnd, timeout_s=3.0), "Failed to restore foreground after minimize")
+        drv.window_state("restore")
+        require(drv.ensure_ready("after_restore", timeout_s=3.0), "Failed to restore window after minimize")
         cpp_res, shell_res, res_elapsed = wait_scene_rt_sync(ws, timeout_s=2.0)
         print(f"[interactive:{backend}] 3_minimize_restore=PASS (minCpu={cpu_delta:.3f}s/1s, restore={res_elapsed:.3f}s, rt={shell_res['shell_scene_rt']})")
 
         # 4. Custom resize via SW_SHOWNORMAL + SetWindowPos -> <= 1.0s sync
-        user32.ShowWindow(ctypes.c_void_p(main_hwnd), SW_SHOWNORMAL)
-        user32.SetWindowPos(ctypes.c_void_p(main_hwnd), None, 80, 60, 1120, 740, SWP_NOZORDER)
+        drv.window_state("resize", width=1120, height=740)
         cpp_cust, shell_cust, cust_elapsed = wait_scene_rt_sync(ws, timeout_s=1.0, max_client_w=1150)
         cust_sv = parse_rect(str(shell_cust["shell_rect_sceneview"]))
         require(cust_sv is not None, "Missing SceneView rect after custom resize")
@@ -1186,14 +1342,13 @@ def run_interactive_backend(
         print(f"[interactive:{backend}] 4_custom_resize=PASS (elapsed={cust_elapsed:.3f}s, client={cpp_cust['shell_client']}, rt={shell_cust['shell_scene_rt']})")
 
         # 5. Real SendInput LMB click inside SceneView -> entity selected + RGB Gizmo visible
-        require(try_bring_foreground(main_hwnd, timeout_s=2.0), "Lost foreground before LMB pick")
+        require(drv.ensure_ready("before_lmb_pick", timeout_s=2.0), "Lost foreground before LMB pick")
         picked = "-"
         offsets = [(0.50, 0.50), (0.50, 0.56), (0.44, 0.52), (0.56, 0.52), (0.50, 0.44), (0.38, 0.54), (0.62, 0.54), (0.50, 0.62)]
         for fx, fy in offsets:
             cx = cust_sv[0] + cust_sv[2] * fx
             cy = cust_sv[1] + cust_sv[3] * fy
-            sx, sy = client_to_screen(main_hwnd, cx, cy)
-            send_mouse_click(sx, sy, "left", hold_s=0.05)
+            drv.click_client(cx, cy, "left", hold_s=0.05)
             time.sleep(0.12)
             _, sh_now = query_editor(ws)
             sel = str(sh_now.get("scene_selection", "-"))
@@ -1212,23 +1367,22 @@ def run_interactive_backend(
         # 6. Real SendInput RMB drag + mouse wheel + F/W/E/R keys -> visible camera pixel change
         sv_cx = cust_sv[0] + cust_sv[2] * 0.5
         sv_cy = cust_sv[1] + cust_sv[3] * 0.5
-        sx0, sy0 = client_to_screen(main_hwnd, sv_cx, sv_cy)
-        send_mouse_drag(sx0, sy0, sx0 + 140, sy0 - 50, button="right", steps=14)
+        drv.drag_client(sv_cx, sv_cy, sv_cx + 140, sv_cy - 50, button="right", steps=14)
         time.sleep(0.15)
         drag_img = capture_editor_screenshot(ws, shots_dir / "04_after_camera_drag.png")
         cam_diff = crop_mean_abs_diff(pick_img, drag_img, cust_sv)
         require(cam_diff > 3.0, f"RMB drag did not visibly change SceneView pixels ({backend}): meanAbsDiff={cam_diff:.2f}")
 
-        send_mouse_wheel(sx0, sy0, 480)
+        drv.wheel_client(sv_cx, sv_cy, 480)
         time.sleep(0.15)
         wheel_img = capture_editor_screenshot(ws, shots_dir / "04b_after_wheel.png")
         wheel_diff = crop_mean_abs_diff(drag_img, wheel_img, cust_sv)
         require(wheel_diff > 0.8, f"Mouse wheel zoom did not visibly change SceneView pixels ({backend}): meanAbsDiff={wheel_diff:.2f}")
 
         for vk in (ord("E"), ord("R"), ord("W")):
-            send_key(vk, hold_s=0.04)
+            drv.key(vk, hold_s=0.04)
             time.sleep(0.06)
-        send_key(ord("F"), hold_s=0.05)
+        drv.key(ord("F"), hold_s=0.05)
         time.sleep(0.15)
         frame_img = capture_editor_screenshot(ws, shots_dir / "04c_after_frame_key.png")
         frame_diff = crop_mean_abs_diff(wheel_img, frame_img, cust_sv)
@@ -1239,12 +1393,11 @@ def run_interactive_backend(
 
         # Helper: click any top menu/toolbar button using exact rect from ui-query (zero hardcoded coordinates)
         def click_ui_rect(field_name: str) -> None:
-            require(try_bring_foreground(main_hwnd, timeout_s=2.0), f"Lost foreground before clicking {field_name}")
+            require(drv.ensure_ready(f"click:{field_name}", timeout_s=2.0), f"Lost foreground before clicking {field_name}")
             _, sh_btn = query_editor(ws)
             btn_rect = parse_rect(str(sh_btn.get(field_name, "-")))
             require(btn_rect is not None and btn_rect[2] > 4 and btn_rect[3] > 4, f"Missing {field_name} in ui-query: {sh_btn}")
-            bx, by = client_to_screen(main_hwnd, btn_rect[0] + btn_rect[2] * 0.5, btn_rect[1] + btn_rect[3] * 0.5)
-            send_mouse_click(bx, by, "left", hold_s=0.05)
+            drv.click_client(btn_rect[0] + btn_rect[2] * 0.5, btn_rect[1] + btn_rect[3] * 0.5, "left", hold_s=0.05)
 
         def wait_play_state(expected_play: int, timeout_s: float = 10.0) -> int:
             dl = time.monotonic() + timeout_s
@@ -1324,10 +1477,10 @@ def run_interactive_backend(
         )
 
         # Send real W + Space directly to focused docked Game view
-        require(try_bring_foreground(main_hwnd, timeout_s=3.0), f"Lost foreground before docked Game input ({backend})")
-        send_key(ord("W"), hold_s=0.45)
+        require(drv.ensure_ready("docked_game_input", timeout_s=3.0), f"Lost foreground before docked Game input ({backend})")
+        drv.key(ord("W"), hold_s=0.45)
         time.sleep(0.05)
-        send_key(0x20, hold_s=0.15)  # VK_SPACE
+        drv.key(0x20, hold_s=0.15)  # VK_SPACE
         time.sleep(0.20)
         _, sh_play_after = query_editor(ws)
         digest_after = str(sh_play_after.get("scene_play_transforms_digest", "-"))
@@ -1377,8 +1530,7 @@ def run_interactive_backend(
         f_insp, _ = query_editor(ws)
         insp_rect = parse_rect(str(f_insp.get("shell_winrect_inspector", "-")))
         require(insp_rect is not None, f"Missing Inspector winrect ({backend})")
-        ix, iy = client_to_screen(main_hwnd, insp_rect[0] + 24, insp_rect[1] + 28)
-        send_mouse_click(ix, iy, "left", hold_s=0.05)
+        drv.click_client(insp_rect[0] + 24, insp_rect[1] + 28, "left", hold_s=0.05)
         time.sleep(0.15)
         _, sh_defoc = query_editor(ws)
         require(int(sh_defoc.get("shell_game_focused", 1)) == 0, f"Game stayed focused after clicking Inspector ({backend}): {sh_defoc}")
@@ -1392,7 +1544,7 @@ def run_interactive_backend(
             if cur_d == settled_digest and cur_d != "-":
                 break
             settled_digest = cur_d
-        send_key(ord("W"), hold_s=0.25)
+        drv.key(ord("W"), hold_s=0.25)
         time.sleep(0.12)
         _, sh_after_unfocused_w = query_editor(ws)
         require(
@@ -1401,12 +1553,11 @@ def run_interactive_backend(
             f"Unfocused W leaked into docked Game input ({backend}): before={settled_digest} after={sh_after_unfocused_w}",
         )
         # Click back inside Game viewport -> verify focus restored and W drives transforms again
-        gx, gy = client_to_screen(main_hwnd, game_crop[0] + game_crop[2] * 0.5, game_crop[1] + game_crop[3] * 0.5)
-        send_mouse_click(gx, gy, "left", hold_s=0.05)
+        drv.click_client(game_crop[0] + game_crop[2] * 0.5, game_crop[1] + game_crop[3] * 0.5, "left", hold_s=0.05)
         time.sleep(0.12)
         _, sh_refoc = query_editor(ws)
         require(int(sh_refoc.get("shell_game_focused", 0)) == 1, f"Clicking Game viewport did not restore focus ({backend}): {sh_refoc}")
-        send_key(ord("W"), hold_s=0.30)
+        drv.key(ord("W"), hold_s=0.30)
         time.sleep(0.12)
         _, sh_after_refoc_w = query_editor(ws)
         require(
@@ -1561,8 +1712,7 @@ def run_interactive_backend(
         # Select PillarBase in Hierarchy (just to the right of its fold button) via SendInput, then verify Inspector KeepWorld checkbox toggle
         fold_rect = parse_rect(str(sh_fold_restored.get("hierarchy_fold_rect", "-")))
         require(fold_rect is not None, f"Missing hierarchy_fold_rect ({backend})")
-        px, py = client_to_screen(main_hwnd, fold_rect[0] + fold_rect[2] + 24.0, fold_rect[1] + fold_rect[3] * 0.5)
-        send_mouse_click(px, py, "left", hold_s=0.05)
+        drv.click_client(fold_rect[0] + fold_rect[2] + 24.0, fold_rect[1] + fold_rect[3] * 0.5, "left", hold_s=0.05)
         time.sleep(0.15)
         _, sh_before_kw = query_editor(ws)
         require(str(sh_before_kw.get("scene_selection", "-")) != "-", f"Clicking PillarBase in Hierarchy did not select entity ({backend}): {sh_before_kw}")
@@ -1687,7 +1837,7 @@ def run_interactive_backend(
         # Capture dedicated Asset Browser verification on maximized window (ensure Asset Browser tab is active!)
         sel_tab = ws.command("ui-action", {"target": "资产浏览器"})
         require(bool(sel_tab.get("ok")), f"Failed selecting Asset Browser tab ({backend}): {sel_tab}")
-        user32.ShowWindow(ctypes.c_void_p(main_hwnd), SW_MAXIMIZE)
+        drv.window_state("maximize")
         cpp_ab, _, _ = wait_scene_rt_sync(ws, timeout_s=1.0, min_client_w=init_client[0] + 100)
         time.sleep(0.35)
         ab_base_img = capture_editor_screenshot(ws, shots_dir / "10_unity_asset_browser_maximized.png")
@@ -1695,28 +1845,22 @@ def run_interactive_backend(
         require(asset_winrect is not None and asset_winrect[2] > 200 and asset_winrect[3] > 120,
                 f"Invalid shell_winrect_asset ({backend}): {cpp_ab.get('shell_winrect_asset')}")
         # Real SendInput right-click in Asset Browser right-pane blank area -> open Unity context menu + screenshot
-        require(try_bring_foreground(main_hwnd, timeout_s=2.0), f"Lost foreground before Asset Browser context menu ({backend})")
-        rm_x, rm_y = client_to_screen(
-            main_hwnd,
-            asset_winrect[0] + asset_winrect[2] * 0.65,
-            asset_winrect[1] + asset_winrect[3] * 0.72,
-        )
-        send_mouse_click(rm_x, rm_y, "right", hold_s=0.05)
+        require(drv.ensure_ready("asset_browser_ctx", timeout_s=2.0), f"Lost foreground before Asset Browser context menu ({backend})")
+        drv.click_client(asset_winrect[0] + asset_winrect[2] * 0.65, asset_winrect[1] + asset_winrect[3] * 0.72, "right", hold_s=0.05)
         time.sleep(0.40)
         ab_menu_img = capture_editor_screenshot(ws, shots_dir / "11_unity_asset_browser_context_menu.png")
         menu_diff = crop_mean_abs_diff(ab_base_img, ab_menu_img, asset_winrect)
         require(menu_diff > 0.3, f"Right-click inside Asset Browser did not visibly open context menu ({backend}): diff={menu_diff:.2f}")
-        send_key(0x1B, hold_s=0.04)  # VK_ESCAPE dismiss context menu
+        drv.key(0x1B, hold_s=0.04)  # VK_ESCAPE dismiss context menu
         time.sleep(0.15)
         print(f"[interactive:{backend}] 7c_unity_asset_browser_authoring_and_panel=PASS (contextMenuDiff={menu_diff:.2f})")
 
         # 7d. P6 Engine Stats Monitor: open via real SendInput menu click, verify live chart + click-to-freeze + screenshots
-        require(try_bring_foreground(main_hwnd, timeout_s=2.0), f"Lost foreground before P6 monitor stage ({backend})")
+        require(drv.ensure_ready("p6_monitor", timeout_s=2.0), f"Lost foreground before P6 monitor stage ({backend})")
         _, sh_pre_mon = query_editor(ws)
         win_menu_rect = parse_rect(str(sh_pre_mon.get("menu_window_rect", "-")))
         require(win_menu_rect is not None, f"Missing menu_window_rect before P6 monitor stage ({backend})")
-        wx, wy = client_to_screen(main_hwnd, win_menu_rect[0] + win_menu_rect[2] * 0.5, win_menu_rect[1] + win_menu_rect[3] * 0.5)
-        send_mouse_click(wx, wy, "left", hold_s=0.05)
+        drv.click_client(win_menu_rect[0] + win_menu_rect[2] * 0.5, win_menu_rect[1] + win_menu_rect[3] * 0.5, "left", hold_s=0.05)
         mon_item_rect = None
         mon_menu_deadline = time.monotonic() + 3.0
         while time.monotonic() < mon_menu_deadline:
@@ -1726,8 +1870,7 @@ def run_interactive_backend(
                 break
             time.sleep(0.08)
         require(mon_item_rect is not None, f"Window -> 性能监视器 menu item rect not visible ({backend})")
-        mx, my = client_to_screen(main_hwnd, mon_item_rect[0] + mon_item_rect[2] * 0.5, mon_item_rect[1] + mon_item_rect[3] * 0.5)
-        send_mouse_click(mx, my, "left", hold_s=0.05)
+        drv.click_client(mon_item_rect[0] + mon_item_rect[2] * 0.5, mon_item_rect[1] + mon_item_rect[3] * 0.5, "left", hold_s=0.05)
 
         mon_chart_rect = None
         sh_mon = {}
@@ -1754,8 +1897,7 @@ def run_interactive_backend(
         require(chart_stats["white_ratio"] < 0.85, f"P6 monitor chart looks blank/white ({backend}): {chart_stats}")
 
         # Real SendInput click inside the stacked bar chart -> must freeze/pause on clicked frame!
-        cx, cy = client_to_screen(main_hwnd, mon_chart_rect[0] + mon_chart_rect[2] * 0.35, mon_chart_rect[1] + mon_chart_rect[3] * 0.55)
-        send_mouse_click(cx, cy, "left", hold_s=0.05)
+        drv.click_client(mon_chart_rect[0] + mon_chart_rect[2] * 0.35, mon_chart_rect[1] + mon_chart_rect[3] * 0.55, "left", hold_s=0.05)
         paused_ok = False
         pause_deadline = time.monotonic() + 3.0
         sh_paused = {}
@@ -1816,7 +1958,8 @@ def run_interactive_backend(
                 pass
         stdout_f.close()
         stderr_f.close()
-        set_cursor_pos(*orig_cursor)
+        if input_mode == "foreground":
+            set_cursor_pos(*orig_cursor)
         if readings_file.exists():
             try:
                 readings_file.unlink()
@@ -1841,7 +1984,7 @@ def prepare_behavior_monitor_project(exe: Path, work_dir: Path) -> Path:
             "name": "P6BehaviorMonitorProj",
             "contentRoot": "CAAssets",
             "resourcesRoot": "CAResources",
-            "initialScene": "Scenes/Main.scene",
+            "defaultScene": "Scenes/Main.scene",
             "gameAssembly": "out/GameScripts.dll",
             "engineVersion": "0.1.0",
         }, indent=2),
@@ -1942,22 +2085,29 @@ def run_interactive_behavior_monitor_click(
     beh_proj: Path,
     backend: str,
     shots_dir: Path,
+    input_mode: str = "background",
 ) -> int:
     port = 18620 + (0 if backend == "vulkan" else 1)
     readings_file = Path(tempfile.gettempdir()) / f"cascaded-beh-mon-{backend}-{os.getpid()}.txt"
     if readings_file.exists():
         readings_file.unlink()
+    bg_inst_dir = shots_dir / "_beh_cmd_instances"
+    bg_inst_dir.mkdir(parents=True, exist_ok=True)
     env = clean_env()
     env["CASCADED_EDITOR_AGENT"] = "1"
     env["CASCADED_EDITOR_PORT"] = str(port)
     env["CASCADED_EDITOR_READINGS_FILE"] = str(readings_file)
     env["CASCADED_EDITOR_NO_PREFS"] = "1"
+    env["CASCADED_INSTANCE_DIR"] = str(bg_inst_dir)
 
     orig_cursor = get_cursor_pos()
     stdout_f = open(shots_dir / "beh_monitor_stdout.log", "w", encoding="utf-8", errors="replace")
     stderr_f = open(shots_dir / "beh_monitor_stderr.log", "w", encoding="utf-8", errors="replace")
+    cmd = [str(exe), "--project", str(beh_proj), "--backend", backend, "--width", "1280", "--height", "720"]
+    if input_mode == "background":
+        cmd.append("--background-input")
     proc = subprocess.Popen(
-        [str(exe), "--project", str(beh_proj), "--backend", backend, "--width", "1280", "--height", "720"],
+        cmd,
         cwd=repo_root,
         env=env,
         stdout=stdout_f,
@@ -1994,17 +2144,18 @@ def run_interactive_behavior_monitor_click(
                 pass
             time.sleep(0.15)
 
-        if not try_bring_foreground(main_hwnd, timeout_s=3.0):
+        pipe_name = wait_for_command_pipe(bg_inst_dir, proc.pid, timeout_s=20.0) if input_mode == "background" else None
+        drv = InteractiveInputDriver(input_mode, main_hwnd, proc.pid, pipe_name)
+        if not drv.ensure_ready("beh_initial", timeout_s=3.0):
             return EXIT_ENVIRONMENT_BLOCKED
-        user32.ShowWindow(ctypes.c_void_p(main_hwnd), 3)  # SW_MAXIMIZE
+        drv.window_state("maximize")
         time.sleep(0.25)
 
         # Open 性能监视器 via real SendInput Window menu click
         _, sh0 = query_editor(ws)
         win_rect = parse_rect(str(sh0.get("menu_window_rect", "-")))
         require(win_rect is not None, f"Missing menu_window_rect in behavior monitor run ({backend})")
-        wx, wy = client_to_screen(main_hwnd, win_rect[0] + win_rect[2] * 0.5, win_rect[1] + win_rect[3] * 0.5)
-        send_mouse_click(wx, wy, "left", hold_s=0.05)
+        drv.click_client(win_rect[0] + win_rect[2] * 0.5, win_rect[1] + win_rect[3] * 0.5, "left", hold_s=0.05)
         mon_item = None
         dl = time.monotonic() + 3.0
         while time.monotonic() < dl:
@@ -2014,16 +2165,14 @@ def run_interactive_behavior_monitor_click(
                 break
             time.sleep(0.08)
         require(mon_item is not None, f"Missing Window->性能监视器 menu item in behavior monitor run ({backend})")
-        mx, my = client_to_screen(main_hwnd, mon_item[0] + mon_item[2] * 0.5, mon_item[1] + mon_item[3] * 0.5)
-        send_mouse_click(mx, my, "left", hold_s=0.05)
+        drv.click_client(mon_item[0] + mon_item[2] * 0.5, mon_item[1] + mon_item[3] * 0.5, "left", hold_s=0.05)
 
         # Start Play mode via real SendInput toolbar Play click
         time.sleep(0.20)
         _, shp = query_editor(ws)
         play_rect = parse_rect(str(shp.get("toolbar_play_rect", "-")))
         require(play_rect is not None, f"Missing toolbar_play_rect in behavior monitor run ({backend})")
-        px, py = client_to_screen(main_hwnd, play_rect[0] + play_rect[2] * 0.5, play_rect[1] + play_rect[3] * 0.5)
-        send_mouse_click(px, py, "left", hold_s=0.05)
+        drv.click_client(play_rect[0] + play_rect[2] * 0.5, play_rect[1] + play_rect[3] * 0.5, "left", hold_s=0.05)
 
         # Wait for live Play-mode EntityBehavior row rect to appear in 性能监视器
         beh_rect = None
@@ -2045,9 +2194,8 @@ def run_interactive_behavior_monitor_click(
         )
 
         # Click the real EntityBehavior row via SendInput -> must select SpinnerEntity AND focus Inspector!
-        require(try_bring_foreground(main_hwnd, timeout_s=2.0), f"Lost foreground before clicking behavior row ({backend})")
-        bx, by = client_to_screen(main_hwnd, beh_rect[0] + min(beh_rect[2] * 0.35, 80.0), beh_rect[1] + beh_rect[3] * 0.5)
-        send_mouse_click(bx, by, "left", hold_s=0.05)
+        require(drv.ensure_ready("beh_row_click", timeout_s=2.0), f"Lost foreground before clicking behavior row ({backend})")
+        drv.click_client(beh_rect[0] + min(beh_rect[2] * 0.35, 80.0), beh_rect[1] + beh_rect[3] * 0.5, "left", hold_s=0.05)
 
         target_eid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
         clicked_ok = False
@@ -2089,7 +2237,8 @@ def run_interactive_behavior_monitor_click(
                 pass
         stdout_f.close()
         stderr_f.close()
-        set_cursor_pos(*orig_cursor)
+        if input_mode == "foreground":
+            set_cursor_pos(*orig_cursor)
         if readings_file.exists():
             try:
                 readings_file.unlink()
@@ -2122,6 +2271,12 @@ def main() -> int:
         help="Directory under which interactive-shots-<backend>/ keyframe PNGs are written.",
     )
     parser.add_argument(
+        "--input-mode",
+        choices=["background", "foreground"],
+        default="background",
+        help="Interactive input channel: 'background' (default, zero focus-steal via --background-input) or 'foreground' (OS SendInput).",
+    )
+    parser.add_argument(
         "--simulate-blocked",
         action="store_true",
         help="Red-state self-test: simulate locked desktop to verify exit code 3 (ENVIRONMENT_BLOCKED).",
@@ -2143,20 +2298,24 @@ def main() -> int:
         beh_proj = prepare_behavior_monitor_project(exe, Path(beh_tmp))
         for backend in args.backends:
             shots_dir = shots_root / f"interactive-shots-{backend}"
+            effective_mode = "foreground" if args.simulate_blocked else args.input_mode
             rc = run_interactive_backend(
                 exe,
                 repo_root,
                 backend,
                 shots_dir,
                 simulate_blocked=args.simulate_blocked,
+                input_mode=effective_mode,
             )
             if rc != 0:
                 return rc
             if not args.simulate_blocked:
-                rc2 = run_interactive_behavior_monitor_click(exe, repo_root, beh_proj, backend, shots_dir)
+                rc2 = run_interactive_behavior_monitor_click(
+                    exe, repo_root, beh_proj, backend, shots_dir, input_mode=effective_mode
+                )
                 if rc2 != 0:
                     return rc2
-    print(f"PASS check_editor_launcher --interactive: verified real desktop loop on {args.backends}")
+    print(f"PASS check_editor_launcher --interactive ({args.input_mode}): verified full editor loop on {args.backends}")
     return 0
 
 

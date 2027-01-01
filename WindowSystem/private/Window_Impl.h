@@ -14,6 +14,8 @@ namespace cawindow
 		bool dispatchingKeyRepeat{};
 		int modifiers{};
 		void QueueInput(WindowEvent event) override;
+		void SetSyntheticInputIsolated(bool enabled) override;
+		bool IsSyntheticInputIsolated() const override { return m_SyntheticInputIsolated; }
 		void DispatchInput(WindowEvent const& event);
 		void SyncImeState();
 		bool externalComposition() { return inputSink && inputSink->OwnsComposition(this); }
@@ -21,6 +23,11 @@ namespace cawindow
 		std::array<ButtonTransitions, GLFW_KEY_LAST + 1> keys_{};
 		std::array<ButtonTransitions, GLFW_MOUSE_BUTTON_LAST + 1> mouseButtons_{};
 		bool inputFocused_{};
+		bool m_SyntheticInputIsolated{};
+		float m_SyntheticMouseX{};
+		float m_SyntheticMouseY{};
+		std::array<bool, GLFW_KEY_LAST + 1> m_SyntheticKeys{};
+		std::array<bool, GLFW_MOUSE_BUTTON_LAST + 1> m_SyntheticMouseButtons{};
 		uint32_t GetKeyTransitionCount(int source, int key) const override
 		{
 			if (source == static_cast<int>(InputSource::Keyboard) && key >= 0 && key <= GLFW_KEY_LAST)

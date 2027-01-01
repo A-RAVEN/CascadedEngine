@@ -53,6 +53,7 @@ namespace cawindow
 	void WindowSystem_ImplGlfw_KeyCallback(GLFWwindow* window, int keycode, int scancode, int action, int mods)
 	{
 		WindowImpl* windowHandle = reinterpret_cast<WindowImpl*>(glfwGetWindowUserPointer(window));
+		if (windowHandle && windowHandle->IsSyntheticInputIsolated()) return;
 		WindowSystem* ws = s_WindowSystem;
 		if (ws && windowHandle)
 		{
@@ -73,6 +74,7 @@ namespace cawindow
 	void WindowSystem_ImplGlfw_WindowFocusCallback(GLFWwindow* window, int focused)
 	{
 		WindowImpl* windowHandle = reinterpret_cast<WindowImpl*>(glfwGetWindowUserPointer(window));
+		if (windowHandle && windowHandle->IsSyntheticInputIsolated()) return;
 		WindowSystem* ws = s_WindowSystem;
 		if (ws && windowHandle)
 		{
@@ -90,6 +92,7 @@ namespace cawindow
 	void WindowSystem_ImplGlfw_CursorPosCallback(GLFWwindow* window, double x, double y)
 	{
 		WindowImpl* windowHandle = reinterpret_cast<WindowImpl*>(glfwGetWindowUserPointer(window));
+		if (windowHandle && windowHandle->IsSyntheticInputIsolated()) return;
 		WindowSystem* ws = s_WindowSystem;
 		if (ws && windowHandle)
 		{
@@ -109,6 +112,7 @@ namespace cawindow
 	void WindowSystem_ImplGlfw_CursorEnterCallback(GLFWwindow* window, int entered)
 	{
 		WindowImpl* windowHandle = reinterpret_cast<WindowImpl*>(glfwGetWindowUserPointer(window));
+		if (windowHandle && windowHandle->IsSyntheticInputIsolated()) return;
 		WindowSystem* ws = s_WindowSystem;
 		if (ws && windowHandle)
 		{
@@ -125,6 +129,7 @@ namespace cawindow
 	void WindowSystem_ImplGlfw_CharCallback(GLFWwindow* window, unsigned int c)
 	{
 		WindowImpl* windowHandle = reinterpret_cast<WindowImpl*>(glfwGetWindowUserPointer(window));
+		if (windowHandle && windowHandle->IsSyntheticInputIsolated()) return;
 		WindowSystem* ws = s_WindowSystem;
 		if (ws && windowHandle)
 		{
@@ -142,6 +147,7 @@ namespace cawindow
 	void WindowSystem_ImplGlfw_MouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
 	{
 		WindowImpl* windowHandle = reinterpret_cast<WindowImpl*>(glfwGetWindowUserPointer(window));
+		if (windowHandle && windowHandle->IsSyntheticInputIsolated()) return;
 		WindowSystem* ws = s_WindowSystem;
 		if (ws && windowHandle)
 		{
@@ -160,6 +166,7 @@ namespace cawindow
 	void WindowSystem_ImplGlfw_ScrollCallback(GLFWwindow* window, double xoffset, double yoffset)
 	{
 		WindowImpl* windowHandle = reinterpret_cast<WindowImpl*>(glfwGetWindowUserPointer(window));
+		if (windowHandle && windowHandle->IsSyntheticInputIsolated()) return;
 		WindowSystem* ws = s_WindowSystem;
 		if (ws && windowHandle)
 		{
@@ -256,9 +263,10 @@ namespace cawindow
 	}
 	castl::weak_ptr<IWindow> WindowSystem::NewWindow(int width, int height, castl::string_view const& windowName, bool visible, bool focused, bool decorate, bool floating)
 	{
+		bool const effectiveFocused = m_NoActivateMode ? false : focused;
 		WindowImpl* window = new WindowImpl();
 		window->inputId = ++nextInputId;
-		window->Initialize(this, castl::string{ windowName }, width, height, visible, focused, decorate, floating);
+		window->Initialize(this, castl::string{ windowName }, width, height, visible, effectiveFocused, decorate, floating);
 		InitializeWindowCallbacks(window->m_Window);
 		castl::shared_ptr<IWindow> result = castl::shared_ptr<IWindow>(window, [this](IWindow* releasedWindow)
 			{

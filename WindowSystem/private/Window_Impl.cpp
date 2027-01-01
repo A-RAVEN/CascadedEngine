@@ -84,6 +84,26 @@ namespace cawindow
 		m_WindowSystem->inputEvents.Push(inputId, std::move(event));
 	}
 
+	void WindowImpl::SetSyntheticInputIsolated(bool enabled)
+	{
+		m_SyntheticInputIsolated = enabled;
+		m_SyntheticKeys.fill(false);
+		m_SyntheticMouseButtons.fill(false);
+		for (auto& key : keys_) key.Set(false);
+		for (auto& btn : mouseButtons_) btn.Set(false);
+		if (enabled)
+		{
+			inputFocused_ = true;
+			WindowEvent focusEv{ InputKind::Focus };
+			focusEv.action = 1;
+			QueueInput(std::move(focusEv));
+		}
+		else
+		{
+			inputFocused_ = GetWindowFocus();
+		}
+	}
+
 	void WindowImpl::SyncImeState()
 	{
 #if defined(_WIN32) || defined(_WIN64)
@@ -106,7 +126,14 @@ namespace cawindow
 			{
 				for (auto& key : keys_) key.Set(false);
 				for (auto& btn : mouseButtons_) btn.Set(false);
+				m_SyntheticKeys.fill(false);
+				m_SyntheticMouseButtons.fill(false);
 			}
+		}
+		if (event.kind == InputKind::Move || event.kind == InputKind::Button || event.kind == InputKind::Wheel)
+		{
+			m_SyntheticMouseX = event.x;
+			m_SyntheticMouseY = event.y;
 		}
 		if (inputSink)
 		{
@@ -115,14 +142,24 @@ namespace cawindow
 		}
 		if (inputFocused_ && event.source == InputSource::Keyboard && event.kind == InputKind::Key && event.physicalKey >= 0 &&
 			event.physicalKey <= GLFW_KEY_LAST && event.action != GLFW_REPEAT)
-			keys_[event.physicalKey].Set(event.action == GLFW_PRESS);
+		{
+			bool const pressed = (event.action == GLFW_PRESS);
+			keys_[event.physicalKey].Set(pressed);
+			m_SyntheticKeys[event.physicalKey] = pressed;
+		}
 		if (event.source == InputSource::Mouse && event.kind == InputKind::Button && event.key >= 0 &&
 			event.key <= GLFW_MOUSE_BUTTON_LAST)
 		{
 			if (event.action == GLFW_RELEASE)
+			{
 				mouseButtons_[event.key].Set(false);
+				m_SyntheticMouseButtons[event.key] = false;
+			}
 			else if (event.action == GLFW_PRESS && (inputFocused_ || GetWindowFocus()))
+			{
 				mouseButtons_[event.key].Set(true);
+				m_SyntheticMouseButtons[event.key] = true;
+			}
 		}
 	}
 
@@ -141,6 +178,10 @@ namespace cawindow
 
 #if defined(_WIN32) || defined(_WIN64)
 		m_Win32Window = glfwGetWin32Window(m_Window);
+		if (visible && !focused && m_Win32Window)
+		{
+			::SetWindowPos(m_Win32Window, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+		}
 		inputFocused_ = GetWindowFocus();
 		SetWindowSubclass(m_Win32Window, InputProcedure, 1, reinterpret_cast<DWORD_PTR>(this));
 		SyncImeState();
@@ -197,10 +238,22 @@ namespace cawindow
 	}
 	void WindowImpl::Focus()
 	{
+		if (m_WindowSystem && m_WindowSystem->IsNoActivateMode())
+		{
+			if (m_SyntheticInputIsolated)
+			{
+				WindowEvent focusEv{ InputKind::Focus };
+				focusEv.action = 1;
+				QueueInput(std::move(focusEv));
+			}
+			return;
+		}
 		glfwFocusWindow(m_Window);
 	}
 	bool WindowImpl::GetWindowFocus() const
 	{
+		if (m_SyntheticInputIsolated)
+			return inputFocused_;
 		int focused = glfwGetWindowAttrib(m_Window, GLFW_FOCUSED);
 		return focused != 0;
 	}
@@ -241,11 +294,18 @@ namespace cawindow
 
 	bool WindowImpl::GetKeyState(int keycode, int state) const
 	{
+		if (m_SyntheticInputIsolated)
+		{
+			if (keycode < 0 || keycode > GLFW_KEY_LAST) return state == GLFW_RELEASE;
+			bool down = m_SyntheticKeys[keycode];
+			return state == GLFW_PRESS ? down : (state == GLFW_RELEASE ? !down : false);
+		}
 		return glfwGetKey(m_Window, keycode) == state;
 	}
 
 	float WindowImpl::GetMouseX() const
 	{
+		if (m_SyntheticInputIsolated) return m_SyntheticMouseX;
 		double x, y;
 		glfwGetCursorPos(m_Window, &x, &y);
 		return static_cast<float>(x);
@@ -253,6 +313,7 @@ namespace cawindow
 
 	float WindowImpl::GetMouseY() const
 	{
+		if (m_SyntheticInputIsolated) return m_SyntheticMouseY;
 		double x, y;
 		glfwGetCursorPos(m_Window, &x, &y);
 		return static_cast<float>(y);
@@ -260,24 +321,32 @@ namespace cawindow
 
 	bool WindowImpl::IsKeyDown(int keycode) const
 	{
+		if (m_SyntheticInputIsolated)
+			return keycode >= 0 && keycode <= GLFW_KEY_LAST && m_SyntheticKeys[keycode];
 		auto state = glfwGetKey(m_Window, keycode);
 		return state == GLFW_PRESS || state == GLFW_REPEAT;
 	}
 
 	bool WindowImpl::IsKeyTriggered(int keycode) const
 	{
+		if (m_SyntheticInputIsolated)
+			return keycode >= 0 && keycode <= GLFW_KEY_LAST && m_SyntheticKeys[keycode];
 		auto state = glfwGetKey(m_Window, keycode);
 		return state == GLFW_PRESS;
 	}
 
 	bool WindowImpl::IsMouseDown(int mousecode) const
 	{
+		if (m_SyntheticInputIsolated)
+			return mousecode >= 0 && mousecode <= GLFW_MOUSE_BUTTON_LAST && m_SyntheticMouseButtons[mousecode];
 		auto state = glfwGetMouseButton(m_Window, mousecode);
 		return state == GLFW_PRESS;
 	}
 
 	bool WindowImpl::IsMouseUp(int mousecode) const
 	{
+		if (m_SyntheticInputIsolated)
+			return mousecode < 0 || mousecode > GLFW_MOUSE_BUTTON_LAST || !m_SyntheticMouseButtons[mousecode];
 		auto state = glfwGetMouseButton(m_Window, mousecode);
 		return state == GLFW_RELEASE;
 	}
