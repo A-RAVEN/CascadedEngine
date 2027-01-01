@@ -18,11 +18,13 @@ import type {
   ServerMessage,
 } from './protocol';
 import {
+  ANIMATION_ARTIFACT_KIND,
   ARTIFACT_READONLY_KIND,
   AUDIO_ARTIFACT_KIND,
   MESH_ARTIFACT_KIND,
   PROTOCOL_VERSION,
   SHADER_MODULE_KIND,
+  SKELETON_ARTIFACT_KIND,
   SOURCE_OMITTED_KIND,
   TEXTURE_ARTIFACT_KIND,
   isArtifactKind,
@@ -35,11 +37,16 @@ const KIND_LABELS: Record<string, string> = {
   'csharp-source': 'C# 源文件',
   'source-omitted': '生成绑定源（已略去）',
   'shader-module': '着色器模块',
+  model: '3D 模型源',
+  skeleton: '骨骼资产',
+  animation: '动画剪辑',
   file: '文件',
-  // ASSET-06：稀疏无源工程的导入产物只读投影（种类名与 PROTOCOL.md 2.6 / C# 逐字一致）。
+  // ASSET-06 + ANIM-01：导入产物只读投影（种类名与 PROTOCOL.md 2.6 / C# 逐字一致）。
   [TEXTURE_ARTIFACT_KIND]: '纹理产物（只读）',
   [MESH_ARTIFACT_KIND]: '网格产物（只读）',
   [AUDIO_ARTIFACT_KIND]: '音频产物（只读）',
+  [SKELETON_ARTIFACT_KIND]: '骨骼产物（只读）',
+  [ANIMATION_ARTIFACT_KIND]: '动画剪辑（只读）',
   [ARTIFACT_READONLY_KIND]: '导入产物（只读）',
 };
 
@@ -100,6 +107,7 @@ let filterText = '';
 let viewMode: 'grid' | 'list' = 'grid';
 let thumbRevision = 1;
 const explicitOpen = new Map<string, boolean>();
+const expandedContainers = new Set<string>();
 
 let sceneEditing = false;
 let enabled = false;
@@ -303,7 +311,24 @@ function visibleAssets(): AssetEntry[] {
 function filteredAssets(total: AssetEntry[]): AssetEntry[] {
   if (!isFilterActive()) return total;
   const needle = filterText.toLowerCase();
-  return total.filter((entry) => entry.path.toLowerCase().includes(needle));
+  const hits: AssetEntry[] = [];
+  for (const entry of total) {
+    if (entry.path.toLowerCase().includes(needle)) {
+      hits.push(entry);
+    }
+    if (entry.subAssets && entry.subAssets.length > 0) {
+      for (const sub of entry.subAssets) {
+        if (
+          sub.path.toLowerCase().includes(needle) ||
+          sub.displayName.toLowerCase().includes(needle) ||
+          sub.subAssetKey.toLowerCase().includes(needle)
+        ) {
+          hits.push({ path: sub.path, kind: sub.kind });
+        }
+      }
+    }
+  }
+  return hits;
 }
 
 function updateCount(total: number, hits: number): void {
@@ -503,6 +528,47 @@ function renderFile(entry: AssetEntry, fullPath = false): HTMLLIElement {
   kind.textContent = kindLabel(entry.kind, entry.path);
 
   item.append(icon, name, kind);
+
+  // ANIM-01 D5: 1:N 多产物容器折叠徽标（点击原地展开子资产卡片，直接支持 ED-10 拖放与 Extract）。
+  if (entry.subAssets && entry.subAssets.length > 0) {
+    const isExpanded = expandedContainers.has(entry.path);
+    const badge = document.createElement('button');
+    badge.type = 'button';
+    badge.className = 'subasset-toggle';
+    badge.textContent = (isExpanded ? '▾ ' : '▸ ') + entry.subAssets.length;
+    badge.title = isExpanded ? '折叠子资产' : '展开 ' + entry.subAssets.length + ' 个子资产';
+    badge.onclick = (e) => {
+      e.stopPropagation();
+      if (expandedContainers.has(entry.path)) expandedContainers.delete(entry.path);
+      else expandedContainers.add(entry.path);
+      renderContentOnly();
+    };
+    item.appendChild(badge);
+    if (entry.productOnly) item.dataset.productOnly = '1';
+    if (isExpanded) {
+      const subList = document.createElement('ul');
+      subList.className = 'subasset-list';
+      for (const sub of entry.subAssets) {
+        const subLi = document.createElement('li');
+        subLi.className = 'tree-file subasset-item';
+        subLi.dataset.path = sub.path;
+        subLi.dataset.kind = sub.kind;
+        subLi.dataset.subAsset = '1';
+        subLi.dataset.parentSource = entry.path;
+        subLi.title = entry.path + ' › ' + sub.displayName + ' (' + sub.subAssetKey + ')';
+        if (sub.path === selectedPath) subLi.dataset.selected = '1';
+        const subName = document.createElement('span');
+        subName.className = 'file-name';
+        subName.textContent = sub.displayName;
+        const subKind = document.createElement('span');
+        subKind.className = 'file-kind';
+        subKind.textContent = kindLabel(sub.kind, sub.path);
+        subLi.append(subName, subKind);
+        subList.appendChild(subLi);
+      }
+      item.appendChild(subList);
+    }
+  }
   return item;
 }
 
@@ -1302,6 +1368,13 @@ function showContextMenu(target: MenuTarget): void {
       addAction('实例化到当前场景', () => { dismissMenu(); openSceneAsset(target.targetPath, 'instantiate-scene'); });
     } else if (sceneEditing && (/\.(obj|mesh)$/i.test(target.targetPath) || target.targetFileKind === 'mesh-artifact')) {
       addAction('添加到场景', () => { dismissMenu(); openSceneAsset(target.targetPath, 'add-mesh'); });
+    }
+    if (enabled && target.targetFileKind !== undefined && isArtifactKind(target.targetFileKind)) {
+      addAction('提取独立副本 (Extract)', () => {
+        dismissMenu();
+        artifactActionPath = target.targetPath;
+        artifactRequest = author({ action: 'extract-subasset', path: target.targetPath });
+      });
     }
     if (enabled && canMutateTarget) {
       addAction('重命名 (F2)', () => showRenameDialog(target.targetPath, target.x, target.y));

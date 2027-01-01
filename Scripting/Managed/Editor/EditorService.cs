@@ -2054,14 +2054,31 @@ namespace Scripting.Managed.Editor
                 ScanRoot(effectiveAssetRoot, isAssetRoot: true);
             ScanRoot(contentRoot, isAssetRoot: false);
 
-            // ASSET-06 D5：统一清单投影（覆盖 .tex / .mesh / .aud 及自定义导入产物）：
-            // - 有本地源：保持既有源视图（.tex/.mesh 隐藏，.aud 若在盘保持兼容显示）；
-            // - 稀疏缺源：统一投影只读产物种类（含尚未水合占位条目）并补齐祖先目录。
+            // ASSET-06 D5 + ANIM-01 D5：统一清单投影（含 1:N 多产物默认折叠卡片 + 无源稀疏聚合）：
+            // - 1:1 有本地源：保持既有源视图（.tex/.mesh 隐藏，.aud 若在盘保持兼容显示）；
+            // - 1:1 稀疏缺源：统一投影只读产物种类（含尚未水合占位条目）并补齐祖先目录；
+            // - 1:N 多产物源（如 Characters/Hero.glb）：受管子产物不在平铺根重复列出，聚合挂载为源条目的 subAssets
+            //   （有源挂现有源条目，无源稀疏工程聚合为 productOnly=true 的折叠容器条目）。
             if (artifactManifest != null)
             {
                 bool dirsAdded = false;
+                var managedSubProductPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var subEntriesBySource = new Dictionary<string, List<Assets.AssetArtifactEntry>>(StringComparer.OrdinalIgnoreCase);
+
                 foreach (var art in artifactManifest.Entries)
                 {
+                    if (!string.IsNullOrEmpty(art.SubAssetKey))
+                    {
+                        managedSubProductPaths.Add(art.ProductPath);
+                        if (!subEntriesBySource.TryGetValue(art.SourcePath, out var group))
+                        {
+                            group = new List<Assets.AssetArtifactEntry>();
+                            subEntriesBySource[art.SourcePath] = group;
+                        }
+                        group.Add(art);
+                        continue;
+                    }
+
                     bool hasSource = Assets.AssetArtifactManifest.SourceExists(projectRoot, art);
                     if (hasSource)
                     {
@@ -2087,6 +2104,69 @@ namespace Scripting.Managed.Editor
                         slash = cur.LastIndexOf('/');
                     }
                 }
+
+                if (managedSubProductPaths.Count > 0)
+                {
+                    // Remove managed sub-assets & `.imported` directories from flat root listing so they stay collapsed under parent model card.
+                    entries.RemoveAll(e => managedSubProductPaths.Contains(e.Path) ||
+                        e.Path.IndexOf("/.imported/", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        e.Path.StartsWith(".imported/", StringComparison.OrdinalIgnoreCase));
+                    if (dirSet.RemoveWhere(d => d.Equals(".imported", StringComparison.OrdinalIgnoreCase) ||
+                        d.IndexOf("/.imported", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        d.StartsWith(".imported/", StringComparison.OrdinalIgnoreCase)) > 0)
+                    {
+                        dirsAdded = true;
+                    }
+
+                    var entryByPath = new Dictionary<string, AssetEntry>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var e in entries) entryByPath[e.Path] = e;
+
+                    foreach (var (srcPath, group) in subEntriesBySource)
+                    {
+                        bool srcExists = Assets.AssetArtifactManifest.SourceExists(projectRoot, group[0]);
+                        var subList = new List<AssetSubEntry>(group.Count);
+                        foreach (var sub in group.OrderBy(g => g.SubAssetKey, StringComparer.Ordinal))
+                        {
+                            string subExt = Path.GetExtension(sub.ProductPath);
+                            subList.Add(new AssetSubEntry
+                            {
+                                Path = sub.ProductPath,
+                                Kind = AssetDisplayProviders.ArtifactKindForExtension(subExt),
+                                SubAssetKey = sub.SubAssetKey,
+                                DisplayName = Path.GetFileName(sub.ProductPath),
+                                AssetGuid = sub.AssetGuid,
+                                ReadOnly = true,
+                            });
+                        }
+
+                        if (entryByPath.TryGetValue(srcPath, out var existingContainer))
+                        {
+                            existingContainer.SubAssets = subList;
+                            if (!srcExists) existingContainer.ProductOnly = true;
+                        }
+                        else
+                        {
+                            var container = new AssetEntry
+                            {
+                                Path = srcPath,
+                                Kind = AssetDisplayProviders.KindOf(Path.GetExtension(srcPath)),
+                                SubAssets = subList,
+                                ProductOnly = srcExists ? null : true,
+                            };
+                            entries.Add(container);
+                            entryByPath[srcPath] = container;
+                            string cur = srcPath;
+                            int slash = cur.LastIndexOf('/');
+                            while (slash > 0)
+                            {
+                                cur = cur[..slash];
+                                if (dirSet.Add(cur)) dirsAdded = true;
+                                slash = cur.LastIndexOf('/');
+                            }
+                        }
+                    }
+                }
+
                 if (dirsAdded)
                 {
                     directories = new List<string>(dirSet);

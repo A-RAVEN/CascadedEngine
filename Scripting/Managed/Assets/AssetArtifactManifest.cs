@@ -67,8 +67,20 @@ public sealed record AssetArtifactEntry(
     string MetaSha256,
     string ImportHash,
     string ProductSha256,
-    long ProductSizeBytes)
+    long ProductSizeBytes,
+    string SubAssetKey = "",
+    string ProductKind = "",
+    string Role = "",
+    IReadOnlyList<string> DependencyGuids = null,
+    IReadOnlyDictionary<string, string> ExternalSourceHashes = null,
+    string ImportSettingsHash = "")
 {
+    public bool HasExtendedFields =>
+        !string.IsNullOrEmpty(SubAssetKey) ||
+        !string.IsNullOrEmpty(ImportSettingsHash) ||
+        (DependencyGuids != null && DependencyGuids.Count > 0) ||
+        (ExternalSourceHashes != null && ExternalSourceHashes.Count > 0);
+
     /// <summary>按确定性算法计算 <c>importHash</c> 后构造条目。</summary>
     public static AssetArtifactEntry Create(
         string assetGuid,
@@ -80,7 +92,14 @@ public sealed record AssetArtifactEntry(
         string sourceSha256,
         string metaSha256,
         string productSha256,
-        long productSizeBytes) =>
+        long productSizeBytes,
+        string subAssetKey = "",
+        string productKind = "",
+        string role = "",
+        IReadOnlyList<string> dependencyGuids = null,
+        IReadOnlyDictionary<string, string> externalSourceHashes = null,
+        string importSettingsHash = "",
+        IReadOnlyDictionary<string, string> resolvedDependencyProductHashes = null) =>
         new(
             assetGuid,
             productPath,
@@ -90,9 +109,17 @@ public sealed record AssetArtifactEntry(
             platform,
             sourceSha256,
             metaSha256 ?? string.Empty,
-            AssetArtifactManifest.ComputeImportHash(importerId, importerVersion, platform, sourceSha256, metaSha256),
+            AssetArtifactManifest.ComputeExtendedImportHash(
+                importerId, importerVersion, platform, sourceSha256, metaSha256,
+                subAssetKey, importSettingsHash, externalSourceHashes, resolvedDependencyProductHashes),
             productSha256,
-            productSizeBytes);
+            productSizeBytes,
+            subAssetKey ?? string.Empty,
+            productKind ?? string.Empty,
+            role ?? string.Empty,
+            dependencyGuids,
+            externalSourceHashes,
+            importSettingsHash ?? string.Empty);
 }
 
 /// <summary>
@@ -119,7 +146,7 @@ public sealed class AssetArtifactManifest
     /// <summary>内置受允许的机器导入产物后缀（与 C# <c>AssetTypeCapabilities</c> / Python <c>BINARY_PRODUCT_EXTS</c> 对齐）。</summary>
     private static readonly HashSet<string> BuiltinImportedProductExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".tex", ".mesh", ".aud", ".res",
+        ".tex", ".mesh", ".skel", ".anim", ".aud", ".res",
     };
 
     /// <summary>严禁出现在清单中或成为水合目标的后缀（引擎原生资产 / 代码 / 着色器 / 元数据）。</summary>
@@ -173,6 +200,45 @@ public sealed class AssetArtifactManifest
                          "|" + (platform ?? string.Empty) +
                          "|" + (sourceSha256 ?? string.Empty) +
                          "|" + (metaSha256 ?? string.Empty);
+        byte[] hash = SHA256.HashData(Utf8NoBom.GetBytes(payload));
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// 1:N 多产物扩展确定性 <c>importHash</c>（空扩展字段时退化为 v1 公式字节不变；
+    /// 非空时纳入 subAssetKey、importSettingsHash、有序 externalSourceHashes 与目标依赖的 productSha256）。
+    /// </summary>
+    public static string ComputeExtendedImportHash(
+        string importerId,
+        int importerVersion,
+        string platform,
+        string sourceSha256,
+        string metaSha256,
+        string subAssetKey,
+        string importSettingsHash,
+        IReadOnlyDictionary<string, string> externalSourceHashes,
+        IReadOnlyDictionary<string, string> resolvedDependencyProductHashes)
+    {
+        bool hasExt = externalSourceHashes != null && externalSourceHashes.Count > 0;
+        bool hasDep = resolvedDependencyProductHashes != null && resolvedDependencyProductHashes.Count > 0;
+        if (string.IsNullOrEmpty(subAssetKey) && string.IsNullOrEmpty(importSettingsHash) && !hasExt && !hasDep)
+            return ComputeImportHash(importerId, importerVersion, platform, sourceSha256, metaSha256);
+
+        string extPart = hasExt
+            ? string.Join(",", externalSourceHashes.OrderBy(kv => kv.Key, Utf8OrdinalComparer).Select(kv => kv.Key + "=" + kv.Value))
+            : string.Empty;
+        string depPart = hasDep
+            ? string.Join(",", resolvedDependencyProductHashes.OrderBy(kv => kv.Key, Utf8OrdinalComparer).Select(kv => kv.Key + "=" + kv.Value))
+            : string.Empty;
+        string payload = "v2|" + (importerId ?? string.Empty) +
+                         "|" + importerVersion.ToString(CultureInfo.InvariantCulture) +
+                         "|" + (platform ?? string.Empty) +
+                         "|" + (sourceSha256 ?? string.Empty) +
+                         "|" + (metaSha256 ?? string.Empty) +
+                         "|" + (subAssetKey ?? string.Empty) +
+                         "|" + (importSettingsHash ?? string.Empty) +
+                         "|" + extPart +
+                         "|" + depPart;
         byte[] hash = SHA256.HashData(Utf8NoBom.GetBytes(payload));
         return Convert.ToHexString(hash).ToLowerInvariant();
     }
@@ -236,6 +302,44 @@ public sealed class AssetArtifactManifest
     {
         if (string.IsNullOrWhiteSpace(sourcePath)) return null;
         return Entries.FirstOrDefault(e => string.Equals(e.SourcePath, sourcePath, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public IReadOnlyList<AssetArtifactEntry> FindAllBySourcePath(string sourcePath)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath)) return Array.Empty<AssetArtifactEntry>();
+        return Entries.Where(e => string.Equals(e.SourcePath, sourcePath, StringComparison.OrdinalIgnoreCase)).ToList();
+    }
+
+    public AssetArtifactEntry FindBySourceAndSubKey(string sourcePath, string subAssetKey)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath)) return null;
+        string key = subAssetKey ?? string.Empty;
+        return Entries.FirstOrDefault(e =>
+            string.Equals(e.SourcePath, sourcePath, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(e.SubAssetKey ?? string.Empty, key, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public IReadOnlyList<string> FindSourcesDependingOnExternalFile(string externalRelPath)
+    {
+        if (string.IsNullOrWhiteSpace(externalRelPath)) return Array.Empty<string>();
+        string norm = externalRelPath.Replace('\\', '/').Trim('/');
+        return Entries
+            .Where(e => e.ExternalSourceHashes != null &&
+                        e.ExternalSourceHashes.Keys.Any(k => string.Equals(k, norm, StringComparison.OrdinalIgnoreCase)))
+            .Select(e => e.SourcePath)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    public IReadOnlyList<string> FindSourcesDependingOnGuid(string targetGuid)
+    {
+        if (!AssetMeta.TryNormalizeGuid(targetGuid, out string norm)) return Array.Empty<string>();
+        return Entries
+            .Where(e => e.DependencyGuids != null &&
+                        e.DependencyGuids.Any(g => string.Equals(g, norm, StringComparison.OrdinalIgnoreCase)))
+            .Select(e => e.SourcePath)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     public AssetArtifactEntry FindByGuid(string assetGuid)
@@ -422,6 +526,9 @@ public sealed class AssetArtifactManifest
         var seen = new HashSet<string>(StringComparer.Ordinal);
         string assetGuid = null, productPath = null, sourcePath = null, importerId = null, platform = null;
         string sourceSha = null, metaSha = null, importHash = null, productSha = null;
+        string subAssetKey = string.Empty, productKind = string.Empty, role = string.Empty, importSettingsHash = string.Empty;
+        List<string> dependencyGuids = null;
+        Dictionary<string, string> externalSourceHashes = null;
         int importerVersion = -1;
         long productSize = -1;
         bool hasSize = false;
@@ -468,6 +575,40 @@ public sealed class AssetArtifactManifest
                         throw new AssetArtifactManifestException(AssetArtifactErrorCodes.ManifestInvalid, $"entries[{index}].productSizeBytes 必须为整数");
                     hasSize = true;
                     break;
+                case "subAssetKey":
+                    subAssetKey = RequireString(prop.Value, index, prop.Name);
+                    break;
+                case "productKind":
+                    productKind = RequireString(prop.Value, index, prop.Name);
+                    break;
+                case "role":
+                    role = RequireString(prop.Value, index, prop.Name);
+                    break;
+                case "importSettingsHash":
+                    importSettingsHash = RequireString(prop.Value, index, prop.Name);
+                    break;
+                case "dependencyGuids":
+                    if (prop.Value.ValueKind != JsonValueKind.Array)
+                        throw new AssetArtifactManifestException(AssetArtifactErrorCodes.ManifestInvalid, $"entries[{index}].dependencyGuids 必须为数组");
+                    dependencyGuids = new List<string>();
+                    foreach (var dg in prop.Value.EnumerateArray())
+                    {
+                        if (dg.ValueKind != JsonValueKind.String)
+                            throw new AssetArtifactManifestException(AssetArtifactErrorCodes.ManifestInvalid, $"entries[{index}].dependencyGuids 元素必须为字符串");
+                        dependencyGuids.Add(dg.GetString() ?? string.Empty);
+                    }
+                    break;
+                case "externalSourceHashes":
+                    if (prop.Value.ValueKind != JsonValueKind.Object)
+                        throw new AssetArtifactManifestException(AssetArtifactErrorCodes.ManifestInvalid, $"entries[{index}].externalSourceHashes 必须为对象");
+                    externalSourceHashes = new Dictionary<string, string>(StringComparer.Ordinal);
+                    foreach (var eh in prop.Value.EnumerateObject())
+                    {
+                        if (eh.Value.ValueKind != JsonValueKind.String)
+                            throw new AssetArtifactManifestException(AssetArtifactErrorCodes.ManifestInvalid, $"entries[{index}].externalSourceHashes['{eh.Name}'] 必须为字符串");
+                        externalSourceHashes[eh.Name] = eh.Value.GetString() ?? string.Empty;
+                    }
+                    break;
                 default:
                     throw new AssetArtifactManifestException(AssetArtifactErrorCodes.ManifestInvalid, $"entries[{index}] 含未知字段 '{prop.Name}'");
             }
@@ -503,7 +644,8 @@ public sealed class AssetArtifactManifest
         // 与 Python 一致：必须为规范小写 hyphenated UUID（拒绝大写或非标准写法，保证跨语言零分歧）。
         return new AssetArtifactEntry(
             assetGuid, productPath, sourcePath, importerId, importerVersion, platform,
-            sourceSha, metaSha, importHash, productSha, productSize);
+            sourceSha, metaSha, importHash, productSha, productSize,
+            subAssetKey, productKind, role, dependencyGuids, externalSourceHashes, importSettingsHash);
     }
 
     private static string RequireString(JsonElement value, int index, string field)
@@ -573,6 +715,28 @@ public sealed class AssetArtifactManifest
                 writer.WriteString("importHash", entry.ImportHash);
                 writer.WriteString("productSha256", entry.ProductSha256);
                 writer.WriteNumber("productSizeBytes", entry.ProductSizeBytes);
+                if (!string.IsNullOrEmpty(entry.SubAssetKey))
+                    writer.WriteString("subAssetKey", entry.SubAssetKey);
+                if (!string.IsNullOrEmpty(entry.ProductKind))
+                    writer.WriteString("productKind", entry.ProductKind);
+                if (!string.IsNullOrEmpty(entry.Role))
+                    writer.WriteString("role", entry.Role);
+                if (entry.DependencyGuids != null && entry.DependencyGuids.Count > 0)
+                {
+                    writer.WriteStartArray("dependencyGuids");
+                    foreach (string dg in entry.DependencyGuids.OrderBy(g => g, Utf8OrdinalComparer))
+                        writer.WriteStringValue(dg);
+                    writer.WriteEndArray();
+                }
+                if (entry.ExternalSourceHashes != null && entry.ExternalSourceHashes.Count > 0)
+                {
+                    writer.WriteStartObject("externalSourceHashes");
+                    foreach (var kv in entry.ExternalSourceHashes.OrderBy(p => p.Key, Utf8OrdinalComparer))
+                        writer.WriteString(kv.Key, kv.Value);
+                    writer.WriteEndObject();
+                }
+                if (!string.IsNullOrEmpty(entry.ImportSettingsHash))
+                    writer.WriteString("importSettingsHash", entry.ImportSettingsHash);
                 writer.WriteEndObject();
             }
             writer.WriteEndArray();
@@ -631,10 +795,23 @@ public sealed class AssetArtifactManifest
                 reimporterById[reimporter.ImporterId] = reimporter;
             if (!string.IsNullOrWhiteSpace(reimporter.ProductExtension))
                 reimporterProductExts.Add(reimporter.ProductExtension.Trim().ToLowerInvariant());
+            if (reimporter.AdditionalProductExtensions != null)
+            {
+                foreach (string extraExt in reimporter.AdditionalProductExtensions)
+                    if (!string.IsNullOrWhiteSpace(extraExt))
+                        reimporterProductExts.Add(extraExt.Trim().ToLowerInvariant());
+            }
+        }
+
+        var guidToProductSha = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var e in entries)
+        {
+            if (e != null && !string.IsNullOrEmpty(e.AssetGuid) && !string.IsNullOrEmpty(e.ProductSha256))
+                guidToProductSha.TryAdd(e.AssetGuid, e.ProductSha256);
         }
 
         var seenProducts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        var seenSources = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var seenSourceSubKeys = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var seenGuids = new Dictionary<string, (string Product, string Source, int Index)>(StringComparer.OrdinalIgnoreCase);
 
         for (int i = 0; i < entries.Count; ++i)
@@ -643,7 +820,7 @@ public sealed class AssetArtifactManifest
             if (entry == null)
                 throw new AssetArtifactManifestException(AssetArtifactErrorCodes.ManifestInvalid, $"entries[{i}] 为空");
 
-            ValidateEntry(entry, i, fullRoot, policyOverrides, reimporterById, reimporterProductExts);
+            ValidateEntry(entry, i, fullRoot, policyOverrides, reimporterById, reimporterProductExts, guidToProductSha);
 
             if (seenProducts.TryGetValue(entry.ProductPath, out int dupProduct))
                 throw new AssetArtifactManifestException(
@@ -651,11 +828,14 @@ public sealed class AssetArtifactManifest
                     $"productPath 重复（大小写不敏感）：entries[{dupProduct}] 与 entries[{i}] 均为 {entry.ProductPath}");
             seenProducts[entry.ProductPath] = i;
 
-            if (seenSources.TryGetValue(entry.SourcePath, out int dupSource))
+            string compositeKey = $"{entry.SourcePath}\0{entry.SubAssetKey ?? string.Empty}";
+            if (seenSourceSubKeys.TryGetValue(compositeKey, out int dupSource))
                 throw new AssetArtifactManifestException(
                     AssetArtifactErrorCodes.DuplicatePath,
-                    $"sourcePath 重复（大小写不敏感）：entries[{dupSource}] 与 entries[{i}] 均为 {entry.SourcePath}");
-            seenSources[entry.SourcePath] = i;
+                    string.IsNullOrEmpty(entry.SubAssetKey)
+                        ? $"sourcePath 重复（大小写不敏感）：entries[{dupSource}] 与 entries[{i}] 均为 {entry.SourcePath}"
+                        : $"(sourcePath, subAssetKey) 重复（大小写不敏感）：entries[{dupSource}] 与 entries[{i}] 均为 ({entry.SourcePath}, {entry.SubAssetKey})");
+            seenSourceSubKeys[compositeKey] = i;
 
             if (seenGuids.TryGetValue(entry.AssetGuid, out var prev))
             {
@@ -678,7 +858,8 @@ public sealed class AssetArtifactManifest
         string fullRoot,
         Dictionary<string, AssetIdentityPolicy> policyOverrides,
         Dictionary<string, ISourceAssetReimporter> reimporterById,
-        HashSet<string> reimporterProductExts)
+        HashSet<string> reimporterProductExts,
+        Dictionary<string, string> guidToProductSha)
     {
         string prefix = $"entries[{index}]";
 
@@ -708,9 +889,39 @@ public sealed class AssetArtifactManifest
             throw new AssetArtifactManifestException(AssetArtifactErrorCodes.ManifestInvalid, $"{prefix}.importHash 必须为 64 位小写十六进制");
         if (entry.ProductSizeBytes < 0)
             throw new AssetArtifactManifestException(AssetArtifactErrorCodes.ManifestInvalid, $"{prefix}.productSizeBytes 不能为负：{entry.ProductSizeBytes}");
+        if (!string.IsNullOrEmpty(entry.ImportSettingsHash) && !AssetArtifactPaths.IsValidSha256Hex(entry.ImportSettingsHash))
+            throw new AssetArtifactManifestException(AssetArtifactErrorCodes.ManifestInvalid, $"{prefix}.importSettingsHash 必须为空或 64 位小写十六进制");
+        if (!string.IsNullOrEmpty(entry.SubAssetKey) && entry.SubAssetKey.Any(ch => ch < 0x20 || ch == 0x7F || ch == '|'))
+            throw new AssetArtifactManifestException(AssetArtifactErrorCodes.ManifestInvalid, $"{prefix}.subAssetKey 含非法字符");
+        if (!string.IsNullOrEmpty(entry.Role) && entry.Role != "primary" && entry.Role != "sub")
+            throw new AssetArtifactManifestException(AssetArtifactErrorCodes.ManifestInvalid, $"{prefix}.role 必须为 'primary' 或 'sub'：{entry.Role}");
 
-        string expectedImportHash = ComputeImportHash(
-            entry.ImporterId, entry.ImporterVersion, entry.Platform, entry.SourceSha256, entry.MetaSha256);
+        Dictionary<string, string> resolvedDeps = null;
+        if (entry.DependencyGuids != null && entry.DependencyGuids.Count > 0)
+        {
+            resolvedDeps = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (string dg in entry.DependencyGuids)
+            {
+                if (!AssetArtifactPaths.IsCanonicalGuid(dg, out _))
+                    throw new AssetArtifactManifestException(AssetArtifactErrorCodes.ManifestInvalid, $"{prefix}.dependencyGuids 含非法 GUID：{dg}");
+                string targetSha = guidToProductSha != null && guidToProductSha.TryGetValue(dg, out string sha) ? sha : string.Empty;
+                resolvedDeps[dg] = targetSha;
+            }
+        }
+        if (entry.ExternalSourceHashes != null && entry.ExternalSourceHashes.Count > 0)
+        {
+            foreach (var kv in entry.ExternalSourceHashes)
+            {
+                if (!AssetArtifactPaths.IsSafeRelativeAssetPath(kv.Key, out string depErr))
+                    throw new AssetArtifactManifestException(AssetArtifactErrorCodes.PathUnsafe, $"{prefix}.externalSourceHashes 路径非法（{depErr}）：{kv.Key}");
+                if (!AssetArtifactPaths.IsValidSha256Hex(kv.Value))
+                    throw new AssetArtifactManifestException(AssetArtifactErrorCodes.ManifestInvalid, $"{prefix}.externalSourceHashes['{kv.Key}'] 必须为 64 位小写十六进制");
+            }
+        }
+
+        string expectedImportHash = ComputeExtendedImportHash(
+            entry.ImporterId, entry.ImporterVersion, entry.Platform, entry.SourceSha256, entry.MetaSha256,
+            entry.SubAssetKey, entry.ImportSettingsHash, entry.ExternalSourceHashes, resolvedDeps);
         if (!string.Equals(expectedImportHash, entry.ImportHash, StringComparison.Ordinal))
             throw new AssetArtifactManifestException(
                 AssetArtifactErrorCodes.ImportHashMismatch,
@@ -767,8 +978,8 @@ public sealed class AssetArtifactManifest
                 $"{prefix}.sourcePath 必须归属 CAResources 源根：{entry.SourcePath}");
         }
 
-        // 已加载对应 importerId 的导入器时，核对产物映射一致。
-        if (reimporterById.TryGetValue(entry.ImporterId, out var reimporter))
+        // 已加载对应 importerId 的单产物导入器时，核对产物映射一致（1:N 多产物由 subAssetKey 决定子路径）。
+        if (string.IsNullOrEmpty(entry.SubAssetKey) && reimporterById.TryGetValue(entry.ImporterId, out var reimporter))
         {
             string expectedProduct;
             try
@@ -799,7 +1010,7 @@ public sealed class AssetArtifactManifest
                 AssetArtifactErrorCodes.ReparsePoint,
                 $"{prefix}.productPath 路径链含符号链接/重解析点：CAAssets/{entry.ProductPath}");
 
-        // ---- 与本地 .meta GUID 权威规则：相同 = 合法 1:1 合并；不同 = E_ARTIFACT_GUID_MISMATCH ----
+        // ---- 与本地 .meta GUID 权威规则：1:1 比对 meta.guid，1:N 比对 meta.subAssets[subAssetKey] ----
         string metaFull = Path.Combine(
             fullRoot,
             ContentRootName,
@@ -810,14 +1021,24 @@ public sealed class AssetArtifactManifest
                 throw new AssetArtifactManifestException(
                     AssetArtifactErrorCodes.ReparsePoint,
                     $"{prefix} 的 CAResources/{entry.SourcePath}.meta 为符号链接/重解析点");
-            if (!AssetMeta.TryReadSidecarGuid(metaFull, out string metaGuid, out string metaErr))
+            if (!AssetMeta.TryReadSidecarMeta(metaFull, out var metaData, out string metaErr))
                 throw new AssetArtifactManifestException(
                     AssetArtifactErrorCodes.GuidMismatch,
-                    $"{prefix} 的 CAResources/{entry.SourcePath}.meta 无法读取 guid（{metaErr}），与清单 {entry.AssetGuid} 冲突");
-            if (!string.Equals(metaGuid, entry.AssetGuid, StringComparison.OrdinalIgnoreCase))
-                throw new AssetArtifactManifestException(
-                    AssetArtifactErrorCodes.GuidMismatch,
-                    $"{prefix}.assetGuid={entry.AssetGuid} 与 CAResources/{entry.SourcePath}.meta 的 guid={metaGuid} 冲突（默认拒绝覆写）");
+                    $"{prefix} 的 CAResources/{entry.SourcePath}.meta 无法读取（{metaErr}），与清单 {entry.AssetGuid} 冲突");
+            if (string.IsNullOrEmpty(entry.SubAssetKey))
+            {
+                if (!string.Equals(metaData.Guid, entry.AssetGuid, StringComparison.OrdinalIgnoreCase))
+                    throw new AssetArtifactManifestException(
+                        AssetArtifactErrorCodes.GuidMismatch,
+                        $"{prefix}.assetGuid={entry.AssetGuid} 与 CAResources/{entry.SourcePath}.meta 的 guid={metaData.Guid} 冲突（默认拒绝覆写）");
+            }
+            else if (metaData.SubAssets.TryGetValue(entry.SubAssetKey, out string expectedSubGuid))
+            {
+                if (!string.Equals(expectedSubGuid, entry.AssetGuid, StringComparison.OrdinalIgnoreCase))
+                    throw new AssetArtifactManifestException(
+                        AssetArtifactErrorCodes.GuidMismatch,
+                        $"{prefix}.assetGuid={entry.AssetGuid} 与 CAResources/{entry.SourcePath}.meta 的 subAssets['{entry.SubAssetKey}']={expectedSubGuid} 冲突（默认拒绝覆写）");
+            }
         }
     }
 }

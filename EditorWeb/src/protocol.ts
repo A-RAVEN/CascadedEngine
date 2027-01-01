@@ -67,9 +67,21 @@ export interface AgentActionValue {
  * （单一基准，删「数据型相对资源根 / 源型相对工程根」双基准）；`source-omitted` 例外 —— 它的 path 是取回目录
  * （相对工程根）。path 同时是条目的稳定标识。产物按 kind 隐藏（shader-library / script / texture / mesh）。
  */
+/** 1:N 多产物源下的只读子资产条目（ANIM-01 D5）。 */
+export interface AssetSubEntry {
+  path: string;
+  kind: string;
+  subAssetKey: string;
+  displayName: string;
+  assetGuid: string;
+  readOnly: boolean;
+}
+
 export interface AssetEntry {
   path: string;
   kind: string;
+  subAssets?: AssetSubEntry[];
+  productOnly?: boolean;
 }
 
 /**
@@ -156,11 +168,15 @@ export const SHADER_MODULE_KIND = 'shader-module';
 export const TEXTURE_ARTIFACT_KIND = 'texture-artifact';
 export const MESH_ARTIFACT_KIND = 'mesh-artifact';
 export const AUDIO_ARTIFACT_KIND = 'audio-artifact';
+export const SKELETON_ARTIFACT_KIND = 'skeleton-artifact';
+export const ANIMATION_ARTIFACT_KIND = 'animation-artifact';
 export const ARTIFACT_READONLY_KIND = 'artifact-readonly';
 export const ARTIFACT_KINDS = [
   TEXTURE_ARTIFACT_KIND,
   MESH_ARTIFACT_KIND,
   AUDIO_ARTIFACT_KIND,
+  SKELETON_ARTIFACT_KIND,
+  ANIMATION_ARTIFACT_KIND,
   ARTIFACT_READONLY_KIND,
 ] as const;
 
@@ -218,9 +234,10 @@ export interface CommandMessage {
       | 'move'
       | 'delete'
       | 'reveal'
-      // ASSET-06（design.md D5）：异步产物动作，均在后台线程执行、完成经 assets-changed 通知。
+      // ASSET-06（design.md D5）+ ANIM-01（D5）：异步产物与子资产提取动作。
       | 'reimport-artifact'
-      | 'sync-artifact';
+      | 'sync-artifact'
+      | 'extract-subasset';
     /** sync-artifact 可选强制重拉（覆盖本地不符产物）。 */
     force?: boolean;
     generation?: string;

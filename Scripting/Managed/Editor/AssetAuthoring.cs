@@ -141,7 +141,7 @@ internal static class AssetAuthoring
             case "drag":
                 if (generation != command.Generation || !ImGuiEditorShell.EmbeddedAssetPanel)
                     throw new InvalidOperationException("未启用或失效的拖动");
-                // Preserve the asset's ACTUAL owning root (CAAssets for .scene/.mesh, CAResources for .obj in split-root projects);
+                // Preserve the asset's ACTUAL owning root (CAAssets for .scene/.mesh/.skel/.anim, CAResources for .obj/.glb in split-root projects);
                 // ImGuiEditorShell.Drag pairs it with project identity for the cross-panel ticket handshake.
                 string dragOwnerRoot = PickRoot(command.DetailPath);
                 return ImGuiEditorShell.Drag(client, command, dragOwnerRoot);
@@ -155,6 +155,8 @@ internal static class AssetAuthoring
                 return ExecuteReimportArtifact(command.DetailPath, assetRoot, sourceRoot);
             case "sync-artifact":
                 return ExecuteSyncArtifact(command.DetailPath, command.Force, assetRoot, sourceRoot);
+            case "extract-subasset":
+                return ExecuteExtractSubAsset(command.DetailPath, command.Directory, command.NewName ?? command.LeafName, assetRoot, sourceRoot);
             default:
                 throw new InvalidOperationException("此资产操作未启用");
         }
@@ -235,5 +237,76 @@ internal static class AssetAuthoring
 
         reimporter.RequestSyncArtifact(entry.ProductPath, force);
         return new { path = entry.ProductPath, message = $"已提交后台缓存拉取：{entry.ProductPath}" };
+    }
+
+    /// <summary>
+    /// 提取受管子资产为独立可编辑用户副本（ANIM-01 D5）：
+    /// 复制到受管 `.imported/` 目录之外的 `CAAssets/` 路径，绝不登记进 `AssetArtifacts.json`，
+    /// 后续源重导或 I2 差集清理永不覆盖或删除该副本。
+    /// </summary>
+    internal static object ExecuteExtractSubAsset(
+        string rawSubProductPath,
+        string targetDirectory,
+        string targetFileName,
+        string assetRoot,
+        string sourceRoot)
+    {
+        if (string.IsNullOrWhiteSpace(rawSubProductPath) || !AssetDisplayProviders.IsSafeRelativePath(rawSubProductPath))
+            throw new InvalidOperationException($"非法子资产路径：{rawSubProductPath}");
+
+        string normSrc = rawSubProductPath.Trim().Replace('\\', '/');
+        string srcFull = AssetDatabase.AuthoringPath(assetRoot, normSrc);
+        if (!System.IO.File.Exists(srcFull))
+            throw new System.IO.FileNotFoundException($"找不到要提取的子资产：{normSrc}", srcFull);
+
+        string srcExt = System.IO.Path.GetExtension(normSrc);
+        string defaultLeaf = System.IO.Path.GetFileNameWithoutExtension(normSrc);
+        string leaf = string.IsNullOrWhiteSpace(targetFileName) ? defaultLeaf : targetFileName.Trim();
+        if (!string.IsNullOrEmpty(srcExt) && !leaf.EndsWith(srcExt, StringComparison.OrdinalIgnoreCase))
+            leaf += srcExt;
+
+        string destDir;
+        if (!string.IsNullOrWhiteSpace(targetDirectory))
+        {
+            destDir = targetDirectory.Trim().Replace('\\', '/').Trim('/');
+        }
+        else
+        {
+            int importedIdx = normSrc.IndexOf("/.imported/", StringComparison.OrdinalIgnoreCase);
+            if (importedIdx >= 0)
+                destDir = normSrc[..importedIdx];
+            else if (normSrc.StartsWith(".imported/", StringComparison.OrdinalIgnoreCase))
+                destDir = string.Empty;
+            else
+                destDir = System.IO.Path.GetDirectoryName(normSrc)?.Replace('\\', '/') ?? string.Empty;
+        }
+
+        foreach (string seg in destDir.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (seg.Equals(".imported", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("提取独立副本的目标目录不能位于受管 .imported/ 内");
+        }
+
+        string destRel = string.IsNullOrEmpty(destDir) ? leaf : $"{destDir}/{leaf}";
+        string destFull = AssetDatabase.AuthoringPath(assetRoot, destRel);
+        if (System.IO.File.Exists(destFull) || System.IO.Directory.Exists(destFull))
+        {
+            string stem = System.IO.Path.GetFileNameWithoutExtension(leaf);
+            int idx = 1;
+            do
+            {
+                string candLeaf = $"{stem}_Copy{idx++}{srcExt}";
+                destRel = string.IsNullOrEmpty(destDir) ? candLeaf : $"{destDir}/{candLeaf}";
+                destFull = AssetDatabase.AuthoringPath(assetRoot, destRel);
+            } while (System.IO.File.Exists(destFull) || System.IO.Directory.Exists(destFull));
+        }
+
+        string parentFull = System.IO.Path.GetDirectoryName(destFull);
+        if (!string.IsNullOrEmpty(parentFull))
+            System.IO.Directory.CreateDirectory(parentFull);
+
+        byte[] bytes = System.IO.File.ReadAllBytes(srcFull);
+        AssetMeta.WriteBytesAtomic(destFull, bytes);
+        return new { path = destRel, sourceSubAsset = normSrc, message = $"已提取独立副本：{destRel}" };
     }
 }

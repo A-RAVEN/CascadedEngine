@@ -62,7 +62,8 @@ namespace Scripting.Managed.Assets
         private void EnsureFactory(string id)
         {
             var codec = GeneratedAssetCodec.Find(id);
-            bool legacy = id == MeshFactory.TypeName || id == Texture2DFactory.TypeName;
+            bool legacy = id == MeshFactory.TypeName || id == Texture2DFactory.TypeName ||
+                id == SkeletonFactory.TypeName || id == AnimationClipFactory.TypeName;
             bool scene = id == SceneAsset.TypeName;
             if (codec == null && !scene && !(installLegacyFactories && legacy)) return;
             var installed = Installed.GetOrCreateValue(m_registry);
@@ -79,6 +80,8 @@ namespace Scripting.Managed.Assets
                     SceneAsset.TypeName => new SceneAssetFactory(),
                     MeshFactory.TypeName => new MeshFactory(),
                     Texture2DFactory.TypeName => new Texture2DFactory(),
+                    SkeletonFactory.TypeName => new SkeletonFactory(),
+                    AnimationClipFactory.TypeName => new AnimationClipFactory(),
                     _ => new GameResourceFactory(id)
                 };
                 ulong handle = IResourceFactoryBindings.Create(factory);
@@ -183,15 +186,36 @@ namespace Scripting.Managed.Assets
             {
                 var data = Mesh.Parse(bytes, path);
                 var mesh = (Mesh)Replace(MeshFactory.TypeName, path);
-                mesh.VertexCount = data.VertexCount;
-                mesh.IndexCount = data.IndexCount;
-                mesh.VertexData = data.VertexData;
-                mesh.IndexData = data.IndexData;
+                mesh.ApplyPayload(data);
                 return mesh;
+            }
+            if (bytes.AsSpan().StartsWith(Skeleton.Magic))
+            {
+                var parsed = Skeleton.Parse(bytes, path);
+                var skeleton = (Skeleton)Replace(SkeletonFactory.TypeName, path);
+                skeleton.ParentIndices = parsed.ParentIndices;
+                skeleton.JointNames = parsed.JointNames;
+                skeleton.BindLocalTranslations = parsed.BindLocalTranslations;
+                skeleton.BindLocalRotations = parsed.BindLocalRotations;
+                skeleton.BindLocalScales = parsed.BindLocalScales;
+                skeleton.InverseBindMatrices = parsed.InverseBindMatrices;
+                skeleton.InvalidateLookupCache();
+                return skeleton;
+            }
+            if (bytes.AsSpan().StartsWith(AnimationClip.Magic))
+            {
+                var parsed = AnimationClip.Parse(bytes, path);
+                var clip = (AnimationClip)Replace(AnimationClipFactory.TypeName, path);
+                clip.Duration = parsed.Duration;
+                clip.DefaultLoop = parsed.DefaultLoop;
+                clip.TargetSkeletonGuid = parsed.TargetSkeletonGuid;
+                clip.Tracks = parsed.Tracks;
+                clip.Events = parsed.Events;
+                return clip;
             }
             var prefix = ((ReadOnlySpan<byte>)bytes).TrimStart(" \t\r\n"u8);
             if (prefix.IsEmpty || prefix[0] != (byte)'{')
-                throw new AssetFormatException(path, "无法识别资产文件头：期望 CATX/CAMH 魔数或 JSON 对象");
+                throw new AssetFormatException(path, "无法识别资产文件头：期望 CATX/CAMH/CASK/CAAN 魔数或 JSON 对象");
             var value = GeneratedAssetCodec.Decode(bytes, path, out var codec);
             PrepareReplacement(codec.Id, path);
             return AssetFactoryBase.WithPrepared(codec.Id, value, () => CreateRegistered(codec.Id, path));

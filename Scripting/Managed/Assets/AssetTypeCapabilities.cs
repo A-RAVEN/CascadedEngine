@@ -86,6 +86,7 @@ public static class AssetTypeCapabilities
     {
         new PngAutoReimporter(),
         new ObjAutoReimporter(),
+        new ModelAssetCompiler(),
     };
     private static readonly HashSet<string> ReservedCodeExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -123,7 +124,7 @@ public static class AssetTypeCapabilities
         Add(AssetIdentityStorageMode.None, AssetTargetRoot.SourceFiles,
             ".cs");
         Add(AssetIdentityStorageMode.None, AssetTargetRoot.RuntimeAssets,
-            ".rml", ".rcss", ".shlib", ".aud", ".tex", ".mesh", ".res", ".ttf", ".ttc", ".otf");
+            ".rml", ".rcss", ".shlib", ".aud", ".tex", ".mesh", ".skel", ".anim", ".res", ".ttf", ".ttc", ".otf");
         return map;
     }
 

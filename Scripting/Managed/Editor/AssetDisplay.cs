@@ -22,14 +22,15 @@ using System.IO;
 
 namespace Scripting.Managed.Editor
 {
-    /// <summary>
-    /// 一条资产条目（PROTOCOL.md 2.6）：**只有 `path`（资源路径）+ `kind`（资源类型）两个字段**。
-    /// `path` 同时是条目的稳定标识；JSON 形状由这里的 <see cref="ToJson"/> 决定，两侧镜像按字段名逐字对齐。
-    /// </summary>
-    internal sealed class AssetEntry
+    /// <summary>1:N 多产物源下的只读子资产条目（ANIM-01 D5；仅当源存在多产物时随主条目附带）。</summary>
+    internal sealed class AssetSubEntry
     {
         internal string Path = string.Empty;
         internal string Kind = "file";
+        internal string SubAssetKey = string.Empty;
+        internal string DisplayName = string.Empty;
+        internal string AssetGuid = string.Empty;
+        internal bool ReadOnly = true;
 
         internal Dictionary<string, object> ToJson()
         {
@@ -37,7 +38,43 @@ namespace Scripting.Managed.Editor
             {
                 ["path"] = Path,
                 ["kind"] = Kind,
+                ["subAssetKey"] = SubAssetKey,
+                ["displayName"] = DisplayName,
+                ["assetGuid"] = AssetGuid,
+                ["readOnly"] = ReadOnly,
             };
+        }
+    }
+
+    /// <summary>
+    /// 一条资产条目（PROTOCOL.md 2.6）：单产物默认只有 `path` + `kind` 两个字段；
+    /// 1:N 多产物容器源（如 .glb/.gltf）可选附带 `subAssets` 与 `productOnly`（缺省时不序列化，零破坏）。
+    /// </summary>
+    internal sealed class AssetEntry
+    {
+        internal string Path = string.Empty;
+        internal string Kind = "file";
+        internal List<AssetSubEntry> SubAssets;
+        internal bool? ProductOnly;
+
+        internal Dictionary<string, object> ToJson()
+        {
+            var dict = new Dictionary<string, object>
+            {
+                ["path"] = Path,
+                ["kind"] = Kind,
+            };
+            if (SubAssets != null && SubAssets.Count > 0)
+            {
+                var list = new List<Dictionary<string, object>>(SubAssets.Count);
+                foreach (var sub in SubAssets) list.Add(sub.ToJson());
+                dict["subAssets"] = list;
+            }
+            if (ProductOnly == true)
+            {
+                dict["productOnly"] = true;
+            }
+            return dict;
         }
     }
 
@@ -400,15 +437,21 @@ namespace Scripting.Managed.Editor
         internal const string ScriptKind = "script";
         internal const string TextureKind = "texture";
         internal const string MeshKind = "mesh";
+        internal const string ModelKind = "model";
+        internal const string SkeletonKind = "skeleton";
+        internal const string AnimationKind = "animation";
         internal const string ResourceKind = "resource";
         internal const string TextureArtifactKind = EditorProtocol.AssetKindTextureArtifact;
         internal const string MeshArtifactKind = EditorProtocol.AssetKindMeshArtifact;
         internal const string AudioArtifactKind = EditorProtocol.AssetKindAudioArtifact;
+        internal const string SkeletonArtifactKind = EditorProtocol.AssetKindSkeletonArtifact;
+        internal const string AnimationArtifactKind = EditorProtocol.AssetKindAnimationArtifact;
         internal const string ArtifactReadonlyKind = EditorProtocol.AssetKindArtifactReadonly;
 
         internal static bool IsArtifactKind(string kind) =>
             kind == TextureArtifactKind || kind == MeshArtifactKind ||
-            kind == AudioArtifactKind || kind == ArtifactReadonlyKind;
+            kind == AudioArtifactKind || kind == SkeletonArtifactKind ||
+            kind == AnimationArtifactKind || kind == ArtifactReadonlyKind;
 
         internal static string ArtifactKindForExtension(string extension)
         {
@@ -417,6 +460,8 @@ namespace Scripting.Managed.Editor
             {
                 ".tex" => TextureArtifactKind,
                 ".mesh" => MeshArtifactKind,
+                ".skel" => SkeletonArtifactKind,
+                ".anim" => AnimationArtifactKind,
                 ".aud" => AudioArtifactKind,
                 _ => ArtifactReadonlyKind,
             };
@@ -460,6 +505,10 @@ namespace Scripting.Managed.Editor
                 [".dll"] = ScriptKind,
                 [".tex"] = TextureKind,
                 [".mesh"] = MeshKind,
+                [".skel"] = SkeletonKind,
+                [".anim"] = AnimationKind,
+                [".gltf"] = ModelKind,
+                [".glb"] = ModelKind,
                 [".res"] = ResourceKind,
                 [".aud"] = "audio",
                 [".cs"] = EditorProtocol.AssetKindCSharpSource,

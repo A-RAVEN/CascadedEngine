@@ -775,6 +775,19 @@ def compute_reachable_assets(
             refs, ref_errors = _scan_markup_refs(text, base_dir, files_by_lower)
             targets.update(refs)
             errors.extend(ref_errors)
+        elif ext == ".anim":
+            # CAAN v1 header: magic(4) + version(4) + duration(4) + defaultLoop(1) + targetSkeletonGuidLen(4) + utf8
+            try:
+                raw_anim = path.read_bytes()
+                if len(raw_anim) >= 17 and raw_anim[:4] == b"CAAN":
+                    guid_len = struct.unpack_from("<i", raw_anim, 13)[0]
+                    if 0 < guid_len <= len(raw_anim) - 17:
+                        skel_guid = raw_anim[17 : 17 + guid_len].decode("utf-8", errors="ignore")
+                        resolved_skel = _resolve_asset_ref(skel_guid, None, guid_to_runtime, files_by_lower)
+                        if resolved_skel is not None:
+                            targets.add(resolved_skel)
+            except OSError:
+                pass
         elif ext not in skip_json_exts and looks_like_json_object(path):
             try:
                 doc = json.loads(path.read_text(encoding="utf-8-sig"))
@@ -1644,7 +1657,7 @@ def build_guid_runtime_index(project_root: Path, src_assets: Path) -> tuple[dict
         source_rel = _safe_rel_path(entry.get("sourcePath"))
         if guid is None or product_rel is None:
             continue
-        if source_rel is not None:
+        if source_rel is not None and (not entry.get("subAssetKey") or entry.get("role") == "primary"):
             source_to_runtime[source_rel.lower()] = product_rel
         guid_to_runtime[guid] = product_rel
 

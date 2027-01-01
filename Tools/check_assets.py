@@ -242,14 +242,16 @@ def validate_project(project_root: Path, verify_artifact_hashes: bool = False) -
         product_path = entry["productPath"]
         source_path = entry["sourcePath"]
         guid = entry["assetGuid"]
+        sub_key = entry.get("subAssetKey", "")
         entry_usable = bool(entry.get("_ok", True))
-        # Merge source .meta claim + manifest product claim into ONE logical 1:1 asset when GUIDs agree.
+        # Merge source .meta claim + manifest product claim into ONE logical 1:1 asset when GUIDs agree (for 1:1 entries);
+        # for 1:N sub-asset entries, keep each sub-asset's independent GUID claim under CAAssets/<productPath>.
         target_canon = src_lower.get(source_path.lower())
         meta_label = f"CAResources/{target_canon}" if target_canon is not None else None
         meta_guid = path_claims.get(meta_label) if meta_label is not None else None
         if not entry_usable:
             pass  # structural/ownership errors already reported; do not pollute GUID claims
-        elif meta_label is not None and meta_guid is not None:
+        elif not sub_key and meta_label is not None and meta_guid is not None:
             if meta_guid == guid:
                 path_claims.pop(meta_label, None)
                 path_claims[f"{meta_label} <-> CAAssets/{product_path}"] = guid

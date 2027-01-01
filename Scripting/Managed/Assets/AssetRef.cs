@@ -208,12 +208,40 @@ public sealed partial class AssetDatabase
         };
     }
 
+    private static string BinaryExtensionForExpected(string expected) => expected switch
+    {
+        MeshFactory.TypeName => ".mesh",
+        SkeletonFactory.TypeName => ".skel",
+        AnimationClipFactory.TypeName => ".anim",
+        _ => null,
+    };
+
     // A probe never mutates the registry. Validate both sides even when a runtime reader is alive.
     private ResourceBase ReadReference(string root, string key, string expected, out string resolvedKey, string guid = null)
     {
         bool texture = expected == Texture2DFactory.TypeName;
+        string binaryExt = BinaryExtensionForExpected(expected);
         string lookupRoot = root;
         bool sourcelessTexture = false;
+        if (binaryExt != null)
+        {
+            string assetRoot = m_registry.GetResourceRootPath();
+            string resolveBase = !string.IsNullOrWhiteSpace(root) ? root : assetRoot;
+            resolvedKey = ResolveEffectiveKey(resolveBase, key, guid, preferRuntimeAsset: true);
+            if (!resolvedKey.EndsWith(binaryExt, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"期望 {expected}（{binaryExt}），实际路径：{resolvedKey}");
+            string productFull = AuthoringPath(assetRoot, resolvedKey);
+            if (!File.Exists(productFull))
+                throw new FileNotFoundException($"二进制资产产物缺失 {resolvedKey}");
+            byte[] binBytes = ReadAllBytes(resolvedKey, productFull);
+            return expected switch
+            {
+                MeshFactory.TypeName => Mesh.ParseMesh(binBytes, resolvedKey),
+                SkeletonFactory.TypeName => Skeleton.Parse(binBytes, resolvedKey),
+                AnimationClipFactory.TypeName => AnimationClip.Parse(binBytes, resolvedKey),
+                _ => throw new InvalidDataException($"未知二进制资产类型：{expected}"),
+            };
+        }
         if (texture && !string.IsNullOrWhiteSpace(root))
         {
             string trimmed = Path.TrimEndingDirectorySeparator(root);
@@ -283,16 +311,20 @@ public sealed partial class AssetDatabase
 
     public IReadOnlyList<string> ReferenceChoices(string contentRoot, string expected)
     {
-        string suffix = expected == Texture2DFactory.TypeName ? TextureImport.SourceExtension :
-            GeneratedAssetCodec.Find(expected)?.Extension;
+        string binaryExt = BinaryExtensionForExpected(expected);
+        string scanRoot = binaryExt != null ? m_registry.GetResourceRootPath() : contentRoot;
+        string suffix = binaryExt ?? (expected == Texture2DFactory.TypeName ? TextureImport.SourceExtension :
+            GeneratedAssetCodec.Find(expected)?.Extension);
         var keys = new List<string>();
+        if (string.IsNullOrWhiteSpace(scanRoot) || !Directory.Exists(scanRoot))
+            return keys;
         var options = new EnumerationOptions { RecurseSubdirectories = true,
             AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true };
-        foreach (string file in Directory.EnumerateFiles(contentRoot, "*", options))
+        foreach (string file in Directory.EnumerateFiles(scanRoot, "*", options))
         {
             if (AssetMeta.IsMetaPath(file)) continue;
             if (suffix != null && !file.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) continue;
-            var key = Path.GetRelativePath(contentRoot, file).Replace('\\', '/');
+            var key = Path.GetRelativePath(scanRoot, file).Replace('\\', '/');
             if (AssetMeta.IsRestrictedSegmentPath(key)) continue;
             try { ValidateReference(contentRoot, key, expected); keys.Add(key); }
             catch (Exception) { /* A stale candidate is not selectable. Assignment always revalidates. */ }
@@ -301,15 +333,22 @@ public sealed partial class AssetDatabase
         return keys;
     }
 
-    /// <summary>Explicit I/O boundary. Game data reuses its current registration, textures are CATX snapshots.</summary>
+    /// <summary>Explicit I/O boundary. Game data reuses its current registration, binary assets return parsed snapshots.</summary>
     public T Prepare<T>(string contentRoot, AssetRef<T> reference) where T : ResourceBase
     {
         lock (SceneIO)
         {
             bool texture = typeof(T) == typeof(Texture2D);
-            string id = texture ? Texture2DFactory.TypeName : GeneratedAssetCodec.IdFor(typeof(T));
+            bool mesh = typeof(T) == typeof(Mesh);
+            bool skeleton = typeof(T) == typeof(Skeleton);
+            bool clip = typeof(T) == typeof(AnimationClip);
+            string id = texture ? Texture2DFactory.TypeName :
+                mesh ? MeshFactory.TypeName :
+                skeleton ? SkeletonFactory.TypeName :
+                clip ? AnimationClipFactory.TypeName :
+                GeneratedAssetCodec.IdFor(typeof(T));
             var value = ReadReference(contentRoot, reference.Key, id, out string key, reference.Guid);
-            if (texture) return (T)value;
+            if (texture || mesh || skeleton || clip) return (T)value;
             if (m_registry.HasResource(key))
                 return GetLoadedGameResource(key) as T ?? throw new InvalidDataException($"登记不是 {id} {key}");
             EnsureFactory(id);

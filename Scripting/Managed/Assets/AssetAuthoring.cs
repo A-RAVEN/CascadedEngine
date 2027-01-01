@@ -95,7 +95,9 @@ public sealed partial class AssetDatabase
 
         foreach (var entry in manifest.Entries)
         {
-            if (AssetArtifactManifest.SourceExists(projectRoot, entry))
+            bool isManagedSubAsset = !string.IsNullOrEmpty(entry.SubAssetKey);
+            bool sourceExists = AssetArtifactManifest.SourceExists(projectRoot, entry);
+            if (!isManagedSubAsset && sourceExists)
                 continue;
 
             bool hitsExact = string.Equals(entry.ProductPath, norm, StringComparison.OrdinalIgnoreCase);
@@ -103,6 +105,16 @@ public sealed partial class AssetDatabase
                 entry.ProductPath.StartsWith(norm + "/", StringComparison.OrdinalIgnoreCase);
             if (hitsExact || hitsDescendant)
             {
+                if (isManagedSubAsset)
+                {
+                    if (hitsDescendant && !hitsExact)
+                    {
+                        throw new InvalidOperationException(
+                            $"无法{operation}目录 \"{norm}\"：其下包含受管只读子产物 \"{entry.ProductPath}\"（归属源 CAResources/{entry.SourcePath}，请操作源文件或提取独立副本）");
+                    }
+                    throw new InvalidOperationException(
+                        $"无法{operation}受管只读子产物 \"{entry.ProductPath}\"（归属源 CAResources/{entry.SourcePath}，请操作源文件或使用 Extract 提取独立副本）");
+                }
                 if (hitsDescendant && !hitsExact)
                 {
                     throw new InvalidOperationException(

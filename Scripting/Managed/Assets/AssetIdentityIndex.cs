@@ -199,8 +199,36 @@ public sealed class AssetIdentityIndex
         {
             if (AssetArtifactManifest.TryLoad(fullProject, out var manifest, out string errCode, out string errMsg))
             {
+                var subMetaCache = new Dictionary<string, SidecarMetaData>(StringComparer.OrdinalIgnoreCase);
                 foreach (var entry in manifest.Entries)
                 {
+                    if (!string.IsNullOrEmpty(entry.SubAssetKey))
+                    {
+                        // 1:N 多产物条目：按源 .meta 中的 subAssets[subAssetKey] 核验 GUID，不与源顶层 GUID 冲突。
+                        if (hasSource)
+                        {
+                            if (!subMetaCache.TryGetValue(entry.SourcePath, out var metaData))
+                            {
+                                string metaFull = Path.Combine(sourceRoot, entry.SourcePath.Replace('/', Path.DirectorySeparatorChar)) + AssetMeta.MetaExtension;
+                                metaData = File.Exists(metaFull) && AssetMeta.TryReadSidecarMeta(metaFull, out var parsed, out _) ? parsed : null;
+                                subMetaCache[entry.SourcePath] = metaData;
+                            }
+                            if (metaData != null && metaData.SubAssets.TryGetValue(entry.SubAssetKey, out string expectedSubGuid) &&
+                                !string.Equals(expectedSubGuid, entry.AssetGuid, StringComparison.OrdinalIgnoreCase))
+                            {
+                                string diag = $"{AssetArtifactErrorCodes.GuidMismatch}: {entry.SourcePath}[{entry.SubAssetKey}] (.meta={expectedSubGuid}, manifest={entry.AssetGuid})";
+                                malformedMetas.Add(new AssetMalformedMeta(AssetArtifactManifest.FileName, diag));
+                                AddConflictPath(conflictBuckets, expectedSubGuid, $"CAResources/{entry.SourcePath}");
+                                AddConflictPath(conflictBuckets, expectedSubGuid, $"CAAssets/{entry.ProductPath}");
+                                AddConflictPath(conflictBuckets, entry.AssetGuid, $"CAResources/{entry.SourcePath}");
+                                AddConflictPath(conflictBuckets, entry.AssetGuid, $"CAAssets/{entry.ProductPath}");
+                                continue;
+                            }
+                        }
+                        guidToProductPath[entry.AssetGuid] = entry.ProductPath;
+                        continue;
+                    }
+
                     // 检查与 CAResources/<sourcePath>.meta 的 GUID 一致性（1:1 逻辑合并 vs 冲突拒绝）。
                     if (sourceClaims.TryGetValue(entry.SourcePath, out string metaGuid))
                     {
@@ -429,6 +457,11 @@ public sealed class AssetIdentityIndex
         {
             foreach (var entry in manifest.Entries)
             {
+                if (!string.IsNullOrEmpty(entry.SubAssetKey))
+                {
+                    guidToProductPath[entry.AssetGuid] = entry.ProductPath;
+                    continue;
+                }
                 if (rootKind == AssetTargetRoot.SourceFiles &&
                     pathClaims.TryGetValue(entry.SourcePath, out string metaGuid) &&
                     !string.Equals(metaGuid, entry.AssetGuid, StringComparison.OrdinalIgnoreCase))

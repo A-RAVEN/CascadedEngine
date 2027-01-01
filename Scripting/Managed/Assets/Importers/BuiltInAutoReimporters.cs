@@ -39,8 +39,14 @@ internal sealed class PngAutoReimporter : ISourceAssetReimporter
     }
 }
 
+/// <summary>
+/// OBJ 自动重导入器（ANIM-01 D1）：路由经由薄前端 ObjFormatParser → ImportedSceneIR →
+/// ModelAssetCompiler.CompileSingleStaticCamhV1，保持既有 .obj 单产物路径与 CAMH v1 100% 回归一致。
+/// </summary>
 internal sealed class ObjAutoReimporter : ISourceAssetReimporter
 {
+    private static readonly ObjFormatParser Parser = new();
+
     public string ImporterId => "builtin.obj-to-mesh";
     public IReadOnlyList<string> SourceExtensions { get; } = new[] { ".obj" };
     public string ProductExtension => ".mesh";
@@ -51,16 +57,9 @@ internal sealed class ObjAutoReimporter : ISourceAssetReimporter
     public void Import(AssetReimportContext context, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        byte[] sourceBytes = File.ReadAllBytes(context.SourceFullPath);
+        ImportedSceneIR ir = Parser.Parse(context.SourceFullPath, ct);
         ct.ThrowIfCancellationRequested();
-        ParsedObjMesh parsed = ObjParser.Parse(sourceBytes, context.RelativeSourcePath);
-        var mesh = new Mesh
-        {
-            VertexData = parsed.VertexData,
-            IndexData = parsed.IndexData,
-            VertexCount = parsed.VertexCount,
-            IndexCount = parsed.IndexCount,
-        };
+        Mesh mesh = ModelAssetCompiler.CompileSingleStaticCamhV1(ir, context.RelativeSourcePath);
         byte[] productBytes = mesh.Serialize();
         _ = Mesh.Parse(productBytes, context.RelativeProductPath);
         ct.ThrowIfCancellationRequested();

@@ -145,7 +145,8 @@ public abstract class GeneratedAssetCodec
                         throw new InvalidOperationException($"Duplicate menu '{codec.Menu}' for '{codec.Id}'.");
                 }
                 if ((shared && active?.ContainsKey(codec.Id) == true) || !incoming.Add(codec.Id) || Find(codec.Id) != null || codec.Id == SceneAsset.TypeName ||
-                    codec.Id == MeshFactory.TypeName || codec.Id == Texture2DFactory.TypeName)
+                    codec.Id == MeshFactory.TypeName || codec.Id == Texture2DFactory.TypeName ||
+                    codec.Id == SkeletonFactory.TypeName || codec.Id == AnimationClipFactory.TypeName)
                     throw new InvalidOperationException($"Duplicate asset type '{codec.Id}'.");
             }
             foreach (var codec in codecs)

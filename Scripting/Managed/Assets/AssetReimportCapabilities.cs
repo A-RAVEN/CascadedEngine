@@ -14,11 +14,41 @@ public sealed record AssetReimportContext(
     string ProductFullPath,
     string MetaFullPath);
 
+/// <summary>1:N 多产物导入的单个子产物描述（ANIM-01 D4）。</summary>
+public sealed record ImportedSubProduct(
+    string SubAssetKey,
+    string RelativeProductPath,
+    string ProductKind,
+    string Role,
+    IReadOnlyList<string> DependencyGuids,
+    string ProductSha256,
+    long ProductSizeBytes);
+
+/// <summary>1:N 多产物导入上下文。</summary>
+public sealed record MultiProductReimportContext(
+    string ProjectRoot,
+    string SourceRoot,
+    string AssetRoot,
+    string RelativeSourcePath,
+    string SourceFullPath,
+    string MetaFullPath,
+    AssetArtifactManifest CurrentManifest,
+    IReadOnlyDictionary<string, string> ExistingSubAssetGuids);
+
+/// <summary>1:N 多产物导入结果。</summary>
+public sealed record MultiProductImportResult(
+    IReadOnlyList<ImportedSubProduct> Products,
+    IReadOnlyDictionary<string, string> ExternalSourceHashes,
+    string ImportSettingsHash,
+    IReadOnlyList<string> Diagnostics = null);
+
 public interface ISourceAssetReimporter
 {
     string ImporterId { get; }
     IReadOnlyList<string> SourceExtensions { get; }
     string ProductExtension { get; }
+    /// <summary>1:N 多产物导入器额外声明的合法产物后缀（默认空，保持 1:1 零破坏）。</summary>
+    IReadOnlyList<string> AdditionalProductExtensions => Array.Empty<string>();
     /// <summary>
     /// 导入器实现版本（ASSET-06，零破坏默认成员）：版本变化时本地增量缓存立即失效并重算 <c>importHash</c>。
     /// </summary>
@@ -35,6 +65,12 @@ public interface ISourceAssetReimporter
     string GetProductRelativePath(string relativeSourcePath);
     /// <summary>在后台工作线程执行：必须先写临时文件验证再原子替换 ProductFullPath，失败不得损坏旧产物。</summary>
     void Import(AssetReimportContext context, CancellationToken ct);
+}
+
+/// <summary>1:N 多产物自动重导入器扩展契约（ANIM-01 D1/D4）。</summary>
+public interface IMultiProductSourceReimporter : ISourceAssetReimporter
+{
+    MultiProductImportResult ImportMulti(MultiProductReimportContext context, CancellationToken ct);
 }
 
 public sealed record AssetReloadEvent(

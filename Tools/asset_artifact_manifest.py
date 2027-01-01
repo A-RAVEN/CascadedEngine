@@ -44,7 +44,7 @@ DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:")
 FORBIDDEN_ARTIFACT_PRODUCT_EXTS = {
     ".scene", ".mat", ".cue", ".mix", ".rml", ".rcss", ".shlib", ".cs", ".meta",
 }
-BUILTIN_ARTIFACT_PRODUCT_EXTS = {".tex", ".mesh", ".aud", ".res"}
+BUILTIN_ARTIFACT_PRODUCT_EXTS = {".tex", ".mesh", ".skel", ".anim", ".aud", ".res"}
 FORBIDDEN_ARTIFACT_SOURCE_EXTS = {".cs", ".slang", ".hslang", ".meta"}
 
 MANIFEST_ENTRY_KEYS = (
@@ -60,6 +60,15 @@ MANIFEST_ENTRY_KEYS = (
     "productSha256",
     "productSizeBytes",
 )
+MANIFEST_OPTIONAL_ENTRY_KEYS = (
+    "subAssetKey",
+    "productKind",
+    "role",
+    "dependencyGuids",
+    "externalSourceHashes",
+    "importSettingsHash",
+)
+MANIFEST_ALL_ENTRY_KEYS = set(MANIFEST_ENTRY_KEYS) | set(MANIFEST_OPTIONAL_ENTRY_KEYS)
 MANIFEST_ROOT_KEYS = {"schemaVersion", "entries"}
 
 # EditorProject.json "artifactCache" schema (shared by C# ArtifactCacheConfig, check_assets.py,
@@ -110,12 +119,14 @@ DEFAULT_IDENTITY_POLICIES: dict[str, tuple[str, str]] = {
     ".aud": ("none", "assets"),
     ".tex": ("none", "assets"),
     ".mesh": ("none", "assets"),
+    ".skel": ("none", "assets"),
+    ".anim": ("none", "assets"),
     ".res": ("none", "assets"),
     ".ttf": ("none", "assets"),
     ".ttc": ("none", "assets"),
     ".otf": ("none", "assets"),
 }
-BINARY_PRODUCT_EXTS = {".shlib", ".aud", ".tex", ".mesh", ".res"}
+BINARY_PRODUCT_EXTS = {".shlib", ".aud", ".tex", ".mesh", ".skel", ".anim", ".res"}
 
 
 # ---------------------------------------------------------------------------
@@ -145,6 +156,36 @@ def compute_import_hash(importer_id: str, importer_version: int, platform: str,
     payload = (
         f"{IMPORT_HASH_SCHEME}|{importer_id}|{int(importer_version)}|{platform}|"
         f"{source_sha256}|{meta_sha256}"
+    )
+    return sha256_bytes(payload.encode("utf-8"))
+
+
+def compute_extended_import_hash(
+    importer_id: str,
+    importer_version: int,
+    platform: str,
+    source_sha256: str,
+    meta_sha256: str,
+    sub_asset_key: str = "",
+    import_settings_hash: str = "",
+    external_source_hashes: dict[str, str] | None = None,
+    resolved_dependency_hashes: dict[str, str] | None = None,
+) -> str:
+    has_ext = bool(external_source_hashes)
+    has_dep = bool(resolved_dependency_hashes)
+    if not sub_asset_key and not import_settings_hash and not has_ext and not has_dep:
+        return compute_import_hash(importer_id, importer_version, platform, source_sha256, meta_sha256)
+    ext_part = ",".join(
+        f"{k}={external_source_hashes[k]}"
+        for k in sorted(external_source_hashes.keys(), key=utf8_sort_key)
+    ) if has_ext and external_source_hashes else ""
+    dep_part = ",".join(
+        f"{k}={resolved_dependency_hashes[k]}"
+        for k in sorted(resolved_dependency_hashes.keys(), key=utf8_sort_key)
+    ) if has_dep and resolved_dependency_hashes else ""
+    payload = (
+        f"v2|{importer_id}|{int(importer_version)}|{platform}|"
+        f"{source_sha256}|{meta_sha256}|{sub_asset_key or ''}|{import_settings_hash or ''}|{ext_part}|{dep_part}"
     )
     return sha256_bytes(payload.encode("utf-8"))
 
@@ -475,8 +516,17 @@ def load_artifact_manifest(
     entries: list[dict] = []
     meta_guid_by_source: dict[str, str] = {}
     seen_product: dict[str, int] = {}
-    seen_source: dict[str, int] = {}
+    seen_source_sub: dict[tuple[str, str], int] = {}
     seen_guid: dict[str, tuple[str, str, int]] = {}
+
+    # Pre-index guid -> productSha256 for dependencyGuids extended importHash recomputation (sparse-checkout compatible).
+    guid_to_product_sha: dict[str, str] = {}
+    for raw in raw_entries:
+        if isinstance(raw, dict):
+            g = is_canonical_guid(raw.get("assetGuid"))
+            ps = raw.get("productSha256")
+            if g is not None and is_hex64(ps) and g not in guid_to_product_sha:
+                guid_to_product_sha[g] = ps
 
     for idx, raw in enumerate(raw_entries):
         prefix = f"{MANIFEST_FILE_NAME} entries[{idx}]"
@@ -484,7 +534,7 @@ def load_artifact_manifest(
             errors.append(f"E_ARTIFACT_MANIFEST_INVALID: {prefix} must be an object")
             continue
         missing = [k for k in MANIFEST_ENTRY_KEYS if k not in raw]
-        unknown = [k for k in raw if k not in MANIFEST_ENTRY_KEYS]
+        unknown = [k for k in raw if k not in MANIFEST_ALL_ENTRY_KEYS]
         if missing:
             errors.append(f"E_ARTIFACT_MANIFEST_INVALID: {prefix} missing key(s): {', '.join(missing)}")
         if unknown:
@@ -555,9 +605,60 @@ def load_artifact_manifest(
             errors.append(f"E_ARTIFACT_MANIFEST_INVALID: {prefix} invalid productSizeBytes={size!r}")
             entry_ok = False
 
-        # Deterministic importHash recomputation (C#/Python byte identical).
+        # Optional 1:N sub-asset fields
+        sub_asset_key = raw.get("subAssetKey", "")
+        if not isinstance(sub_asset_key, str) or any(ord(ch) < 0x20 or ord(ch) == 0x7F or ch == "|" for ch in sub_asset_key):
+            errors.append(f"E_ARTIFACT_MANIFEST_INVALID: {prefix} invalid subAssetKey={sub_asset_key!r}")
+            entry_ok = False
+            sub_asset_key = ""
+        product_kind = raw.get("productKind", "")
+        if not isinstance(product_kind, str):
+            errors.append(f"E_ARTIFACT_MANIFEST_INVALID: {prefix} invalid productKind={product_kind!r}")
+            entry_ok = False
+            product_kind = ""
+        role = raw.get("role", "")
+        if not isinstance(role, str) or (role not in ("", "primary", "sub")):
+            errors.append(f"E_ARTIFACT_MANIFEST_INVALID: {prefix} invalid role={role!r}")
+            entry_ok = False
+            role = ""
+        import_settings_hash = raw.get("importSettingsHash", "")
+        if not isinstance(import_settings_hash, str) or (import_settings_hash != "" and not is_hex64(import_settings_hash)):
+            errors.append(f"E_ARTIFACT_MANIFEST_INVALID: {prefix} invalid importSettingsHash={import_settings_hash!r}")
+            entry_ok = False
+            import_settings_hash = ""
+        dep_guids: list[str] = []
+        if "dependencyGuids" in raw:
+            raw_deps = raw["dependencyGuids"]
+            if not isinstance(raw_deps, list) or not all(isinstance(dg, str) and is_canonical_guid(dg) is not None for dg in raw_deps):
+                errors.append(f"E_ARTIFACT_MANIFEST_INVALID: {prefix} invalid dependencyGuids={raw_deps!r}")
+                entry_ok = False
+            else:
+                dep_guids = list(raw_deps)
+        ext_hashes: dict[str, str] = {}
+        if "externalSourceHashes" in raw:
+            raw_ext = raw["externalSourceHashes"]
+            if not isinstance(raw_ext, dict):
+                errors.append(f"E_ARTIFACT_MANIFEST_INVALID: {prefix} externalSourceHashes must be an object")
+                entry_ok = False
+            else:
+                for ek, ev in raw_ext.items():
+                    ek_err = validate_relative_artifact_path(ek, "externalSourceHashes key")
+                    if ek_err is not None:
+                        errors.append(f"E_ARTIFACT_PATH_UNSAFE: {prefix} {ek_err}")
+                        entry_ok = False
+                    elif not is_hex64(ev):
+                        errors.append(f"E_ARTIFACT_MANIFEST_INVALID: {prefix} invalid externalSourceHashes['{ek}']")
+                        entry_ok = False
+                    else:
+                        ext_hashes[ek] = ev
+
+        # Deterministic importHash recomputation (C#/Python byte identical for both 1:1 v1 and 1:N v2).
         if entry_ok:
-            expected_hash = compute_import_hash(importer_id, importer_version, platform, source_sha, meta_sha)
+            resolved_dep_hashes = {dg: guid_to_product_sha.get(dg, "") for dg in dep_guids} if dep_guids else None
+            expected_hash = compute_extended_import_hash(
+                importer_id, importer_version, platform, source_sha, meta_sha,
+                sub_asset_key, import_settings_hash, ext_hashes or None, resolved_dep_hashes
+            )
             if declared_import_hash != expected_hash:
                 errors.append(
                     f"E_ARTIFACT_HASH_MISMATCH: {prefix} {product_path} importHash={declared_import_hash} "
@@ -620,15 +721,15 @@ def load_artifact_manifest(
             else:
                 seen_product[key] = idx
         if source_err is None and isinstance(source_path, str):
-            key = source_path.lower()
-            if key in seen_source:
+            comp_key = (source_path.lower(), sub_asset_key.lower())
+            if comp_key in seen_source_sub:
                 errors.append(
-                    f"E_ARTIFACT_DUPLICATE_PATH: {prefix} sourcePath '{source_path}' duplicates "
-                    f"entries[{seen_source[key]}] (case-insensitive)"
+                    f"E_ARTIFACT_DUPLICATE_PATH: {prefix} sourcePath '{source_path}' (subAssetKey='{sub_asset_key}') duplicates "
+                    f"entries[{seen_source_sub[comp_key]}] (case-insensitive)"
                 )
                 entry_ok = False
             else:
-                seen_source[key] = idx
+                seen_source_sub[comp_key] = idx
 
         if guid is not None:
             if guid in seen_guid:
@@ -642,13 +743,14 @@ def load_artifact_manifest(
             else:
                 seen_guid[guid] = (str(product_path or ""), str(source_path or ""), idx)
 
-        # Sidecar .meta cross-check (GUID authority conflict detection; same GUID => 1:1 merge).
+        # Sidecar .meta cross-check: 1:1 checks meta.guid; 1:N checks meta.subAssets[subAssetKey].
         if source_err is None and isinstance(source_path, str):
             meta_path = source_root / (source_path + META_EXT)
             if os.path.lexists(str(meta_path)):
                 if is_reparse_point(meta_path):
                     errors.append(f"E_ARTIFACT_REPARSE_POINT: {prefix} .meta crosses symlink/reparse point")
                 else:
+                    meta_doc = None
                     meta_guid = None
                     try:
                         meta_doc = json.loads(meta_path.read_text(encoding="utf-8-sig"))
@@ -661,45 +763,55 @@ def load_artifact_manifest(
                             f"E_ARTIFACT_GUID_MISMATCH: CAResources/{source_path}{META_EXT} has an unreadable guid "
                             f"while AssetArtifacts.json declares {guid}"
                         )
-                    elif guid is not None and meta_guid != guid:
-                        errors.append(
-                            f"E_ARTIFACT_GUID_MISMATCH: CAResources/{source_path}{META_EXT} guid={meta_guid} "
-                            f"conflicts with AssetArtifacts.json guid={guid} (entry {product_path})"
-                        )
-                    elif meta_guid is not None:
-                        meta_guid_by_source[source_path.lower()] = meta_guid
+                    elif not sub_asset_key:
+                        if guid is not None and meta_guid != guid:
+                            errors.append(
+                                f"E_ARTIFACT_GUID_MISMATCH: CAResources/{source_path}{META_EXT} guid={meta_guid} "
+                                f"conflicts with AssetArtifacts.json guid={guid} (entry {product_path})"
+                            )
+                        elif meta_guid is not None:
+                            meta_guid_by_source[source_path.lower()] = meta_guid
+                    else:
+                        sub_map = meta_doc.get("subAssets") if isinstance(meta_doc, dict) else None
+                        if isinstance(sub_map, dict) and sub_asset_key in sub_map:
+                            sub_guid = is_valid_uuid(sub_map.get(sub_asset_key))
+                            if sub_guid is None or (guid is not None and sub_guid != guid):
+                                errors.append(
+                                    f"E_ARTIFACT_GUID_MISMATCH: CAResources/{source_path}{META_EXT} subAssets['{sub_asset_key}']={sub_guid} "
+                                    f"conflicts with AssetArtifacts.json guid={guid} (entry {product_path})"
+                                )
+
+        entry_dict = {
+            "_ok": entry_ok,
+            "assetGuid": guid,
+            "productPath": product_path,
+            "sourcePath": source_path,
+            "importerId": importer_id,
+            "importerVersion": importer_version if isinstance(importer_version, int) and not isinstance(importer_version, bool) else 0,
+            "platform": platform if isinstance(platform, str) else "",
+            "sourceSha256": source_sha if isinstance(source_sha, str) else "",
+            "metaSha256": meta_sha if isinstance(meta_sha, str) else "",
+            "importHash": declared_import_hash if isinstance(declared_import_hash, str) else "",
+            "productSha256": product_sha if isinstance(product_sha, str) else "",
+            "productSizeBytes": size if isinstance(size, int) and not isinstance(size, bool) else -1,
+        }
+        if sub_asset_key:
+            entry_dict["subAssetKey"] = sub_asset_key
+        if product_kind:
+            entry_dict["productKind"] = product_kind
+        if role:
+            entry_dict["role"] = role
+        if dep_guids:
+            entry_dict["dependencyGuids"] = dep_guids
+        if ext_hashes:
+            entry_dict["externalSourceHashes"] = ext_hashes
+        if import_settings_hash:
+            entry_dict["importSettingsHash"] = import_settings_hash
 
         if entry_ok and isinstance(product_path, str):
-            entries.append({
-                "_ok": True,
-                "assetGuid": guid,
-                "productPath": product_path,
-                "sourcePath": source_path,
-                "importerId": importer_id,
-                "importerVersion": importer_version,
-                "platform": platform,
-                "sourceSha256": source_sha,
-                "metaSha256": meta_sha,
-                "importHash": declared_import_hash,
-                "productSha256": product_sha,
-                "productSizeBytes": size,
-            })
+            entries.append(entry_dict)
         elif guid is not None and isinstance(product_path, str) and isinstance(source_path, str):
-            # Keep a best-effort entry for downstream checks (verify/ref merge) only when paths+guid are usable.
-            entries.append({
-                "_ok": False,
-                "assetGuid": guid,
-                "productPath": product_path,
-                "sourcePath": source_path,
-                "importerId": importer_id,
-                "importerVersion": importer_version if isinstance(importer_version, int) and not isinstance(importer_version, bool) else 0,
-                "platform": platform if isinstance(platform, str) else "",
-                "sourceSha256": source_sha if isinstance(source_sha, str) else "",
-                "metaSha256": meta_sha if isinstance(meta_sha, str) else "",
-                "importHash": declared_import_hash if isinstance(declared_import_hash, str) else "",
-                "productSha256": product_sha if isinstance(product_sha, str) else "",
-                "productSizeBytes": size if isinstance(size, int) and not isinstance(size, bool) else -1,
-            })
+            entries.append(entry_dict)
 
     # Strict UTF-8 code-point ordering of entries by productPath.
     ordered_paths = [str(e["productPath"]) for e in entries]

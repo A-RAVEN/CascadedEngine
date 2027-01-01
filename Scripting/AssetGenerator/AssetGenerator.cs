@@ -36,7 +36,7 @@ public sealed class AssetGenerator : IIncrementalGenerator
             {
                 if (string.IsNullOrWhiteSpace(id) || id != id.Trim() || id.Any(char.IsControl) || version < 1)
                     throw new SchemaError(root, "Expected a nonempty stable ID and a positive Version.");
-                if (id == "Mesh" || id == "Texture2D")
+                if (id == "Mesh" || id == "Texture2D" || id == "Skeleton" || id == "AnimationClip")
                     throw new SchemaError(root, $"Asset type ID '{id}' is already used by a binary asset.");
                 if (used.TryGetValue(id, out var previous))
                     throw new SchemaError(root, $"Duplicate asset type ID '{id}', already declared on {previous}.");
@@ -161,7 +161,11 @@ internal sealed class Schema
         if (type is not INamedTypeSymbol symbol ||
             symbol.OriginalDefinition.ToDisplayString() != "Scripting.Managed.Assets.AssetRef<T>") return null;
         var target = symbol.TypeArguments[0];
-        if (target.ToDisplayString() == "Scripting.Managed.Assets.Texture2D") return "Texture2D";
+        string targetName = target.ToDisplayString();
+        if (targetName == "Scripting.Managed.Assets.Texture2D") return "Texture2D";
+        if (targetName == "Scripting.Managed.Assets.Mesh") return "Mesh";
+        if (targetName == "Scripting.Managed.Assets.Skeleton") return "Skeleton";
+        if (targetName == "Scripting.Managed.Assets.AnimationClip") return "AnimationClip";
         var attr = target.GetAttributes().FirstOrDefault(a =>
             a.AttributeClass?.ToDisplayString() == "Scripting.Managed.Assets.AssetTypeAttribute");
         return attr?.ConstructorArguments.FirstOrDefault().Value as string ??

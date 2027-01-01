@@ -42,6 +42,30 @@ internal sealed class EditorAssetReimporter : IDisposable
         public Dictionary<string, CacheEntry> Entries { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
+    private sealed class SubProductCacheEntry
+    {
+        [JsonPropertyName("subAssetKey")]
+        public string SubAssetKey { get; set; } = string.Empty;
+
+        [JsonPropertyName("assetGuid")]
+        public string AssetGuid { get; set; } = string.Empty;
+
+        [JsonPropertyName("productRel")]
+        public string ProductRel { get; set; } = string.Empty;
+
+        [JsonPropertyName("productSha256")]
+        public string ProductSha256 { get; set; } = string.Empty;
+
+        [JsonPropertyName("productKind")]
+        public string ProductKind { get; set; } = string.Empty;
+
+        [JsonPropertyName("role")]
+        public string Role { get; set; } = string.Empty;
+
+        [JsonPropertyName("dependencyGuids")]
+        public List<string> DependencyGuids { get; set; } = new();
+    }
+
     private sealed class CacheEntry
     {
         [JsonPropertyName("importerId")]
@@ -64,9 +88,18 @@ internal sealed class EditorAssetReimporter : IDisposable
 
         [JsonPropertyName("productSha256")]
         public string ProductSha256 { get; set; } = string.Empty;
+
+        [JsonPropertyName("importSettingsHash")]
+        public string ImportSettingsHash { get; set; } = string.Empty;
+
+        [JsonPropertyName("externalSourceHashes")]
+        public Dictionary<string, string> ExternalSourceHashes { get; set; }
+
+        [JsonPropertyName("subProducts")]
+        public List<SubProductCacheEntry> SubProducts { get; set; }
     }
 
-    private sealed record PendingMirrorDelete(string SourceRel, string ProductRel, string ExpectedProductSha256);
+    private sealed record PendingMirrorDelete(string SourceRel, string ProductRel, string ExpectedProductSha256, bool IsDiffCleanup = false);
     private sealed record PendingSyncRequest(string ProductRel, bool Force);
     private sealed record SelfWriteStamp(string ExpectedHash, long ExpiresTickMs);
 
@@ -637,7 +670,7 @@ internal sealed class EditorAssetReimporter : IDisposable
             var manifestRemovals = new List<string>();
             foreach (var item in mirrorDeletes)
             {
-                if (!string.IsNullOrEmpty(m_sourceRoot))
+                if (!item.IsDiffCleanup && !string.IsNullOrEmpty(m_sourceRoot))
                 {
                     string srcFull = Path.Combine(m_sourceRoot, item.SourceRel.Replace('/', Path.DirectorySeparatorChar));
                     if (File.Exists(srcFull)) continue; // Source reappeared before Play ended!
@@ -645,12 +678,12 @@ internal sealed class EditorAssetReimporter : IDisposable
                 if (!TryResolveSafeProductPath(item.ProductRel, out _, out string prodFull, out string prodErr))
                 {
                     RecordError(item.SourceRel, prodErr);
-                    lock (m_cacheLock) { cacheDirty |= m_cache.Remove(item.SourceRel); }
+                    if (!item.IsDiffCleanup) lock (m_cacheLock) { cacheDirty |= m_cache.Remove(item.SourceRel); }
                     continue;
                 }
                 if (!File.Exists(prodFull))
                 {
-                    lock (m_cacheLock) { cacheDirty |= m_cache.Remove(item.SourceRel); }
+                    if (!item.IsDiffCleanup) lock (m_cacheLock) { cacheDirty |= m_cache.Remove(item.SourceRel); }
                     manifestRemovals.Add(item.ProductRel);
                     continue;
                 }
@@ -658,7 +691,7 @@ internal sealed class EditorAssetReimporter : IDisposable
                 if (!string.Equals(diskHash, item.ExpectedProductSha256, StringComparison.OrdinalIgnoreCase))
                 {
                     m_pendingLogs.Enqueue($"[资产热重载] 跳过删除 {item.ProductRel}：磁盘产物已被外部修改（遵循 I2 保护）");
-                    lock (m_cacheLock) { cacheDirty |= m_cache.Remove(item.SourceRel); }
+                    if (!item.IsDiffCleanup) lock (m_cacheLock) { cacheDirty |= m_cache.Remove(item.SourceRel); }
                     continue;
                 }
                 if (canDeleteProductAndRelease != null && !canDeleteProductAndRelease(item.ProductRel))
@@ -668,11 +701,15 @@ internal sealed class EditorAssetReimporter : IDisposable
                 {
                     RecordSelfDelete(item.ProductRel);
                     File.Delete(prodFull);
-                    lock (m_cacheLock) { cacheDirty |= m_cache.Remove(item.SourceRel); }
+                    TryRemoveEmptyImportedParentDir(prodFull);
+                    if (!item.IsDiffCleanup) lock (m_cacheLock) { cacheDirty |= m_cache.Remove(item.SourceRel); }
                     manifestRemovals.Add(item.ProductRel);
                     (deleted ??= new List<string>()).Add(item.ProductRel);
                     anyDeletedMirror = true;
-                    m_pendingLogs.Enqueue($"[资产热重载] 已清理过期镜像产物：{item.ProductRel}（源文件 {item.SourceRel} 已删除）");
+                    string reason = item.IsDiffCleanup
+                        ? $"源文件 {item.SourceRel} 重导后不再产出该子资产"
+                        : $"源文件 {item.SourceRel} 已删除";
+                    m_pendingLogs.Enqueue($"[资产热重载] 已清理过期镜像产物：{item.ProductRel}（{reason}）");
                 }
                 catch (Exception ex)
                 {
@@ -694,7 +731,9 @@ internal sealed class EditorAssetReimporter : IDisposable
                 if (!File.Exists(prodFull)) continue;
                 string ext = Path.GetExtension(rel);
                 if (string.Equals(ext, ".tex", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(ext, ".mesh", StringComparison.OrdinalIgnoreCase))
+                    string.Equals(ext, ".mesh", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(ext, ".skel", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(ext, ".anim", StringComparison.OrdinalIgnoreCase))
                 {
                     try
                     {
@@ -873,8 +912,37 @@ internal sealed class EditorAssetReimporter : IDisposable
         AssetArtifactManifest batchManifest = LoadManifestSnapshotSafe(out bool manifestValid);
         var manifestUpserts = new List<AssetArtifactEntry>();
 
-        // Snapshot source hashes of deleted entries BEFORE processing Created so directory/file renames preserve assetGuid!
+        // Route external dependency changes (e.g. .bin or external textures referenced by .gltf) back to owning source(s)!
+        if (hasSourceDir && expandedSrcChanges.Count > 0)
+        {
+            var depTriggeredSources = new List<string>();
+            foreach (string changedRel in expandedSrcChanges)
+            {
+                if (manifestValid)
+                {
+                    foreach (string ownerSrc in batchManifest.FindSourcesDependingOnExternalFile(changedRel))
+                        depTriggeredSources.Add(ownerSrc);
+                }
+                lock (m_cacheLock)
+                {
+                    foreach (var kv in m_cache)
+                    {
+                        if (kv.Value?.ExternalSourceHashes != null &&
+                            kv.Value.ExternalSourceHashes.Keys.Any(k => string.Equals(k, changedRel, StringComparison.OrdinalIgnoreCase)))
+                            depTriggeredSources.Add(kv.Key);
+                    }
+                }
+            }
+            foreach (string ownerSrc in depTriggeredSources)
+            {
+                string ownerFull = Path.Combine(m_sourceRoot, ownerSrc.Replace('/', Path.DirectorySeparatorChar));
+                if (File.Exists(ownerFull)) expandedSrcChanges.Add(ownerSrc);
+            }
+        }
+
+        // Snapshot source hashes of deleted entries BEFORE processing Created so directory/file renames preserve assetGuid (1:1 & 1:N)!
         var deletedGuidBySourceHash = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var deletedSubGuidsBySourceHash = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
         if (srcDeletes.Length > 0 && manifestValid)
         {
             foreach (var entry in batchManifest.Entries)
@@ -884,7 +952,19 @@ internal sealed class EditorAssetReimporter : IDisposable
                     if (string.Equals(entry.SourcePath, del, StringComparison.OrdinalIgnoreCase) ||
                         entry.SourcePath.StartsWith(del + "/", StringComparison.OrdinalIgnoreCase))
                     {
-                        deletedGuidBySourceHash.TryAdd(entry.SourceSha256, entry.AssetGuid);
+                        if (string.IsNullOrEmpty(entry.SubAssetKey))
+                        {
+                            deletedGuidBySourceHash.TryAdd(entry.SourceSha256, entry.AssetGuid);
+                        }
+                        else
+                        {
+                            if (!deletedSubGuidsBySourceHash.TryGetValue(entry.SourceSha256, out var subMap))
+                            {
+                                subMap = new Dictionary<string, string>(StringComparer.Ordinal);
+                                deletedSubGuidsBySourceHash[entry.SourceSha256] = subMap;
+                            }
+                            subMap.TryAdd(entry.SubAssetKey, entry.AssetGuid);
+                        }
                         break;
                     }
                 }
@@ -893,10 +973,15 @@ internal sealed class EditorAssetReimporter : IDisposable
 
         // 1. Process Created/Modified sources FIRST (ASSET-06 D4: avoids race on directory/file rename in same debounce window).
         var newlyProducedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var updatedDependencyGuids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (hasSourceDir)
         {
-            foreach (string srcRel in expandedSrcChanges.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+            var pendingQueue = new Queue<string>(expandedSrcChanges.OrderBy(p => p, StringComparer.OrdinalIgnoreCase));
+            var processedInBatch = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            while (pendingQueue.Count > 0)
             {
+                string srcRel = pendingQueue.Dequeue();
+                if (!processedInBatch.Add(srcRel)) continue;
                 ct.ThrowIfCancellationRequested();
                 string ext = Path.GetExtension(srcRel);
                 var reimporter = AssetTypeCapabilities.FindReimporterForExtension(ext);
@@ -920,6 +1005,28 @@ internal sealed class EditorAssetReimporter : IDisposable
                 }
                 string metaFull = AssetMeta.MetaPathFor(srcFull);
                 string metaHash = File.Exists(metaFull) ? (TryComputeSha256(metaFull, ct) ?? string.Empty) : string.Empty;
+
+                if (reimporter is IMultiProductSourceReimporter multiReimporter)
+                {
+                    ProcessMultiProductSource(
+                        srcRel, srcFull, metaFull, srcHash, metaHash, multiReimporter,
+                        ref batchManifest, manifestValid, deletedSubGuidsBySourceHash,
+                        manifestUpserts, newlyProducedPaths, updatedDependencyGuids,
+                        ref cacheDirty, ct);
+                    // Enqueue downstream sources depending on any updated skeleton GUIDs in this batch.
+                    foreach (string depGuid in updatedDependencyGuids)
+                    {
+                        foreach (string dependentSrc in batchManifest.FindSourcesDependingOnGuid(depGuid))
+                        {
+                            if (!processedInBatch.Contains(dependentSrc))
+                            {
+                                string depFull = Path.Combine(m_sourceRoot, dependentSrc.Replace('/', Path.DirectorySeparatorChar));
+                                if (File.Exists(depFull)) pendingQueue.Enqueue(dependentSrc);
+                            }
+                        }
+                    }
+                    continue;
+                }
 
                 string rawProdRel;
                 try { rawProdRel = reimporter.GetProductRelativePath(srcRel); }
@@ -1128,34 +1235,49 @@ internal sealed class EditorAssetReimporter : IDisposable
             foreach (var (srcRel, entry) in deletedEntries)
             {
                 ct.ThrowIfCancellationRequested();
-                // If the same productPath was just re-created in this batch (rename/replace), do not delete it.
-                if (newlyProducedPaths.Contains(entry.ProductRel))
+                var productsToCheck = new List<(string ProdRel, string ExpectedSha)>();
+                if (entry.SubProducts != null && entry.SubProducts.Count > 0)
                 {
-                    lock (m_cacheLock) { cacheDirty |= m_cache.Remove(srcRel); }
-                    continue;
+                    foreach (var sp in entry.SubProducts)
+                        if (!string.IsNullOrEmpty(sp.ProductRel))
+                            productsToCheck.Add((sp.ProductRel, sp.ProductSha256));
                 }
-                string prodFull = Path.Combine(m_assetRoot, entry.ProductRel.Replace('/', Path.DirectorySeparatorChar));
-                if (!File.Exists(prodFull))
+                else if (!string.IsNullOrEmpty(entry.ProductRel))
                 {
-                    lock (m_cacheLock) { cacheDirty |= m_cache.Remove(srcRel); }
-                    RemoveManifestEntriesAndLocalCacheSafe(new[] { entry.ProductRel });
-                    continue;
+                    productsToCheck.Add((entry.ProductRel, entry.ProductSha256));
                 }
-                string diskHash = TryComputeSha256(prodFull, ct);
-                if (diskHash == null)
+
+                bool allHandled = true;
+                foreach (var (prodRel, expectedSha) in productsToCheck)
                 {
-                    needRetryLater = true;
-                    lock (m_queueLock) m_pendingSourceDeletes.Add(srcRel);
-                    continue;
+                    if (newlyProducedPaths.Contains(prodRel))
+                        continue;
+                    string prodFull = Path.Combine(m_assetRoot, prodRel.Replace('/', Path.DirectorySeparatorChar));
+                    if (!File.Exists(prodFull))
+                    {
+                        RemoveManifestEntriesAndLocalCacheSafe(new[] { prodRel });
+                        continue;
+                    }
+                    string diskHash = TryComputeSha256(prodFull, ct);
+                    if (diskHash == null)
+                    {
+                        needRetryLater = true;
+                        allHandled = false;
+                        lock (m_queueLock) m_pendingSourceDeletes.Add(srcRel);
+                        continue;
+                    }
+                    if (string.Equals(diskHash, expectedSha, StringComparison.OrdinalIgnoreCase))
+                    {
+                        lock (m_readyLock)
+                            m_readyMirrorDeletes.Add(new PendingMirrorDelete(srcRel, prodRel, expectedSha, IsDiffCleanup: false));
+                    }
+                    else
+                    {
+                        m_pendingLogs.Enqueue($"[资产热重载] 源文件 {srcRel} 已删除，但产物 {prodRel} 已被手工修改，予以保留");
+                    }
                 }
-                if (string.Equals(diskHash, entry.ProductSha256, StringComparison.OrdinalIgnoreCase))
+                if (allHandled)
                 {
-                    lock (m_readyLock)
-                        m_readyMirrorDeletes.Add(new PendingMirrorDelete(srcRel, entry.ProductRel, entry.ProductSha256));
-                }
-                else
-                {
-                    m_pendingLogs.Enqueue($"[资产热重载] 源文件 {srcRel} 已删除，但产物 {entry.ProductRel} 已被手工修改，予以保留");
                     lock (m_cacheLock) { cacheDirty |= m_cache.Remove(srcRel); }
                 }
             }
@@ -1292,6 +1414,427 @@ internal sealed class EditorAssetReimporter : IDisposable
             }
         }
         return hydrated;
+    }
+
+    private void ProcessMultiProductSource(
+        string srcRel,
+        string srcFull,
+        string metaFull,
+        string srcHash,
+        string metaHash,
+        IMultiProductSourceReimporter multiReimporter,
+        ref AssetArtifactManifest batchManifest,
+        bool manifestValid,
+        Dictionary<string, Dictionary<string, string>> deletedSubGuidsBySourceHash,
+        List<AssetArtifactEntry> manifestUpserts,
+        HashSet<string> newlyProducedPaths,
+        HashSet<string> updatedDependencyGuids,
+        ref bool cacheDirty,
+        CancellationToken ct)
+    {
+        int importerVersion = multiReimporter.ImporterVersion;
+        string platform = string.IsNullOrWhiteSpace(multiReimporter.TargetPlatform) ? "any" : multiReimporter.TargetPlatform;
+
+        var oldManifestEntries = manifestValid
+            ? batchManifest.FindAllBySourcePath(srcRel)
+            : Array.Empty<AssetArtifactEntry>();
+
+        // 1. Check incremental cache (including external deps, importSettingsHash, all sub-products & target skeleton hashes).
+        CacheEntry existing;
+        lock (m_cacheLock) m_cache.TryGetValue(srcRel, out existing);
+        if (existing != null &&
+            existing.SubProducts != null && existing.SubProducts.Count > 0 &&
+            string.Equals(existing.ImporterId, multiReimporter.ImporterId, StringComparison.Ordinal) &&
+            existing.ImporterVersion == importerVersion &&
+            string.Equals(existing.Platform ?? "any", platform, StringComparison.Ordinal) &&
+            string.Equals(existing.SourceSha256, srcHash, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(existing.MetaSha256, metaHash, StringComparison.OrdinalIgnoreCase))
+        {
+            bool allMatch = true;
+            if (existing.ExternalSourceHashes != null)
+            {
+                foreach (var kv in existing.ExternalSourceHashes)
+                {
+                    string depFull = Path.Combine(m_sourceRoot, kv.Key.Replace('/', Path.DirectorySeparatorChar));
+                    string curDepHash = File.Exists(depFull) ? TryComputeSha256(depFull, ct) : null;
+                    if (!string.Equals(curDepHash, kv.Value, StringComparison.OrdinalIgnoreCase))
+                    {
+                        allMatch = false;
+                        break;
+                    }
+                }
+            }
+            if (allMatch)
+            {
+                foreach (var sp in existing.SubProducts)
+                {
+                    string prodFull = Path.Combine(m_assetRoot, sp.ProductRel.Replace('/', Path.DirectorySeparatorChar));
+                    if (!File.Exists(prodFull)) { allMatch = false; break; }
+                    string curProdHash = TryComputeSha256(prodFull, ct);
+                    if (!string.Equals(curProdHash, sp.ProductSha256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        allMatch = false;
+                        break;
+                    }
+                    if (sp.DependencyGuids != null && sp.DependencyGuids.Count > 0 && manifestValid)
+                    {
+                        var mEntry = batchManifest.FindByProductPath(sp.ProductRel);
+                        if (mEntry == null) { allMatch = false; break; }
+                        var resolvedDeps = ResolveDependencyHashes(sp.DependencyGuids, batchManifest, null);
+                        string recomputed = AssetArtifactManifest.ComputeExtendedImportHash(
+                            multiReimporter.ImporterId, importerVersion, platform, srcHash, metaHash,
+                            sp.SubAssetKey, existing.ImportSettingsHash, existing.ExternalSourceHashes, resolvedDeps);
+                        if (!string.Equals(recomputed, mEntry.ImportHash, StringComparison.OrdinalIgnoreCase))
+                        {
+                            allMatch = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (allMatch)
+            {
+                foreach (var sp in existing.SubProducts)
+                    newlyProducedPaths.Add(sp.ProductRel);
+                Interlocked.Increment(ref m_skippedCount);
+                return;
+            }
+        }
+
+        // 2. Collect existing sub-asset GUIDs from .meta, manifest, and rename snapshot.
+        SidecarMetaData metaData = null;
+        if (File.Exists(metaFull))
+        {
+            if (!AssetMeta.TryReadSidecarMeta(metaFull, out metaData, out string metaErr))
+            {
+                RecordError(srcRel, $"读取 .meta 失败：{metaErr}");
+                return;
+            }
+        }
+        var existingSubGuids = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (deletedSubGuidsBySourceHash != null && deletedSubGuidsBySourceHash.TryGetValue(srcHash, out var movedSubs))
+        {
+            foreach (var kv in movedSubs) existingSubGuids[kv.Key] = kv.Value;
+        }
+        foreach (var e in oldManifestEntries)
+        {
+            if (!string.IsNullOrEmpty(e.SubAssetKey))
+                existingSubGuids[e.SubAssetKey] = e.AssetGuid;
+        }
+        if (metaData != null)
+        {
+            foreach (var kv in metaData.SubAssets)
+            {
+                var manifestMatch = manifestValid ? batchManifest.FindBySourceAndSubKey(srcRel, kv.Key) : null;
+                if (manifestMatch != null && !string.Equals(manifestMatch.AssetGuid, kv.Value, StringComparison.OrdinalIgnoreCase))
+                {
+                    RecordError(srcRel,
+                        $"{AssetArtifactErrorCodes.GuidMismatch}: {srcRel}[{kv.Key}] 的 .meta GUID ({kv.Value}) 与 AssetArtifacts.json ({manifestMatch.AssetGuid}) 冲突");
+                    return;
+                }
+                existingSubGuids[kv.Key] = kv.Value;
+            }
+        }
+
+        // 3. Run multi-product compiler.
+        MultiProductImportResult result;
+        try
+        {
+            var multiCtx = new MultiProductReimportContext(
+                m_projectRoot, m_sourceRoot, m_assetRoot, srcRel, srcFull, metaFull, batchManifest, existingSubGuids);
+            result = multiReimporter.ImportMulti(multiCtx, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            RecordError(srcRel, ex.Message);
+            return;
+        }
+
+        if (result == null || result.Products == null || result.Products.Count == 0)
+        {
+            RecordError(srcRel, "多产物导入器未返回任何子产物");
+            return;
+        }
+
+        // 4. Assign stable sub-asset GUIDs & persist .meta subAssets map when needed.
+        var assignedGuids = new Dictionary<string, string>(StringComparer.Ordinal);
+        bool metaSubAssetsChanged = metaData == null;
+        var mergedMetaSubs = metaData != null
+            ? new Dictionary<string, string>(metaData.SubAssets, StringComparer.Ordinal)
+            : new Dictionary<string, string>(StringComparer.Ordinal);
+
+        foreach (var prod in result.Products)
+        {
+            if (!TryResolveSafeProductPath(prod.RelativeProductPath, out string normProdRel, out _, out string pathErr))
+            {
+                RecordError(srcRel, pathErr);
+                return;
+            }
+            string guid = existingSubGuids.TryGetValue(prod.SubAssetKey, out string prevGuid)
+                ? prevGuid
+                : AssetMeta.NewGuid();
+            assignedGuids[prod.SubAssetKey] = guid;
+            if (!mergedMetaSubs.TryGetValue(prod.SubAssetKey, out string existingMetaGuid) ||
+                !string.Equals(existingMetaGuid, guid, StringComparison.OrdinalIgnoreCase))
+            {
+                mergedMetaSubs[prod.SubAssetKey] = guid;
+                metaSubAssetsChanged = true;
+            }
+            RecordSelfWrite(normProdRel, prod.ProductSha256);
+        }
+
+        string finalMetaHash = metaHash;
+        if (metaSubAssetsChanged && File.Exists(srcFull))
+        {
+            string topGuid = metaData?.Guid ?? AssetMeta.NewGuid();
+            AssetMeta.WriteSidecarMeta(srcFull, topGuid, mergedMetaSubs, metaData?.ImportSettingsRawJson);
+            finalMetaHash = TryComputeSha256(metaFull, ct) ?? string.Empty;
+        }
+
+        // 5. Build manifest entries & cache sub-entries.
+        var newCacheSubs = new List<SubProductCacheEntry>(result.Products.Count);
+        var newProductPathSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var newProductShaByGuid = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var prod in result.Products)
+            newProductShaByGuid[assignedGuids[prod.SubAssetKey]] = prod.ProductSha256;
+
+        foreach (var prod in result.Products)
+        {
+            string normProdRel = prod.RelativeProductPath.Trim().Replace('\\', '/');
+            string guid = assignedGuids[prod.SubAssetKey];
+            var resolvedDeps = ResolveDependencyHashes(prod.DependencyGuids, batchManifest, newProductShaByGuid);
+            string importHash = AssetArtifactManifest.ComputeExtendedImportHash(
+                multiReimporter.ImporterId, importerVersion, platform, srcHash, finalMetaHash,
+                prod.SubAssetKey, result.ImportSettingsHash, result.ExternalSourceHashes, resolvedDeps);
+
+            var entry = new AssetArtifactEntry(
+                guid, normProdRel, srcRel, multiReimporter.ImporterId, importerVersion, platform,
+                srcHash, finalMetaHash, importHash, prod.ProductSha256, prod.ProductSizeBytes,
+                prod.SubAssetKey, prod.ProductKind, prod.Role, prod.DependencyGuids,
+                result.ExternalSourceHashes, result.ImportSettingsHash);
+
+            var prevByGuid = batchManifest.FindByGuid(guid);
+            if (prevByGuid == null || !string.Equals(prevByGuid.ProductSha256, prod.ProductSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                if (normProdRel.EndsWith(".skel", StringComparison.OrdinalIgnoreCase))
+                    updatedDependencyGuids.Add(guid);
+            }
+
+            batchManifest = batchManifest.Upsert(entry);
+            if (m_manifestWritable) manifestUpserts.Add(entry);
+            newlyProducedPaths.Add(normProdRel);
+            newProductPathSet.Add(normProdRel);
+            lock (m_readyLock) m_readyChangedAssets.Add(normProdRel);
+
+            newCacheSubs.Add(new SubProductCacheEntry
+            {
+                SubAssetKey = prod.SubAssetKey,
+                AssetGuid = guid,
+                ProductRel = normProdRel,
+                ProductSha256 = prod.ProductSha256,
+                ProductKind = prod.ProductKind,
+                Role = prod.Role,
+                DependencyGuids = prod.DependencyGuids != null ? new List<string>(prod.DependencyGuids) : new List<string>(),
+            });
+        }
+
+        // 6. Class 2 I2 cleanup: disappearing subAssetKey diff cleanup (preserves hash/non-Play/ref guards!).
+        var oldProductMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var oe in oldManifestEntries)
+            oldProductMap[oe.ProductPath] = oe.ProductSha256;
+        if (existing?.SubProducts != null)
+        {
+            foreach (var osp in existing.SubProducts)
+                oldProductMap.TryAdd(osp.ProductRel, osp.ProductSha256);
+        }
+        foreach (var (oldProdRel, oldSha) in oldProductMap)
+        {
+            if (newProductPathSet.Contains(oldProdRel)) continue;
+            lock (m_readyLock)
+                m_readyMirrorDeletes.Add(new PendingMirrorDelete(srcRel, oldProdRel, oldSha, IsDiffCleanup: true));
+        }
+
+        lock (m_cacheLock)
+        {
+            m_cache[srcRel] = new CacheEntry
+            {
+                ImporterId = multiReimporter.ImporterId,
+                ImporterVersion = importerVersion,
+                Platform = platform,
+                ProductRel = newCacheSubs[0].ProductRel,
+                SourceSha256 = srcHash,
+                MetaSha256 = finalMetaHash,
+                ProductSha256 = newCacheSubs[0].ProductSha256,
+                ImportSettingsHash = result.ImportSettingsHash ?? string.Empty,
+                ExternalSourceHashes = result.ExternalSourceHashes != null
+                    ? new Dictionary<string, string>(result.ExternalSourceHashes, StringComparer.Ordinal)
+                    : null,
+                SubProducts = newCacheSubs,
+            };
+        }
+        cacheDirty = true;
+        Interlocked.Increment(ref m_reimportCount);
+        m_lastError = "-";
+        Interlocked.Exchange(ref m_browserDirty, 1);
+        m_pendingLogs.Enqueue($"[资产热重载] 多产物自动重导入成功：{srcRel} → {result.Products.Count} 个子产物（{multiReimporter.ImporterId}）");
+    }
+
+    private static Dictionary<string, string> ResolveDependencyHashes(
+        IReadOnlyList<string> dependencyGuids,
+        AssetArtifactManifest manifest,
+        Dictionary<string, string> batchOverrides)
+    {
+        if (dependencyGuids == null || dependencyGuids.Count == 0) return null;
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (string g in dependencyGuids)
+        {
+            if (string.IsNullOrEmpty(g)) continue;
+            if (batchOverrides != null && batchOverrides.TryGetValue(g, out string ov))
+                map[g] = ov;
+            else
+            {
+                var found = manifest?.FindByGuid(g);
+                map[g] = found?.ProductSha256 ?? string.Empty;
+            }
+        }
+        return map;
+    }
+
+    private static void RunUnattendedMultiImport(
+        string fullProject,
+        string sourceRoot,
+        string assetRoot,
+        string srcRel,
+        string srcFull,
+        string metaFull,
+        string srcHash,
+        string metaHash,
+        IMultiProductSourceReimporter multiImp,
+        IArtifactCacheBackend backend,
+        bool effectivePush,
+        ref AssetArtifactManifest updatedManifest,
+        ref int imported,
+        ref int skipped,
+        ref int pushed)
+    {
+        int importerVersion = multiImp.ImporterVersion;
+        string platform = string.IsNullOrWhiteSpace(multiImp.TargetPlatform) ? "any" : multiImp.TargetPlatform;
+        var oldEntries = updatedManifest.FindAllBySourcePath(srcRel);
+
+        SidecarMetaData metaData = null;
+        if (File.Exists(metaFull))
+        {
+            if (!AssetMeta.TryReadSidecarMeta(metaFull, out metaData, out string metaErr))
+                throw new AssetArtifactManifestException(AssetArtifactErrorCodes.GuidMismatch, $"读取 .meta 失败（{srcRel}.meta）：{metaErr}");
+        }
+
+        var existingSubGuids = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var e in oldEntries)
+            if (!string.IsNullOrEmpty(e.SubAssetKey)) existingSubGuids[e.SubAssetKey] = e.AssetGuid;
+        if (metaData != null)
+        {
+            foreach (var kv in metaData.SubAssets)
+            {
+                var m = updatedManifest.FindBySourceAndSubKey(srcRel, kv.Key);
+                if (m != null && !string.Equals(m.AssetGuid, kv.Value, StringComparison.OrdinalIgnoreCase))
+                    throw new AssetArtifactManifestException(AssetArtifactErrorCodes.GuidMismatch,
+                        $"{srcRel}[{kv.Key}] .meta GUID ({kv.Value}) 与清单 ({m.AssetGuid}) 冲突");
+                existingSubGuids[kv.Key] = kv.Value;
+            }
+        }
+
+        var multiCtx = new MultiProductReimportContext(
+            fullProject, sourceRoot, assetRoot, srcRel, srcFull, metaFull, updatedManifest, existingSubGuids);
+        var result = multiImp.ImportMulti(multiCtx, CancellationToken.None);
+
+        var assignedGuids = new Dictionary<string, string>(StringComparer.Ordinal);
+        bool metaChanged = metaData == null;
+        var mergedMetaSubs = metaData != null
+            ? new Dictionary<string, string>(metaData.SubAssets, StringComparer.Ordinal)
+            : new Dictionary<string, string>(StringComparer.Ordinal);
+
+        foreach (var prod in result.Products)
+        {
+            string guid = existingSubGuids.TryGetValue(prod.SubAssetKey, out string prevGuid) ? prevGuid : AssetMeta.NewGuid();
+            assignedGuids[prod.SubAssetKey] = guid;
+            if (!mergedMetaSubs.TryGetValue(prod.SubAssetKey, out string prevMeta) ||
+                !string.Equals(prevMeta, guid, StringComparison.OrdinalIgnoreCase))
+            {
+                mergedMetaSubs[prod.SubAssetKey] = guid;
+                metaChanged = true;
+            }
+        }
+
+        string finalMetaHash = metaHash;
+        if (metaChanged)
+        {
+            AssetMeta.WriteSidecarMeta(srcFull, metaData?.Guid ?? AssetMeta.NewGuid(), mergedMetaSubs, metaData?.ImportSettingsRawJson);
+            finalMetaHash = AssetArtifactManifest.ComputeFileSha256(metaFull);
+        }
+
+        var newProductPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var newShaByGuid = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var prod in result.Products)
+            newShaByGuid[assignedGuids[prod.SubAssetKey]] = prod.ProductSha256;
+
+        foreach (var prod in result.Products)
+        {
+            string normProdRel = prod.RelativeProductPath.Trim().Replace('\\', '/');
+            string guid = assignedGuids[prod.SubAssetKey];
+            var resolvedDeps = ResolveDependencyHashes(prod.DependencyGuids, updatedManifest, newShaByGuid);
+            string importHash = AssetArtifactManifest.ComputeExtendedImportHash(
+                multiImp.ImporterId, importerVersion, platform, srcHash, finalMetaHash,
+                prod.SubAssetKey, result.ImportSettingsHash, result.ExternalSourceHashes, resolvedDeps);
+
+            var entry = new AssetArtifactEntry(
+                guid, normProdRel, srcRel, multiImp.ImporterId, importerVersion, platform,
+                srcHash, finalMetaHash, importHash, prod.ProductSha256, prod.ProductSizeBytes,
+                prod.SubAssetKey, prod.ProductKind, prod.Role, prod.DependencyGuids,
+                result.ExternalSourceHashes, result.ImportSettingsHash);
+            updatedManifest = updatedManifest.Upsert(entry);
+            newProductPaths.Add(normProdRel);
+            imported++;
+
+            if (multiImp.IsDeterministicForSharedCache && backend != null && !backend.IsReadOnly)
+            {
+                string prodFull = AssetDatabase.AuthoringPath(assetRoot, normProdRel);
+                var key = new ArtifactCacheKey(platform, guid, importHash);
+                if (key.IsValid() && backend.TryPutFromFile(key, prodFull, prod.ProductSha256, CancellationToken.None, out _))
+                    pushed++;
+            }
+        }
+
+        // Clean up disappearing subAssetKey products (I2 hash check preserved).
+        foreach (var oldEntry in oldEntries)
+        {
+            if (newProductPaths.Contains(oldEntry.ProductPath)) continue;
+            string oldFull = AssetDatabase.AuthoringPath(assetRoot, oldEntry.ProductPath);
+            if (File.Exists(oldFull))
+            {
+                string diskSha = AssetArtifactManifest.ComputeFileSha256(oldFull);
+                if (string.Equals(diskSha, oldEntry.ProductSha256, StringComparison.OrdinalIgnoreCase))
+                    File.Delete(oldFull);
+            }
+            updatedManifest = updatedManifest.RemoveByProductPath(oldEntry.ProductPath);
+        }
+    }
+
+    private void TryRemoveEmptyImportedParentDir(string deletedFileFullPath)
+    {
+        try
+        {
+            string dir = Path.GetDirectoryName(deletedFileFullPath);
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+            string parentName = Path.GetFileName(Path.GetDirectoryName(dir) ?? string.Empty);
+            if (!string.Equals(parentName, ".imported", StringComparison.OrdinalIgnoreCase)) return;
+            if (!Directory.EnumerateFileSystemEntries(dir).Any())
+                Directory.Delete(dir, recursive: false);
+        }
+        catch (Exception) { }
     }
 
     private AssetArtifactManifest LoadManifestSnapshotSafe(out bool valid)
@@ -1439,6 +1982,14 @@ internal sealed class EditorAssetReimporter : IDisposable
                 string srcHash = AssetArtifactManifest.ComputeFileSha256(srcFull);
                 string metaFull = AssetMeta.MetaPathFor(srcFull);
                 string metaHash = File.Exists(metaFull) ? AssetArtifactManifest.ComputeFileSha256(metaFull) : string.Empty;
+
+                if (reimporter is IMultiProductSourceReimporter multiImp)
+                {
+                    RunUnattendedMultiImport(
+                        fullProject, sourceRoot, assetRoot, srcRel, srcFull, metaFull, srcHash, metaHash,
+                        multiImp, backend, effectivePush, ref updatedManifest, ref imported, ref skipped, ref pushed);
+                    continue;
+                }
 
                 string rawProdRel = reimporter.GetProductRelativePath(srcRel);
                 string prodRel = rawProdRel.Trim().Replace('\\', '/');

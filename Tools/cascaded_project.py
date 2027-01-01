@@ -43,6 +43,8 @@ from asset_artifact_manifest import (  # noqa: E402
     MANIFEST_FILE_NAME,
     MANIFEST_SCHEMA_VERSION,
     META_EXT,
+    MANIFEST_OPTIONAL_ENTRY_KEYS,
+    compute_extended_import_hash,
     compute_import_hash,
     find_reparse_component,
     has_reparse_point_in_path,
@@ -1083,9 +1085,17 @@ def _sync_push(project_root: Path, entries: list[dict], settings: dict, args: ar
 
 def _write_manifest_atomic(project_root: Path, entries: list[dict]) -> None:
     ordered = sorted(entries, key=lambda e: utf8_sort_key(e["productPath"]))
+    serialized_entries = []
+    for e in ordered:
+        obj = {k: e[k] for k in MANIFEST_ENTRY_KEYS}
+        for opt_key in MANIFEST_OPTIONAL_ENTRY_KEYS:
+            val = e.get(opt_key)
+            if val:
+                obj[opt_key] = val
+        serialized_entries.append(obj)
     doc = {
         "schemaVersion": MANIFEST_SCHEMA_VERSION,
-        "entries": [{k: e[k] for k in MANIFEST_ENTRY_KEYS} for e in ordered],
+        "entries": serialized_entries,
     }
     text = json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
     manifest_path = project_root / MANIFEST_FILE_NAME
@@ -1099,12 +1109,14 @@ def _write_manifest_atomic(project_root: Path, entries: list[dict]) -> None:
 
 
 def _sync_reconcile_guids(project_root: Path, entries: list[dict]) -> tuple[int, list[str]]:
-    """Repair manifest GUIDs from authoritative CAResources/*.meta and recompute importHash."""
+    """Repair manifest GUIDs from authoritative CAResources/*.meta (1:1 guid + 1:N subAssets) and recompute importHash."""
     errors: list[str] = []
     changed = 0
     source_root = project_root / "CAResources"
+    guid_to_product_sha = {e["assetGuid"]: e["productSha256"] for e in entries if e.get("assetGuid") and e.get("productSha256")}
     for entry in entries:
         src = entry["sourcePath"]
+        sub_key = entry.get("subAssetKey", "")
         meta_path = source_root / (src + META_EXT)
         if not meta_path.is_file() or is_reparse_point(meta_path):
             continue
@@ -1117,9 +1129,20 @@ def _sync_reconcile_guids(project_root: Path, entries: list[dict]) -> tuple[int,
         if meta_guid is None:
             errors.append(f"E_ARTIFACT_GUID_MISMATCH: CAResources/{src}{META_EXT} has invalid guid")
             continue
+        target_guid = meta_guid
+        if sub_key:
+            sub_map = meta_doc.get("subAssets") if isinstance(meta_doc, dict) else None
+            if isinstance(sub_map, dict) and sub_key in sub_map:
+                sub_guid = is_valid_uuid(sub_map.get(sub_key))
+                if sub_guid is None:
+                    errors.append(f"E_ARTIFACT_GUID_MISMATCH: CAResources/{src}{META_EXT} subAssets['{sub_key}'] invalid")
+                    continue
+                target_guid = sub_guid
+            else:
+                target_guid = entry["assetGuid"]
         entry_changed = False
-        if meta_guid != entry["assetGuid"]:
-            entry["assetGuid"] = meta_guid
+        if target_guid != entry["assetGuid"]:
+            entry["assetGuid"] = target_guid
             entry_changed = True
         src_path = source_root / src
         if src_path.is_file() and not is_reparse_point(src_path):
@@ -1133,8 +1156,12 @@ def _sync_reconcile_guids(project_root: Path, entries: list[dict]) -> tuple[int,
                 entry["sourceSha256"] = s_sha
                 entry["metaSha256"] = m_sha
                 entry_changed = True
-            new_hash = compute_import_hash(
-                entry["importerId"], entry["importerVersion"], entry["platform"], s_sha, m_sha
+            dep_guids = entry.get("dependencyGuids") or []
+            resolved_deps = {dg: guid_to_product_sha.get(dg, "") for dg in dep_guids} if dep_guids else None
+            new_hash = compute_extended_import_hash(
+                entry["importerId"], entry["importerVersion"], entry["platform"], s_sha, m_sha,
+                sub_key, entry.get("importSettingsHash", ""),
+                entry.get("externalSourceHashes") or None, resolved_deps
             )
             if new_hash != entry["importHash"]:
                 entry["importHash"] = new_hash

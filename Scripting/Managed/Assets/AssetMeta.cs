@@ -1,15 +1,26 @@
 using System;
 using System.Buffers;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
 
 namespace Scripting.Managed.Assets;
 
+/// <summary>解析后的旁路 .meta 完整内容（向后兼容 1:1 guid + 可选 1:N subAssets 与 importSettings）。</summary>
+public sealed class SidecarMetaData
+{
+    public int FormatVersion { get; init; } = AssetMeta.MetaFormatVersion;
+    public string Guid { get; init; } = string.Empty;
+    public Dictionary<string, string> SubAssets { get; init; } = new(StringComparer.Ordinal);
+    public string ImportSettingsRawJson { get; init; }
+}
+
 /// <summary>
 /// Godot 4 混合资源身份元数据辅助：
 /// - 引擎自有结构化资产（.scene、[GameAsset]）在顶层 JSON 内嵌 "assetGuid"，不生成 .meta；
-/// - 外部原生源文件（.png/.obj/.slang/.wav 等，排除目录、.cs、.meta、obj/bin）按需使用旁路 &lt;file&gt;.meta；
+/// - 外部原生源文件（.png/.obj/.gltf/.glb/.slang/.wav 等，排除目录、.cs、.meta、obj/bin）按需使用旁路 &lt;file&gt;.meta；
 /// - 文件夹一律不生成 .meta。
 /// </summary>
 public static class AssetMeta
@@ -204,9 +215,9 @@ public static class AssetMeta
         return buffer.WrittenSpan.ToArray();
     }
 
-    public static bool TryReadSidecarGuid(string metaFullPath, out string guid, out string error)
+    public static bool TryReadSidecarMeta(string metaFullPath, out SidecarMetaData meta, out string error)
     {
-        guid = null;
+        meta = null;
         error = null;
         try
         {
@@ -231,11 +242,43 @@ public static class AssetMeta
             }
             if (!doc.RootElement.TryGetProperty("guid", out var guidEl) ||
                 guidEl.ValueKind != JsonValueKind.String ||
-                !TryNormalizeGuid(guidEl.GetString(), out guid))
+                !TryNormalizeGuid(guidEl.GetString(), out string guid))
             {
                 error = ".meta 缺少或包含非法 guid";
                 return false;
             }
+            var subAssets = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (doc.RootElement.TryGetProperty("subAssets", out var subEl))
+            {
+                if (subEl.ValueKind != JsonValueKind.Object)
+                {
+                    error = ".meta 的 subAssets 必须为对象";
+                    return false;
+                }
+                foreach (var prop in subEl.EnumerateObject())
+                {
+                    if (string.IsNullOrWhiteSpace(prop.Name) ||
+                        prop.Value.ValueKind != JsonValueKind.String ||
+                        !TryNormalizeGuid(prop.Value.GetString(), out string subGuid))
+                    {
+                        error = $".meta 的 subAssets['{prop.Name}'] 包含非法 GUID";
+                        return false;
+                    }
+                    subAssets[prop.Name] = subGuid;
+                }
+            }
+            string importSettingsRaw = null;
+            if (doc.RootElement.TryGetProperty("importSettings", out var setEl) && setEl.ValueKind == JsonValueKind.Object)
+            {
+                importSettingsRaw = setEl.GetRawText();
+            }
+            meta = new SidecarMetaData
+            {
+                FormatVersion = ver,
+                Guid = guid,
+                SubAssets = subAssets,
+                ImportSettingsRawJson = importSettingsRaw,
+            };
             return true;
         }
         catch (Exception ex) when (ex is JsonException || ex is IOException || ex is UnauthorizedAccessException)
@@ -245,7 +288,19 @@ public static class AssetMeta
         }
     }
 
-    public static string WriteSidecarMeta(string assetFullPath, string guid = null)
+    public static bool TryReadSidecarGuid(string metaFullPath, out string guid, out string error)
+    {
+        guid = null;
+        if (!TryReadSidecarMeta(metaFullPath, out var meta, out error)) return false;
+        guid = meta.Guid;
+        return true;
+    }
+
+    public static string WriteSidecarMeta(
+        string assetFullPath,
+        string guid = null,
+        IReadOnlyDictionary<string, string> subAssets = null,
+        string importSettingsRawJson = null)
     {
         string normalized = string.IsNullOrEmpty(guid) ? NewGuid() : NormalizeGuid(guid);
         string metaFull = MetaPathFor(assetFullPath);
@@ -257,6 +312,24 @@ public static class AssetMeta
             writer.WriteStartObject();
             writer.WriteNumber("formatVersion", MetaFormatVersion);
             writer.WriteString("guid", normalized);
+            if (subAssets != null && subAssets.Count > 0)
+            {
+                writer.WriteStartObject("subAssets");
+                foreach (var kv in subAssets.OrderBy(p => p.Key, StringComparer.Ordinal))
+                {
+                    writer.WriteString(kv.Key, NormalizeGuid(kv.Value));
+                }
+                writer.WriteEndObject();
+            }
+            if (!string.IsNullOrWhiteSpace(importSettingsRawJson))
+            {
+                using var settingsDoc = JsonDocument.Parse(importSettingsRawJson);
+                if (settingsDoc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    writer.WritePropertyName("importSettings");
+                    settingsDoc.RootElement.WriteTo(writer);
+                }
+            }
             writer.WriteEndObject();
         }
         string temp = metaFull + "." + Guid.NewGuid().ToString("N") + ".tmp";

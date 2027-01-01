@@ -179,6 +179,8 @@ namespace Scripting.Managed.Editor
         internal const string AssetKindTextureArtifact = "texture-artifact";
         internal const string AssetKindMeshArtifact = "mesh-artifact";
         internal const string AssetKindAudioArtifact = "audio-artifact";
+        internal const string AssetKindSkeletonArtifact = "skeleton-artifact";
+        internal const string AssetKindAnimationArtifact = "animation-artifact";
         internal const string AssetKindArtifactReadonly = "artifact-readonly";
 
         // asset-browser-v2 1.1：握手测试门控字段与取值（PROTOCOL.md §5，仅测试用，生产前端忽略）。
@@ -646,6 +648,7 @@ namespace Scripting.Managed.Editor
                         "reveal" => !string.IsNullOrEmpty(parsed.DetailPath),
                         "reimport-artifact" => !string.IsNullOrEmpty(parsed.DetailPath),
                         "sync-artifact" => !string.IsNullOrEmpty(parsed.DetailPath) && ReadOptionalBool(argsElement, "force", out parsed.Force),
+                        "extract-subasset" => !string.IsNullOrEmpty(parsed.DetailPath),
                         _ => false
                     };
                     if (!valid)
