@@ -7,6 +7,7 @@
 #include <Profiler/Profiler.h>
 #include <CAResource/ResourceManagingSystem.h>
 #include <CAWindow/IWindowEnumeration.h>
+#include <CAWindow/WindowInput.h>
 #include <CAWindow/WindowSystem.h>
 #include <CRenderBackend.h>
 #include <GPUGraph.h>
@@ -48,6 +49,8 @@ struct PlayerOptions
 	int headlessFrames = 0;
 	int fullscreenOverride = -1; // -1 = unset, 0 = --windowed, 1 = --fullscreen
 	bool enableCommandBus = false;
+	bool noActivate = false;
+	bool backgroundInput = false;
 	bool help = false;
 };
 
@@ -85,6 +88,8 @@ void PrintUsage(std::ostream& out)
 		<< "  --profile-out <capf>    Capture built-in profiler trace (requires Profiler_Builtin.dll)\n"
 		<< "  --profile-budget-mb <N> Profiler memory budget in MiB (default 16, range [1, 512])\n"
 		<< "  --enable-command-bus    Explicitly enable local Named Pipe CommandBus (default on for development profile, off for release)\n"
+		<< "  --no-activate           Create player window without activating or stealing OS foreground focus\n"
+		<< "  --background-input      Enable isolated background input channel & player.screenshot via CommandBus (implies --no-activate and --enable-command-bus)\n"
 		<< "  --help                  Print this help message and exit\n";
 }
 
@@ -195,6 +200,16 @@ bool ParseArgs(int argc, char** argv, PlayerOptions& opt, std::string& error)
 		}
 		else if (arg == "--enable-command-bus")
 		{
+			opt.enableCommandBus = true;
+		}
+		else if (arg == "--no-activate")
+		{
+			opt.noActivate = true;
+		}
+		else if (arg == "--background-input")
+		{
+			opt.backgroundInput = true;
+			opt.noActivate = true;
 			opt.enableCommandBus = true;
 		}
 		else if (arg == "--profile-out")
@@ -1012,9 +1027,14 @@ int main(int argc, char** argv)
 			return 1;
 		}
 		bool const showWindow = (opt.headlessFrames == 0);
+		if (opt.noActivate && showWindow)
+		{
+			pWindowEnum->SetNoActivateMode(true);
+		}
 		pScriptHost->SetInterfaceInstance(kBindingInterfaceIdcawindow__IWindowSystem, "WindowSystem_GLFW", pWindowSystem);
 
-		// CLI-01: Release standalone packages keep Named Pipe & DevOnly/EditorOnly commands strictly disabled.
+		// CLI-01 / ED-11: Release standalone packages keep Named Pipe & DevOnly/EditorOnly commands strictly disabled
+		// unless explicitly opted in (--enable-command-bus or --background-input).
 		bool const enableCommandPipe = (manifest.profile == "development") || opt.enableCommandBus;
 		auto commandRegistry = cacmd::CreateCommandRegistry();
 		uint32_t const allowedFlags = enableCommandPipe
@@ -1023,6 +1043,369 @@ int main(int argc, char** argv)
 		commandRegistry->SetAllowedFlagsMask(allowedFlags);
 		cacmd::ScriptCommandBusAdapter commandBusAdapter(commandRegistry);
 		pScriptHost->SetInterfaceInstance(kBindingInterfaceIdcs_script__ICommandBus, nullptr, &commandBusAdapter);
+
+		int renderedFrames = 0;
+		bool screenshotCaptured = false;
+		cawindow::IWindow* isolatedWindowPtr = nullptr;
+		std::vector<cacmd::CommandRegistration> nativeCmdGuards;
+
+		auto parseJsonStringField = [](std::string const& jsonText, char const* key, std::string& outVal, bool& found) -> bool {
+			found = false;
+			std::string needle = std::string("\"") + key + "\"";
+			size_t pos = jsonText.find(needle);
+			if (pos == std::string::npos) return true;
+			size_t colon = jsonText.find(':', pos + needle.size());
+			if (colon == std::string::npos) return false;
+			size_t i = colon + 1;
+			while (i < jsonText.size() && (jsonText[i] == ' ' || jsonText[i] == '\t' || jsonText[i] == '\r' || jsonText[i] == '\n')) ++i;
+			if (i >= jsonText.size() || jsonText[i] != '"') return false;
+			++i;
+			std::string parsed;
+			while (i < jsonText.size())
+			{
+				char ch = jsonText[i++];
+				if (ch == '"') { found = true; outVal = std::move(parsed); return true; }
+				if (ch == '\\' && i < jsonText.size())
+				{
+					char esc = jsonText[i++];
+					if (esc == '"' || esc == '\\' || esc == '/') parsed.push_back(esc);
+					else if (esc == 'n') parsed.push_back('\n');
+					else if (esc == 'r') parsed.push_back('\r');
+					else if (esc == 't') parsed.push_back('\t');
+					else parsed.push_back(esc);
+				}
+				else parsed.push_back(ch);
+			}
+			return false;
+		};
+		auto parseJsonInt64Field = [](std::string const& jsonText, char const* key, int64_t& outVal, bool& found) -> bool {
+			found = false;
+			std::string needle = std::string("\"") + key + "\"";
+			size_t pos = jsonText.find(needle);
+			if (pos == std::string::npos) return true;
+			size_t colon = jsonText.find(':', pos + needle.size());
+			if (colon == std::string::npos) return false;
+			size_t i = colon + 1;
+			while (i < jsonText.size() && (jsonText[i] == ' ' || jsonText[i] == '\t' || jsonText[i] == '\r' || jsonText[i] == '\n')) ++i;
+			if (i >= jsonText.size()) return false;
+			char* endPtr = nullptr;
+			long long v = std::strtoll(jsonText.c_str() + i, &endPtr, 10);
+			if (endPtr == jsonText.c_str() + i) return false;
+			found = true;
+			outVal = static_cast<int64_t>(v);
+			return true;
+		};
+		auto parseJsonDoubleField = [](std::string const& jsonText, char const* key, double& outVal, bool& found) -> bool {
+			found = false;
+			std::string needle = std::string("\"") + key + "\"";
+			size_t pos = jsonText.find(needle);
+			if (pos == std::string::npos) return true;
+			size_t colon = jsonText.find(':', pos + needle.size());
+			if (colon == std::string::npos) return false;
+			size_t i = colon + 1;
+			while (i < jsonText.size() && (jsonText[i] == ' ' || jsonText[i] == '\t' || jsonText[i] == '\r' || jsonText[i] == '\n')) ++i;
+			if (i >= jsonText.size()) return false;
+			char* endPtr = nullptr;
+			double v = std::strtod(jsonText.c_str() + i, &endPtr);
+			if (endPtr == jsonText.c_str() + i) return false;
+			found = true;
+			outVal = v;
+			return true;
+		};
+		auto parseJsonBoolField = [](std::string const& jsonText, char const* key, bool& outVal, bool& found) -> bool {
+			found = false;
+			std::string needle = std::string("\"") + key + "\"";
+			size_t pos = jsonText.find(needle);
+			if (pos == std::string::npos) return true;
+			size_t colon = jsonText.find(':', pos + needle.size());
+			if (colon == std::string::npos) return false;
+			size_t i = colon + 1;
+			while (i < jsonText.size() && (jsonText[i] == ' ' || jsonText[i] == '\t' || jsonText[i] == '\r' || jsonText[i] == '\n')) ++i;
+			if (jsonText.compare(i, 4, "true") == 0) { found = true; outVal = true; return true; }
+			if (jsonText.compare(i, 5, "false") == 0) { found = true; outVal = false; return true; }
+			return false;
+		};
+
+		if (opt.backgroundInput)
+		{
+			uint32_t const bgFlags = cacmd::ECommandFlags::Mutating | cacmd::ECommandFlags::DevOnly;
+			auto resolveEndpoint = [&]() -> cawindow::WindowInputEndpoint* {
+				auto win = pWindowEnum->GetWindow(0).lock();
+				return win ? dynamic_cast<cawindow::WindowInputEndpoint*>(win.get()) : nullptr;
+			};
+
+			// input.mouse_move
+			{
+				cacmd::CommandSpec spec;
+				spec.name = "input.mouse_move";
+				spec.description = "Inject a client-space mouse move event into the isolated background input channel.";
+				spec.thread = cacmd::ECommandThread::MainThread;
+				spec.flags = bgFlags;
+				spec.ownerTag = "player.bg_input";
+				spec.params.push_back({ "x", cacmd::EParamType::Double, true, "0", "Client-space X coordinate." });
+				spec.params.push_back({ "y", cacmd::EParamType::Double, true, "0", "Client-space Y coordinate." });
+				spec.params.push_back({ "mods", cacmd::EParamType::Int64, false, "0", "Optional GLFW modifier bitmask." });
+				nativeCmdGuards.emplace_back(commandRegistry, commandRegistry->RegisterCommand(
+					spec, [resolveEndpoint, parseJsonDoubleField, parseJsonInt64Field](std::string const& args) {
+						auto* ep = resolveEndpoint();
+						if (!ep) return cacmd::CommandResult::Error("E_INPUT_UNAVAILABLE", "WindowInputEndpoint unavailable");
+						double x = 0.0, y = 0.0;
+						int64_t mods = 0;
+						bool fx = false, fy = false, fm = false;
+						if (!parseJsonDoubleField(args, "x", x, fx) || !fx ||
+							!parseJsonDoubleField(args, "y", y, fy) || !fy ||
+							!parseJsonInt64Field(args, "mods", mods, fm))
+							return cacmd::CommandResult::Error("E_CMD_INVALID_ARGS", "Invalid x/y/mods for input.mouse_move");
+						cawindow::WindowEvent ev{ cawindow::InputKind::Move };
+						ev.x = static_cast<float>(x);
+						ev.y = static_cast<float>(y);
+						ev.mods = static_cast<int>(mods);
+						ep->QueueInput(std::move(ev));
+						return cacmd::CommandResult::Ok("{\"queued\":true}");
+					}));
+			}
+			// input.mouse_button
+			{
+				cacmd::CommandSpec spec;
+				spec.name = "input.mouse_button";
+				spec.description = "Inject a client-space mouse button down/up event into the isolated background input channel.";
+				spec.thread = cacmd::ECommandThread::MainThread;
+				spec.flags = bgFlags;
+				spec.ownerTag = "player.bg_input";
+				spec.params.push_back({ "button", cacmd::EParamType::Int64, false, "0", "Mouse button (0=left, 1=right, 2=middle)." });
+				spec.params.push_back({ "action", cacmd::EParamType::String, true, "\"down\"", "Action: down or up." });
+				spec.params.push_back({ "x", cacmd::EParamType::Double, true, "0", "Client-space X coordinate." });
+				spec.params.push_back({ "y", cacmd::EParamType::Double, true, "0", "Client-space Y coordinate." });
+				spec.params.push_back({ "mods", cacmd::EParamType::Int64, false, "0", "Optional GLFW modifier bitmask." });
+				nativeCmdGuards.emplace_back(commandRegistry, commandRegistry->RegisterCommand(
+					spec, [resolveEndpoint, parseJsonStringField, parseJsonDoubleField, parseJsonInt64Field](std::string const& args) {
+						auto* ep = resolveEndpoint();
+						if (!ep) return cacmd::CommandResult::Error("E_INPUT_UNAVAILABLE", "WindowInputEndpoint unavailable");
+						int64_t button = 0, mods = 0;
+						double x = 0.0, y = 0.0;
+						std::string action;
+						bool fb = false, fa = false, fx = false, fy = false, fm = false;
+						if (!parseJsonInt64Field(args, "button", button, fb) || button < 0 || button > 7 ||
+							!parseJsonStringField(args, "action", action, fa) || !fa || (action != "down" && action != "up") ||
+							!parseJsonDoubleField(args, "x", x, fx) || !fx ||
+							!parseJsonDoubleField(args, "y", y, fy) || !fy ||
+							!parseJsonInt64Field(args, "mods", mods, fm))
+							return cacmd::CommandResult::Error("E_CMD_INVALID_ARGS", "Invalid parameters for input.mouse_button");
+						cawindow::WindowEvent ev{ cawindow::InputKind::Button };
+						ev.key = static_cast<int>(button);
+						ev.action = (action == "down") ? 1 : 0;
+						ev.x = static_cast<float>(x);
+						ev.y = static_cast<float>(y);
+						ev.mods = static_cast<int>(mods);
+						ep->QueueInput(std::move(ev));
+						return cacmd::CommandResult::Ok("{\"queued\":true}");
+					}));
+			}
+			// input.mouse_wheel
+			{
+				cacmd::CommandSpec spec;
+				spec.name = "input.mouse_wheel";
+				spec.description = "Inject a client-space mouse wheel scroll event into the isolated background input channel.";
+				spec.thread = cacmd::ECommandThread::MainThread;
+				spec.flags = bgFlags;
+				spec.ownerTag = "player.bg_input";
+				spec.params.push_back({ "dx", cacmd::EParamType::Double, false, "0", "Horizontal scroll delta." });
+				spec.params.push_back({ "dy", cacmd::EParamType::Double, true, "0", "Vertical scroll delta." });
+				spec.params.push_back({ "x", cacmd::EParamType::Double, true, "0", "Client-space X coordinate." });
+				spec.params.push_back({ "y", cacmd::EParamType::Double, true, "0", "Client-space Y coordinate." });
+				spec.params.push_back({ "mods", cacmd::EParamType::Int64, false, "0", "Optional GLFW modifier bitmask." });
+				nativeCmdGuards.emplace_back(commandRegistry, commandRegistry->RegisterCommand(
+					spec, [resolveEndpoint, parseJsonDoubleField, parseJsonInt64Field](std::string const& args) {
+						auto* ep = resolveEndpoint();
+						if (!ep) return cacmd::CommandResult::Error("E_INPUT_UNAVAILABLE", "WindowInputEndpoint unavailable");
+						double dx = 0.0, dy = 0.0, x = 0.0, y = 0.0;
+						int64_t mods = 0;
+						bool fdx = false, fdy = false, fx = false, fy = false, fm = false;
+						if (!parseJsonDoubleField(args, "dx", dx, fdx) ||
+							!parseJsonDoubleField(args, "dy", dy, fdy) || !fdy ||
+							!parseJsonDoubleField(args, "x", x, fx) || !fx ||
+							!parseJsonDoubleField(args, "y", y, fy) || !fy ||
+							!parseJsonInt64Field(args, "mods", mods, fm))
+							return cacmd::CommandResult::Error("E_CMD_INVALID_ARGS", "Invalid parameters for input.mouse_wheel");
+						cawindow::WindowEvent ev{ cawindow::InputKind::Wheel };
+						ev.dx = static_cast<float>(dx);
+						ev.dy = static_cast<float>(dy);
+						ev.x = static_cast<float>(x);
+						ev.y = static_cast<float>(y);
+						ev.mods = static_cast<int>(mods);
+						ep->QueueInput(std::move(ev));
+						return cacmd::CommandResult::Ok("{\"queued\":true}");
+					}));
+			}
+			// input.key
+			{
+				cacmd::CommandSpec spec;
+				spec.name = "input.key";
+				spec.description = "Inject a GLFW key down/up event into the isolated background input channel.";
+				spec.thread = cacmd::ECommandThread::MainThread;
+				spec.flags = bgFlags;
+				spec.ownerTag = "player.bg_input";
+				spec.params.push_back({ "key", cacmd::EParamType::Int64, true, "0", "GLFW keycode." });
+				spec.params.push_back({ "action", cacmd::EParamType::String, true, "\"down\"", "Action: down or up." });
+				spec.params.push_back({ "mods", cacmd::EParamType::Int64, false, "0", "Optional GLFW modifier bitmask." });
+				nativeCmdGuards.emplace_back(commandRegistry, commandRegistry->RegisterCommand(
+					spec, [resolveEndpoint, parseJsonStringField, parseJsonInt64Field](std::string const& args) {
+						auto* ep = resolveEndpoint();
+						if (!ep) return cacmd::CommandResult::Error("E_INPUT_UNAVAILABLE", "WindowInputEndpoint unavailable");
+						int64_t key = 0, mods = 0;
+						std::string action;
+						bool fk = false, fa = false, fm = false;
+						if (!parseJsonInt64Field(args, "key", key, fk) || !fk || key < 0 || key > 348 ||
+							!parseJsonStringField(args, "action", action, fa) || !fa || (action != "down" && action != "up") ||
+							!parseJsonInt64Field(args, "mods", mods, fm))
+							return cacmd::CommandResult::Error("E_CMD_INVALID_ARGS", "Invalid parameters for input.key");
+						cawindow::WindowEvent ev{ cawindow::InputKind::Key };
+						ev.key = static_cast<int>(key);
+						ev.physicalKey = static_cast<int>(key);
+						ev.action = (action == "down") ? 1 : 0;
+						ev.mods = static_cast<int>(mods);
+						ep->QueueInput(std::move(ev));
+						return cacmd::CommandResult::Ok("{\"queued\":true}");
+					}));
+			}
+			// input.focus
+			{
+				cacmd::CommandSpec spec;
+				spec.name = "input.focus";
+				spec.description = "Inject a synthetic window focus gain/loss event without changing OS foreground focus.";
+				spec.thread = cacmd::ECommandThread::MainThread;
+				spec.flags = bgFlags;
+				spec.ownerTag = "player.bg_input";
+				spec.params.push_back({ "focused", cacmd::EParamType::Bool, true, "true", "Synthetic focus state." });
+				nativeCmdGuards.emplace_back(commandRegistry, commandRegistry->RegisterCommand(
+					spec, [resolveEndpoint, parseJsonBoolField](std::string const& args) {
+						auto* ep = resolveEndpoint();
+						if (!ep) return cacmd::CommandResult::Error("E_INPUT_UNAVAILABLE", "WindowInputEndpoint unavailable");
+						bool focused = true, ff = false;
+						if (!parseJsonBoolField(args, "focused", focused, ff) || !ff)
+							return cacmd::CommandResult::Error("E_CMD_INVALID_ARGS", "Invalid boolean 'focused' for input.focus");
+						cawindow::WindowEvent ev{ cawindow::InputKind::Focus };
+						ev.action = focused ? 1 : 0;
+						ep->QueueInput(std::move(ev));
+						return cacmd::CommandResult::Ok("{\"queued\":true}");
+					}));
+			}
+			// window.state (non-activating Win32 maximize/minimize/restore/resize)
+			{
+				cacmd::CommandSpec spec;
+				spec.name = "window.state";
+				spec.description = "Change player window geometry/state without activating or stealing OS foreground focus.";
+				spec.thread = cacmd::ECommandThread::MainThread;
+				spec.flags = bgFlags;
+				spec.ownerTag = "player.bg_input";
+				spec.params.push_back({ "action", cacmd::EParamType::String, true, "\"restore\"", "Action: maximize, minimize, restore, resize." });
+				spec.params.push_back({ "width", cacmd::EParamType::Int64, false, "0", "Target outer width for resize." });
+				spec.params.push_back({ "height", cacmd::EParamType::Int64, false, "0", "Target outer height for resize." });
+				nativeCmdGuards.emplace_back(commandRegistry, commandRegistry->RegisterCommand(
+					spec, [pWindowEnum, parseJsonStringField, parseJsonInt64Field](std::string const& args) {
+						auto win = pWindowEnum->GetWindow(0).lock();
+						if (!win) return cacmd::CommandResult::Error("E_WINDOW_UNAVAILABLE", "Player window unavailable");
+						std::string action;
+						int64_t width = 0, height = 0;
+						bool fa = false, fw = false, fh = false;
+						if (!parseJsonStringField(args, "action", action, fa) || !fa ||
+							!parseJsonInt64Field(args, "width", width, fw) ||
+							!parseJsonInt64Field(args, "height", height, fh))
+							return cacmd::CommandResult::Error("E_CMD_INVALID_ARGS", "Invalid parameters for window.state");
+						HWND hwnd = nullptr;
+						if (auto* hp = static_cast<HWND*>(win->GetNativeWindowHandle())) hwnd = *hp;
+						if (!hwnd) return cacmd::CommandResult::Error("E_WINDOW_UNAVAILABLE", "Player HWND unavailable");
+						if (action == "maximize")
+						{
+							HMONITOR mon = ::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+							MONITORINFO mi{};
+							mi.cbSize = sizeof(mi);
+							if (!::GetMonitorInfoW(mon, &mi))
+								return cacmd::CommandResult::Error("E_WIN32_MONITOR", "GetMonitorInfoW failed");
+							::SetWindowPos(hwnd, HWND_BOTTOM, mi.rcWork.left, mi.rcWork.top,
+								mi.rcWork.right - mi.rcWork.left, mi.rcWork.bottom - mi.rcWork.top,
+								SWP_NOACTIVATE | SWP_SHOWWINDOW);
+						}
+						else if (action == "minimize")
+						{
+							::ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+						}
+						else if (action == "restore")
+						{
+							::ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+						}
+						else if (action == "resize")
+						{
+							if (!fw || !fh || width < 320 || height < 240)
+								return cacmd::CommandResult::Error("E_CMD_INVALID_ARGS", "resize requires width>=320 and height>=240");
+							::SetWindowPos(hwnd, HWND_BOTTOM, 120, 80, static_cast<int>(width), static_cast<int>(height),
+								SWP_NOACTIVATE | SWP_SHOWWINDOW);
+						}
+						else
+						{
+							return cacmd::CommandResult::Error("E_CMD_INVALID_ARGS", "Unknown action for window.state");
+						}
+						RECT rc{};
+						::GetClientRect(hwnd, &rc);
+						return cacmd::CommandResult::Ok(
+							"{\"ok\":true,\"clientWidth\":" + std::to_string(rc.right - rc.left) +
+							",\"clientHeight\":" + std::to_string(rc.bottom - rc.top) + "}");
+					}));
+			}
+			// player.screenshot (direct GPU backbuffer readback, occlusion-proof)
+			{
+				cacmd::CommandSpec spec;
+				spec.name = "player.screenshot";
+				spec.description = "Capture the player window backbuffer directly via GPU readback to a PNG file (occlusion-proof).";
+				spec.thread = cacmd::ECommandThread::MainThread;
+				spec.flags = bgFlags;
+				spec.ownerTag = "player.bg_input";
+				spec.params.push_back({ "path", cacmd::EParamType::String, true, "\"\"", "Output PNG file path." });
+				nativeCmdGuards.emplace_back(commandRegistry, commandRegistry->RegisterCommand(
+					spec, [pWindowEnum, pBackend, pScriptHost, &renderedFrames, parseJsonStringField](std::string const& args) {
+						std::string outPath;
+						bool fp = false;
+						if (!parseJsonStringField(args, "path", outPath, fp) || !fp || outPath.empty())
+							return cacmd::CommandResult::Error("E_CMD_INVALID_ARGS", "Non-empty 'path' is required for player.screenshot");
+						auto win = pWindowEnum->GetWindow(0).lock();
+						if (!win) return cacmd::CommandResult::Error("E_WINDOW_UNAVAILABLE", "Player window unavailable");
+						if (win->GetWindowMinimized())
+							return cacmd::CommandResult::Error("E_WINDOW_MINIMIZED", "Cannot capture screenshot while player window is minimized");
+						auto surface = pBackend->GetWindowHandle(win);
+						if (!surface)
+							return cacmd::CommandResult::Error("E_SURFACE_UNAVAILABLE", "Player window surface unavailable");
+						auto desc = surface->GetBackbufferDescriptor();
+						uint32_t const capW = desc.width;
+						uint32_t const capH = desc.height;
+						if (capW == 0 || capH == 0)
+							return cacmd::CommandResult::Error("E_WINDOW_MINIMIZED", "Player backbuffer has zero dimensions");
+						std::vector<uint8_t> pixels(static_cast<size_t>(capW) * static_cast<size_t>(capH) * 4u);
+						auto token = pBackend->Readback(
+							graphics_backend::ImageHandle(surface),
+							std::span<uint8_t>(pixels.data(), pixels.size()));
+						if (!token)
+							return cacmd::CommandResult::Error("E_READBACK_FAILED", "Failed to schedule GPU backbuffer readback");
+						int32_t const expectedTick = renderedFrames + 1;
+						int32_t const tickRc = pScriptHost->Tick(1.0 / 60.0);
+						if (tickRc != expectedTick)
+							return cacmd::CommandResult::Error("E_TICK_FAILED", "Managed Tick failed during player.screenshot");
+						++renderedFrames;
+						token->Wait();
+						if (!token->IsReady())
+							return cacmd::CommandResult::Error("E_READBACK_NOT_READY", "Backbuffer readback did not complete");
+						if (desc.format == ETextureFormat::E_B8G8R8A8_UNORM)
+						{
+							for (size_t i = 0; i + 3 < pixels.size(); i += 4)
+								std::swap(pixels[i], pixels[i + 2]);
+						}
+						if (!WriteRgba8Png(fs::path(outPath), capW, capH, pixels.data()))
+							return cacmd::CommandResult::Error("E_PNG_WRITE_FAILED", "Failed to write PNG: " + outPath);
+						return cacmd::CommandResult::Ok(
+							"{\"ok\":true,\"width\":" + std::to_string(capW) +
+							",\"height\":" + std::to_string(capH) + "}");
+					}));
+			}
+		}
 
 		auto commandPipeServer = cacmd::CreateCommandPipeServer();
 		if (enableCommandPipe && commandPipeServer)
@@ -1058,8 +1441,6 @@ int main(int argc, char** argv)
 			return cw <= 0 || ch <= 0;
 		};
 
-		int renderedFrames = 0;
-		bool screenshotCaptured = false;
 		auto lastTime = std::chrono::steady_clock::now();
 		using SteadyClock = std::chrono::steady_clock;
 
@@ -1067,6 +1448,18 @@ int main(int argc, char** argv)
 		{
 			pWindowSystem->UpdateSystem();
 			auto window = pWindowEnum->GetWindow(0).lock();
+			if (opt.backgroundInput && window && window.get() != isolatedWindowPtr)
+			{
+				if (auto* ep = dynamic_cast<cawindow::WindowInputEndpoint*>(window.get()))
+				{
+					ep->SetSyntheticInputIsolated(true);
+				}
+				isolatedWindowPtr = window.get();
+			}
+			else if (!window)
+			{
+				isolatedWindowPtr = nullptr;
+			}
 			if (renderedFrames > 0 && (!window || window->WindowShouldClose())) break;
 			pThreadManager->PumpMainThread(64);
 			commandRegistry->PumpMainThread(32);

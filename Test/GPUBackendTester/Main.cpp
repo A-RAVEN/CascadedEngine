@@ -51,6 +51,7 @@ static void CheckShaderLibraryVersion(std::filesystem::path const& file, std::st
 #endif
 #include <ScriptHost/IScriptHost.h>
 #include <CACore/CAKeyCodes.h>
+#include <CAWindow/IWindowEnumeration.h>
 #include <CAWindow/WindowInput.h>
 // csharp-resource-asset-foundation 4.2：门面接口的虚调用与错误通道直检。
 #include <ScriptHost/IResourceRegistry.h>
@@ -15413,6 +15414,8 @@ namespace
 #include "TextureSubresourceViewsTest.inc"
 #include "AsyncReadbackTest.inc"
 #include "ImGuiTeardownTest.inc"
+#include "ImGuiDynamicCjkTest.inc"
+#include "WindowBackgroundIsolationTest.inc"
 #include "LegacyShLibCompatTest.inc"
 #include "GraphBlocksTest.inc"
 #include "GraphConstantsTest.inc"

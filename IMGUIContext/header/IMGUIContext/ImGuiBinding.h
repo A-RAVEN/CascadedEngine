@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <string_view>
 #include <imgui.h>
 #include <IMGUIContext/IImGui.h>
 
@@ -51,11 +52,13 @@ namespace imgui_display
 		void EndMainMenuBar() override { ImGui::EndMainMenuBar(); }
 		bool BeginMenu(castl::string const& label, bool enabled) override
 		{
+			RegisterUtf8Glyphs(label);
 			return ImGui::BeginMenu(label.c_str(), enabled);
 		}
 		void EndMenu() override { ImGui::EndMenu(); }
 		bool MenuItem(castl::string const& label, bool selected, bool enabled) override
 		{
+			RegisterUtf8Glyphs(label);
 			return ImGui::MenuItem(label.c_str(), nullptr, selected, enabled);
 		}
 		void Separator() override { ImGui::Separator(); }
@@ -78,7 +81,11 @@ namespace imgui_display
 			if (!ImGui::BeginDragDropSource(0)) return false;
 			void const* dataPtr = payload.empty() ? nullptr : payload.data();
 			ImGui::SetDragDropPayload(payloadType.c_str(), dataPtr, payload.size());
-			if (!previewText.empty()) ImGui::TextUnformatted(previewText.c_str());
+			if (!previewText.empty())
+			{
+				RegisterUtf8Glyphs(previewText);
+				ImGui::TextUnformatted(previewText.c_str());
+			}
 			ImGui::EndDragDropSource();
 			return true;
 		}
@@ -124,6 +131,7 @@ namespace imgui_display
 		void SetContext(IMGUIContext* context) { m_Context = context; }
 		bool Begin(castl::string const& name, int32_t flags) override
 		{
+			RegisterUtf8Glyphs(name);
 			return ImGui::Begin(name.c_str(), nullptr, static_cast<ImGuiWindowFlags>(flags));
 		}
 
@@ -134,17 +142,20 @@ namespace imgui_display
 
 		bool Button(castl::string const& label) override
 		{
+			RegisterUtf8Glyphs(label);
 			return ImGui::Button(label.c_str());
 		}
 
 		void Text(castl::string const& text) override
 		{
+			RegisterUtf8Glyphs(text);
 			// 用 TextUnformatted 而不是 Text("%s", …)：标签里出现 '%' 时不会被当格式串。
 			ImGui::TextUnformatted(text.c_str());
 		}
 
 		void TextWrapped(castl::string const& text) override
 		{
+			RegisterUtf8Glyphs(text);
 			ImGui::PushTextWrapPos(0.0f);
 			ImGui::TextUnformatted(text.c_str());
 			ImGui::PopTextWrapPos();
@@ -152,6 +163,7 @@ namespace imgui_display
 
 		bool Checkbox(castl::string const& label, bool value) override
 		{
+			RegisterUtf8Glyphs(label);
 			bool checked = value;
 			ImGui::Checkbox(label.c_str(), &checked);
 			return checked;
@@ -165,6 +177,7 @@ namespace imgui_display
 
 		float InputFloat(castl::string const& label, float value) override
 		{
+			RegisterUtf8Glyphs(label);
 			BeginInput(label);
 			ImGui::InputFloat("##value", &value);
 			ImGui::PopID();
@@ -173,14 +186,21 @@ namespace imgui_display
 
 		bool Selectable(castl::string const& label, bool selected) override
 		{
+			RegisterUtf8Glyphs(label);
 			return ImGui::Selectable(label.c_str(), selected);
 		}
 
 		void SameLine() override { ImGui::SameLine(); }
-		void SeparatorText(castl::string const& label) override { ImGui::SeparatorText(label.c_str()); }
+		void SeparatorText(castl::string const& label) override
+		{
+			RegisterUtf8Glyphs(label);
+			ImGui::SeparatorText(label.c_str());
+		}
 
 		bool InputTextOnEnter(castl::string const& label, castl::string const& value) override
 		{
+			RegisterUtf8Glyphs(label);
+			RegisterUtf8Glyphs(value);
 			BeginInput(label);
 			m_AcceptedText = value;
 			auto resize = [](ImGuiInputTextCallbackData* data) {
@@ -192,6 +212,7 @@ namespace imgui_display
 			bool accepted = ImGui::InputText("##text", m_AcceptedText.data(),
 				m_AcceptedText.capacity() + 1, ImGuiInputTextFlags_CallbackResize | ImGuiInputTextFlags_EnterReturnsTrue,
 				resize, &m_AcceptedText);
+			RegisterUtf8Glyphs(m_AcceptedText);
 			ImGui::PopID();
 			if (!accepted) m_AcceptedText.clear();
 			return accepted;
@@ -199,6 +220,8 @@ namespace imgui_display
 
 		bool InputText(castl::string const& label, castl::string const& value) override
 		{
+			RegisterUtf8Glyphs(label);
+			RegisterUtf8Glyphs(value);
 			BeginInput(label);
 			m_AcceptedText = value;
 			auto resize = [](ImGuiInputTextCallbackData* data) {
@@ -210,6 +233,7 @@ namespace imgui_display
 			bool changed = ImGui::InputText("##text", m_AcceptedText.data(),
 				m_AcceptedText.capacity() + 1, ImGuiInputTextFlags_CallbackResize,
 				resize, &m_AcceptedText);
+			RegisterUtf8Glyphs(m_AcceptedText);
 			ImGui::PopID();
 			return changed;
 		}
@@ -218,6 +242,7 @@ namespace imgui_display
 
 		ColorValue ColorEdit(castl::string const& label, ColorValue value, bool alpha) override
 		{
+			RegisterUtf8Glyphs(label);
 			float rgba[] = {value.r, value.g, value.b, value.a};
 			auto flags = ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_Float;
 			if (!alpha) flags |= ImGuiColorEditFlags_NoAlpha;
@@ -228,6 +253,7 @@ namespace imgui_display
 
 		float SliderFloat(castl::string const& label, float value, float minimum, float maximum) override
 		{
+			RegisterUtf8Glyphs(label);
 			BeginInput(label);
 			double v = value, lo = minimum, hi = maximum;
 			ImGui::SliderScalar("##slider", ImGuiDataType_Double, &v, &lo, &hi, "%.4g",
@@ -238,6 +264,7 @@ namespace imgui_display
 
 		int32_t SliderInt(castl::string const& label, int32_t value, int32_t minimum, int32_t maximum) override
 		{
+			RegisterUtf8Glyphs(label);
 			BeginInput(label);
 			ImS64 v = value, lo = minimum, hi = maximum;
 			ImGui::SliderScalar("##slider", ImGuiDataType_S64, &v, &lo, &hi, nullptr, ImGuiSliderFlags_NoInput);
@@ -258,6 +285,7 @@ namespace imgui_display
 
 		void ProgressBar(float fraction, castl::string const& overlay) override
 		{
+			if (!overlay.empty()) RegisterUtf8Glyphs(overlay);
 			float f = std::isfinite(fraction) ? fraction : 0.0f;
 			float clamped = f < 0.0f ? 0.0f : (f > 1.0f ? 1.0f : f);
 			ImGui::ProgressBar(clamped, ImVec2(-1.0f, 0.0f), overlay.empty() ? nullptr : overlay.c_str());
@@ -266,6 +294,7 @@ namespace imgui_display
 		bool BeginTable(castl::string const& id, int32_t columns) override
 		{
 			if (columns <= 0) return false;
+			RegisterUtf8Glyphs(id);
 			ImGuiTableFlags flags = ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_BordersOuterH |
 				ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp;
 			return ImGui::BeginTable(id.c_str(), columns, flags);
@@ -416,6 +445,7 @@ namespace imgui_display
 		}
 
 	private:
+		void RegisterUtf8Glyphs(std::string_view utf8) const;
 		static bool IsValidDragDropType(castl::string const& payloadType)
 		{
 			return !payloadType.empty() && payloadType[0] != '_' && payloadType.size() <= 31 &&

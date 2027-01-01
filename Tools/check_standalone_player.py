@@ -738,12 +738,39 @@ def send_left_drag_client(hwnd: int, x0: int, y0: int, x1: int, y1: int) -> None
     user32.mouse_event(0x0004, 0, 0, 0, 0)
 
 
-def run_interactive_backend(build_dir: Path, backend: str, shots_dir: Path) -> None:
+def _wait_player_pipe(pid: int, instance_dir: Path, timeout_s: float = 20.0) -> str:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if instance_dir.is_dir():
+            for p in instance_dir.glob("*.json"):
+                try:
+                    meta = json.loads(p.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                if int(meta.get("pid", 0)) == pid and meta.get("pipeName"):
+                    return str(meta["pipeName"])
+        time.sleep(0.05)
+    raise RuntimeError(f"Timed out waiting for CascadedPlayer CommandBus pipe (pid={pid})")
+
+
+def _player_rpc(pipe_name: str, method: str, params: dict | None = None, timeout_ms: int = 10000) -> dict:
+    tools_dir = str(REPO_ROOT / "Tools")
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    import cascaded  # noqa: E402
+    resp = cascaded.rpc_call(pipe_name, method, params or {}, timeout_ms)
+    if "error" in resp:
+        raise RuntimeError(f"Player RPC '{method}' failed: {resp['error']}")
+    return resp.get("result", {})
+
+
+def run_interactive_backend(build_dir: Path, backend: str, shots_dir: Path, input_mode: str = "background") -> None:
     user32 = ctypes.windll.user32
     try:
         user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
     except Exception:
         pass
+    is_bg = (input_mode == "background")
     scratch = Path(tempfile.mkdtemp(prefix=f"cascaded-standalone-live-{backend}-"))
     if shots_dir.exists():
         shutil.rmtree(shots_dir, ignore_errors=True)
@@ -752,21 +779,31 @@ def run_interactive_backend(build_dir: Path, backend: str, shots_dir: Path) -> N
         exp_3d = scratch / "PhysicsSandbox3D"
         export_project(REPO_ROOT / "Samples" / "PhysicsSandbox3D", exp_3d, build_dir, backend=backend)
         exe_3d = exp_3d / "CascadedPlayer.exe"
-        # Pure zero-arg launch! PlayerManifest.json sets defaultBackend = backend.
         out_log = scratch / "stdout.log"
         err_log = scratch / "stderr.log"
-        # Redirect to files (not PIPE) so >4KB startup logs never block CascadedPlayer on Win32 pipe buffers.
         out_f = out_log.open("w", encoding="utf-8", errors="replace")
         err_f = err_log.open("w", encoding="utf-8", errors="replace")
+        env = clean_env()
+        instance_dir = scratch / "instances"
+        if is_bg:
+            instance_dir.mkdir(parents=True, exist_ok=True)
+            env["CASCADED_INSTANCE_DIR"] = str(instance_dir)
+            cmd = [str(exe_3d), "--background-input"]
+        else:
+            # Pure zero-arg launch! PlayerManifest.json sets defaultBackend = backend.
+            cmd = [str(exe_3d)]
         proc = subprocess.Popen(
-            [str(exe_3d)],
+            cmd,
             cwd=str(exp_3d),
-            env=clean_env(),
+            env=env,
             stdout=out_f,
             stderr=err_f,
         )
         try:
             hwnd = 0
+            pipe_name = ""
+            if is_bg:
+                pipe_name = _wait_player_pipe(proc.pid, instance_dir, timeout_s=20.0)
             deadline = time.monotonic() + 20.0
             while time.monotonic() < deadline:
                 require(proc.poll() is None, f"CascadedPlayer exited prematurely rc={proc.returncode}")
@@ -777,86 +814,157 @@ def run_interactive_backend(build_dir: Path, backend: str, shots_dir: Path) -> N
                     break
                 time.sleep(0.1)
             require(hwnd != 0, f"CascadedPlayer ({backend}) window did not appear")
-            user32.ShowWindow(hwnd, 9)
-            user32.SetForegroundWindow(hwnd)
+
+            def assert_no_focus_steal(stage: str) -> None:
+                if not is_bg:
+                    return
+                fg = user32.GetForegroundWindow()
+                if fg:
+                    fg_pid = wt.DWORD(0)
+                    user32.GetWindowThreadProcessId(fg, ctypes.byref(fg_pid))
+                    require(int(fg_pid.value) != proc.pid,
+                            f"Background-input CascadedPlayer ({backend}) stole OS foreground focus at {stage}!")
+
+            def capture_frame(out_png: Path) -> tuple[int, int, bytes]:
+                assert_no_focus_steal(f"capture:{out_png.name}")
+                if is_bg:
+                    _player_rpc(pipe_name, "player.screenshot", {"path": str(out_png).replace("\\", "/")}, timeout_ms=15000)
+                    return decode_rgba_png(out_png)
+                return capture_window_client_rgba(hwnd, out_png)
+
+            def bg_or_fg_key(glfw_key: int, vk: int, hold_s: float = 0.08) -> None:
+                if is_bg:
+                    _player_rpc(pipe_name, "input.key", {"key": glfw_key, "action": "down"})
+                    time.sleep(hold_s)
+                    _player_rpc(pipe_name, "input.key", {"key": glfw_key, "action": "up"})
+                else:
+                    send_vk(vk, hold_s=hold_s)
+                assert_no_focus_steal(f"key:{glfw_key}")
+
+            def bg_or_fg_click(cx: int, cy: int, hold_s: float = 0.06) -> None:
+                if is_bg:
+                    _player_rpc(pipe_name, "input.mouse_move", {"x": float(cx), "y": float(cy)})
+                    time.sleep(0.03)
+                    _player_rpc(pipe_name, "input.mouse_button", {"button": 0, "action": "down", "x": float(cx), "y": float(cy)})
+                    time.sleep(hold_s)
+                    _player_rpc(pipe_name, "input.mouse_button", {"button": 0, "action": "up", "x": float(cx), "y": float(cy)})
+                else:
+                    send_left_click_client(hwnd, cx, cy, hold_s=hold_s)
+                assert_no_focus_steal(f"click:{cx},{cy}")
+
+            def bg_or_fg_drag(x0: int, y0: int, x1: int, y1: int) -> None:
+                if is_bg:
+                    _player_rpc(pipe_name, "input.mouse_move", {"x": float(x0), "y": float(y0)})
+                    time.sleep(0.03)
+                    _player_rpc(pipe_name, "input.mouse_button", {"button": 0, "action": "down", "x": float(x0), "y": float(y0)})
+                    time.sleep(0.04)
+                    for step in range(1, 7):
+                        nx = x0 + (x1 - x0) * step / 6.0
+                        ny = y0 + (y1 - y0) * step / 6.0
+                        _player_rpc(pipe_name, "input.mouse_move", {"x": float(nx), "y": float(ny)})
+                        time.sleep(0.025)
+                    _player_rpc(pipe_name, "input.mouse_button", {"button": 0, "action": "up", "x": float(x1), "y": float(y1)})
+                else:
+                    send_left_drag_client(hwnd, x0, y0, x1, y1)
+                assert_no_focus_steal("drag")
+
+            if is_bg:
+                assert_no_focus_steal("startup")
+                _player_rpc(pipe_name, "input.focus", {"focused": True})
+            else:
+                user32.ShowWindow(hwnd, 9)
+                user32.SetForegroundWindow(hwnd)
+
             # Wait for first rendered GPU frame (pipeline compile + first swapchain present)
             img0 = None
             render_deadline = time.monotonic() + 15.0
             while time.monotonic() < render_deadline:
                 require(proc.poll() is None, f"CascadedPlayer exited while waiting for first frame rc={proc.returncode}")
                 time.sleep(0.25)
-                user32.SetForegroundWindow(hwnd)
-                cand = capture_window_client_rgba(hwnd, shots_dir / "01_initial.png")
+                if not is_bg:
+                    user32.SetForegroundWindow(hwnd)
+                try:
+                    cand = capture_frame(shots_dir / "01_initial.png")
+                except Exception:
+                    continue
                 interior = analyze_region(*cand, 40, 40, cand[0] - 40, cand[1] - 40)
                 if interior["unique_bins"] >= 8:
                     img0 = cand
                     break
             require(img0 is not None, f"CascadedPlayer ({backend}) never presented a non-blank frame within 15s")
-            require(user32.GetForegroundWindow() == hwnd, f"Could not bring CascadedPlayer ({backend}) to foreground")
+            if not is_bg:
+                require(user32.GetForegroundWindow() == hwnd, f"Could not bring CascadedPlayer ({backend}) to foreground")
 
             # 1. Baseline 3D + HUD frame
             w0, h0, _ = img0
             hud0 = analyze_region(*img0, 20, 20, 260, 140)
             sky0 = analyze_region(*img0, w0 - 200, 20, w0 - 20, 120)
             require(hud0["mean_b"] < sky0["mean_b"] - 25.0, f"Missing HUD on standalone window ({backend}): hud={hud0}, sky={sky0}")
-            print(f"[standalone:{backend}] 1_zero_arg_launch_and_hud=PASS ({w0}x{h0}, 1 window)")
+            print(f"[standalone:{backend}:{input_mode}] 1_launch_and_hud=PASS ({w0}x{h0}, 1 window)")
 
             # 2. WASD + Space gameplay input (D strafes clear of the front orange crate, then W + Space)
-            send_vk(ord("D"), hold_s=0.35)
-            send_vk(ord("W"), hold_s=0.25)
-            send_vk(0x20, hold_s=0.10)  # Space
+            bg_or_fg_key(ord("D"), ord("D"), hold_s=0.35)
+            bg_or_fg_key(ord("W"), ord("W"), hold_s=0.25)
+            bg_or_fg_key(32, 0x20, hold_s=0.10)  # Space
             time.sleep(0.25)
-            img_move = capture_window_client_rgba(hwnd, shots_dir / "02_after_wasd_jump.png")
+            img_move = capture_frame(shots_dir / "02_after_wasd_jump.png")
             move_diff = region_mean_diff(img0, img_move, 0, 0, w0, h0)
             require(move_diff > 1.5, f"WASD+Space did not change standalone player frame ({backend}): diff={move_diff:.2f}")
-            print(f"[standalone:{backend}] 2_wasd_jump_gameplay=PASS (diff={move_diff:.2f})")
+            print(f"[standalone:{backend}:{input_mode}] 2_wasd_jump_gameplay=PASS (diff={move_diff:.2f})")
 
             # 3. Click HUD '菜单' button -> Pause & Audio Settings overlay opens!
-            # Measured exact button bounds at 1280x720: x=[26,109], y=[77,96] -> center (68, 86).
-            send_left_click_client(hwnd, 68, 86, hold_s=0.06)
+            bg_or_fg_click(68, 86, hold_s=0.06)
             time.sleep(0.30)
-            img_pause = capture_window_client_rgba(hwnd, shots_dir / "03_pause_menu_clicked.png")
+            img_pause = capture_frame(shots_dir / "03_pause_menu_clicked.png")
             center_diff = region_mean_diff(img_move, img_pause, w0 // 3, h0 // 3, 2 * w0 // 3, 2 * h0 // 3)
             require(center_diff > 10.0, f"Clicking HUD menu button did not open Pause overlay ({backend}): centerDiff={center_diff:.2f}")
-            print(f"[standalone:{backend}] 3_hud_button_click_pause_menu=PASS (centerDiff={center_diff:.2f})")
+            print(f"[standalone:{backend}:{input_mode}] 3_hud_button_click_pause_menu=PASS (centerDiff={center_diff:.2f})")
 
-            # 4. Drag master volume slider thumb (measured at x=[730,743], y=[320,335] for 1280x720) left,
-            # assert real pixel delta in the slider & percentage readout band, click '继续游戏' button (562, 419),
-            # then verify Esc also opens and closes the Pause overlay cleanly.
-            send_left_drag_client(hwnd, 736, 327, 620, 327)
+            # 4. Drag master volume slider thumb left, click '继续游戏', then verify Esc opens/closes Pause overlay.
+            bg_or_fg_drag(736, 327, 620, 327)
             time.sleep(0.25)
-            img_drag = capture_window_client_rgba(hwnd, shots_dir / "04_after_slider_drag.png")
+            img_drag = capture_frame(shots_dir / "04_after_slider_drag.png")
             slider_diff = region_mean_diff(img_pause, img_drag, 560, 315, 795, 340)
             require(slider_diff > 2.5, f"Dragging master volume slider did not update UI ({backend}): sliderDiff={slider_diff:.2f}")
-            send_left_click_client(hwnd, 562, 419, hold_s=0.06)  # '继续游戏' button
+            bg_or_fg_click(562, 419, hold_s=0.06)  # '继续游戏' button
             time.sleep(0.30)
-            img_resumed_btn = capture_window_client_rgba(hwnd, shots_dir / "05_resumed_after_button.png")
+            img_resumed_btn = capture_frame(shots_dir / "05_resumed_after_button.png")
             btn_resume_diff = region_mean_diff(img_drag, img_resumed_btn, w0 // 3, h0 // 3, 2 * w0 // 3, 2 * h0 // 3)
             require(btn_resume_diff > 10.0, f"Clicking '继续游戏' button did not close Pause overlay ({backend}): diff={btn_resume_diff:.2f}")
-            send_vk(0x1B, hold_s=0.06)  # Esc opens pause overlay
+            bg_or_fg_key(256, 0x1B, hold_s=0.06)  # GLFW_KEY_ESCAPE = 256
             time.sleep(0.25)
-            img_esc_open = capture_window_client_rgba(hwnd, shots_dir / "05b_pause_after_esc.png")
+            img_esc_open = capture_frame(shots_dir / "05b_pause_after_esc.png")
             esc_open_diff = region_mean_diff(img_resumed_btn, img_esc_open, w0 // 3, h0 // 3, 2 * w0 // 3, 2 * h0 // 3)
             require(esc_open_diff > 10.0, f"Pressing Esc did not open Pause overlay ({backend}): diff={esc_open_diff:.2f}")
-            send_vk(0x1B, hold_s=0.06)  # Esc closes pause overlay
+            bg_or_fg_key(256, 0x1B, hold_s=0.06)  # Esc closes pause overlay
             time.sleep(0.25)
-            img_resumed = capture_window_client_rgba(hwnd, shots_dir / "05c_resumed_after_esc.png")
+            img_resumed = capture_frame(shots_dir / "05c_resumed_after_esc.png")
             resume_diff = region_mean_diff(img_esc_open, img_resumed, w0 // 3, h0 // 3, 2 * w0 // 3, 2 * h0 // 3)
             require(resume_diff > 10.0, f"Pressing Esc did not close Pause overlay ({backend}): resumeDiff={resume_diff:.2f}")
-            print(f"[standalone:{backend}] 4_slider_drag_button_resume_and_esc_toggle=PASS (sliderDiff={slider_diff:.2f}, btnDiff={btn_resume_diff:.2f}, escDiff={resume_diff:.2f})")
+            print(f"[standalone:{backend}:{input_mode}] 4_slider_drag_button_resume_and_esc_toggle=PASS (sliderDiff={slider_diff:.2f}, btnDiff={btn_resume_diff:.2f}, escDiff={resume_diff:.2f})")
 
             # 5. Resize -> verify non-blank frame -> minimize -> restore -> WM_CLOSE clean exit
-            user32.SetWindowPos(hwnd, 0, 120, 80, 960, 540, 0x0004)  # SWP_NOZORDER
-            time.sleep(0.30)
-            img_resized = capture_window_client_rgba(hwnd, shots_dir / "06_after_resize.png")
+            if is_bg:
+                _player_rpc(pipe_name, "window.state", {"action": "resize", "width": 960, "height": 540})
+            else:
+                user32.SetWindowPos(hwnd, 0, 120, 80, 960, 540, 0x0004)  # SWP_NOZORDER
+            time.sleep(0.35)
+            img_resized = capture_frame(shots_dir / "06_after_resize.png")
             rw, rh, _ = img_resized
             require(rw != w0 or rh != h0, f"Window resize did not change client rect ({backend}): {(rw, rh)} vs {(w0, h0)}")
             resized_stats = analyze_region(*img_resized, 40, 40, rw - 40, rh - 40)
             require(resized_stats["unique_bins"] >= 8, f"Resized frame blank ({backend}): {resized_stats}")
-            user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
-            time.sleep(0.35)
-            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-            time.sleep(0.35)
+            if is_bg:
+                _player_rpc(pipe_name, "window.state", {"action": "minimize"})
+                time.sleep(0.35)
+                _player_rpc(pipe_name, "window.state", {"action": "restore"})
+                time.sleep(0.35)
+                assert_no_focus_steal("after_restore")
+            else:
+                user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
+                time.sleep(0.35)
+                user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                time.sleep(0.35)
             user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
             proc.wait(timeout=12)
             out_f.close()
@@ -864,7 +972,7 @@ def run_interactive_backend(build_dir: Path, backend: str, shots_dir: Path) -> N
             out = out_log.read_text(encoding="utf-8", errors="replace")
             err = err_log.read_text(encoding="utf-8", errors="replace")
             require(proc.returncode == 0, f"CascadedPlayer ({backend}) non-zero exit rc={proc.returncode}:\n{out}\n{err}")
-            print(f"[standalone:{backend}] 5_resize_minimize_restore_and_clean_exit=PASS (resized={rw}x{rh}, shots={shots_dir})")
+            print(f"[standalone:{backend}:{input_mode}] 5_resize_minimize_restore_and_clean_exit=PASS (resized={rw}x{rh}, shots={shots_dir})")
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -882,9 +990,10 @@ def run_interactive_backend(build_dir: Path, backend: str, shots_dir: Path) -> N
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Verify CascadedPlayer.exe and standalone export (PKG-01).")
+    parser = argparse.ArgumentParser(description="Verify CascadedPlayer.exe and standalone export (PKG-01 / ED-11).")
     parser.add_argument("--build-dir", default=str(REPO_ROOT / "out" / "build" / "x64-relWithDebugInfo"))
     parser.add_argument("--interactive", action="store_true")
+    parser.add_argument("--input-mode", choices=["background", "foreground"], default="background")
     parser.add_argument("--backends", nargs="+", choices=["vulkan", "d3d12"], default=["vulkan", "d3d12"])
     parser.add_argument("--simulate-blocked", action="store_true")
     args = parser.parse_args(argv)
@@ -894,13 +1003,16 @@ def main(argv: list[str] | None = None) -> int:
         run_quiet_gate(build_dir)
         return 0
 
-    if args.simulate_blocked or not is_desktop_interactive():
-        print("ENVIRONMENT_BLOCKED: Interactive unlocked desktop required for --interactive verification.")
+    if args.input_mode == "foreground" and (args.simulate_blocked or not is_desktop_interactive()):
+        print("ENVIRONMENT_BLOCKED: Interactive unlocked desktop required for --interactive --input-mode foreground verification.")
+        return EXIT_ENVIRONMENT_BLOCKED
+    if args.simulate_blocked:
+        print("ENVIRONMENT_BLOCKED: Simulated blocked desktop.")
         return EXIT_ENVIRONMENT_BLOCKED
 
     for be in args.backends:
-        run_interactive_backend(build_dir, be, REPO_ROOT / "tmp" / f"standalone-shots-{be}")
-    print(f"PASS check_standalone_player --interactive: verified real desktop loop on {args.backends}")
+        run_interactive_backend(build_dir, be, REPO_ROOT / "tmp" / f"standalone-shots-{be}", input_mode=args.input_mode)
+    print(f"PASS check_standalone_player --interactive ({args.input_mode}): verified player loop on {args.backends}")
     return 0
 
 

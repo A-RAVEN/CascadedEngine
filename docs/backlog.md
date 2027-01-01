@@ -14,9 +14,9 @@
 
 **状态**：已解决（`diagnose-and-fix-editor-long-frames`，2027-01-01）。新增零抢焦点全量帧步调脚本 `Tools/check_editor_frame_pacing.py` 完成三组对照实测与 128 MiB 无损 CAPF 归因；落地三项无削弱根因修复（`EditorService.TryCollectShaderSourceFiles` `.shlib` 元数据缓存使 `Editor.ServiceEvents` P95 从 `15–17 ms` 降至 `0.08–0.10 ms`、`CefPanelHost.WriteBlock` 无读数文件早退消除 `Editor.CefReadings` 13.77 ms 尖峰、`SandboxRenderer` 过程化网格/参数缓存与 `frame.Graph` 同图合并上传使 `Editor.RenderDocument` 从 `5.10 ms/f` 降至 `1.55 ms/f`）。优化后 7 组对照矩阵稳态 `>50 ms` 与 `>=100 ms` 全部为 `0`（`focus_stolen=0`），详情见 `openspec/changes/diagnose-and-fix-editor-long-frames/evidence/verification.md`。
 
-## [2026-11-30] ImGui 中文字形只覆盖常用简体 + 资产浏览器 5 字，其它生僻字缺字形｜IMGUIContext（跨 change）
+## [2026-11-30] ImGui 中文字形只覆盖常用简体 + 资产浏览器 5 字，其它生僻字缺字形｜IMGUIContext（已解决：`ED-11`）
 
-**状态**：待做（不是缺陷，是范围限制；`imgui-asset-browser` 4.2 首抓实测标签页标题渲成「资产?览器」，已按整词补 `AddText("资产浏览器")` 5 码点修复本窗标题）。**问题**：`IMGUIContext.cpp` 的中文字形范围 = `GetGlyphRangesChineseSimplifiedCommon()`（常用简体约 2500 字）+ 资产浏览器 5 个码点，13 号字合并进默认图集；此后任何界面中文文本含常用范围外的字都会渲成「?」（「浏」就在常用范围外，靠单独补的 5 码点才显示）。**为何**：整块换 `GetGlyphRangesChineseFull()` 会撑爆 2048 图集（体积与上传尺寸都不可接受），所以当时按需补字。**改法**：建立一份「界面字表」按需 `AddText`（沿用现机制、可增量），或按运行时文本动态合并字形，或改用动态字体图集；改哪种都要把字号与图集体积实测记进证据。**验收口径**：对一份界面用字清单逐字断言图集里有 glyph（或渲染后不是「?」形）；红态＝把未登记的生僻字当窗标题时标题渲成「?」（4.2 首抓即现场）。**相关**：`IMGUIContext/IMGUIContext.cpp`（`CASCADED_IMGUI_CJK_FONT` 段与 `AddText("资产浏览器")`）、`openspec/changes/archive/2026-11-30-imgui-asset-browser/evidence/4.2-核对记录.md` 的「字形问题已修复」节。
+**状态**：已解决（`unify-background-interactive-and-dynamic-cjk`，2027-01-01）。在 `IMGUIContext` 实现按需 UTF-8 非 ASCII 码点收集（`ImGuiBinding::RegisterUtf8Glyphs` → `IMGUIContext::EnsureUtf8Glyphs`，ASCII 零分配、有界上限 2048 码点）、`ImGui::NewFrame()` 前安全重建 `ImFontAtlas`（保持 RGBA32 + identity swizzle）及 `PrepareDrawData()` 视口循环前经当帧 `GPUGraph` 同图上传新 `m_Fontimage`；已由双后端 `TestImGuiDynamicCjk` 对生僻字 `饕餮鎏` 完成首帧缺字 → 次帧重建上传 → 像素非 `?`/非白块 → 稳态零重建闭环验收。
 
 ## [2026-11-30] WebView2 composition 模式拿不到网页像素（WebView2Feedback#20 未解）｜imgui-webview-panel（跨 change）
 

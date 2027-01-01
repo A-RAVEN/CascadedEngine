@@ -632,6 +632,7 @@ namespace imgui_display
 		}
 		io.DisplaySize = ImVec2(static_cast<float>(sizeX), static_cast<float>(sizeY));
 		io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+		RebuildFontAtlasIfDirty();
 		ImGui::NewFrame();
 		// Clear after PollAgentChannel so AnswerAgentQuery reads the completed previous frame's live rects.
 		m_SceneViewContentRects.clear();
@@ -1143,9 +1144,18 @@ namespace imgui_display
 		return { rect.x, rect.y, rect.width, rect.height };
 	}
 
+	void ImGuiBinding::RegisterUtf8Glyphs(std::string_view utf8) const
+	{
+		if (m_Context != nullptr && !utf8.empty())
+		{
+			m_Context->EnsureUtf8Glyphs(utf8);
+		}
+	}
+
 	SceneViewRect ImGuiBinding::SceneView(castl::string const& title, int32_t id,
 		castl::shared_ptr<graphics_backend::GPUTexture> const& tex)
 	{
+		RegisterUtf8Glyphs(title);
 		if (m_Context == nullptr)
 		{
 			CA_LOG_ERR("ImGuiBinding::SceneView：IMGUIContext 指针未注入（Init 里的 SetContext 没生效）");
@@ -1156,6 +1166,7 @@ namespace imgui_display
 
 	bool IMGUIContext::BeginTopBar(castl::string const& id, float height)
 	{
+		EnsureUtf8Glyphs(id);
 		ImGuiViewport* viewport = ImGui::GetMainViewport();
 		ImGuiWindowFlags const flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNavFocus;
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
@@ -1430,103 +1441,57 @@ namespace imgui_display
 		io.ConfigDockingTransparentPayload = true;
 
 		m_EditorShell = _stricmp(ReadEnvText("CASCADED_EDITOR_UI").c_str(), "imgui") == 0;
-		float const fontSize = m_EditorShell ? 15.0f : 13.0f;
+		m_FontSize = m_EditorShell ? 15.0f : 13.0f;
 		if (m_EditorShell) ApplyEditorStyle(ImGui::GetStyle());
-		if (!m_EditorShell || !std::filesystem::is_regular_file("C:/Windows/Fonts/segoeui.ttf") ||
-			!io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeui.ttf", fontSize))
-		{
-			ImFontConfig fallback;
-			fallback.SizePixels = fontSize;
-			io.Fonts->AddFontDefault(&fallback);
-		}
+		std::error_code segoeErr;
+		m_UseSegoeBaseFont = m_EditorShell && std::filesystem::is_regular_file("C:/Windows/Fonts/segoeui.ttf", segoeErr);
 
 		// 编辑器始终合并中文字体。其它宿主可以用 CASCADED_IMGUI_CJK_FONT 显式启用。
-		// 取值语义：
-		//   - 值本身是存在的字体文件路径（.ttf/.ttc）→ 用它；
-		//   - 否则（例如 `CASCADED_IMGUI_CJK_FONT=1`，或外部设的任意非空开关）→ 依次找
-		//     msyh.ttc / simhei.ttf / simsun.ttc。
-		// 找不到字体时只打一行日志并跳过，**绝不**把非路径值传给 AddFontFromFileTTF（它内部是断言级失败；
-		// 2026-11-29 实测：`CASCADED_IMGUI_CJK_FONT=1` 被当成路径 → "Could not load font file!" 崩溃）。
-		// 注意这里必须用 Win32 `GetEnvironmentVariableA` 读取：测试在同一进程里用 `SetEnvironmentVariableA`
-		// 打开门控，MSVC 的 `std::getenv` 读的是启动时快照的 CRT 环境，看不到运行期写入的值 ——
-		// 之前用 `std::getenv` 时门控"看起来没生效"（中文全变 '?'），正是这个原因。
+		m_CjkFontPath.clear();
+		m_ExtraDynamicCodepoints.clear();
+		m_FontAtlasDirty = false;
+		m_FontUploadPending = false;
+		m_DynamicGlyphCapLogged = false;
+		m_PendingFontPixels.clear();
+		m_PendingFontWidth = 0;
+		m_PendingFontHeight = 0;
+		m_FontAtlasRebuildCount = 0;
 		char cjkFontSetting[512] = {};
 		DWORD const cjkFontSettingLength = ::GetEnvironmentVariableA(
 			"CASCADED_IMGUI_CJK_FONT", cjkFontSetting, static_cast<DWORD>(sizeof(cjkFontSetting)));
 		if (m_EditorShell || cjkFontSettingLength > 0)
 		{
-			std::string cjkFontPath;
 			std::error_code ignored;
-			// 1) 值本身就是存在的字体文件 → 直接用。
 			if (std::filesystem::is_regular_file(std::filesystem::path(cjkFontSetting), ignored))
 			{
-				cjkFontPath = cjkFontSetting;
+				m_CjkFontPath = cjkFontSetting;
 			}
 			else
 			{
-				// 2) 否则当作开关：找系统里第一份可用的中文字体（黑体是普通 TTF，stb_truetype 直接吃得下；
-				//    雅黑/宋体是 TTC，AddFontFromFileTTF 默认取 0 号字面也能用）。
 				for (char const* candidate : { "C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/simhei.ttf",
 				                              "C:/Windows/Fonts/simsun.ttc" })
 				{
 					std::error_code candidateError;
 					if (std::filesystem::is_regular_file(std::filesystem::path(candidate), candidateError))
 					{
-						cjkFontPath = candidate;
+						m_CjkFontPath = candidate;
 						break;
 					}
 				}
 			}
-			if (cjkFontPath.empty())
+			if (m_CjkFontPath.empty())
 			{
 				CA_LOG("IMGUIContext：CASCADED_IMGUI_CJK_FONT={} 但没找到可用的中文字体（simhei.ttf / msyh.ttc / "
 				       "simsun.ttc），跳过",
 				       cjkFontSetting);
 			}
-			else
-			{
-				ImFontConfig cjkConfig;
-				cjkConfig.MergeMode = true;
-				// 字号与基础字体一致：合并字体的字形按自己的 SizePixels 烘焙，
-				// 但基线/行高取第一个字体的 —— 字号不同会把中文字形的上下沿顶出去。
-				//
-				// 字形范围：常用简体 2500 字（`GetGlyphRangesChineseSimplifiedCommon`）+ **本批 ImGui 窗标题
-				// 固定契约「资产浏览器」显式补入** —— 「浏」（U+6D4F）不在 common 范围里，实测标签页标题
-				// 渲成「资产?览器」（4.2 核对记录），补 5 个码点即可，不整块换成 ChineseFull（那会撑爆图集）。
-				// 范围数组用 static 保存：`AddFontFromFileTTF` 只存指针，图集 Build 在本函数末尾才读它。
-				static ImVector<ImWchar> s_cjkGlyphRanges;
-				static char const* const kEditorUiExtraGlyphs =
-					"资产浏览器层级列表选择对象视口等待场景就绪日志未接入"
-					"工程管理器最近新建模板切换导出删除刷新路径覆盖音效物理"
-					"夹误称父目勾功返回退页签搜索过滤清理失效记录已有拉起"
-					"创建打开取消保存放弃改动确认警告错态进行中完成功失"
-					"任会其再务名否命安定所脚至话"
-					"下个交共学拟方时显更机构标校状界着示色译非验"
-					"一不与中为也于产以件位作例保修值做停先入全关兼内册写冲击函切初到前加动包匹单占双取口句另只可号后含启器围图在场型壳复外失始字存实容寸对少就尺尾局层嵌工已布常并底建开异弃式引当录径待必恢戏或打找择按换撤擎收改放数文新旋无是景暂有期未本板柄染根格模止正步没法注浏消添渲游源版独玩理用留登的相确移程空突窗立端符等管类糖纹线组结继绪续编缩缺网置能自节范菜行表视览认记试请读象败资路转辑输过运选通部配重销闭间限除面顶项须默预"
-					"编辑撤销重做复制删除空实体名称变换脚本启用移除缺少"
-					"三且世代信则化原参及合同吸处套姿子将崩库应形息意拒拖持挂据控整断来树此段溃点环禁离系绝联脱角解设调越跳身还释链问附题颜"
-					"串元分剪匀叠四地均坐奇差得截提欧求生矩精规轴逆量阵降"
-					"准发受向增备宽尔尚屏属度护报指摘既条析盘穿终裁要超高"
-					"Δ使偏像坏好批损操支直该速镜果浮排集诊核心仅允泛宽块序现许性采装制告丢区缓冲检绑令执"
-					"万上主久争优公剖即卸右响境如客宿峰左帧影循微快总户拆柱栈样比池泵活流测深灰照百监瞬算紫统绿耗落蓝计跃踪轨载连迹追逐遥遵锁键阶雅零需"
-					"·—…（）【】《》：；，。？！、⚠";
-				ImFontGlyphRangesBuilder glyphBuilder;
-				glyphBuilder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
-				glyphBuilder.AddText(kEditorUiExtraGlyphs);
-				glyphBuilder.BuildRanges(&s_cjkGlyphRanges);
-				io.Fonts->AddFontFromFileTTF(cjkFontPath.c_str(), fontSize, &cjkConfig, s_cjkGlyphRanges.Data);
-				CA_LOG("IMGUIContext：中文字体已并入字形图集（{}；范围=常用简体 + kEditorUiExtraGlyphs）",
-				       cjkFontPath);
-			}
 		}
 
-		unsigned char* fontData;
-		int texWidth, texHeight;
-		// 规范做法：字体位图按 RGBA32 上传 —— `GetTexDataAsRGBA32` 写的是 RGB 恒 255 + A=覆盖率，
-		// 所以 Imgui.slang 采样完整 `.rgba` 后，文字输出 = 顶点色 × (1,1,1,覆盖率)（颜色与覆盖率都对）。
-		// 早先用 GetTexDataAsAlpha8 + E_R8_UNORM，要靠采样视图的 SingleChannel(eR) 把 R 复制到 RGBA
-		// 才能让覆盖率读到 alpha —— 那条链依赖 swizzle 在每个后端都被忠实应用，换成 identity 就白块。
-		io.Fonts->GetTexDataAsRGBA32(&fontData, &texWidth, &texHeight);
+		unsigned char* fontData = nullptr;
+		int texWidth = 0, texHeight = 0;
+		BuildFontAtlasData(io, &fontData, &texWidth, &texHeight);
+		m_FontAtlasWidth = texWidth;
+		m_FontAtlasHeight = texHeight;
 
 		m_Fontimage = p_RenderBackend->CreateGPUTexture(GPUTextureDescriptor::Create(texWidth, texHeight
 			, ETextureFormat::E_R8G8B8A8_UNORM)
@@ -1717,6 +1682,13 @@ namespace imgui_display
 				if (auto* endpoint = dynamic_cast<WindowInputEndpoint*>(data->pWindowHandle.get())) endpoint->inputSink = nullptr;
 		}
 		m_Fontimage = {};
+		m_PendingFontPixels.clear();
+		m_PendingFontWidth = 0;
+		m_PendingFontHeight = 0;
+		m_FontUploadPending = false;
+		m_FontAtlasDirty = false;
+		m_ExtraDynamicCodepoints.clear();
+		m_CjkGlyphRanges.clear();
 		m_AgentCaptureTexture.reset();
 		m_TextureViewContexts.clear();
 		m_WindowHandles.clear();
@@ -1752,6 +1724,7 @@ namespace imgui_display
 		io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
 
 
+		RebuildFontAtlasIfDirty();
 		ImGui::NewFrame();
 		//SRS - ShowDemoWindow() sets its own initial position and size, cannot override here
 		bool show = true;
@@ -1775,6 +1748,187 @@ namespace imgui_display
 	// imgui-editor-framework 2.1 / design D4：测试用的分帧驱动。与 UpdateIMGUI 的区别只有一件 ——
 	// 它不在中间画编辑器 UI，把 `ImGui::NewFrame` 与 `ImGui::Render` 之间的时段留给调用方
 	// （宿主 Tick 里的 C# 探针在那里调 IImGui::Begin/Button/Checkbox/End 画自己的窗口）。
+	void IMGUIContext::EnsureUtf8Glyphs(std::string_view utf8)
+	{
+		if (m_CjkFontPath.empty() || utf8.empty() || ImGui::GetCurrentContext() == nullptr)
+		{
+			return;
+		}
+		ImFont* font = ImGui::GetFont();
+		if (font == nullptr && ImGui::GetIO().Fonts && ImGui::GetIO().Fonts->Fonts.Size > 0)
+		{
+			font = ImGui::GetIO().Fonts->Fonts[0];
+		}
+		size_t i = 0;
+		size_t const len = utf8.size();
+		while (i < len)
+		{
+			unsigned char const b0 = static_cast<unsigned char>(utf8[i]);
+			if (b0 < 0x80u)
+			{
+				++i;
+				continue;
+			}
+			uint32_t cp = 0;
+			size_t adv = 1;
+			if ((b0 & 0xE0u) == 0xC0u && i + 1 < len)
+			{
+				unsigned char const b1 = static_cast<unsigned char>(utf8[i + 1]);
+				if ((b1 & 0xC0u) == 0x80u)
+				{
+					cp = ((static_cast<uint32_t>(b0 & 0x1Fu) << 6) | static_cast<uint32_t>(b1 & 0x3Fu));
+					adv = 2;
+				}
+			}
+			else if ((b0 & 0xF0u) == 0xE0u && i + 2 < len)
+			{
+				unsigned char const b1 = static_cast<unsigned char>(utf8[i + 1]);
+				unsigned char const b2 = static_cast<unsigned char>(utf8[i + 2]);
+				if ((b1 & 0xC0u) == 0x80u && (b2 & 0xC0u) == 0x80u)
+				{
+					cp = ((static_cast<uint32_t>(b0 & 0x0Fu) << 12) |
+					      (static_cast<uint32_t>(b1 & 0x3Fu) << 6) |
+					      static_cast<uint32_t>(b2 & 0x3Fu));
+					adv = 3;
+				}
+			}
+			else if ((b0 & 0xF8u) == 0xF0u && i + 3 < len)
+			{
+				unsigned char const b1 = static_cast<unsigned char>(utf8[i + 1]);
+				unsigned char const b2 = static_cast<unsigned char>(utf8[i + 2]);
+				unsigned char const b3 = static_cast<unsigned char>(utf8[i + 3]);
+				if ((b1 & 0xC0u) == 0x80u && (b2 & 0xC0u) == 0x80u && (b3 & 0xC0u) == 0x80u)
+				{
+					cp = ((static_cast<uint32_t>(b0 & 0x07u) << 18) |
+					      (static_cast<uint32_t>(b1 & 0x3Fu) << 12) |
+					      (static_cast<uint32_t>(b2 & 0x3Fu) << 6) |
+					      static_cast<uint32_t>(b3 & 0x3Fu));
+					adv = 4;
+				}
+			}
+			i += adv;
+			if (cp < 0x80u || (cp >= 0xD800u && cp <= 0xDFFFu) || cp > static_cast<uint32_t>(IM_UNICODE_CODEPOINT_MAX))
+			{
+				continue;
+			}
+			ImWchar const wc = static_cast<ImWchar>(cp);
+			if (font != nullptr && font->FindGlyphNoFallback(wc) != nullptr)
+			{
+				continue;
+			}
+			if (m_ExtraDynamicCodepoints.find(cp) != m_ExtraDynamicCodepoints.end())
+			{
+				continue;
+			}
+			if (m_ExtraDynamicCodepoints.size() >= kMaxDynamicGlyphs)
+			{
+				if (!m_DynamicGlyphCapLogged)
+				{
+					CA_LOG("IMGUIContext：动态字形缓存达到上限 {}，忽略后续新增生僻码点", kMaxDynamicGlyphs);
+					m_DynamicGlyphCapLogged = true;
+				}
+				continue;
+			}
+			m_ExtraDynamicCodepoints.insert(cp);
+			m_FontAtlasDirty = true;
+		}
+	}
+
+	void IMGUIContext::BuildFontAtlasData(ImGuiIO& io, unsigned char** outPixels, int* outWidth, int* outHeight)
+	{
+		if (!m_UseSegoeBaseFont || !io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeui.ttf", m_FontSize))
+		{
+			ImFontConfig fallback;
+			fallback.SizePixels = m_FontSize;
+			io.Fonts->AddFontDefault(&fallback);
+		}
+		if (!m_CjkFontPath.empty())
+		{
+			ImFontConfig cjkConfig;
+			cjkConfig.MergeMode = true;
+			static char const* const kEditorUiExtraGlyphs =
+				"资产浏览器层级列表选择对象视口等待场景就绪日志未接入"
+				"工程管理器最近新建模板切换导出删除刷新路径覆盖音效物理"
+				"夹误称父目勾功返回退页签搜索过滤清理失效记录已有拉起"
+				"创建打开取消保存放弃改动确认警告错态进行中完成功失"
+				"任会其再务名否命安定所脚至话"
+				"下个交共学拟方时显更机构标校状界着示色译非验"
+				"一不与中为也于产以件位作例保修值做停先入全关兼内册写冲击函切初到前加动包匹单占双取口句另只可号后含启器围图在场型壳复外失始字存实容寸对少就尺尾局层嵌工已布常并底建开异弃式引当录径待必恢戏或打找择按换撤擎收改放数文新旋无是景暂有期未本板柄染根格模止正步没法注浏消添渲游源版独玩理用留登的相确移程空突窗立端符等管类糖纹线组结继绪续编缩缺网置能自节范菜行表视览认记试请读象败资路转辑输过运选通部配重销闭间限除面顶项须默预"
+				"编辑撤销重做复制删除空实体名称变换脚本启用移除缺少"
+				"三且世代信则化原参及合同吸处套姿子将崩库应形息意拒拖持挂据控整断来树此段溃点环禁离系绝联脱角解设调越跳身还释链问附题颜"
+				"串元分剪匀叠四地均坐奇差得截提欧求生矩精规轴逆量阵降"
+				"准发受向增备宽尔尚屏属度护报指摘既条析盘穿终裁要超高"
+				"Δ使偏像坏好批损操支直该速镜果浮排集诊核心仅允泛宽块序现许性采装制告丢区缓冲检绑令执"
+				"万上主久争优公剖即卸右响境如客宿峰左帧影循微快总户拆柱栈样比池泵活流测深灰照百监瞬算紫统绿耗落蓝计跃踪轨载连迹追逐遥遵锁键阶雅零需"
+				"·—…（）【】《》：；，。？！、⚠";
+			ImFontGlyphRangesBuilder glyphBuilder;
+			glyphBuilder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+			glyphBuilder.AddText(kEditorUiExtraGlyphs);
+			for (uint32_t cp : m_ExtraDynamicCodepoints)
+			{
+				glyphBuilder.AddChar(static_cast<ImWchar>(cp));
+			}
+			m_CjkGlyphRanges.clear();
+			glyphBuilder.BuildRanges(&m_CjkGlyphRanges);
+			io.Fonts->AddFontFromFileTTF(m_CjkFontPath.c_str(), m_FontSize, &cjkConfig, m_CjkGlyphRanges.Data);
+			if (m_ExtraDynamicCodepoints.empty())
+			{
+				CA_LOG("IMGUIContext：中文字体已并入字形图集（{}；范围=常用简体 + kEditorUiExtraGlyphs）",
+				       m_CjkFontPath);
+			}
+		}
+		io.Fonts->GetTexDataAsRGBA32(outPixels, outWidth, outHeight);
+	}
+
+	void IMGUIContext::RebuildFontAtlasIfDirty()
+	{
+		if (!m_FontAtlasDirty || m_CjkFontPath.empty() || ImGui::GetCurrentContext() == nullptr)
+		{
+			return;
+		}
+		ImGuiIO& io = ImGui::GetIO();
+		io.Fonts->Clear();
+		unsigned char* fontData = nullptr;
+		int texWidth = 0, texHeight = 0;
+		BuildFontAtlasData(io, &fontData, &texWidth, &texHeight);
+		size_t const byteCount = static_cast<size_t>(texWidth) * static_cast<size_t>(texHeight) * 4u;
+		m_PendingFontPixels.assign(fontData, fontData + byteCount);
+		m_PendingFontWidth = texWidth;
+		m_PendingFontHeight = texHeight;
+		m_FontAtlasWidth = texWidth;
+		m_FontAtlasHeight = texHeight;
+		io.Fonts->ClearTexData();
+		m_FontUploadPending = true;
+		m_FontAtlasDirty = false;
+		++m_FontAtlasRebuildCount;
+		CA_LOG("IMGUIContext：按需动态重建字形图集 #{}（{}x{}，动态码点={}）",
+		       m_FontAtlasRebuildCount, texWidth, texHeight, m_ExtraDynamicCodepoints.size());
+	}
+
+	void IMGUIContext::UploadPendingFontAtlas(GPUGraph* pRenderGraph)
+	{
+		if (!m_FontUploadPending || pRenderGraph == nullptr || p_RenderBackend == nullptr ||
+		    m_PendingFontWidth <= 0 || m_PendingFontHeight <= 0 || m_PendingFontPixels.empty())
+		{
+			return;
+		}
+		auto newFontImage = p_RenderBackend->CreateGPUTexture(
+			GPUTextureDescriptor::Create(
+				static_cast<uint32_t>(m_PendingFontWidth),
+				static_cast<uint32_t>(m_PendingFontHeight),
+				ETextureFormat::E_R8G8B8A8_UNORM),
+			ETextureAccessType::eTransferDst | ETextureAccessType::eSampled);
+		newFontImage->SetName("FontImage");
+		pRenderGraph->ScheduleData(newFontImage, m_PendingFontPixels.data(), m_PendingFontPixels.size());
+		pRenderGraph->Finalize(newFontImage, ETextureAccessType::eSampled);
+		m_Fontimage = std::move(newFontImage);
+		m_PendingFontPixels.clear();
+		m_PendingFontPixels.shrink_to_fit();
+		m_PendingFontWidth = 0;
+		m_PendingFontHeight = 0;
+		m_FontUploadPending = false;
+	}
+
 	void IMGUIContext::BeginFrameForTest(int width, int height)
 	{
 		m_TextureViewContexts.clear();
@@ -1782,6 +1936,7 @@ namespace imgui_display
 		ImGuiIO& io = ImGui::GetIO();
 		io.DisplaySize = ImVec2(static_cast<float>(width), static_cast<float>(height));
 		io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+		RebuildFontAtlasIfDirty();
 		ImGui::NewFrame();
 	}
 
@@ -1797,6 +1952,7 @@ namespace imgui_display
 
 	void IMGUIContext::PrepareDrawData(GPUGraph* pRenderGraph)
 	{
+		UploadPendingFontAtlas(pRenderGraph);
 		auto& io = ImGui::GetIO();
 		m_WindowHandles.clear();
 		if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable)

@@ -4,6 +4,8 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
+#include <string_view>
 #include <CRenderBackend.h>
 #include <ShaderProvider.h>
 #include <GPUTexture.h>
@@ -137,6 +139,12 @@ namespace imgui_display
 		bool GetSceneViewContentRect(int32_t sceneId, cacore::Rect<float>* outRect) const;
 		// 累计的 SceneView 零尺寸跳过次数（design D5 的读数）。
 		int GetZeroSizeSceneViewSkips() const { return m_ZeroSizeSceneViewSkips; }
+		// ED-11：按需动态 CJK 字形图集登记与诊断（仅内部 C++/ImGuiBinding 使用，不暴露至 IImGui C# 绑定面）。
+		void EnsureUtf8Glyphs(std::string_view utf8);
+		uint32_t GetFontAtlasRebuildCount() const { return m_FontAtlasRebuildCount; }
+		uint32_t GetDynamicGlyphCount() const { return static_cast<uint32_t>(m_ExtraDynamicCodepoints.size()); }
+		int GetFontAtlasWidth() const { return m_FontAtlasWidth; }
+		int GetFontAtlasHeight() const { return m_FontAtlasHeight; }
 
 		// ---- 1.1 spike 的临时显示钩子（只用现有绑定、不新增 IImGui 方法）----
 		// 把一张外部 GPUTexture 铺满主视口画出来（固定窗口名 `title`），返回 Image 的内容区矩形
@@ -294,7 +302,25 @@ namespace imgui_display
 		int m_AgentErrorCount = 0;
 		// 5.2：每个 scene id 最近一次的内容区矩形（主视口坐标），双 SceneView 各自核对用。
 		std::unordered_map<int32_t, cacore::Rect<float>> m_SceneViewContentRects;
+		void BuildFontAtlasData(ImGuiIO& io, unsigned char** outPixels, int* outWidth, int* outHeight);
+		void RebuildFontAtlasIfDirty();
+		void UploadPendingFontAtlas(GPUGraph* pRenderGraph);
 		castl::shared_ptr<GPUTexture> m_Fontimage;
+		std::string m_CjkFontPath;
+		float m_FontSize = 13.0f;
+		bool m_UseSegoeBaseFont = false;
+		static constexpr size_t kMaxDynamicGlyphs = 2048;
+		std::unordered_set<uint32_t> m_ExtraDynamicCodepoints;
+		ImVector<ImWchar> m_CjkGlyphRanges;
+		bool m_FontAtlasDirty = false;
+		bool m_FontUploadPending = false;
+		bool m_DynamicGlyphCapLogged = false;
+		std::vector<uint8_t> m_PendingFontPixels;
+		int m_PendingFontWidth = 0;
+		int m_PendingFontHeight = 0;
+		int m_FontAtlasWidth = 0;
+		int m_FontAtlasHeight = 0;
+		uint32_t m_FontAtlasRebuildCount = 0;
 		ShaderConstantsBuilder m_ImguiShaderConstantsBuilder;
 		ShaderBindingBuilder m_ImguiShaderBindingBuilder;
 		castl::vector<castl::shared_ptr<graphics_backend::WindowHandle>> m_WindowHandles;

@@ -170,50 +170,18 @@ def _extract_csharp_string_literals(text: str) -> list[str]:
 def verify_cjk_glyph_coverage() -> int:
     cpp_path = REPO_ROOT / "IMGUIContext" / "IMGUIContext.cpp"
     cpp_text = cpp_path.read_text(encoding="utf-8")
-    m = re.search(r"kEditorUiExtraGlyphs\s*=(.*?);", cpp_text, re.S)
-    require(m is not None, "kEditorUiExtraGlyphs constant not found in IMGUIContext/IMGUIContext.cpp")
-    extra_chars = set("".join(re.findall(r'"([^"]*)"', m.group(1))))
-
-    checked_files = [
-        REPO_ROOT / "Scripting" / "Managed" / "Editor" / "ProjectManagerShell.cs",
-        REPO_ROOT / "Scripting" / "Managed" / "Editor" / "ProjectManagerStore.cs",
-        REPO_ROOT / "Scripting" / "Managed" / "Editor" / "ImGuiEditorShell.cs",
-        REPO_ROOT / "Scripting" / "Managed" / "Editor" / "EditorSceneDocument.cs",
-        REPO_ROOT / "Scripting" / "Managed" / "Editor" / "ComponentInspector.cs",
-        REPO_ROOT / "Scripting" / "Managed" / "Editor" / "ScriptInspector.cs",
-        REPO_ROOT / "Scripting" / "Managed" / "Editor" / "EditorConsoleLog.cs",
-        REPO_ROOT / "Scripting" / "Managed" / "Editor" / "EditorPublishSettings.cs",
-        REPO_ROOT / "Scripting" / "Managed" / "Editor" / "EditorPreferences.cs",
-        REPO_ROOT / "Scripting" / "Managed" / "Editor" / "EngineStatsMonitor.cs",
-        REPO_ROOT / "Scripting" / "Managed" / "Scene" / "SceneParentLinks.cs",
-        REPO_ROOT / "Scripting" / "Managed" / "Scene" / "SceneTransformMath.cs",
-    ]
-    required_symbols = {"⚠", "Δ"}
-    missing: list[str] = []
-    total_cjk: set[str] = set()
-    for src_path in checked_files:
-        text = src_path.read_text(encoding="utf-8")
-        file_cjk: set[str] = set()
-        for lit in _extract_csharp_string_literals(text):
-            for ch in lit:
-                if "\u4e00" <= ch <= "\u9fff":
-                    file_cjk.add(ch)
-                    total_cjk.add(ch)
-                    if ch not in extra_chars:
-                        missing.append(ch)
+    # ED-11: Verify dynamic on-demand CJK glyph atlas pipeline is wired in IMGUIContext,
+    # while keeping kEditorUiExtraGlyphs core baseline intact for frame-1 zero-flicker.
+    for required_symbol in ("EnsureUtf8Glyphs", "RebuildFontAtlasIfDirty", "UploadPendingFontAtlas"):
         require(
-            len(file_cjk) >= 1,
-            f"CJK lexer extracted suspiciously few characters ({len(file_cjk)}) from {src_path.name}",
+            required_symbol in cpp_text,
+            f"Dynamic CJK glyph pipeline symbol '{required_symbol}' missing from IMGUIContext/IMGUIContext.cpp",
         )
-    for sym in sorted(required_symbols):
-        if sym not in extra_chars:
-            missing.append(sym)
-    missing_unique = sorted(set(missing))
-    require(
-        not missing_unique,
-        f"CJK/symbol characters used in ProjectManager/Editor UI missing from kEditorUiExtraGlyphs: {''.join(missing_unique)}",
-    )
-    return len(total_cjk)
+    m = re.search(r"kEditorUiExtraGlyphs\s*=(.*?);", cpp_text, re.S)
+    require(m is not None, "kEditorUiExtraGlyphs baseline constant not found in IMGUIContext/IMGUIContext.cpp")
+    extra_chars = set("".join(re.findall(r'"([^"]*)"', m.group(1))))
+    require(len(extra_chars) >= 100, f"kEditorUiExtraGlyphs baseline suspiciously small ({len(extra_chars)})")
+    return len(extra_chars)
 
 
 def list_pids_by_name(image_name: str) -> set[int]:
