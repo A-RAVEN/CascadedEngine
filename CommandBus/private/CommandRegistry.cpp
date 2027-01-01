@@ -123,8 +123,25 @@ namespace cacmd
 			return json::Value::String("");
 		}
 
+		thread_local bool t_inMainThreadDispatch = false;
+
+		struct MainThreadDispatchScope
+		{
+			bool prev = false;
+			explicit MainThreadDispatchScope(bool active) : prev(t_inMainThreadDispatch)
+			{
+				if (active) t_inMainThreadDispatch = true;
+			}
+			~MainThreadDispatchScope()
+			{
+				t_inMainThreadDispatch = prev;
+			}
+		};
+
 		bool IsCommandAllowedByMask(uint32_t cmdFlags, uint32_t allowedMask)
 		{
+			if (HasFlag(cmdFlags, ECommandFlags::Mutating) && !HasFlag(allowedMask, ECommandFlags::Mutating))
+				return false;
 			if (HasFlag(cmdFlags, ECommandFlags::EditorOnly) && !HasFlag(allowedMask, ECommandFlags::EditorOnly))
 				return false;
 			if (HasFlag(cmdFlags, ECommandFlags::DevOnly) && !HasFlag(allowedMask, ECommandFlags::DevOnly))
@@ -153,6 +170,7 @@ namespace cacmd
 		{
 			std::string name;
 			std::string argsJson;
+			std::atomic<bool> timedOut{ false };
 			std::mutex mtx;
 			std::condition_variable cv;
 			bool done = false;
@@ -165,7 +183,8 @@ namespace cacmd
 			uint64_t callId = 0;
 			std::string name;
 			std::string argsJson;
-			std::string payloadJson; // immutable once enqueued for safe CodeGen two-pass read
+			std::string payloadJson;         // immutable once enqueued for safe CodeGen two-pass read
+			std::string timedOutPayloadJson; // immutable timed-out sentinel for safe read-only Peek
 			std::atomic<bool> timedOut{ false };
 			bool fireAndForget = false;
 			std::mutex mtx;
@@ -304,6 +323,8 @@ namespace cacmd
 				uint32_t timeoutMs,
 				bool callerIsMainThread) override
 			{
+				MainThreadDispatchScope mainScope(callerIsMainThread);
+				bool const onMainThread = callerIsMainThread || t_inMainThreadDispatch;
 				CommandSpec specCopy;
 				CommandHandler handlerCopy;
 				bool isManaged = false;
@@ -336,7 +357,7 @@ namespace cacmd
 
 				if (isManaged)
 				{
-					if (callerIsMainThread)
+					if (onMainThread)
 					{
 						return CommandResult::Error(
 							"E_CMD_MANAGED_REENTRANT",
@@ -353,6 +374,10 @@ namespace cacmd
 						payload.objVal["name"] = json::Value::String(pending->name);
 						payload.objVal["argsJson"] = json::Value::String(pending->argsJson);
 						pending->payloadJson = json::Serialize(payload);
+						json::Value toPayload = json::Value::Object();
+						toPayload.objVal["callId"] = json::Value::Int(static_cast<int64_t>(pending->callId));
+						toPayload.objVal["timedOut"] = json::Value::Bool(true);
+						pending->timedOutPayloadJson = json::Serialize(toPayload);
 						m_pendingManagedCalls.push_back(pending);
 					}
 
@@ -371,7 +396,7 @@ namespace cacmd
 					return pending->result;
 				}
 
-				if (specCopy.thread == ECommandThread::AnyThread || callerIsMainThread)
+				if (specCopy.thread == ECommandThread::AnyThread || onMainThread)
 				{
 					return InvokeHandlerSafe(handlerCopy, normalizedArgs);
 				}
@@ -392,6 +417,7 @@ namespace cacmd
 					[&]() { return pending->done; });
 				if (!finished)
 				{
+					pending->timedOut.store(true, std::memory_order_release);
 					return CommandResult::Error("E_CMD_TIMEOUT", "Timed out waiting for main-thread command: " + name);
 				}
 				return pending->result;
@@ -522,6 +548,7 @@ namespace cacmd
 
 			uint32_t PumpMainThread(uint32_t maxCommands) override
 			{
+				MainThreadDispatchScope mainScope(true);
 				uint32_t processed = 0;
 				while (processed < maxCommands)
 				{
@@ -531,6 +558,12 @@ namespace cacmd
 						if (m_pendingNativeCalls.empty()) break;
 						pending = std::move(m_pendingNativeCalls.front());
 						m_pendingNativeCalls.pop_front();
+					}
+
+					if (pending->timedOut.load(std::memory_order_acquire))
+					{
+						++processed;
+						continue;
 					}
 
 					CommandHandler handlerCopy;
@@ -690,7 +723,10 @@ namespace cacmd
 			{
 				std::lock_guard<std::mutex> lock(m_managedMutex);
 				if (m_pendingManagedCalls.empty()) return {};
-				return m_pendingManagedCalls.front()->payloadJson;
+				auto const& front = m_pendingManagedCalls.front();
+				if (front->timedOut.load(std::memory_order_acquire) && !front->timedOutPayloadJson.empty())
+					return front->timedOutPayloadJson;
+				return front->payloadJson;
 			}
 
 			bool CompleteManagedCall(
@@ -947,9 +983,14 @@ namespace cacmd
 							if (!cn || !cn->IsString() || cn->strVal.empty() || cn->strVal == "meta.batch")
 								return CommandResult::Error("E_CMD_INVALID_ARGS", "Invalid command name in meta.batch");
 							std::string subArgs = "{}";
-							if (auto* ca = c.Find("args"); ca && ca->IsObject())
-								subArgs = json::Serialize(*ca);
-							CommandResult sub = Execute(cn->strVal, subArgs, perTimeout, false);
+							if (auto* ca = c.Find("args"))
+							{
+								if (!ca->IsNull() && !ca->IsObject())
+									return CommandResult::Error("E_CMD_INVALID_ARGS", "Batch call 'args' must be a JSON object");
+								if (ca->IsObject())
+									subArgs = json::Serialize(*ca);
+							}
+							CommandResult sub = Execute(cn->strVal, subArgs, perTimeout, t_inMainThreadDispatch);
 							json::Value item = json::Value::Object();
 							item.objVal["name"] = json::Value::String(cn->strVal);
 							item.objVal["ok"] = json::Value::Bool(sub.ok);
@@ -1170,7 +1211,8 @@ namespace cacmd
 				++pos;
 				while (pos < text.size() && text[pos] != '"')
 				{
-					if (text[pos] == '\\' && pos + 1 < text.size())
+					if (text[pos] == '\\' && pos + 1 < text.size() &&
+						(text[pos + 1] == '"' || text[pos + 1] == '\\'))
 					{
 						++pos;
 					}

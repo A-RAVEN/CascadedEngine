@@ -263,6 +263,10 @@ public sealed class RuntimeUiGpuFixtureScript : IGameScript, IProjectRendering
                     .tile { position: absolute; width: 12px; height: 12px; background-color: #2299ff; }
                     .tile.alt { background-color: #ff4422; }
                     .tile.shifted { transform: translate(8px, 6px); }
+                    .neg-clip { position: absolute; left: -50px; top: 192px; width: 100px; height: 32px; overflow: hidden; }
+                    .neg-clip-inner { width: 120px; height: 32px; background-color: #ffff00; }
+                    .offscreen-clip { position: absolute; left: -120px; top: 192px; width: 80px; height: 32px; overflow: hidden; }
+                    .offscreen-clip-inner { width: 80px; height: 32px; background-color: #ff0000; }
                     </style></head><body data-model="stress">
                     """);
                 for (int i = 0; i < 220; ++i)
@@ -274,6 +278,8 @@ public sealed class RuntimeUiGpuFixtureScript : IGameScript, IProjectRendering
                     string alt = (i % 2 == 1) ? " alt" : string.Empty;
                     sb.Append($"<div class=\"tile{alt}\" data-class-shifted=\"shifted\" style=\"left:{x}px;top:{y}px;\"></div>");
                 }
+                sb.Append("<div class=\"neg-clip\"><div class=\"neg-clip-inner\"></div></div>");
+                sb.Append("<div class=\"offscreen-clip\"><div class=\"offscreen-clip-inner\"></div></div>");
                 sb.Append("</body></rml>");
                 stressDocId = ui.LoadDocumentFromMemory(sb.ToString(), showImmediately: true);
             }

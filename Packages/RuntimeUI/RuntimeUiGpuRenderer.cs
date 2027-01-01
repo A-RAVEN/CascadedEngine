@@ -201,7 +201,16 @@ public sealed class RuntimeUiGpuRenderer : IDisposable
                 int vBytesLen = checked((int)(g.VertexCount * 32u));
                 int iBytesLen = checked((int)(g.IndexCount * sizeof(uint)));
                 var vb = frame.Device.CreateGPUBuffer(EBufferUsage.eVertexBuffer | EBufferUsage.eDataDst, g.VertexCount, 32u);
-                var ib = frame.Device.CreateGPUBuffer(EBufferUsage.eIndexBuffer | EBufferUsage.eDataDst, g.IndexCount, sizeof(uint));
+                Gfx.GPUBuffer ib = null;
+                try
+                {
+                    ib = frame.Device.CreateGPUBuffer(EBufferUsage.eIndexBuffer | EBufferUsage.eDataDst, g.IndexCount, sizeof(uint));
+                }
+                catch
+                {
+                    vb.Dispose();
+                    throw;
+                }
                 graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(vb), new ReadOnlySpan<byte>(g.Vertices, vBytesLen), 0);
                 graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(ib), new ReadOnlySpan<byte>(g.Indices, iBytesLen), 0);
 
@@ -249,17 +258,35 @@ public sealed class RuntimeUiGpuRenderer : IDisposable
             // 3. Ensure unified StructuredBuffer<UiDrawData> and static sequential per-instance draw index buffer capacity.
             if (unifiedUniformBuffer == null || drawCount > uniformCapacity)
             {
+                const uint MaxUniformCapacity = 1u << 20;
+                if (drawCount > MaxUniformCapacity)
+                    throw new InvalidOperationException($"RuntimeUI drawCount ({drawCount}) exceeds maximum supported capacity ({MaxUniformCapacity}).");
                 uint nextCap = Math.Max(InitialUniformCapacity, uniformCapacity == 0 ? InitialUniformCapacity : uniformCapacity);
-                while (nextCap < drawCount) nextCap *= 2u;
+                while (nextCap < drawCount && nextCap < MaxUniformCapacity) nextCap *= 2u;
+                if (nextCap < drawCount) nextCap = drawCount;
 
                 InvalidateTextureStructs();
                 unifiedUniformBuffer?.Dispose();
+                unifiedUniformBuffer = null;
                 drawIndexBuffer?.Dispose();
+                drawIndexBuffer = null;
+                uniformCapacity = 0;
 
-                unifiedUniformBuffer = frame.Device.CreateGPUBuffer(
+                var nextUniformBuf = frame.Device.CreateGPUBuffer(
                     EBufferUsage.eStructuredBuffer | EBufferUsage.eDataDst, nextCap, UiDrawUniform.Stride);
-                drawIndexBuffer = frame.Device.CreateGPUBuffer(
-                    EBufferUsage.eVertexBuffer | EBufferUsage.eDataDst, nextCap, sizeof(uint));
+                Gfx.GPUBuffer nextIndexBuf = null;
+                try
+                {
+                    nextIndexBuf = frame.Device.CreateGPUBuffer(
+                        EBufferUsage.eVertexBuffer | EBufferUsage.eDataDst, nextCap, sizeof(uint));
+                }
+                catch
+                {
+                    nextUniformBuf.Dispose();
+                    throw;
+                }
+                unifiedUniformBuffer = nextUniformBuf;
+                drawIndexBuffer = nextIndexBuf;
 
                 uint[] seqIndices = new uint[nextCap];
                 for (uint idx = 0; idx < nextCap; ++idx) seqIndices[idx] = idx;
@@ -296,7 +323,7 @@ public sealed class RuntimeUiGpuRenderer : IDisposable
                 }
             }
 
-            int byteCount = checked((int)(drawCount * UiDrawUniform.Stride));
+            _ = checked((int)(drawCount * UiDrawUniform.Stride));
             ReadOnlySpan<byte> curBytes = MemoryMarshal.AsBytes(uniformScratch.AsSpan(0, (int)drawCount));
             bool changed = uniformBufferDirty || drawCount != lastUploadedDrawCount ||
                 !curBytes.SequenceEqual(MemoryMarshal.AsBytes(lastUploadedUniforms.AsSpan(0, (int)drawCount)));
@@ -344,10 +371,19 @@ public sealed class RuntimeUiGpuRenderer : IDisposable
                     continue;
 
                 // ALWAYS set explicit scissor on EVERY DrawCall to prevent Vulkan sticky scissor state.
-                int sx = cmd.ScissorEnabled != 0 ? Math.Clamp(cmd.ScissorX, 0, vpW) : 0;
-                int sy = cmd.ScissorEnabled != 0 ? Math.Clamp(cmd.ScissorY, 0, vpH) : 0;
-                int sw = cmd.ScissorEnabled != 0 ? Math.Clamp(cmd.ScissorW, 0, vpW - sx) : vpW;
-                int sh = cmd.ScissorEnabled != 0 ? Math.Clamp(cmd.ScissorH, 0, vpH - sy) : vpH;
+                // Clamp start/end endpoints before differencing so negative ScissorX/ScissorY clips accurately and culls off-screen rects.
+                int sx = 0, sy = 0, sw = vpW, sh = vpH;
+                if (cmd.ScissorEnabled != 0)
+                {
+                    long x0 = Math.Clamp((long)cmd.ScissorX, 0L, vpW);
+                    long x1 = Math.Clamp((long)cmd.ScissorX + cmd.ScissorW, 0L, vpW);
+                    long y0 = Math.Clamp((long)cmd.ScissorY, 0L, vpH);
+                    long y1 = Math.Clamp((long)cmd.ScissorY + cmd.ScissorH, 0L, vpH);
+                    sx = (int)x0;
+                    sy = (int)y0;
+                    sw = (int)(x1 - x0);
+                    sh = (int)(y1 - y0);
+                }
                 if (sw <= 0 || sh <= 0) continue;
 
                 uint texKey = (cmd.TextureId != 0 && textures.ContainsKey(cmd.TextureId)) ? cmd.TextureId : 0u;

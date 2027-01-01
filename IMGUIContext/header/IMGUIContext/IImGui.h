@@ -164,8 +164,9 @@ namespace imgui_display
 		virtual void Unindent(float width) = 0;
 		virtual uint32_t KeyModifiers() = 0;
 
-		// Generic layout, progress, table, and stacked bar chart primitives (zero domain coupling).
+		// Generic layout, focus, progress, table, and stacked bar chart primitives (zero domain coupling).
 		virtual void SetNextWindowInitialSize(float width, float height) = 0;
+		virtual bool IsWindowFocused() = 0;
 		virtual void ProgressBar(float fraction, castl::string const& overlay) = 0;
 		virtual bool BeginTable(castl::string const& id, int32_t columns) = 0;
 		virtual void TableNextRow() = 0;

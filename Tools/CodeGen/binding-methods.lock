@@ -606,6 +606,7 @@ imgui_display::IImGui	forward	440	live	TableNextRow	TableNextRow	imgui_display::
 imgui_display::IImGui	forward	448	live	TableNextColumn	TableNextColumn	imgui_display::IImGui::TableNextColumn() -> bool
 imgui_display::IImGui	forward	456	live	EndTable	EndTable	imgui_display::IImGui::EndTable() -> void
 imgui_display::IImGui	forward	464	live	StackedBarChart	StackedBarChart	imgui_display::IImGui::StackedBarChart(const std::basic_string<char> &,float,float,float,float,int,const std::basic_string<char> &) -> int
+imgui_display::IImGui	forward	472	live	IsWindowFocused	IsWindowFocused	imgui_display::IImGui::IsWindowFocused() -> bool
 imgui_display::IImGuiUI	reverse	0	live	OnFrame	OnFrame	imgui_display::IImGuiUI::OnFrame() -> void
 imgui_display::IImGuiUI	reverse	8	live	TakeLastError	TakeLastError	@TakeLastError
 ns1::Device	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode

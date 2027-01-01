@@ -331,7 +331,7 @@ namespace Scripting.Managed.Editor
         private static volatile string s_exportReportSummary = string.Empty;
         private static volatile string s_exportLastOutputDir = string.Empty;
         private static bool s_publishDialogOpen;
-        private static bool s_profilerWindowOpen;
+        private static bool s_inspectorFocused;
         private static bool s_commandPaletteOpen;
         private static string s_commandPaletteFilter = string.Empty;
         private static string s_commandPaletteSelected = string.Empty;
@@ -596,6 +596,7 @@ namespace Scripting.Managed.Editor
                 ["hierarchy_fold_collapsed"] = hierarchyFoldCollapsed,
                 ["inspector_keep_world_rect"] = inspectorKeepWorldRect,
                 ["inspector_keep_world_enabled"] = inspectorKeepWorldEnabled,
+                ["inspector_focused"] = s_inspectorFocused ? 1 : 0,
                 ["menu_file_rect"] = s_menuFileRect is { } mfr ? ItemRectText(mfr) : "-",
                 ["menu_window_rect"] = s_menuWindowRect is { } mwr ? ItemRectText(mwr) : "-",
                 ["menu_save_rect"] = s_menuSaveRect is { } msr ? ItemRectText(msr) : "-",
@@ -610,6 +611,7 @@ namespace Scripting.Managed.Editor
                 ["monitor_selected"] = s_statsMonitor.SelectedIndex,
                 ["monitor_chart_rect"] = s_statsMonitor.LastChartRect is { } mcr2 ? ItemRectText(mcr2) : "-",
                 ["monitor_first_behavior_rect"] = s_statsMonitor.LastFirstBehaviorRowRect is { } mfbr ? ItemRectText(mfbr) : "-",
+                ["monitor_gpu_status"] = s_statsMonitor.LatestGpuMemoryStatus,
                 ["confirm_save_rect"] = confirmSaveRect,
                 ["confirm_discard_rect"] = confirmDiscardRect,
                 ["confirm_cancel_rect"] = confirmCancelRect,
@@ -809,7 +811,7 @@ namespace Scripting.Managed.Editor
             s_profilerControlProbed = false;
             s_profilerSelfTestStarted = false;
             s_profilerSelfTestStopped = false;
-            s_profilerWindowOpen = false;
+            s_inspectorFocused = false;
             s_statsMonitor.Shutdown();
             s_commandPaletteOpen = false;
             s_commandPaletteFilter = string.Empty;
@@ -1492,10 +1494,6 @@ namespace Scripting.Managed.Editor
                 if (clickMonitor)
                 {
                     s_statsMonitor.SetOpen(!s_statsMonitor.IsOpen);
-                }
-                if (false && s_profilerWindowOpen)
-                {
-                    s_profilerWindowOpen = !s_profilerWindowOpen;
                 }
                 s_imgui.EndMenu();
             }
@@ -2357,6 +2355,7 @@ namespace Scripting.Managed.Editor
             {
                 if (s_imgui.Begin(InspectorWindow, 0))
                 {
+                    s_inspectorFocused = s_imgui.IsWindowFocused();
                     lock (Document)
                     {
                         var root = AssetsPanel.Root ?? Document.Root;
@@ -2366,12 +2365,13 @@ namespace Scripting.Managed.Editor
                         if (!AssetsPanel.Draw(s_imgui, Document.Play)) Document.DrawInspector(s_imgui);
                     }
                 }
-                else lock (Document) { AssetsPanel.CancelInteraction(); References.Begin(null, null, null); }
+                else { s_inspectorFocused = false; lock (Document) { AssetsPanel.CancelInteraction(); References.Begin(null, null, null); } }
                 s_imgui.End();
                 s_windowInspector = 1;
             }
             else
             {
+                s_inspectorFocused = false;
                 lock (Document) { AssetsPanel.CancelInteraction(); References.Begin(null, null, null); }
                 s_windowInspector = 0;
             }

@@ -113,6 +113,11 @@ void TestRuntimeUiGpu(TestContext& ctx)
 	checkRgba(f6, 16, 14, 20, 50, 135, 175, 225, 255, "batch220_shifted_tile0_blue");
 	// Shifted tile 219 is at (297..309, 170..182) -> check (302, 176) red!
 	checkRgba(f6, 302, 176, 225, 255, 50, 85, 20, 50, "batch220_shifted_tile219_red");
+	// Negative-origin scissor regression: .neg-clip is left=-50, width=100 -> visible strictly in [0, 50), y=192..224!
+	// .offscreen-clip is left=-120, width=80 -> completely culled (must NOT overwrite yellow at x=10)!
+	checkRgba(f6, 25, 208, 225, 255, 225, 255, 0, 25, "neg_scissor_visible_half_yellow");
+	checkRgba(f6, 10, 208, 225, 255, 225, 255, 0, 25, "offscreen_neg_scissor_culled_keeps_yellow");
+	checkRgba(f6, 75, 208, 0, 20, 145, 190, 0, 20, "neg_scissor_right_edge_clamped_at_50_stays_green");
 
 	CA_LOG("TestRuntimeUiGpu PASSED ({}): overlay, premul-alpha, scissor+post-scissor recovery, CJK glyphs ({} px), click state transition, RenderToTarget offscreen & empty-frame clear, and 220-widget UI-PERF batching OK",
 		ctx.backendName.c_str(), glyphBrightPixels);

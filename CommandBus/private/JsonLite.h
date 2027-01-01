@@ -268,19 +268,26 @@ namespace cacmd::json
 						err = "Invalid \\u escape";
 						return false;
 					}
+					if (cp >= 0xDC00u && cp <= 0xDFFFu)
+					{
+						err = "Unpaired UTF-16 low surrogate";
+						return false;
+					}
 					if (cp >= 0xD800u && cp <= 0xDBFFu)
 					{
-						if (m_pos + 2 <= m_text.size() && m_text[m_pos] == '\\' && m_text[m_pos + 1] == 'u')
+						if (m_pos + 2 > m_text.size() || m_text[m_pos] != '\\' || m_text[m_pos + 1] != 'u')
 						{
-							m_pos += 2;
-							uint32_t low = 0;
-							if (!ParseHex4(low) || low < 0xDC00u || low > 0xDFFFu)
-							{
-								err = "Invalid surrogate pair";
-								return false;
-							}
-							cp = 0x10000u + (((cp - 0xD800u) << 10) | (low - 0xDC00u));
+							err = "Unpaired UTF-16 high surrogate";
+							return false;
 						}
+						m_pos += 2;
+						uint32_t low = 0;
+						if (!ParseHex4(low) || low < 0xDC00u || low > 0xDFFFu)
+						{
+							err = "Invalid surrogate pair";
+							return false;
+						}
+						cp = 0x10000u + (((cp - 0xD800u) << 10) | (low - 0xDC00u));
 					}
 					AppendUtf8(out, cp);
 					break;

@@ -71,7 +71,8 @@ internal sealed class EngineStatsMonitor
 
     private readonly FrameSample[] _ring = new FrameSample[RingCapacity];
     private readonly double[] _p95Scratch = new double[RingCapacity];
-    private readonly BehaviorTimingEntry[] _frameAccum = new BehaviorTimingEntry[AccumulatorCapacity];
+    private BehaviorTimingEntry[] _frameAccum = new BehaviorTimingEntry[AccumulatorCapacity];
+    private const int MaxAccumulatorCapacity = 4096;
     private readonly StringBuilder _chartSeriesSb = new(8192);
     private int _frameAccumCount;
 
@@ -102,6 +103,7 @@ internal sealed class EngineStatsMonitor
     internal double LastDrawCpuMs => _lastDrawCpuMs;
     internal ItemRect? LastChartRect => _lastChartRect;
     internal ItemRect? LastFirstBehaviorRowRect => _lastFirstBehaviorRowRect;
+    internal string LatestGpuMemoryStatus => GetSelectedSample()?.GpuMemoryStatus ?? "disabled";
 
     internal void Open()
     {
@@ -197,7 +199,11 @@ internal sealed class EngineStatsMonitor
                 return;
             }
         }
-        if (_frameAccumCount < AccumulatorCapacity)
+        if (_frameAccumCount == _frameAccum.Length && _frameAccum.Length < MaxAccumulatorCapacity)
+        {
+            Array.Resize(ref _frameAccum, Math.Min(_frameAccum.Length * 2, MaxAccumulatorCapacity));
+        }
+        if (_frameAccumCount < _frameAccum.Length)
         {
             ref var dst = ref _frameAccum[_frameAccumCount++];
             dst.ScriptId = scriptId ?? string.Empty;
@@ -527,8 +533,8 @@ internal sealed class EngineStatsMonitor
             return;
         }
 
-        // Keyboard left/right stepping when monitor is open and not typing text.
-        if (!imgui.WantTextInput() && _count > 0)
+        // Keyboard left/right stepping ONLY when the monitor window is focused and not typing text.
+        if (imgui.IsWindowFocused() && !imgui.WantTextInput() && _count > 0)
         {
             const int KeyRight = 262;
             const int KeyLeft = 263;
@@ -861,11 +867,12 @@ internal sealed class EngineStatsMonitor
     private static void AppendFloat2(StringBuilder sb, double v)
     {
         if (!double.IsFinite(v) || v < 0.0) v = 0.0;
-        int hundredths = (int)Math.Round(v * 100.0);
-        sb.Append(hundredths / 100);
+        if (v > 1e12) v = 1e12;
+        long hundredths = (long)Math.Round(v * 100.0);
+        sb.Append(hundredths / 100L);
         sb.Append('.');
-        int frac = hundredths % 100;
-        if (frac < 10) sb.Append('0');
+        long frac = hundredths % 100L;
+        if (frac < 10L) sb.Append('0');
         sb.Append(frac);
     }
 }

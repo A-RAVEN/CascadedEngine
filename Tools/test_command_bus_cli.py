@@ -532,6 +532,15 @@ public sealed class GameEntry : IGameScript
             "V2-only command",
             _ => EngineCommandResult.SuccessObject(new { ok = true }),
             EngineCommandFlags.ReadOnly);
+        EngineCommands.Register(
+            "game.slow",
+            "Intentionally slow command for CLI timeout (rc=5) verification",
+            _ =>
+            {
+                System.Threading.Thread.Sleep(600);
+                return EngineCommandResult.SuccessObject(new { slept = true });
+            },
+            EngineCommandFlags.ReadOnly);
         EngineCommands.RegisterCVar(
             "game.speed",
             "double",
@@ -569,6 +578,35 @@ public sealed class GameEntry : IGameScript
         r_cv2 = run_cli(["call", "cvar.get", "--arg", "name=game.speed", "--pid", str(editor_proc.pid), "--json"], test_env)
         require(r_cv2.returncode == 0 and abs(float(json.loads(r_cv2.stdout)["result"]["value"]) - 2.5) < 1e-6,
                 f"Expected v2 CVar default 2.5 after reload, got: {r_cv2.stdout}")
+
+        # Thin CLI timeout exit code 5 (E_CMD_TIMEOUT) end-to-end verification
+        r_to = run_cli(["call", "game.slow", "--timeout-ms", "150", "--pid", str(editor_proc.pid), "--json"], test_env)
+        require(r_to.returncode == 5, f"Expected CLI timeout rc=5, got rc={r_to.returncode}: {r_to.stdout}\n{r_to.stderr}")
+        to_data = json.loads(r_to.stdout)
+        require(to_data.get("errorCode") == "E_CMD_TIMEOUT", f"Expected E_CMD_TIMEOUT, got: {to_data}")
+
+        # Adversarial CLI validation: invalid --timeout-ms <= 0 and unpaired UTF-16 surrogate -> rc=2 (no traceback!)
+        r_bad_to = run_cli(["call", "meta.info", "--timeout-ms", "0", "--pid", str(editor_proc.pid), "--json"], test_env)
+        require(r_bad_to.returncode == 2 and "E_CMD_INVALID_ARGS" in r_bad_to.stdout,
+                f"Expected rc=2 for --timeout-ms 0, got rc={r_bad_to.returncode}: {r_bad_to.stdout}")
+        r_surr = run_cli(["call", "meta.describe", "--json-args", '{"name":"\\uD800"}', "--pid", str(editor_proc.pid), "--json"], test_env)
+        require(r_surr.returncode == 2 and "E_CMD_INVALID_ARGS" in r_surr.stdout and "Traceback" not in r_surr.stderr,
+                f"Expected clean rc=2 for unpaired surrogate, got rc={r_surr.returncode}: {r_surr.stdout}\n{r_surr.stderr}")
+
+        # Adversarial profiler.start checks: negative maxBytes rejected (no unsigned wrap) + Windows backslash path unescaped cleanly
+        r_neg_max = run_cli(["call", "profiler.start", "--json-args", '{"maxBytes":-1}', "--pid", str(editor_proc.pid), "--json"], test_env)
+        require(r_neg_max.returncode == 2 and "E_CMD_INVALID_ARGS" in r_neg_max.stdout,
+                f"Expected rc=2 for maxBytes=-1, got rc={r_neg_max.returncode}: {r_neg_max.stdout}")
+        win_capf = str(tmp_root / "win_path_trace.capf")
+        r_pstart = run_cli(
+            ["call", "profiler.start", "--json-args", json.dumps({"path": win_capf, "maxBytes": 4194304}), "--pid", str(editor_proc.pid), "--json"],
+            test_env,
+        )
+        require(r_pstart.returncode == 0, f"profiler.start with Windows path failed: {r_pstart.stdout}\n{r_pstart.stderr}")
+        pstart_res = json.loads(r_pstart.stdout)["result"]
+        require(pstart_res.get("capfPath") == win_capf, f"Windows capfPath was corrupted: got {pstart_res.get('capfPath')!r} expected {win_capf!r}")
+        r_pstop = run_cli(["call", "profiler.stop", "--pid", str(editor_proc.pid), "--json"], test_env)
+        require(r_pstop.returncode == 0, f"profiler.stop failed: {r_pstop.stdout}")
 
         # P6 live Play-mode EntityBehavior attribution verification via monitor.open + scene.play + monitor.snapshot
         r_mopen = run_cli(["call", "monitor.open", "--pid", str(editor_proc.pid), "--json"], test_env)

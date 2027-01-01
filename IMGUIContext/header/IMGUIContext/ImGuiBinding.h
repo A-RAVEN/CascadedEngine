@@ -1,5 +1,6 @@
 #pragma once
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <imgui.h>
 #include <IMGUIContext/IImGui.h>
@@ -246,13 +247,19 @@ namespace imgui_display
 
 		void SetNextWindowInitialSize(float width, float height) override
 		{
-			if (width > 0.0f && height > 0.0f)
+			if (std::isfinite(width) && std::isfinite(height) && width > 0.0f && height > 0.0f)
 				ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_FirstUseEver);
+		}
+
+		bool IsWindowFocused() override
+		{
+			return ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 		}
 
 		void ProgressBar(float fraction, castl::string const& overlay) override
 		{
-			float clamped = fraction < 0.0f ? 0.0f : (fraction > 1.0f ? 1.0f : fraction);
+			float f = std::isfinite(fraction) ? fraction : 0.0f;
+			float clamped = f < 0.0f ? 0.0f : (f > 1.0f ? 1.0f : f);
 			ImGui::ProgressBar(clamped, ImVec2(-1.0f, 0.0f), overlay.empty() ? nullptr : overlay.c_str());
 		}
 
@@ -277,9 +284,9 @@ namespace imgui_display
 			int32_t selectedIndex,
 			castl::string const& seriesData) override
 		{
-			float const h = height > 24.0f ? height : 140.0f;
+			float const h = (std::isfinite(height) && height > 24.0f) ? height : 140.0f;
 			float const availW = ImGui::GetContentRegionAvail().x;
-			float const w = availW > 40.0f ? availW : 40.0f;
+			float const w = (std::isfinite(availW) && availW > 40.0f) ? availW : 40.0f;
 
 			ImVec2 const p0 = ImGui::GetCursorScreenPos();
 			ImVec2 const p1(p0.x + w, p0.y + h);
@@ -297,7 +304,7 @@ namespace imgui_display
 			constexpr int kMaxBars = 320;
 			Bar bars[kMaxBars];
 			int barCount = 0;
-			float peak = maxValue > 1.0f ? maxValue : 1.0f;
+			float peak = (std::isfinite(maxValue) && maxValue > 1.0f) ? maxValue : 1.0f;
 
 			char const* ptr = seriesData.c_str();
 			char const* end = ptr + seriesData.size();
@@ -388,19 +395,21 @@ namespace imgui_display
 				}
 			}
 
-			auto drawRefLine = [&](float val, ImU32 col, char const* tag) {
-				if (val <= 0.0f || val > peak) return;
+			auto drawRefLine = [&](float val, ImU32 col) {
+				if (!std::isfinite(val) || val <= 0.0f || val > peak) return;
 				float const y = yBottom - (val / peak) * plotH;
 				dl->AddLine(ImVec2(p0.x + padX, y), ImVec2(p1.x - padX, y), col, 1.0f);
-				dl->AddText(ImVec2(p0.x + padX + 4.0f, y - 13.0f), col, tag);
+				char label[32];
+				std::snprintf(label, sizeof(label), "%.2f", val);
+				dl->AddText(ImVec2(p0.x + padX + 4.0f, y - 13.0f), col, label);
 			};
-			drawRefLine(refLineA, IM_COL32(120, 220, 150, 175), "16.67ms (60fps)");
-			drawRefLine(refLineB, IM_COL32(255, 130, 100, 175), "33.33ms (30fps)");
+			drawRefLine(refLineA, IM_COL32(120, 220, 150, 175));
+			drawRefLine(refLineB, IM_COL32(255, 130, 100, 175));
 
 			if (hoveredIdx >= 0 && hoveredIdx < barCount)
 			{
 				Bar const& hb = bars[hoveredIdx];
-				ImGui::SetTooltip("#%d  %.2f ms (S:%.2f G:%.2f UI:%.2f O:%.2f)",
+				ImGui::SetTooltip("#%d: %.2f (%.2f / %.2f / %.2f / %.2f)",
 					hoveredIdx, hb.total, hb.s[0], hb.s[1], hb.s[2], hb.s[3]);
 			}
 			return clickedIdx;

@@ -607,8 +607,14 @@ namespace cacmd
 								resp = HandleJsonRpcMessage(*reg, reqBuf);
 							}
 						}
-						if (!resp.empty() && resp.size() <= kMaxMessageBytes)
+						if (!resp.empty())
 						{
+							if (resp.size() > kMaxMessageBytes)
+							{
+								resp = BuildJsonRpcError(
+									json::Value::Null(), -32000, "E_RESPONSE_TOO_LARGE",
+									"Response exceeds 1 MiB frame limit");
+							}
 							uint32_t respLen = static_cast<uint32_t>(resp.size());
 							std::vector<uint8_t> frame(sizeof(respLen) + resp.size());
 							std::memcpy(frame.data(), &respLen, sizeof(respLen));

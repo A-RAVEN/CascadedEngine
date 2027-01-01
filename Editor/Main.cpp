@@ -1960,6 +1960,76 @@ int main(int argc, char** argv)
 					return cacmd::CommandResult::Ok(std::string(s.c_str(), s.size()));
 				}));
 
+			auto parseJsonStringField = [](std::string const& jsonText, char const* key, std::string& outVal, bool& found) -> bool {
+				found = false;
+				std::string needle = std::string("\"") + key + "\"";
+				size_t pos = jsonText.find(needle);
+				if (pos == std::string::npos) return true;
+				size_t colon = jsonText.find(':', pos + needle.size());
+				if (colon == std::string::npos) return false;
+				size_t i = colon + 1;
+				while (i < jsonText.size() && (jsonText[i] == ' ' || jsonText[i] == '\t' || jsonText[i] == '\r' || jsonText[i] == '\n')) ++i;
+				if (i >= jsonText.size() || jsonText[i] != '"') return false;
+				++i;
+				outVal.clear();
+				while (i < jsonText.size())
+				{
+					char c = jsonText[i++];
+					if (c == '"') { found = true; return true; }
+					if (c != '\\') { outVal.push_back(c); continue; }
+					if (i >= jsonText.size()) return false;
+					char e = jsonText[i++];
+					switch (e)
+					{
+					case '"': outVal.push_back('"'); break;
+					case '\\': outVal.push_back('\\'); break;
+					case '/': outVal.push_back('/'); break;
+					case 'b': outVal.push_back('\b'); break;
+					case 'f': outVal.push_back('\f'); break;
+					case 'n': outVal.push_back('\n'); break;
+					case 'r': outVal.push_back('\r'); break;
+					case 't': outVal.push_back('\t'); break;
+					case 'u':
+					{
+						if (i + 4 > jsonText.size()) return false;
+						uint32_t cp = 0;
+						for (int k = 0; k < 4; ++k)
+						{
+							char h = jsonText[i++];
+							cp <<= 4;
+							if (h >= '0' && h <= '9') cp |= static_cast<uint32_t>(h - '0');
+							else if (h >= 'a' && h <= 'f') cp |= static_cast<uint32_t>(10 + h - 'a');
+							else if (h >= 'A' && h <= 'F') cp |= static_cast<uint32_t>(10 + h - 'A');
+							else return false;
+						}
+						if (cp < 0x80u) outVal.push_back(static_cast<char>(cp));
+						else if (cp < 0x800u) { outVal.push_back(static_cast<char>(0xC0u | (cp >> 6))); outVal.push_back(static_cast<char>(0x80u | (cp & 0x3Fu))); }
+						else { outVal.push_back(static_cast<char>(0xE0u | (cp >> 12))); outVal.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu))); outVal.push_back(static_cast<char>(0x80u | (cp & 0x3Fu))); }
+						break;
+					}
+					default: return false;
+					}
+				}
+				return false;
+			};
+			auto parseJsonInt64Field = [](std::string const& jsonText, char const* key, int64_t& outVal, bool& found) -> bool {
+				found = false;
+				std::string needle = std::string("\"") + key + "\"";
+				size_t pos = jsonText.find(needle);
+				if (pos == std::string::npos) return true;
+				size_t colon = jsonText.find(':', pos + needle.size());
+				if (colon == std::string::npos) return false;
+				char const* start = jsonText.c_str() + colon + 1;
+				while (*start == ' ' || *start == '\t' || *start == '\r' || *start == '\n') ++start;
+				char* endPtr = nullptr;
+				errno = 0;
+				long long v = std::strtoll(start, &endPtr, 10);
+				if (endPtr == start || errno == ERANGE) return false;
+				found = true;
+				outVal = static_cast<int64_t>(v);
+				return true;
+			};
+
 			cacmd::CommandSpec startSpec;
 			startSpec.name = "profiler.start";
 			startSpec.description = "Start a built-in profiler capture to an optional .capf path.";
@@ -1967,28 +2037,23 @@ int main(int argc, char** argv)
 			startSpec.flags = cacmd::ECommandFlags::Mutating | cacmd::ECommandFlags::EditorOnly;
 			startSpec.ownerTag = "editor.native";
 			startSpec.params.push_back({ "path", cacmd::EParamType::String, false, "\"\"", "Optional output .capf file path." });
-			startSpec.params.push_back({ "maxBytes", cacmd::EParamType::Int64, false, "16777216", "Optional memory budget in bytes." });
+			startSpec.params.push_back({ "maxBytes", cacmd::EParamType::Int64, false, "16777216", "Optional memory budget in bytes (> 0)." });
 			nativeCmdGuards.emplace_back(commandRegistry, commandRegistry->RegisterCommand(
-				startSpec, [&profilerControl](std::string const& args) {
+				startSpec, [&profilerControl, parseJsonStringField, parseJsonInt64Field](std::string const& args) {
 					std::string outPath;
+					bool hasPath = false;
+					if (!parseJsonStringField(args, "path", outPath, hasPath))
+						return cacmd::CommandResult::Error("E_CMD_INVALID_ARGS", "Invalid string parameter 'path'");
 					uint64_t maxBytes = 16ull * 1024ull * 1024ull;
-					auto pPos = args.find("\"path\"");
-					if (pPos != std::string::npos)
+					int64_t rawMaxBytes = 0;
+					bool hasMaxBytes = false;
+					if (!parseJsonInt64Field(args, "maxBytes", rawMaxBytes, hasMaxBytes))
+						return cacmd::CommandResult::Error("E_CMD_INVALID_ARGS", "Invalid int64 parameter 'maxBytes'");
+					if (hasMaxBytes)
 					{
-						auto q1 = args.find('"', args.find(':', pPos) + 1);
-						auto q2 = q1 != std::string::npos ? args.find('"', q1 + 1) : std::string::npos;
-						if (q1 != std::string::npos && q2 != std::string::npos)
-							outPath = args.substr(q1 + 1, q2 - q1 - 1);
-					}
-					auto mPos = args.find("\"maxBytes\"");
-					if (mPos != std::string::npos)
-					{
-						auto colon = args.find(':', mPos);
-						if (colon != std::string::npos)
-						{
-							unsigned long long v = std::strtoull(args.c_str() + colon + 1, nullptr, 10);
-							if (v > 0) maxBytes = v;
-						}
+						if (rawMaxBytes <= 0)
+							return cacmd::CommandResult::Error("E_CMD_INVALID_ARGS", "Parameter 'maxBytes' must be > 0");
+						maxBytes = static_cast<uint64_t>(rawMaxBytes);
 					}
 					bool ok = profilerControl.StartCapture(outPath, maxBytes);
 					castl::string status = profilerControl.StatusJson();
@@ -2003,19 +2068,19 @@ int main(int argc, char** argv)
 			stopSpec.thread = cacmd::ECommandThread::MainThread;
 			stopSpec.flags = cacmd::ECommandFlags::Mutating | cacmd::ECommandFlags::EditorOnly;
 			stopSpec.ownerTag = "editor.native";
-			stopSpec.params.push_back({ "timeoutMs", cacmd::EParamType::Int64, false, "3000", "Drain timeout in milliseconds." });
+			stopSpec.params.push_back({ "timeoutMs", cacmd::EParamType::Int64, false, "3000", "Drain timeout in milliseconds (> 0)." });
 			nativeCmdGuards.emplace_back(commandRegistry, commandRegistry->RegisterCommand(
-				stopSpec, [&profilerControl](std::string const& args) {
+				stopSpec, [&profilerControl, parseJsonInt64Field](std::string const& args) {
 					uint32_t timeoutMs = 3000u;
-					auto tPos = args.find("\"timeoutMs\"");
-					if (tPos != std::string::npos)
+					int64_t rawTimeout = 0;
+					bool hasTimeout = false;
+					if (!parseJsonInt64Field(args, "timeoutMs", rawTimeout, hasTimeout))
+						return cacmd::CommandResult::Error("E_CMD_INVALID_ARGS", "Invalid int64 parameter 'timeoutMs'");
+					if (hasTimeout)
 					{
-						auto colon = args.find(':', tPos);
-						if (colon != std::string::npos)
-						{
-							unsigned long v = std::strtoul(args.c_str() + colon + 1, nullptr, 10);
-							if (v > 0) timeoutMs = static_cast<uint32_t>(v);
-						}
+						if (rawTimeout <= 0 || rawTimeout > 600000)
+							return cacmd::CommandResult::Error("E_CMD_INVALID_ARGS", "Parameter 'timeoutMs' must be in 1..600000");
+						timeoutMs = static_cast<uint32_t>(rawTimeout);
 					}
 					bool ok = profilerControl.StopCapture(timeoutMs);
 					castl::string status = profilerControl.StatusJson();

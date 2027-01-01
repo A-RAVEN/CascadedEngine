@@ -20,13 +20,13 @@
 | `resource_management::ResourceImporter` | 4 | `GeneralResources/header/CAResource/ResourceImporter.h` |
 | `resource_management::ResourceImporterProductions` | 3 | `GeneralResources/header/CAResource/ResourceImporter.h` |
 | `cs_script::IResourceRegistry` | 13 | `Interface/ScriptHost/header/ScriptHost/IResourceRegistry.h` |
-| `imgui_display::IImGui` | 51 | `IMGUIContext/header/IMGUIContext/IImGui.h` |
+| `imgui_display::IImGui` | 52 | `IMGUIContext/header/IMGUIContext/IImGui.h` |
 | `imgui_display::IImGuiUI` | 1 | `IMGUIContext/header/IMGUIContext/IImGuiUI.h` |
 | `cef_webview::ICefPanel` | 30 | `CefWebView/header/CefWebView/ICefPanel.h` |
 | `cef_webview::ICefPanelCallback` | 3 | `CefWebView/header/CefWebView/ICefPanel.h` |
 | `cs_script::IProfilerControl` | 5 | `Interface/ScriptHost/header/ScriptHost/IProfilerControl.h` |
 | `cs_script::ICommandBus` | 10 | `Interface/ScriptHost/header/ScriptHost/ICommandBus.h` |
-| **合计** | **238** | |
+| **合计** | **239** | |
 
 **谁实现（csharp-reverse-interface-binding 2.3）**：绑定面第一次出现"实现方在托管侧"的接口。主表 105 行**逐行加一列会让既有行的固定列号（`可绑性` / `理由或建议`）全部移位**，判据（`check_bindable_audit.py` 按固定下标读这两列）与人工核对都会更容易读错；所以"谁实现"按接口单列一张表，行级结论仍在主表。**这一列就是本批要求的"谁实现"列**，每个接口恰好一行。
 
@@ -233,6 +233,7 @@
 | `imgui_display::IImGui::Unindent` | `float` → `void` | `float` → `void` | 无 | 无 | 可绑 | 转发 `ImGui::Unindent(width)`（非正或非有限宽度安全忽略） | 不失败 |
 | `imgui_display::IImGui::KeyModifiers` | 无参 → `uint32_t` | 无参 → `uint32` | 无 | 无 | 可绑 | 返回当前 Dear ImGui 修饰键位掩码（`Ctrl=1`、`Shift=2`、`Alt=4`），纯 IO 状态转发、零编辑器业务耦合 | 不失败 |
 | `imgui_display::IImGui::SetNextWindowInitialSize` | `float, float` → `void` | `float, float` → `void` | 无 | 无 | 可绑 | 转发 `ImGui::SetNextWindowSize(..., ImGuiCond_FirstUseEver)`，通用窗口初始尺寸原语 | 不失败 |
+| `imgui_display::IImGui::IsWindowFocused` | 无参 → `bool` | 无参 → `int32` | 无 | 无 | 可绑 | 转发 `ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)`，通用窗口焦点查询原语 | 不失败 |
 | `imgui_display::IImGui::ProgressBar` | `float` + `castl::string const&` → `void` | `float` + UTF-8 → `void` | 一次 | 调用方 | 可绑 | 转发 `ImGui::ProgressBar`，通用进度条原语 | 不失败 |
 | `imgui_display::IImGui::BeginTable` | `castl::string const&` + `int32_t` → `bool` | UTF-8 + `int32` → `int32` | 一次 | 调用方 | 可绑 | 转发 `ImGui::BeginTable`，通用多列表格原语 | 不失败 |
 | `imgui_display::IImGui::TableNextRow` | 无参 → `void` | 无参 → `void` | 无 | 无 | 可绑 | 转发 `ImGui::TableNextRow`，通用表格行原语 | 不失败 |

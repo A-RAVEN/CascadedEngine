@@ -275,7 +275,10 @@ def rpc_call(pipe_name: str, method: str, params: dict[str, Any], timeout_ms: in
         "params": params,
         "timeoutMs": timeout_ms,
     }
-    raw_req = json.dumps(req, ensure_ascii=False).encode("utf-8")
+    try:
+        raw_req = json.dumps(req, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError(f"Invalid UTF-8 / unpaired surrogate in JSON arguments: {exc}") from exc
     # Client socket/pipe timeout slightly exceeds server execution timeout so server returns structured E_CMD_TIMEOUT.
     raw_resp = _win_pipe_rpc(pipe_name, raw_req, timeout_ms + 1000)
     resp = json.loads(raw_resp.decode("utf-8"))
@@ -328,10 +331,20 @@ def select_target(pid: int | None, role: str | None, project: str | None, pipe: 
         filtered = [i for i in filtered if str(i.get("role", "")).lower() == role.lower()]
     if project:
         norm = os.path.normcase(os.path.normpath(os.path.abspath(project)))
+        proj_leaf = os.path.normcase(os.path.basename(os.path.normpath(project)))
         filtered = [
             i for i in filtered
-            if os.path.normcase(os.path.normpath(os.path.abspath(str(i.get("projectRoot", ""))))) == norm
-            or str(i.get("projectRoot", "")).lower().endswith(project.lower())
+            if (
+                str(i.get("projectRoot", ""))
+                and (
+                    os.path.normcase(os.path.normpath(os.path.abspath(str(i.get("projectRoot", ""))))) == norm
+                    or (
+                        os.sep not in project
+                        and "/" not in project
+                        and os.path.normcase(os.path.basename(os.path.normpath(str(i.get("projectRoot", ""))))) == proj_leaf
+                    )
+                )
+            )
         ]
     if not filtered:
         raise PipeRpcError("No matching running CascadedEngine instance found", is_target=True)
@@ -464,10 +477,21 @@ def cmd_ps(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def validate_timeout_ms(args: argparse.Namespace) -> str | None:
+    if hasattr(args, "timeout_ms") and args.timeout_ms is not None and args.timeout_ms <= 0:
+        return "Parameter '--timeout-ms' must be > 0"
+    return None
+
+
 def cmd_list(args: argparse.Namespace) -> int:
+    err = validate_timeout_ms(args)
+    if err:
+        return emit_error(args.json, "E_CMD_INVALID_ARGS", err, EXIT_USAGE)
     try:
         target = select_target(args.pid, args.role, args.project, args.pipe)
         resp = rpc_call(target["pipeName"], "meta.list", {"prefix": args.prefix or ""}, args.timeout_ms)
+    except ValueError as exc:
+        return emit_error(args.json, "E_CMD_INVALID_ARGS", str(exc), EXIT_USAGE)
     except PipeRpcError as exc:
         rc = EXIT_TIMEOUT if exc.is_timeout else (EXIT_TARGET if exc.is_target else EXIT_COMMAND_ERROR)
         return emit_error(args.json, "E_TIMEOUT" if exc.is_timeout else "E_TARGET", str(exc), rc)
@@ -483,9 +507,14 @@ def cmd_list(args: argparse.Namespace) -> int:
 
 
 def cmd_describe(args: argparse.Namespace) -> int:
+    err = validate_timeout_ms(args)
+    if err:
+        return emit_error(args.json, "E_CMD_INVALID_ARGS", err, EXIT_USAGE)
     try:
         target = select_target(args.pid, args.role, args.project, args.pipe)
         resp = rpc_call(target["pipeName"], "meta.describe", {"name": args.name}, args.timeout_ms)
+    except ValueError as exc:
+        return emit_error(args.json, "E_CMD_INVALID_ARGS", str(exc), EXIT_USAGE)
     except PipeRpcError as exc:
         rc = EXIT_TIMEOUT if exc.is_timeout else (EXIT_TARGET if exc.is_target else EXIT_COMMAND_ERROR)
         return emit_error(args.json, "E_TIMEOUT" if exc.is_timeout else "E_TARGET", str(exc), rc)
@@ -510,9 +539,14 @@ def cmd_describe(args: argparse.Namespace) -> int:
 
 
 def cmd_call(args: argparse.Namespace) -> int:
+    err = validate_timeout_ms(args)
+    if err:
+        return emit_error(args.json, "E_CMD_INVALID_ARGS", err, EXIT_USAGE)
     try:
         target = select_target(args.pid, args.role, args.project, args.pipe)
         desc_resp = rpc_call(target["pipeName"], "meta.describe", {"name": args.name}, min(args.timeout_ms, 5000))
+    except ValueError as exc:
+        return emit_error(args.json, "E_CMD_INVALID_ARGS", str(exc), EXIT_USAGE)
     except PipeRpcError as exc:
         rc = EXIT_TIMEOUT if exc.is_timeout else (EXIT_TARGET if exc.is_target else EXIT_COMMAND_ERROR)
         return emit_error(args.json, "E_TIMEOUT" if exc.is_timeout else "E_TARGET", str(exc), rc)
@@ -528,6 +562,8 @@ def cmd_call(args: argparse.Namespace) -> int:
 
     try:
         resp = rpc_call(target["pipeName"], args.name, validated_params, args.timeout_ms)
+    except ValueError as exc:
+        return emit_error(args.json, "E_CMD_INVALID_ARGS", str(exc), EXIT_USAGE)
     except PipeRpcError as exc:
         rc = EXIT_TIMEOUT if exc.is_timeout else (EXIT_TARGET if exc.is_target else EXIT_COMMAND_ERROR)
         return emit_error(args.json, "E_CMD_TIMEOUT" if exc.is_timeout else "E_TARGET", str(exc), rc)

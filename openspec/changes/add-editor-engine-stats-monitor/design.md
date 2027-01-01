@@ -36,15 +36,15 @@
 - **托管侧真实逐行为归因**：
   - `EntityBehavior.OnUpdate` / `OnFixedUpdate` 的实际逐实例调度位于 `Scripting/Managed/Scene/EntityBehaviorHost.cs`；在其内提供一个极轻量、默认关闭的按需统计开关/回调槽（零编辑器引用，关闭时仅一次布尔判断、零计时与零堆分配），开启后按逐行为实例记录真实 `Stopwatch` 耗时及 `(BehaviorTypeName, EntityGuid, EntityName)`；
   - 所有聚合、环形缓冲与 UI 渲染均留在 `Scripting.Editor.dll`（`EngineStatsMonitor.cs`），同步汇总当帧场景实体数、网格实例数、材质/着色器/音频/UI 节点数及 `Editor.SlowTick` 子阶段（`editorService / cef / scene / game`）。
-- **显式 GPU Pass 采样（可选开关，严格尊重 P5 零开销红线）**：
-  - 默认关闭（普通 `ExecuteGraph` 保持 0 GPU 查询、0 额外同步）；
-  - 面板提供显式「单帧 GPU Pass 快照」开关/按钮（仅在用户主动点按时触发一次显式 `ExecuteGraphTimed` 读取当帧各 Pass 耗时与队列，绝不修改普通渲染帧路径）。
+- **显式 GPU Pass 采样（延后至后续独立 change，严格尊重 P5 零开销红线）**：
+  - 默认关闭（普通 `ExecuteGraph` 保持 0 GPU 查询、0 额外同步，`check_gpu_timing.py` 双后端持续门控）；
+  - 本期聚焦实时 5 段帧拆解、300 帧堆叠图、`EntityBehavior` 归因与节流显存统计；单帧 `ExecuteGraphTimed` Pass 快照按钮留作后续可选扩展（不在本期 `spec.md` MUST 范围）。
 
 ### D3. 面板交互、视觉品质与双向编辑器联动
 - **菜单与快捷键**：顶部 `窗口 -> 性能监视器`（勾选同步开关状态，打开时自动 `SetNextWindowInitialSize(880, 560)` + `FocusWindow`，允许自由停靠到编辑器任意 Dock 区域）。
 - **视觉设计（告别“糙浮窗”）**：
   - 顶部 KPI 条：当前 FPS、帧耗时（当前 / P95 / 最大）、GPU 显存占用（已用 / 预算）、活实体与脚本数；
-  - 核心堆叠柱状图（高 160px）：深色画布背景、`Script`（蓝）、`GPUExecute`（绿）、`ImGui`（紫）、`Window/Other`（灰），虚线标注 `16.67ms (60fps)` 与 `33.33ms (30fps)`，清晰图例；点击任意柱条自动暂停采样并高亮锁定该帧，键盘 `← / →` 步进前后帧，点「恢复实时」继续滚动；
+  - 核心堆叠柱状图（高 150px，由零领域耦合的通用 `IImGui::StackedBarChart` 绘制）：深色画布背景、`Script`（蓝）、`GPUExecute`（绿）、`ImGui`（紫）、`Window/Other`（灰），两条水平参考线按传入数值 `16.67` 与 `33.33` 通用标注，图例由面板自身绘制；点击任意柱条自动暂停采样并高亮锁定该帧，窗口聚焦时键盘 `← / →` 步进前后帧，点「恢复实时」继续滚动；
   - 底部 4 个清晰标签页：
     1. **脚本与实体**：表格按耗时降序展示 `Behavior 类型 | 实体名 | 耗时(ms) | 占比 | 定位`——点击行或「定位」按钮调用 `Document.SetSingleSelection(entityId)`、清除资产选中态并调用 `FocusWindow("Inspector")`；
     2. **阶段拆解**：树形/表格展示本帧 C++ 5 段 + C# 4 段耗时及占比进度条；

@@ -1742,6 +1742,10 @@ def run_interactive_backend(
             int(sh_mon.get("monitor_open", 0)) == 1 and int(sh_mon.get("monitor_samples", 0)) >= 5 and mon_chart_rect is not None,
             f"P6 Engine Stats Monitor did not open/sample cleanly ({backend}): shell={sh_mon}",
         )
+        require(
+            str(sh_mon.get("monitor_gpu_status", "")) == "disabled",
+            f"P6 monitor in clean default env must report gpuMemoryStatus=='disabled' ({backend}): shell={sh_mon}",
+        )
         require(mon_chart_rect[2] >= 200 and mon_chart_rect[3] >= 100,
                 f"P6 monitor chart rect too small ({backend}): {mon_chart_rect}")
         time.sleep(0.25)
@@ -1822,6 +1826,277 @@ def run_interactive_backend(
             shutil.rmtree(temp_ed06_dir, ignore_errors=True)
 
 
+def prepare_behavior_monitor_project(exe: Path, work_dir: Path) -> Path:
+    proj_dir = work_dir / "P6BehaviorMonitorProj"
+    assets_dir = proj_dir / "CAAssets" / "Scenes"
+    res_game = proj_dir / "CAResources" / "Game"
+    out_dir = proj_dir / "out"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    res_game.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    (proj_dir / "EditorProject.json").write_text(
+        json.dumps({
+            "schemaVersion": 1,
+            "name": "P6BehaviorMonitorProj",
+            "contentRoot": "CAAssets",
+            "resourcesRoot": "CAResources",
+            "initialScene": "Scenes/Main.scene",
+            "gameAssembly": "out/GameScripts.dll",
+            "engineVersion": "0.1.0",
+        }, indent=2),
+        encoding="utf-8",
+    )
+    (assets_dir / "Main.scene").write_text(
+        json.dumps({
+            "formatVersion": 5,
+            "scene": {
+                "name": "Main",
+                "entities": [
+                    {
+                        "id": "11111111-2222-4333-8444-555555555555",
+                        "name": "OtherEntity",
+                        "transform": {"position": [0, 0, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1]},
+                        "components": [],
+                        "meshRenderer": None,
+                    },
+                    {
+                        "id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+                        "name": "SpinnerEntity",
+                        "transform": {"position": [2, 0, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1]},
+                        "components": [],
+                        "meshRenderer": None,
+                        "scripts": [{"id": "demo.spinner", "enabled": True, "fields": {}}],
+                    },
+                ],
+            },
+        }, indent=2),
+        encoding="utf-8",
+    )
+    (res_game / "GameProject.cs").write_text(
+        """using System.Diagnostics;
+using Scripting.Managed;
+using Scripting.Managed.Scene;
+
+namespace P6BehaviorMonitorProj;
+
+[EntityScript("demo.spinner")]
+public sealed class SpinnerBehavior : EntityBehavior
+{
+    public override void OnUpdate(GameUpdateContext update)
+    {
+        long target = Stopwatch.GetTimestamp() + (long)(Stopwatch.Frequency * 0.0005);
+        while (Stopwatch.GetTimestamp() < target) { }
+    }
+}
+
+public sealed class GameEntry : IGameScript
+{
+    public void OnEngineReady() { }
+    public void OnStart() { }
+    public void OnUpdate(GameUpdateContext update) { }
+}
+""",
+        encoding="utf-8",
+    )
+    managed_dll = exe.parent / "Scripting.Managed.dll"
+    require(managed_dll.is_file(), f"Missing Scripting.Managed.dll next to editor: {managed_dll}")
+    csproj = proj_dir / "GameScripts.csproj"
+    csproj.write_text(
+        f"""<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>GameScripts</AssemblyName>
+    <OutDir>{out_dir.as_posix()}/</OutDir>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="CAResources/Game/*.cs" />
+    <Reference Include="Scripting.Managed">
+      <HintPath>{managed_dll.as_posix()}</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>
+""",
+        encoding="utf-8",
+    )
+    res = subprocess.run(
+        ["dotnet", "build", str(csproj), "-c", "Release", "--nologo", "-v", "q"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    require(res.returncode == 0, f"Failed to build P6 behavior monitor fixture:\n{res.stdout}\n{res.stderr}")
+    require((out_dir / "GameScripts.dll").is_file(), "P6 behavior monitor GameScripts.dll missing after build")
+    return proj_dir
+
+
+def run_interactive_behavior_monitor_click(
+    exe: Path,
+    repo_root: Path,
+    beh_proj: Path,
+    backend: str,
+    shots_dir: Path,
+) -> int:
+    port = 18620 + (0 if backend == "vulkan" else 1)
+    readings_file = Path(tempfile.gettempdir()) / f"cascaded-beh-mon-{backend}-{os.getpid()}.txt"
+    if readings_file.exists():
+        readings_file.unlink()
+    env = clean_env()
+    env["CASCADED_EDITOR_AGENT"] = "1"
+    env["CASCADED_EDITOR_PORT"] = str(port)
+    env["CASCADED_EDITOR_READINGS_FILE"] = str(readings_file)
+    env["CASCADED_EDITOR_NO_PREFS"] = "1"
+
+    orig_cursor = get_cursor_pos()
+    stdout_f = open(shots_dir / "beh_monitor_stdout.log", "w", encoding="utf-8", errors="replace")
+    stderr_f = open(shots_dir / "beh_monitor_stderr.log", "w", encoding="utf-8", errors="replace")
+    proc = subprocess.Popen(
+        [str(exe), "--project", str(beh_proj), "--backend", backend, "--width", "1280", "--height", "720"],
+        cwd=repo_root,
+        env=env,
+        stdout=stdout_f,
+        stderr=stderr_f,
+    )
+    ws: EditorWsClient | None = None
+    try:
+        main_hwnd = 0
+        deadline = time.monotonic() + 20.0
+        while time.monotonic() < deadline:
+            require(proc.poll() is None, f"Behavior monitor editor ({backend}) exited prematurely rc={proc.returncode}")
+            for hwnd, title in list_visible_windows_for_pid(proc.pid):
+                if "CascadedEditor" in title:
+                    main_hwnd = hwnd
+                    break
+            if main_hwnd:
+                try:
+                    ws = EditorWsClient(port, timeout=5.0)
+                    ws.hello()
+                    break
+                except OSError:
+                    time.sleep(0.15)
+            else:
+                time.sleep(0.1)
+        require(main_hwnd != 0 and ws is not None, f"Behavior monitor editor ({backend}) window/WS not ready")
+
+        ready_deadline = time.monotonic() + 15.0
+        while time.monotonic() < ready_deadline:
+            try:
+                _, sh = query_editor(ws)
+                if parse_rect(str(sh.get("toolbar_play_rect", "-"))) is not None and parse_rect(str(sh.get("menu_window_rect", "-"))) is not None:
+                    break
+            except Exception:
+                pass
+            time.sleep(0.15)
+
+        if not try_bring_foreground(main_hwnd, timeout_s=3.0):
+            return EXIT_ENVIRONMENT_BLOCKED
+        user32.ShowWindow(ctypes.c_void_p(main_hwnd), 3)  # SW_MAXIMIZE
+        time.sleep(0.25)
+
+        # Open 性能监视器 via real SendInput Window menu click
+        _, sh0 = query_editor(ws)
+        win_rect = parse_rect(str(sh0.get("menu_window_rect", "-")))
+        require(win_rect is not None, f"Missing menu_window_rect in behavior monitor run ({backend})")
+        wx, wy = client_to_screen(main_hwnd, win_rect[0] + win_rect[2] * 0.5, win_rect[1] + win_rect[3] * 0.5)
+        send_mouse_click(wx, wy, "left", hold_s=0.05)
+        mon_item = None
+        dl = time.monotonic() + 3.0
+        while time.monotonic() < dl:
+            _, shm = query_editor(ws)
+            mon_item = parse_rect(str(shm.get("menu_window_monitor_rect", "-")))
+            if mon_item is not None:
+                break
+            time.sleep(0.08)
+        require(mon_item is not None, f"Missing Window->性能监视器 menu item in behavior monitor run ({backend})")
+        mx, my = client_to_screen(main_hwnd, mon_item[0] + mon_item[2] * 0.5, mon_item[1] + mon_item[3] * 0.5)
+        send_mouse_click(mx, my, "left", hold_s=0.05)
+
+        # Start Play mode via real SendInput toolbar Play click
+        time.sleep(0.20)
+        _, shp = query_editor(ws)
+        play_rect = parse_rect(str(shp.get("toolbar_play_rect", "-")))
+        require(play_rect is not None, f"Missing toolbar_play_rect in behavior monitor run ({backend})")
+        px, py = client_to_screen(main_hwnd, play_rect[0] + play_rect[2] * 0.5, play_rect[1] + play_rect[3] * 0.5)
+        send_mouse_click(px, py, "left", hold_s=0.05)
+
+        # Wait for live Play-mode EntityBehavior row rect to appear in 性能监视器
+        beh_rect = None
+        sh_live = {}
+        dl_beh = time.monotonic() + 10.0
+        while time.monotonic() < dl_beh:
+            _, sh_live = query_editor(ws)
+            beh_rect = parse_rect(str(sh_live.get("monitor_first_behavior_rect", "-")))
+            if int(sh_live.get("scene_play", 0)) == 1 and int(sh_live.get("monitor_open", 0)) == 1 and beh_rect is not None and beh_rect[2] > 10 and beh_rect[3] > 6:
+                break
+            time.sleep(0.10)
+        require(
+            beh_rect is not None and beh_rect[2] > 10 and beh_rect[3] > 6,
+            f"EntityBehavior attribution row did not appear in 性能监视器 ({backend}): shell={sh_live}",
+        )
+        require(
+            str(sh_live.get("monitor_gpu_status", "")) == "disabled",
+            f"Clean behavior monitor env must report gpuMemoryStatus=='disabled' ({backend}): shell={sh_live}",
+        )
+
+        # Click the real EntityBehavior row via SendInput -> must select SpinnerEntity AND focus Inspector!
+        require(try_bring_foreground(main_hwnd, timeout_s=2.0), f"Lost foreground before clicking behavior row ({backend})")
+        bx, by = client_to_screen(main_hwnd, beh_rect[0] + min(beh_rect[2] * 0.35, 80.0), beh_rect[1] + beh_rect[3] * 0.5)
+        send_mouse_click(bx, by, "left", hold_s=0.05)
+
+        target_eid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+        clicked_ok = False
+        sh_after = {}
+        dl_sel = time.monotonic() + 4.0
+        while time.monotonic() < dl_sel:
+            _, sh_after = query_editor(ws)
+            if str(sh_after.get("scene_selection", "")) == target_eid and int(sh_after.get("inspector_focused", 0)) == 1:
+                clicked_ok = True
+                break
+            time.sleep(0.08)
+        require(
+            clicked_ok,
+            f"Clicking EntityBehavior row in 性能监视器 did not select {target_eid} & focus Inspector ({backend}): "
+            f"beh_rect={beh_rect}, shell={sh_after}",
+        )
+        _ = capture_editor_screenshot(ws, shots_dir / "14_engine_stats_monitor_behavior_click.png")
+        print(
+            f"[interactive:{backend}] 7e_monitor_behavior_click_to_inspector=PASS "
+            f"(selection={sh_after.get('scene_selection')}, inspector_focused={sh_after.get('inspector_focused')}, "
+            f"gpu={sh_after.get('monitor_gpu_status')}, rowRect={beh_rect})"
+        )
+
+        ws.close()
+        ws = None
+        user32.PostMessageW(ctypes.c_void_p(main_hwnd), WM_CLOSE, 0, 0)
+        proc.wait(timeout=20)
+        require(proc.returncode == 0, f"Behavior monitor editor ({backend}) non-zero exit rc={proc.returncode}")
+        check_zero_lingering(exe.name)
+        return 0
+    finally:
+        if ws is not None:
+            ws.close()
+        if proc.poll() is None:
+            proc.kill()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+        stdout_f.close()
+        stderr_f.close()
+        set_cursor_pos(*orig_cursor)
+        if readings_file.exists():
+            try:
+                readings_file.unlink()
+            except OSError:
+                pass
+
+
 def main() -> int:
     repo_root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description="Product-level acceptance harness for standalone CascadedEditor.exe.")
@@ -1864,16 +2139,23 @@ def main() -> int:
     require(sandbox_dll.is_file(), f"{sandbox_dll} missing; run 'python Samples/PhysicsSandbox3D/build.py' first.")
 
     shots_root = Path(args.shots_root).resolve()
-    for backend in args.backends:
-        rc = run_interactive_backend(
-            exe,
-            repo_root,
-            backend,
-            shots_root / f"interactive-shots-{backend}",
-            simulate_blocked=args.simulate_blocked,
-        )
-        if rc != 0:
-            return rc
+    with tempfile.TemporaryDirectory(prefix="cascaded_p6_beh_mon_") as beh_tmp:
+        beh_proj = prepare_behavior_monitor_project(exe, Path(beh_tmp))
+        for backend in args.backends:
+            shots_dir = shots_root / f"interactive-shots-{backend}"
+            rc = run_interactive_backend(
+                exe,
+                repo_root,
+                backend,
+                shots_dir,
+                simulate_blocked=args.simulate_blocked,
+            )
+            if rc != 0:
+                return rc
+            if not args.simulate_blocked:
+                rc2 = run_interactive_behavior_monitor_click(exe, repo_root, beh_proj, backend, shots_dir)
+                if rc2 != 0:
+                    return rc2
     print(f"PASS check_editor_launcher --interactive: verified real desktop loop on {args.backends}")
     return 0
 

@@ -293,6 +293,86 @@ int main()
 
 		CHECK(ParseExecCommandLine("scene.info", cmd, args, err));
 		CHECK(cmd == "scene.info" && args == "{}");
+
+		// Windows path backslashes inside double quotes must not be stripped
+		CHECK(ParseExecCommandLine("profiler.start path=\"C:\\Users\\test\\trace.capf\"", cmd, args, err));
+		CHECK(cmd == "profiler.start" && args.find("C:\\\\Users\\\\test\\\\trace.capf") != std::string::npos);
+	}
+
+	// 7. Review regression checks: ReadOnly mask blocks Mutating, meta.batch main-thread safety & non-object args,
+	//    timed-out native/managed calls do not execute ghost side effects, unpaired UTF-16 surrogates rejected.
+	{
+		auto reg = CreateCommandRegistry();
+		std::atomic<int> ghostNativeCalls{ 0 };
+		CommandSpec mutSpec;
+		mutSpec.name = "test.mutMain";
+		mutSpec.description = "Mutating main-thread command";
+		mutSpec.thread = ECommandThread::MainThread;
+		mutSpec.flags = static_cast<uint32_t>(ECommandFlags::Mutating);
+		mutSpec.ownerTag = "test";
+		CHECK(reg->RegisterCommand(mutSpec, [&](std::string const&) {
+			ghostNativeCalls.fetch_add(1);
+			return CommandResult::Ok("{\"ok\":true}");
+		}) != 0);
+
+		uint64_t mh = reg->RegisterManagedCommand(
+			"test.managedCmd",
+			"{\"description\":\"Managed test\"}",
+			static_cast<uint32_t>(ECommandFlags::ReadOnly),
+			"game:9");
+		CHECK(mh != 0);
+
+		// 7a. ReadOnly mask MUST block Mutating commands
+		reg->SetAllowedFlagsMask(static_cast<uint32_t>(ECommandFlags::ReadOnly));
+		CHECK(reg->ListCommandsJson("").find("test.mutMain") == std::string::npos);
+		auto forb = reg->Execute("test.mutMain", "{}", 1000, true);
+		CHECK(!forb.ok && forb.errorCode == "E_CMD_FORBIDDEN");
+		reg->SetAllowedFlagsMask(ECommandFlags::ReadOnly | ECommandFlags::Mutating | ECommandFlags::EditorOnly | ECommandFlags::DevOnly);
+
+		// 7b. meta.batch on main thread calling managed command returns E_CMD_MANAGED_REENTRANT immediately (no deadlock!)
+		auto t0 = std::chrono::steady_clock::now();
+		auto batchRes = reg->Execute(
+			"meta.batch",
+			"{\"calls\":[{\"name\":\"test.managedCmd\"}],\"timeoutMs\":2000}",
+			3000, true);
+		auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+			std::chrono::steady_clock::now() - t0).count();
+		CHECK(batchRes.ok && batchRes.resultJson.find("E_CMD_MANAGED_REENTRANT") != std::string::npos);
+		CHECK(elapsedMs < 500);
+
+		// 7c. meta.batch rejects non-object args (e.g., array [1,2,3])
+		auto badBatch = reg->Execute(
+			"meta.batch",
+			"{\"calls\":[{\"name\":\"meta.info\",\"args\":[1,2,3]}]}",
+			1000, true);
+		CHECK(!badBatch.ok && badBatch.errorCode == "E_CMD_INVALID_ARGS");
+
+		// 7d. Timed-out native MainThread call MUST NOT execute handler when pumped later
+		CommandResult nativeToRes;
+		std::thread bgNative([&]() {
+			nativeToRes = reg->Execute("test.mutMain", "{}", 80, false);
+		});
+		bgNative.join();
+		CHECK(!nativeToRes.ok && nativeToRes.errorCode == "E_CMD_TIMEOUT");
+		reg->PumpMainThread(16);
+		CHECK(ghostNativeCalls.load() == 0);
+
+		// 7e. Timed-out managed call exposes timedOut sentinel in PeekPendingManagedCallJson (immutable across double read)
+		CommandResult managedToRes;
+		std::thread bgManaged([&]() {
+			managedToRes = reg->Execute("test.managedCmd", "{}", 80, false);
+		});
+		bgManaged.join();
+		CHECK(!managedToRes.ok && managedToRes.errorCode == "E_CMD_TIMEOUT");
+		std::string peek1 = reg->PeekPendingManagedCallJson();
+		std::string peek2 = reg->PeekPendingManagedCallJson();
+		CHECK(peek1 == peek2 && peek1.find("\"timedOut\":true") != std::string::npos);
+
+		// 7f. Unpaired UTF-16 surrogates rejected by JSON parser
+		auto surrRes = reg->Execute("meta.describe", "{\"name\":\"\\uD800\"}", 1000, true);
+		CHECK(!surrRes.ok && surrRes.errorCode == "E_CMD_INVALID_ARGS");
+		auto lowSurrRes = reg->Execute("meta.describe", "{\"name\":\"\\uDC00\"}", 1000, true);
+		CHECK(!lowSurrRes.ok && lowSurrRes.errorCode == "E_CMD_INVALID_ARGS");
 	}
 
 	if (g_failures == 0)

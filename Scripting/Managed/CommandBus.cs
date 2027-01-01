@@ -78,6 +78,7 @@ namespace Scripting.Managed
             public ulong NativeHandle;
             public string Name = string.Empty;
             public string SchemaJson = "{}";
+            public EngineCommandParam[] Parameters;
             public uint Flags;
             public string OwnerTag = string.Empty;
             public Func<JsonElement, EngineCommandResult> Handler;
@@ -189,9 +190,10 @@ namespace Scripting.Managed
                     foreach (var entry in cmds)
                     {
                         if (s_liveCommands.ContainsKey(entry.Name)) continue;
+                        SyncCommandToNativeLocked(entry);
+                        if (s_nativeBus != null && entry.NativeHandle == 0) continue;
                         s_liveCommands[entry.Name] = entry;
                         s_liveCommandsByHandle[entry.LocalHandle] = entry;
-                        SyncCommandToNativeLocked(entry);
                     }
                 }
 
@@ -201,9 +203,10 @@ namespace Scripting.Managed
                     foreach (var entry in cvars)
                     {
                         if (s_liveCVars.ContainsKey(entry.Name)) continue;
+                        SyncCVarToNativeLocked(entry);
+                        if (s_nativeBus != null && entry.NativeHandle == 0) continue;
                         s_liveCVars[entry.Name] = entry;
                         s_liveCVarsByHandle[entry.LocalHandle] = entry;
-                        SyncCVarToNativeLocked(entry);
                     }
                 }
             }
@@ -246,6 +249,7 @@ namespace Scripting.Managed
                     LocalHandle = localHandle,
                     Name = name,
                     SchemaJson = schemaJson,
+                    Parameters = parameters,
                     Flags = (uint)flags,
                     OwnerTag = effectiveOwner,
                     Handler = handler,
@@ -263,9 +267,10 @@ namespace Scripting.Managed
                 }
 
                 if (s_liveCommands.ContainsKey(name)) return 0;
+                SyncCommandToNativeLocked(entry);
+                if (s_nativeBus != null && entry.NativeHandle == 0) return 0;
                 s_liveCommands[name] = entry;
                 s_liveCommandsByHandle[localHandle] = entry;
-                SyncCommandToNativeLocked(entry);
                 return localHandle;
             }
         }
@@ -312,9 +317,10 @@ namespace Scripting.Managed
                 }
 
                 if (s_liveCVars.ContainsKey(name)) return 0;
+                SyncCVarToNativeLocked(entry);
+                if (s_nativeBus != null && entry.NativeHandle == 0) return 0;
                 s_liveCVars[name] = entry;
                 s_liveCVarsByHandle[localHandle] = entry;
-                SyncCVarToNativeLocked(entry);
                 return localHandle;
             }
         }
@@ -345,6 +351,16 @@ namespace Scripting.Managed
                         catch (Exception) { }
                     }
                     return true;
+                }
+                foreach (var kv in s_stagedCommands)
+                {
+                    int idx = kv.Value.FindIndex(c => c.LocalHandle == handle);
+                    if (idx >= 0) { kv.Value.RemoveAt(idx); return true; }
+                }
+                foreach (var kv in s_stagedCVars)
+                {
+                    int idx = kv.Value.FindIndex(c => c.LocalHandle == handle);
+                    if (idx >= 0) { kv.Value.RemoveAt(idx); return true; }
                 }
                 return false;
             }
@@ -470,6 +486,7 @@ namespace Scripting.Managed
                 if (string.IsNullOrEmpty(payload)) break;
 
                 ulong callId = 0;
+                bool timedOut = false;
                 string cmdName = string.Empty;
                 string argsJson = "{}";
                 try
@@ -478,6 +495,8 @@ namespace Scripting.Managed
                     var root = doc.RootElement;
                     if (root.TryGetProperty("callId", out var idEl) && idEl.TryGetUInt64(out ulong parsedId))
                         callId = parsedId;
+                    if (root.TryGetProperty("timedOut", out var toEl) && toEl.ValueKind == JsonValueKind.True)
+                        timedOut = true;
                     if (root.TryGetProperty("name", out var nEl) && nEl.ValueKind == JsonValueKind.String)
                         cmdName = nEl.GetString() ?? string.Empty;
                     if (root.TryGetProperty("argsJson", out var aEl) && aEl.ValueKind == JsonValueKind.String)
@@ -494,6 +513,14 @@ namespace Scripting.Managed
                 }
 
                 if (callId == 0) break;
+
+                // Discard timed-out queued calls without executing side effects on the main thread.
+                if (timedOut)
+                {
+                    try { bus.CompleteCall(callId, false, "E_CMD_TIMEOUT", "Command timed out before dispatch"); }
+                    catch (Exception) { }
+                    continue;
+                }
 
                 ManagedCommandEntry entry;
                 lock (s_gate) s_liveCommands.TryGetValue(cmdName, out entry);
@@ -649,6 +676,32 @@ namespace Scripting.Managed
                 using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(argsJson) ? "{}" : argsJson);
                 if (doc.RootElement.ValueKind != JsonValueKind.Object)
                     return EngineCommandResult.Error("E_CMD_INVALID_ARGS", "Command arguments must be a JSON object");
+                if (entry.Parameters != null)
+                {
+                    for (int i = 0; i < entry.Parameters.Length; ++i)
+                    {
+                        var p = entry.Parameters[i];
+                        if (p == null || string.IsNullOrWhiteSpace(p.Name)) continue;
+                        if (!doc.RootElement.TryGetProperty(p.Name, out var val))
+                        {
+                            if (p.Required)
+                                return EngineCommandResult.Error("E_CMD_INVALID_ARGS", "Missing required parameter: " + p.Name);
+                            continue;
+                        }
+                        string pt = string.IsNullOrWhiteSpace(p.Type) ? "string" : p.Type.ToLowerInvariant();
+                        bool typeOk = pt switch
+                        {
+                            "bool" => val.ValueKind == JsonValueKind.True || val.ValueKind == JsonValueKind.False,
+                            "int64" => val.ValueKind == JsonValueKind.Number && val.TryGetInt64(out _),
+                            "double" => val.ValueKind == JsonValueKind.Number,
+                            "string" => val.ValueKind == JsonValueKind.String,
+                            "json" => true,
+                            _ => true,
+                        };
+                        if (!typeOk)
+                            return EngineCommandResult.Error("E_CMD_INVALID_ARGS", $"Parameter '{p.Name}' must be {pt}");
+                    }
+                }
                 var res = entry.Handler(doc.RootElement);
                 return res ?? EngineCommandResult.Success("{}");
             }
@@ -670,11 +723,13 @@ namespace Scripting.Managed
             sb.Append(",\"params\":[");
             if (parameters != null)
             {
+                int written = 0;
                 for (int i = 0; i < parameters.Length; ++i)
                 {
                     var p = parameters[i];
                     if (p == null || string.IsNullOrWhiteSpace(p.Name)) continue;
-                    if (i > 0) sb.Append(',');
+                    if (written > 0) sb.Append(',');
+                    ++written;
                     sb.Append("{\"name\":");
                     sb.Append(JsonSerializer.Serialize(p.Name));
                     sb.Append(",\"type\":");

@@ -141,6 +141,20 @@ internal static class EngineStatsMonitorTests
             doc.SetSingleSelection(s.Behaviors[0].EntityId);
             Check(doc.Selection == eSlow.Id, $"SetSingleSelection failed: expected {eSlow.Id}, got {doc.Selection}");
 
+            // Regression: >64 active behaviors must NOT drop the slowest hotspot, and huge floats must not overflow CSV
+            for (int i = 0; i < 80; ++i)
+            {
+                mon.RecordBehaviorTiming($"script.{i}", $"ent-{i}", $"Entity{i}", i == 79 ? 9.5 : 0.05, false);
+            }
+            mon.RecordSample(2, 0.1, 0.1, 30000000.0, 0.5, 1.0, 30000001.7, "disabled",
+                0, 0, 0, 0, 0, 0, false, 0, false, 80, 0, 80);
+            var s2 = mon.GetSelectedSample();
+            Check(s2 != null && s2.Behaviors[0].ScriptId == "script.79",
+                $"Expected 80th hotspot script.79 at rank #0, got {s2?.Behaviors[0].ScriptId}");
+            string csvHuge = mon.BuildSeriesCsv();
+            Check(!csvHuge.Contains('-') && csvHuge.Contains("30000000.00"),
+                $"Huge float overflowed BuildSeriesCsv: {csvHuge}");
+
             host.Shutdown();
             mon.Shutdown();
         }
