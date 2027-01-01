@@ -9,6 +9,7 @@ import { defineConfig } from 'vite';
 //
 // 第三个入口（editor-web-render-spike 1.2）：spike.html = 渲染原型页（全客户区单 WebView2
 // 控制器加载，scene 面板 canvas 显示原生读回帧）。build.py 的产物校验也同步要求它存在。
+// 第四个入口（ANIM-03 US4）：anim-graph.html = 只读动画自动分层拓扑页（零编辑、零坐标落盘）。
 export default defineConfig({
   base: './',
   build: {
@@ -19,6 +20,7 @@ export default defineConfig({
         index: 'index.html',
         assets: 'assets.html',
         spike: 'spike.html',
+        animGraph: 'anim-graph.html',
       },
     },
   },

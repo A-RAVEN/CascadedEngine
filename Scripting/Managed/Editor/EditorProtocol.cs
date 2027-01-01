@@ -7,6 +7,8 @@
 // 这里只用 BCL 的 System.Text.Json（D3：零 NuGet 服务依赖）。
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Text;
 using System.Text.Json;
 
 namespace Scripting.Managed.Editor
@@ -77,6 +79,9 @@ namespace Scripting.Managed.Editor
         internal string DetailPath = string.Empty;
         internal string SceneAction;
         internal string AssetAction, Generation, TypeId, Directory, LeafName, NewName, Gesture, Ticket;
+        /// <summary>`anim-inspect`（ANIM-03 US4）可选实体 id 与输出格式（json / mermaid，默认 json）。</summary>
+        internal string AnimEntityId = string.Empty;
+        internal string AnimFormat = "json";
         internal bool Force;
         internal int Sequence;
         internal readonly List<string> Paths = new();
@@ -195,6 +200,8 @@ namespace Scripting.Managed.Editor
             "get-object", "list-objects", "set-title", "set-size", "undo", "list-assets", "asset-details", "scene-asset-action", "asset-authoring",
             // editor-agent-control：命令集 7 → 10（PROTOCOL.md 2.3 / 2.8）。
             "ui-screenshot", "ui-action", "ui-query",
+            // ANIM-03 US4：只读动画拓扑/运行态审视（非对象作用域命令）。
+            "anim-inspect",
         };
 
         /// <summary>
@@ -759,6 +766,40 @@ namespace Scripting.Managed.Editor
                         return false;
                     }
                 }
+                else if (command == "anim-inspect")
+                {
+                    // ANIM-03 US4：只读动画拓扑自省（非对象作用域）；args 可省略。
+                    if (argsElement.TryGetProperty("entityId", out JsonElement animEntityEl) &&
+                        animEntityEl.ValueKind != JsonValueKind.Null)
+                    {
+                        if (animEntityEl.ValueKind != JsonValueKind.String)
+                        {
+                            errorCode = ErrorBadMessage;
+                            errorMessage = "anim-inspect 的 args.entityId 必须是字符串";
+                            return false;
+                        }
+                        parsed.AnimEntityId = animEntityEl.GetString() ?? string.Empty;
+                    }
+                    if (argsElement.TryGetProperty("format", out JsonElement animFormatEl) &&
+                        animFormatEl.ValueKind != JsonValueKind.Null)
+                    {
+                        if (animFormatEl.ValueKind != JsonValueKind.String)
+                        {
+                            errorCode = ErrorBadMessage;
+                            errorMessage = "anim-inspect 的 args.format 必须是字符串";
+                            return false;
+                        }
+                        string fmt = (animFormatEl.GetString() ?? "json").Trim().ToLowerInvariant();
+                        if (fmt.Length == 0) fmt = "json";
+                        if (fmt != "json" && fmt != "mermaid")
+                        {
+                            errorCode = ErrorInvalidArg;
+                            errorMessage = "anim-inspect 的 args.format 只认 json / mermaid，实际 " + fmt;
+                            return false;
+                        }
+                        parsed.AnimFormat = fmt;
+                    }
+                }
             }
             else if (command == "set-title" || command == "set-size" || command == "asset-details" || command == "scene-asset-action" || command == "asset-authoring" ||
                      command == "ui-screenshot" || command == "ui-action")
@@ -846,6 +887,39 @@ namespace Scripting.Managed.Editor
 
         internal static string BuildAuthoringResult(int requestId, object value) =>
             JsonSerializer.Serialize(new { type = "result", requestId, ok = true, value });
+
+        /// <summary>
+        /// `anim-inspect` 结果外壳（ANIM-03 US4）：value 直接内嵌 anim.inspect 返回的原始 JSON
+        ///（json 为拓扑+实时态快照对象，mermaid 为解码后即 stateDiagram-v2 的 JSON 字符串）。
+        /// </summary>
+        internal static string BuildAnimInspectResult(int requestId, bool ok, string resultJson,
+            string errorCode, string errorMessage)
+        {
+            if (!ok)
+                return BuildError(requestId, string.IsNullOrEmpty(errorCode) ? "E_CMD_FAILED" : errorCode,
+                    errorMessage ?? string.Empty);
+            string raw = string.IsNullOrWhiteSpace(resultJson) ? "null" : resultJson;
+            try
+            {
+                using JsonDocument document = JsonDocument.Parse(raw);
+                using var stream = new MemoryStream();
+                using (var writer = new Utf8JsonWriter(stream))
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("type", "result");
+                    writer.WriteNumber("requestId", requestId);
+                    writer.WriteBoolean("ok", true);
+                    writer.WritePropertyName("value");
+                    document.RootElement.WriteTo(writer);
+                    writer.WriteEndObject();
+                }
+                return Encoding.UTF8.GetString(stream.ToArray());
+            }
+            catch (JsonException)
+            {
+                return BuildError(requestId, "E_CMD_FAILED", "anim.inspect returned malformed JSON");
+            }
+        }
 
         internal static string BuildWelcome(IEnumerable<EditorObjectSnapshot> objects)
         {

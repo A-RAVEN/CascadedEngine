@@ -289,6 +289,8 @@ namespace Scripting.Managed.Editor
         private static ItemRect? s_menuWindowResetRect;
         private static ItemRect? s_menuWindowMonitorRect;
         private static readonly EngineStatsMonitor s_statsMonitor = new();
+        private static bool s_showAnimMonitor;
+        internal const string AnimMonitorWindow = "动画监视器##AnimMonitor";
         private static ItemRect? s_toolbarPlayRect;
         private static ItemRect? s_toolbarPauseRect;
         private static ItemRect? s_toolbarStepRect;
@@ -812,6 +814,7 @@ namespace Scripting.Managed.Editor
             s_profilerSelfTestStarted = false;
             s_profilerSelfTestStopped = false;
             s_inspectorFocused = false;
+            s_showAnimMonitor = false;
             s_statsMonitor.Shutdown();
             s_commandPaletteOpen = false;
             s_commandPaletteFilter = string.Empty;
@@ -1495,6 +1498,12 @@ namespace Scripting.Managed.Editor
                 {
                     s_statsMonitor.SetOpen(!s_statsMonitor.IsOpen);
                 }
+                bool clickAnimMonitor = s_imgui.MenuItem("动画监视器", s_showAnimMonitor, true);
+                if (clickAnimMonitor)
+                {
+                    s_showAnimMonitor = !s_showAnimMonitor;
+                    if (s_showAnimMonitor) s_imgui.FocusWindow(AnimMonitorWindow);
+                }
                 s_imgui.EndMenu();
             }
             s_imgui.EndMainMenuBar();
@@ -1862,6 +1871,130 @@ namespace Scripting.Managed.Editor
             s_statsMonitor.Draw(s_imgui, EnsureProfilerControl(), Document, SelectEntityFromMonitor);
         }
 
+        private static void OpenAnimTopologyUrl(string url)
+        {
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                Host.LogFromEditor("[动画监视器] 打开只读拓扑视图失败：" + ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// ANIM-03 US4：只读「动画监视器」面板（按需拉取快照，严格只读，零节点编辑/零落盘）：
+        /// 展示活跃状态与进度、最近转换日志、Montage 槽权重、层权重、Inertializer 衰减与拓扑体检告警，
+        /// 并提供 EditorWeb 只读 SVG 分层拓扑页（anim-graph.html）访问入口。
+        /// </summary>
+        private static void DrawAnimMonitorIfNeeded()
+        {
+            if (!s_showAnimMonitor || s_imgui == null) return;
+            if (!s_imgui.Begin(AnimMonitorWindow, 0))
+            {
+                s_imgui.End();
+                return;
+            }
+            Scripting.Managed.Commands.AnimInspectCommand.Register();
+            s_imgui.TextWrapped("只读动画监视器（按需拉取 AnimDebugRegistry 快照；零节点编辑、零坐标落盘、零撤销栈）");
+            s_imgui.Separator();
+            string port = EditorService.ListeningPort > 0
+                ? EditorService.ListeningPort.ToString(CultureInfo.InvariantCulture)
+                : (Environment.GetEnvironmentVariable("CASCADED_EDITOR_PORT") ?? "18390");
+            string topologyUrl = "http://localhost:" + port + "/anim-graph.html";
+            s_imgui.TextWrapped("只读拓扑视图入口: " + topologyUrl);
+            if (s_imgui.Button("打开只读拓扑视图##AnimOpenTopology"))
+                OpenAnimTopologyUrl(topologyUrl);
+            s_imgui.SameLine();
+            s_imgui.Button("刷新快照##AnimRefresh");
+            s_imgui.Separator();
+
+            string[] ids = AnimDebugRegistry.GetEntityIds();
+            if (ids.Length == 0)
+            {
+                s_imgui.TextWrapped("当前没有已注册的动画运行时（创建 AnimPipelineRuntime 后自动出现，首次查询按需构建快照）。");
+                s_imgui.End();
+                return;
+            }
+            for (int i = 0; i < ids.Length; ++i)
+            {
+                if (!AnimDebugRegistry.TryGetSnapshot(ids[i], out AnimDebugSnapshot snap) || snap == null)
+                {
+                    s_imgui.Text("实体 " + ids[i] + " 快照构建失败");
+                    continue;
+                }
+                s_imgui.SeparatorText("实体: " + snap.EntityId);
+                string stateLabel = string.IsNullOrEmpty(snap.MachineName)
+                    ? snap.CurrentStateName
+                    : (snap.MachineName + " / " + snap.CurrentStateName);
+                s_imgui.Text("活跃状态: " + stateLabel + " | 进度: " + snap.CurrentProgress.ToString("P0", CultureInfo.InvariantCulture));
+                s_imgui.ProgressBar(Math.Clamp(snap.CurrentProgress, 0f, 1f), snap.CurrentProgress.ToString("P0", CultureInfo.InvariantCulture));
+
+                if (snap.MontageSlots != null && snap.MontageSlots.Count > 0)
+                {
+                    var slot = snap.MontageSlots[0];
+                    if (slot != null && slot.Active)
+                    {
+                        s_imgui.TextWrapped("Montage: " + (slot.Montage ?? string.Empty) + " [" + (slot.Section ?? string.Empty) +
+                            "] 权重 " + slot.Weight.ToString("F2", CultureInfo.InvariantCulture) +
+                            " | 进度 " + slot.Progress.ToString("P0", CultureInfo.InvariantCulture));
+                        s_imgui.ProgressBar(Math.Clamp(slot.Weight, 0f, 1f), "权重 " + slot.Weight.ToString("F2", CultureInfo.InvariantCulture));
+                    }
+                    else
+                    {
+                        s_imgui.TextWrapped("Montage 槽空闲（权重 0，底座状态机接管）");
+                    }
+                }
+
+                if (snap.Inertializer != null)
+                {
+                    s_imgui.TextWrapped(snap.Inertializer.Active
+                        ? "Inertializer: 衰减中 剩余 " + snap.Inertializer.Remaining.ToString("F3", CultureInfo.InvariantCulture) +
+                          "s / " + snap.Inertializer.Duration.ToString("F3", CultureInfo.InvariantCulture) + "s"
+                        : "Inertializer: 空闲");
+                }
+
+                if (snap.Layers != null && snap.Layers.Count > 0)
+                {
+                    var layers = new StringBuilder();
+                    for (int k = 0; k < snap.Layers.Count; ++k)
+                    {
+                        var layer = snap.Layers[k];
+                        if (layer == null) continue;
+                        if (layers.Length > 0) layers.Append(" | ");
+                        layers.Append(layer.Name).Append('=').Append(layer.Weight.ToString("F2", CultureInfo.InvariantCulture));
+                    }
+                    s_imgui.TextWrapped("层权重: " + layers);
+                }
+
+                if (snap.RecentTransitions != null && snap.RecentTransitions.Count > 0)
+                {
+                    s_imgui.Text("最近转换日志:");
+                    int limit = Math.Min(snap.RecentTransitions.Count, 6);
+                    for (int k = 0; k < limit; ++k)
+                    {
+                        var rec = snap.RecentTransitions[k];
+                        if (rec == null) continue;
+                        s_imgui.TextWrapped("  #" + (k + 1).ToString(CultureInfo.InvariantCulture) + " " + rec.From + " -> " + rec.To +
+                            " @ " + rec.Time.ToString("F2", CultureInfo.InvariantCulture) + "s [" + rec.Condition + "]");
+                    }
+                }
+
+                if (snap.Warnings != null && snap.Warnings.Count > 0)
+                {
+                    s_imgui.Text("拓扑体检告警 (" + snap.Warnings.Count.ToString(CultureInfo.InvariantCulture) + "):");
+                    for (int k = 0; k < snap.Warnings.Count; ++k)
+                        s_imgui.TextWrapped("  ! " + snap.Warnings[k]);
+                }
+                else
+                {
+                    s_imgui.Text("拓扑体检: 通过（无不可达 / 死胡同状态）");
+                }
+            }
+            s_imgui.End();
+        }
+
         private static bool TrySetPanelVisible(string rawName, bool visible, out string canonical)
         {
             canonical = (rawName ?? string.Empty).Trim().ToLowerInvariant();
@@ -1912,6 +2045,13 @@ namespace Scripting.Managed.Editor
                     canonical = "monitor";
                     s_statsMonitor.SetOpen(visible);
                     return true;
+                case "anim_monitor":
+                case "animmonitor":
+                case "anim":
+                    canonical = "anim_monitor";
+                    s_showAnimMonitor = visible;
+                    if (visible) s_imgui?.FocusWindow(AnimMonitorWindow);
+                    return true;
                 default:
                     return false;
             }
@@ -1922,6 +2062,7 @@ namespace Scripting.Managed.Editor
             const string owner = "editor.shell";
             EngineCommands.UnregisterOwner(owner);
             s_statsMonitor.RegisterCommands(SelectEntityFromMonitor);
+            Scripting.Managed.Commands.AnimInspectCommand.Register();
 
             EngineCommands.Register(
                 "ui.panel.list",
@@ -1938,6 +2079,7 @@ namespace Scripting.Managed.Editor
                         new { name = "console", open = s_showConsole },
                         new { name = "command_palette", open = s_commandPaletteOpen },
                         new { name = "monitor", open = s_statsMonitor.IsOpen },
+                        new { name = "anim_monitor", open = s_showAnimMonitor },
                     },
                 }),
                 EngineCommandFlags.ReadOnly | EngineCommandFlags.EditorOnly,
@@ -1951,7 +2093,7 @@ namespace Scripting.Managed.Editor
                     Name = "name",
                     Type = "string",
                     Required = true,
-                    Description = "Panel name (sceneview|game|hierarchy|inspector|assets|console|command_palette|profiler).",
+                    Description = "Panel name (sceneview|game|hierarchy|inspector|assets|console|command_palette|profiler|anim_monitor).",
                 },
             };
 
@@ -2230,6 +2372,7 @@ namespace Scripting.Managed.Editor
             DrawPublishSettingsDialogIfNeeded(contentRoot);
             DrawCommandPaletteIfNeeded();
             DrawProfilerWindowIfNeeded();
+            DrawAnimMonitorIfNeeded();
             TickProfilerSelfTest();
             if (s_focusGameFrames > 0)
             {
