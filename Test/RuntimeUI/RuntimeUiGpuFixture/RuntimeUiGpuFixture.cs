@@ -38,11 +38,22 @@ public sealed class RuntimeUiGpuFixtureScript : IGameScript, IProjectRendering
         private static readonly VertexInputsDescriptor QuadLayout = new()
         {
             stride = 32,
+            perInstance = false,
             attributes = new[]
             {
                 new VertexAttribute { semanticName = "POSITION", format = VertexInputFormat.eR32G32_SFloat, offset = 0 },
                 new VertexAttribute { semanticName = "COLOR", format = VertexInputFormat.eR32G32B32A32_SFloat, offset = 8 },
-                new VertexAttribute { semanticName = "TEXCOORD", format = VertexInputFormat.eR32G32_SFloat, offset = 24 },
+                new VertexAttribute { semanticName = "TEXCOORD", format = VertexInputFormat.eR32G32_SFloat, offset = 24, sematicIndex = 0 },
+            },
+        };
+
+        private static readonly VertexInputsDescriptor QuadDrawIndexLayout = new()
+        {
+            stride = sizeof(uint),
+            perInstance = true,
+            attributes = new[]
+            {
+                new VertexAttribute { semanticName = "TEXCOORD", format = VertexInputFormat.eR32_UInt, offset = 0, sematicIndex = 1 },
             },
         };
 
@@ -61,10 +72,13 @@ public sealed class RuntimeUiGpuFixtureScript : IGameScript, IProjectRendering
         private RuntimeUiContext ui;
         private RuntimeUiDataModel model;
         private uint docId;
+        private uint stressDocId;
+        private RuntimeUiDataModel stressModel;
         private readonly RuntimeUiGpuRenderer renderer = new();
         private Gfx.GPUTexture offscreenTex;
         private Gfx.GPUBuffer quadVb;
         private Gfx.GPUBuffer quadIb;
+        private Gfx.GPUBuffer quadDrawIndex;
         private Gfx.GPUBuffer quadUniform;
         private uint offscreenW;
         private uint offscreenH;
@@ -157,18 +171,14 @@ public sealed class RuntimeUiGpuFixtureScript : IGameScript, IProjectRendering
 
             quadVb = frame.Device.CreateGPUBuffer(EBufferUsage.eVertexBuffer | EBufferUsage.eDataDst, 4u, 32u);
             quadIb = frame.Device.CreateGPUBuffer(EBufferUsage.eIndexBuffer | EBufferUsage.eDataDst, 6u, sizeof(uint));
+            quadDrawIndex = frame.Device.CreateGPUBuffer(EBufferUsage.eVertexBuffer | EBufferUsage.eDataDst, 1u, sizeof(uint));
             quadUniform = frame.Device.CreateGPUBuffer(EBufferUsage.eStructuredBuffer | EBufferUsage.eDataDst, 1u, CompositeUniform.Stride);
 
-            using var upload = Gfx.GPUGraph.Create();
-            upload.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(quadVb), MemoryMarshal.AsBytes(verts.AsSpan()).ToArray(), 0, true);
-            upload.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(quadIb), MemoryMarshal.AsBytes(indices.AsSpan()).ToArray(), 0, true);
-            upload.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(quadUniform), MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref u, 1)).ToArray(), 0, true);
-            var outcome = frame.Device.ExecuteGraphWithResult(upload);
-            if (outcome.status != Gfx.GraphStatus.Success || outcome.error != Gfx.GraphError.None)
-            {
-                frame.Diagnostic = $"RuntimeUiGpuFixture offscreen quad upload failed: {outcome.status}/{outcome.error}";
-                return false;
-            }
+            uint[] zeroIdx = { 0u };
+            frame.Graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(quadVb), MemoryMarshal.AsBytes(verts.AsSpan()), 0);
+            frame.Graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(quadIb), MemoryMarshal.AsBytes(indices.AsSpan()), 0);
+            frame.Graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(quadDrawIndex), MemoryMarshal.AsBytes(zeroIdx.AsSpan()), 0);
+            frame.Graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(quadUniform), MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref u, 1)), 0);
             return true;
         }
 
@@ -204,10 +214,11 @@ public sealed class RuntimeUiGpuFixtureScript : IGameScript, IProjectRendering
             var clear = AttachmentConfig.Clear(GraphicsClearValue.ClearColor(0.0f, 0.65f, 0.0f, 1.0f));
             var call = DrawCall.New()
                 .SetVertexBuffer("vertices", Gfx.BufferHandle.FromGPUBuffer(quadVb))
+                .SetVertexBuffer("drawIndices", Gfx.BufferHandle.FromGPUBuffer(quadDrawIndex))
                 .SetIndexBuffer(EIndexBufferType.e32, Gfx.BufferHandle.FromGPUBuffer(quadIb))
                 .ViewPort(0, 0, (int)frame.Width, (int)frame.Height)
                 .Scissor(0, 0, (int)frame.Width, (int)frame.Height)
-                .DrawIndexed(6u);
+                .DrawIndexed(6u, 1u, 0u, 0, 0u);
 
             frame.Graph.Rast(RenderPass.New(frame.Color, clear)
                 .SetPipelineState(states)
@@ -216,6 +227,7 @@ public sealed class RuntimeUiGpuFixtureScript : IGameScript, IProjectRendering
                     .SetShaderInfo(new ShaderInfo { path = RuntimeUiGpuRenderer.DefaultShaderPath })
                     .SetParam(RuntimeUiGpuRenderer.ParamBlockName, param)
                     .VertexStream("vertices", QuadLayout)
+                    .VertexStream("drawIndices", QuadDrawIndexLayout)
                     .DrawCall(call)));
             return true;
         }
@@ -237,14 +249,62 @@ public sealed class RuntimeUiGpuFixtureScript : IGameScript, IProjectRendering
                 // Hide document so DrawCmdCount == 0 to verify RenderToTarget(clearTransparent: true) clears stale pixels
                 ui.SetDocumentVisible(docId, false);
             }
+            else if (renderCount == 5)
+            {
+                // UI-PERF Frame 5 (warmup): build 220 dynamic tiles sharing the fallback texture + dynamic offset.
+                stressModel = ui.CreateDataModel("stress")
+                    .BindBool("shifted", false)
+                    .Seal();
+                var sb = new System.Text.StringBuilder(16384);
+                sb.Append("""
+                    <rml><head><style>
+                    body, div { display: block; }
+                    body { margin: 0; padding: 0; width: 100%; height: 100%; }
+                    .tile { position: absolute; width: 12px; height: 12px; background-color: #2299ff; }
+                    .tile.alt { background-color: #ff4422; }
+                    .tile.shifted { transform: translate(8px, 6px); }
+                    </style></head><body data-model="stress">
+                    """);
+                for (int i = 0; i < 220; ++i)
+                {
+                    int col = i % 20;
+                    int row = i / 20;
+                    int x = 4 + col * 15;
+                    int y = 4 + row * 16;
+                    string alt = (i % 2 == 1) ? " alt" : string.Empty;
+                    sb.Append($"<div class=\"tile{alt}\" data-class-shifted=\"shifted\" style=\"left:{x}px;top:{y}px;\"></div>");
+                }
+                sb.Append("</body></rml>");
+                stressDocId = ui.LoadDocumentFromMemory(sb.ToString(), showImmediately: true);
+            }
+            else if (renderCount == 6)
+            {
+                // UI-PERF Frame 6 (steady-state dynamic frame): mutate transforms of all 220 tiles in-place!
+                stressModel.SetBool("shifted", true);
+            }
             ui.Update(0.016);
 
-            if (renderCount <= 2)
+            if (renderCount <= 2 || renderCount >= 5)
             {
                 // Clear background to pure dark green (0, 166, 0, 255)
                 var clear = AttachmentConfig.Clear(GraphicsClearValue.ClearColor(0.0f, 0.65f, 0.0f, 1.0f));
                 frame.Graph.Rast(RenderPass.New(frame.Color, clear));
-                return renderer.RenderOverlay(frame, ui);
+                bool ok = renderer.RenderOverlay(frame, ui);
+                if (!ok) return false;
+                if (renderCount == 6)
+                {
+                    // Assert UI-PERF steady-state invariants directly on real production renderer metrics!
+                    if (renderer.LastExtraUploadSubmissions != 0)
+                        throw new InvalidOperationException($"UI-PERF FAIL: LastExtraUploadSubmissions={renderer.LastExtraUploadSubmissions}");
+                    if (renderer.LastShaderStructAllocations != 0)
+                        throw new InvalidOperationException($"UI-PERF FAIL: LastShaderStructAllocations={renderer.LastShaderStructAllocations}");
+                    if (renderer.LastDrawCallCount < 200)
+                        throw new InvalidOperationException($"UI-PERF FAIL: expected >=200 draw calls, got {renderer.LastDrawCallCount}");
+                    if (renderer.LastBatchCount > 4)
+                        throw new InvalidOperationException($"UI-PERF FAIL: expected batched <=4 DrawCallBatches for 220 single-texture tiles, got {renderer.LastBatchCount} (draws={renderer.LastDrawCallCount})");
+                    Console.WriteLine($"[UI-PERF] steady-state 220-widget frame: draws={renderer.LastDrawCallCount}, batches={renderer.LastBatchCount}, extraUploads={renderer.LastExtraUploadSubmissions}, shaderStructAllocs={renderer.LastShaderStructAllocations}");
+                }
+                return true;
             }
 
             // Frame 3 & Frame 4: exercise RenderToTarget offscreen rendering + empty-frame transparent clear
@@ -274,6 +334,8 @@ public sealed class RuntimeUiGpuFixtureScript : IGameScript, IProjectRendering
         {
             quadUniform?.Dispose();
             quadUniform = null;
+            quadDrawIndex?.Dispose();
+            quadDrawIndex = null;
             quadIb?.Dispose();
             quadIb = null;
             quadVb?.Dispose();

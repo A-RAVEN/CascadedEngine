@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Scripting.Generated.Bindings;
@@ -11,14 +10,17 @@ using Gfx = Scripting.Generated.Bindings.GraphicsBackend;
 namespace Cascaded.RuntimeUI;
 
 /// <summary>
-/// 图形后端无关的 RuntimeUI GPUGraph 叠层渲染器：
-/// 仅通过公开 ViewportFrame.Graph / Color / Device 契约上传增量几何与纹理，
-/// 录制预乘 Alpha 混合与逐 DrawCall 显式 Scissor 的叠层 RenderPass（自动兼容 Vulkan 与 D3D12）。
+/// 图形后端无关的 RuntimeUI GPUGraph 叠层渲染器（UI-PERF 合批与单图上传版）：
+/// 1. 将白图、增量几何 VB/IB、纹理与统一 UiDrawData 缓冲全部经 ReadOnlySpan&lt;byte&gt; 合并录制到当帧 frame.Graph（零额外同步 ExecuteGraphWithResult）；
+/// 2. 使用单一按需 2 倍扩容的 StructuredBuffer&lt;UiDrawData&gt; + 4B 逐实例顶点流 (TEXCOORD1 + firstInstance) 索引，稳态零逐 DrawCall GPUBuffer / byte[96] 分配；
+/// 3. 按 textureId 缓存复用 ShaderStruct（稳态每帧 CreateShaderStruct == 0），连续同纹理 DrawCall 合并至同一个 DrawCallBatch（逐 DrawCall 保留显式 Scissor 防 Vulkan sticky scissor）；
+/// 4. 将着色器参数块反射缓存绑定到渲染器实例生命周期与 shaderPath（避免逐帧 FindShaderRootStructData 与 LINQ）。
 /// </summary>
 public sealed class RuntimeUiGpuRenderer : IDisposable
 {
     public const string DefaultShaderPath = "Shaders/RuntimeUi";
     public const string ParamBlockName = "uiParams";
+    private const uint InitialUniformCapacity = 64;
 
     [StructLayout(LayoutKind.Explicit, Size = 96)]
     private struct UiDrawUniform
@@ -44,29 +46,45 @@ public sealed class RuntimeUiGpuRenderer : IDisposable
         }
     }
 
-    private sealed class CachedUniformBuffer : IDisposable
-    {
-        public Gfx.GPUBuffer Buffer;
-        public byte[] LastBytes;
-        public void Dispose() => Buffer?.Dispose();
-    }
-
     private readonly string shaderPath;
+    private readonly ShaderInfo shaderInfo;
     private readonly Dictionary<uint, CachedGeometry> geometries = new();
     private readonly Dictionary<uint, Gfx.GPUTexture> textures = new();
-    private readonly List<CachedUniformBuffer> uniformSlots = new();
+    private readonly Dictionary<uint, Gfx.ShaderStruct> cachedTextureStructs = new();
     private Gfx.GPUTexture whiteTexture;
+    private Gfx.GPUBuffer unifiedUniformBuffer;
+    private Gfx.GPUBuffer drawIndexBuffer;
+    private uint uniformCapacity;
+    private UiDrawUniform[] uniformScratch = Array.Empty<UiDrawUniform>();
+    private UiDrawUniform[] lastUploadedUniforms = Array.Empty<UiDrawUniform>();
+    private uint lastUploadedDrawCount;
+    private bool uniformBufferDirty = true;
+
+    private string cachedStructTypeName;
     private RuntimeUiContext boundContext;
     private bool disposed;
+
+    private static readonly byte[] WhitePixelRgba = { 255, 255, 255, 255 };
 
     private static readonly VertexInputsDescriptor UiVertexLayout = new()
     {
         stride = 32,
+        perInstance = false,
         attributes = new[]
         {
             new VertexAttribute { semanticName = "POSITION", format = VertexInputFormat.eR32G32_SFloat, offset = 0 },
             new VertexAttribute { semanticName = "COLOR", format = VertexInputFormat.eR32G32B32A32_SFloat, offset = 8 },
-            new VertexAttribute { semanticName = "TEXCOORD", format = VertexInputFormat.eR32G32_SFloat, offset = 24 },
+            new VertexAttribute { semanticName = "TEXCOORD", format = VertexInputFormat.eR32G32_SFloat, offset = 24, sematicIndex = 0 },
+        },
+    };
+
+    private static readonly VertexInputsDescriptor DrawIndexLayout = new()
+    {
+        stride = sizeof(uint),
+        perInstance = true,
+        attributes = new[]
+        {
+            new VertexAttribute { semanticName = "TEXCOORD", format = VertexInputFormat.eR32_UInt, offset = 0, sematicIndex = 1 },
         },
     };
 
@@ -85,27 +103,28 @@ public sealed class RuntimeUiGpuRenderer : IDisposable
     public RuntimeUiGpuRenderer(string shaderPath = DefaultShaderPath)
     {
         this.shaderPath = string.IsNullOrWhiteSpace(shaderPath) ? DefaultShaderPath : shaderPath;
+        this.shaderInfo = new ShaderInfo { path = this.shaderPath };
     }
 
     public int CachedGeometryCount => geometries.Count;
     public int CachedTextureCount => textures.Count;
+    public int CachedShaderStructCount => cachedTextureStructs.Count;
 
-    /// <summary>
-    /// 在 frame.Graph 末尾追加一层预乘 Alpha UI 叠层 Pass（保留既有 frame.Color 场景内容）。
-    /// 返回是否成功录制（若无可见绘制命令也返回 true）。
-    /// 注意：同一 RuntimeUiGpuRenderer 实例在单次 Render(ViewportFrame) 回调内仅支持录制一次 UI Pass。
-    /// </summary>
+    /// <summary>最近一帧实际提交的 UI DrawCall 数。</summary>
+    public int LastDrawCallCount { get; private set; }
+    /// <summary>最近一帧按连续同纹理合并后的 DrawCallBatch 数。</summary>
+    public int LastBatchCount { get; private set; }
+    /// <summary>最近一帧在 frame.Graph 之外额外同步提交的上传图数量（同帧合图上传路径下为 0）。</summary>
+    public int LastExtraUploadSubmissions { get; private set; }
+    /// <summary>最近一帧实际调用 Device.CreateShaderStruct 的次数（稳态动态帧下为 0）。</summary>
+    public int LastShaderStructAllocations { get; private set; }
+
     public unsafe bool RenderOverlay(ViewportFrame frame, RuntimeUiContext context)
     {
         ArgumentNullException.ThrowIfNull(frame);
         return RenderToTarget(frame, context, frame.Color, frame.Width, frame.Height, clearTransparent: false);
     }
 
-    /// <summary>
-    /// 将 UI 渲染至指定的颜色目标 <paramref name="targetColor"/>（支持项目离屏纹理后处理/投影合成）。
-    /// 当 <paramref name="clearTransparent"/> 为 true 时，先将目标清为透明黑 (0,0,0,0)（即使本帧无绘制命令也会清屏，避免残留旧帧像素）。
-    /// 注意：同一 RuntimeUiGpuRenderer 实例在单次 Render(ViewportFrame) 回调内仅支持录制一次 UI Pass。
-    /// </summary>
     public unsafe bool RenderToTarget(
         ViewportFrame frame,
         RuntimeUiContext context,
@@ -127,24 +146,21 @@ public sealed class RuntimeUiGpuRenderer : IDisposable
             boundContext = context;
         }
 
-        var root = frame.Device.FindShaderRootStructData(shaderPath);
-        if (root == null)
-        {
-            frame.Diagnostic = $"RuntimeUI shader '{shaderPath}' is not mounted.";
+        string structTypeName = ResolveStructTypeName(frame);
+        if (string.IsNullOrEmpty(structTypeName))
             return false;
-        }
-        var blockRef = root.m_SubStructReferences?.FirstOrDefault(r => r.m_Name == ParamBlockName) ?? default;
-        if (string.IsNullOrEmpty(blockRef.m_StructTypeName))
-        {
-            frame.Diagnostic = $"RuntimeUI shader '{shaderPath}' missing parameter block '{ParamBlockName}'.";
-            return false;
-        }
-        string structTypeName = blockRef.m_StructTypeName;
 
+        int extraUploadSubmissions = 0;
+        int shaderStructAllocations = 0;
+        int drawCallCount = 0;
+        int batchCount = 0;
         bool ok = true;
+
         bool rendered = context.TryRenderNative(nativeFrame =>
         {
-            // 1. Release retired native geometries & textures first.
+            var graph = frame.Graph;
+
+            // 1. Release retired native geometries & textures (and matching cached ShaderStructs).
             for (uint i = 0; i < nativeFrame.GeomReleaseCount; ++i)
             {
                 uint gid = nativeFrame.GeomReleases[i];
@@ -153,174 +169,146 @@ public sealed class RuntimeUiGpuRenderer : IDisposable
             for (uint i = 0; i < nativeFrame.TexReleaseCount; ++i)
             {
                 uint tid = nativeFrame.TexReleases[i];
+                if (cachedTextureStructs.Remove(tid, out var oldParam)) oldParam.Dispose();
                 if (textures.Remove(tid, out var oldT)) oldT.Dispose();
             }
 
-            // 2. Stage all new/dirty geometry, texture, white-fallback, and per-draw uniform uploads in one graph.
-            var newGeoms = new List<(uint Id, CachedGeometry Geom)>();
-            var newTexs = new List<(uint Id, Gfx.GPUTexture Tex)>();
-            Gfx.GPUTexture pendingWhite = null;
-            bool hasUploads = false;
-
-            using var upload = Gfx.GPUGraph.Create();
-            try
+            // 2. Stage all uploads directly into the current frame.Graph (zero extra synchronous ExecuteGraphWithResult).
+            if (whiteTexture == null)
             {
-                if (whiteTexture == null)
+                var wt = frame.Device.CreateGPUTexture(new Gfx.GPUTextureDescriptor
                 {
-                    pendingWhite = frame.Device.CreateGPUTexture(new Gfx.GPUTextureDescriptor
-                    {
-                        format = ETextureFormat.E_R8G8B8A8_UNORM,
-                        textureType = ETextureType.e2D,
-                        width = 1,
-                        height = 1,
-                        layers = 1,
-                        mipLevels = 1,
-                        samples = EMultiSampleCount.e1,
-                    }, ETextureAccessType.eTransferDst | ETextureAccessType.eSampled);
-                    var whiteHandle = Gfx.ImageHandle.FromGPUTexture(pendingWhite);
-                    upload.ScheduleData(whiteHandle, new byte[] { 255, 255, 255, 255 }, 0, true);
-                    upload.Finalize(whiteHandle, ETextureAccessType.eSampled);
-                    hasUploads = true;
-                }
-
-                for (uint i = 0; i < nativeFrame.GeomUploadCount; ++i)
-                {
-                    var g = nativeFrame.GeomUploads[i];
-                    if (g.VertexCount == 0 || g.IndexCount == 0 || g.Vertices == null || g.Indices == null)
-                        continue;
-
-                    int vBytesLen = checked((int)(g.VertexCount * 32u));
-                    int iBytesLen = checked((int)(g.IndexCount * sizeof(uint)));
-                    byte[] vBytes = new byte[vBytesLen];
-                    byte[] iBytes = new byte[iBytesLen];
-                    new ReadOnlySpan<byte>(g.Vertices, vBytesLen).CopyTo(vBytes);
-                    new ReadOnlySpan<byte>(g.Indices, iBytesLen).CopyTo(iBytes);
-
-                    var vb = frame.Device.CreateGPUBuffer(EBufferUsage.eVertexBuffer | EBufferUsage.eDataDst, g.VertexCount, 32u);
-                    var ib = frame.Device.CreateGPUBuffer(EBufferUsage.eIndexBuffer | EBufferUsage.eDataDst, g.IndexCount, sizeof(uint));
-                    upload.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(vb), vBytes, 0, true);
-                    upload.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(ib), iBytes, 0, true);
-                    newGeoms.Add((g.GeometryId, new CachedGeometry { VertexBuffer = vb, IndexBuffer = ib, IndexCount = g.IndexCount }));
-                    hasUploads = true;
-                }
-
-                for (uint i = 0; i < nativeFrame.TexUploadCount; ++i)
-                {
-                    var t = nativeFrame.TexUploads[i];
-                    if (t.Width == 0 || t.Height == 0 || t.Rgba8Premul == null) continue;
-                    int byteLen = checked((int)(t.Width * t.Height * 4u));
-                    byte[] pixels = new byte[byteLen];
-                    new ReadOnlySpan<byte>(t.Rgba8Premul, byteLen).CopyTo(pixels);
-
-                    var tex = frame.Device.CreateGPUTexture(new Gfx.GPUTextureDescriptor
-                    {
-                        format = ETextureFormat.E_R8G8B8A8_UNORM,
-                        textureType = ETextureType.e2D,
-                        width = t.Width,
-                        height = t.Height,
-                        layers = 1,
-                        mipLevels = 1,
-                        samples = EMultiSampleCount.e1,
-                    }, ETextureAccessType.eTransferDst | ETextureAccessType.eSampled);
-                    var imgHandle = Gfx.ImageHandle.FromGPUTexture(tex);
-                    upload.ScheduleData(imgHandle, pixels, 0, true);
-                    upload.Finalize(imgHandle, ETextureAccessType.eSampled);
-                    newTexs.Add((t.TextureId, tex));
-                    hasUploads = true;
-                }
-
-                // Stage per-draw uniforms (reusing buffers across frames, only uploading changed slots).
-                uint drawCount = nativeFrame.DrawCmdCount;
-                float invW = 1.0f / targetWidth;
-                float invH = 1.0f / targetHeight;
-                var uniformWrites = new List<(CachedUniformBuffer Slot, byte[] Bytes)>();
-
-                for (uint i = 0; i < drawCount; ++i)
-                {
-                    var cmd = nativeFrame.DrawCmds[i];
-                    UiDrawUniform u = default;
-                    u.ScreenInvAndTranslate = new Vector4(invW, invH, cmd.TranslateX, cmd.TranslateY);
-                    u.Flags = new Vector4(cmd.HasTransform != 0 ? 1.0f : 0.0f, 0f, 0f, 0f);
-                    if (cmd.HasTransform != 0)
-                    {
-                        u.Col0 = new Vector4(cmd.Transform[0], cmd.Transform[1], cmd.Transform[2], cmd.Transform[3]);
-                        u.Col1 = new Vector4(cmd.Transform[4], cmd.Transform[5], cmd.Transform[6], cmd.Transform[7]);
-                        u.Col2 = new Vector4(cmd.Transform[8], cmd.Transform[9], cmd.Transform[10], cmd.Transform[11]);
-                        u.Col3 = new Vector4(cmd.Transform[12], cmd.Transform[13], cmd.Transform[14], cmd.Transform[15]);
-                    }
-                    else
-                    {
-                        u.Col0 = new Vector4(1, 0, 0, 0);
-                        u.Col1 = new Vector4(0, 1, 0, 0);
-                        u.Col2 = new Vector4(0, 0, 1, 0);
-                        u.Col3 = new Vector4(0, 0, 0, 1);
-                    }
-
-                    byte[] bytes = MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref u, 1)).ToArray();
-                    while (uniformSlots.Count <= (int)i)
-                    {
-                        var buf = frame.Device.CreateGPUBuffer(EBufferUsage.eStructuredBuffer | EBufferUsage.eDataDst, 1, UiDrawUniform.Stride);
-                        uniformSlots.Add(new CachedUniformBuffer { Buffer = buf });
-                    }
-                    var slot = uniformSlots[(int)i];
-                    if (slot.LastBytes == null || !bytes.AsSpan().SequenceEqual(slot.LastBytes))
-                    {
-                        upload.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(slot.Buffer), bytes, 0, true);
-                        uniformWrites.Add((slot, bytes));
-                        hasUploads = true;
-                    }
-                }
-
-                if (hasUploads)
-                {
-                    var outcome = frame.Device.ExecuteGraphWithResult(upload);
-                    if (outcome.status != Gfx.GraphStatus.Success || outcome.error != Gfx.GraphError.None || outcome.submissions == 0)
-                    {
-                        frame.Diagnostic = $"RuntimeUI upload failed: {outcome.status}/{outcome.error}";
-                        ok = false;
-                        return;
-                    }
-                    if (pendingWhite != null)
-                    {
-                        whiteTexture = pendingWhite;
-                        pendingWhite = null;
-                    }
-                    foreach (var (id, geom) in newGeoms)
-                    {
-                        if (geometries.TryGetValue(id, out var prev)) prev.Dispose();
-                        geometries[id] = geom;
-                    }
-                    newGeoms.Clear();
-                    foreach (var (id, tex) in newTexs)
-                    {
-                        if (textures.TryGetValue(id, out var prev)) prev.Dispose();
-                        textures[id] = tex;
-                    }
-                    newTexs.Clear();
-                    foreach (var (slot, bytes) in uniformWrites)
-                        slot.LastBytes = bytes;
-                }
-            }
-            finally
-            {
-                pendingWhite?.Dispose();
-                foreach (var (_, g) in newGeoms) g.Dispose();
-                foreach (var (_, t) in newTexs) t.Dispose();
+                    format = ETextureFormat.E_R8G8B8A8_UNORM,
+                    textureType = ETextureType.e2D,
+                    width = 1,
+                    height = 1,
+                    layers = 1,
+                    mipLevels = 1,
+                    samples = EMultiSampleCount.e1,
+                }, ETextureAccessType.eTransferDst | ETextureAccessType.eSampled);
+                var whiteHandle = Gfx.ImageHandle.FromGPUTexture(wt);
+                graph.ScheduleData(whiteHandle, WhitePixelRgba.AsSpan(), 0);
+                graph.Finalize(whiteHandle, ETextureAccessType.eSampled);
+                whiteTexture = wt;
             }
 
-            if (nativeFrame.DrawCmdCount == 0)
+            for (uint i = 0; i < nativeFrame.GeomUploadCount; ++i)
+            {
+                var g = nativeFrame.GeomUploads[i];
+                if (g.VertexCount == 0 || g.IndexCount == 0 || g.Vertices == null || g.Indices == null)
+                    continue;
+
+                int vBytesLen = checked((int)(g.VertexCount * 32u));
+                int iBytesLen = checked((int)(g.IndexCount * sizeof(uint)));
+                var vb = frame.Device.CreateGPUBuffer(EBufferUsage.eVertexBuffer | EBufferUsage.eDataDst, g.VertexCount, 32u);
+                var ib = frame.Device.CreateGPUBuffer(EBufferUsage.eIndexBuffer | EBufferUsage.eDataDst, g.IndexCount, sizeof(uint));
+                graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(vb), new ReadOnlySpan<byte>(g.Vertices, vBytesLen), 0);
+                graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(ib), new ReadOnlySpan<byte>(g.Indices, iBytesLen), 0);
+
+                if (geometries.TryGetValue(g.GeometryId, out var prevG)) prevG.Dispose();
+                geometries[g.GeometryId] = new CachedGeometry { VertexBuffer = vb, IndexBuffer = ib, IndexCount = g.IndexCount };
+            }
+
+            for (uint i = 0; i < nativeFrame.TexUploadCount; ++i)
+            {
+                var t = nativeFrame.TexUploads[i];
+                if (t.Width == 0 || t.Height == 0 || t.Rgba8Premul == null) continue;
+                int byteLen = checked((int)(t.Width * t.Height * 4u));
+                var tex = frame.Device.CreateGPUTexture(new Gfx.GPUTextureDescriptor
+                {
+                    format = ETextureFormat.E_R8G8B8A8_UNORM,
+                    textureType = ETextureType.e2D,
+                    width = t.Width,
+                    height = t.Height,
+                    layers = 1,
+                    mipLevels = 1,
+                    samples = EMultiSampleCount.e1,
+                }, ETextureAccessType.eTransferDst | ETextureAccessType.eSampled);
+                var imgHandle = Gfx.ImageHandle.FromGPUTexture(tex);
+                graph.ScheduleData(imgHandle, new ReadOnlySpan<byte>(t.Rgba8Premul, byteLen), 0);
+                graph.Finalize(imgHandle, ETextureAccessType.eSampled);
+
+                if (cachedTextureStructs.Remove(t.TextureId, out var prevParam)) prevParam.Dispose();
+                if (textures.TryGetValue(t.TextureId, out var prevT)) prevT.Dispose();
+                textures[t.TextureId] = tex;
+            }
+
+            uint drawCount = nativeFrame.DrawCmdCount;
+            if (drawCount == 0)
             {
                 if (clearTransparent)
                 {
                     var clearPass = RenderPass.New(
                         targetColor,
                         AttachmentConfig.Clear(GraphicsClearValue.ClearColor(0.0f, 0.0f, 0.0f, 0.0f)));
-                    frame.Graph.Rast(clearPass);
+                    graph.Rast(clearPass);
                 }
                 return;
             }
 
-            // 3. Record premultiplied-alpha UI RenderPass targeting targetColor.
+            // 3. Ensure unified StructuredBuffer<UiDrawData> and static sequential per-instance draw index buffer capacity.
+            if (unifiedUniformBuffer == null || drawCount > uniformCapacity)
+            {
+                uint nextCap = Math.Max(InitialUniformCapacity, uniformCapacity == 0 ? InitialUniformCapacity : uniformCapacity);
+                while (nextCap < drawCount) nextCap *= 2u;
+
+                InvalidateTextureStructs();
+                unifiedUniformBuffer?.Dispose();
+                drawIndexBuffer?.Dispose();
+
+                unifiedUniformBuffer = frame.Device.CreateGPUBuffer(
+                    EBufferUsage.eStructuredBuffer | EBufferUsage.eDataDst, nextCap, UiDrawUniform.Stride);
+                drawIndexBuffer = frame.Device.CreateGPUBuffer(
+                    EBufferUsage.eVertexBuffer | EBufferUsage.eDataDst, nextCap, sizeof(uint));
+
+                uint[] seqIndices = new uint[nextCap];
+                for (uint idx = 0; idx < nextCap; ++idx) seqIndices[idx] = idx;
+                graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(drawIndexBuffer), MemoryMarshal.AsBytes(seqIndices.AsSpan()), 0);
+
+                uniformCapacity = nextCap;
+                uniformScratch = new UiDrawUniform[nextCap];
+                lastUploadedUniforms = new UiDrawUniform[nextCap];
+                lastUploadedDrawCount = 0;
+                uniformBufferDirty = true;
+            }
+
+            float invW = 1.0f / targetWidth;
+            float invH = 1.0f / targetHeight;
+            for (uint i = 0; i < drawCount; ++i)
+            {
+                var cmd = nativeFrame.DrawCmds[i];
+                ref UiDrawUniform u = ref uniformScratch[i];
+                u.ScreenInvAndTranslate = new Vector4(invW, invH, cmd.TranslateX, cmd.TranslateY);
+                u.Flags = new Vector4(cmd.HasTransform != 0 ? 1.0f : 0.0f, 0f, 0f, 0f);
+                if (cmd.HasTransform != 0)
+                {
+                    u.Col0 = new Vector4(cmd.Transform[0], cmd.Transform[1], cmd.Transform[2], cmd.Transform[3]);
+                    u.Col1 = new Vector4(cmd.Transform[4], cmd.Transform[5], cmd.Transform[6], cmd.Transform[7]);
+                    u.Col2 = new Vector4(cmd.Transform[8], cmd.Transform[9], cmd.Transform[10], cmd.Transform[11]);
+                    u.Col3 = new Vector4(cmd.Transform[12], cmd.Transform[13], cmd.Transform[14], cmd.Transform[15]);
+                }
+                else
+                {
+                    u.Col0 = new Vector4(1, 0, 0, 0);
+                    u.Col1 = new Vector4(0, 1, 0, 0);
+                    u.Col2 = new Vector4(0, 0, 1, 0);
+                    u.Col3 = new Vector4(0, 0, 0, 1);
+                }
+            }
+
+            int byteCount = checked((int)(drawCount * UiDrawUniform.Stride));
+            ReadOnlySpan<byte> curBytes = MemoryMarshal.AsBytes(uniformScratch.AsSpan(0, (int)drawCount));
+            bool changed = uniformBufferDirty || drawCount != lastUploadedDrawCount ||
+                !curBytes.SequenceEqual(MemoryMarshal.AsBytes(lastUploadedUniforms.AsSpan(0, (int)drawCount)));
+            if (changed)
+            {
+                graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(unifiedUniformBuffer), curBytes, 0);
+                uniformScratch.AsSpan(0, (int)drawCount).CopyTo(lastUploadedUniforms.AsSpan(0, (int)drawCount));
+                lastUploadedDrawCount = drawCount;
+                uniformBufferDirty = false;
+            }
+
+            // 4. Record premultiplied-alpha UI RenderPass with contiguous texture-keyed DrawCallBatch merging.
             var uiStates = ScriptRenderGraph.CreatePipelineStates();
             uiStates.depthStencilStates.depthTestEnable = false;
             uiStates.depthStencilStates.depthWriteEnable = false;
@@ -341,68 +329,130 @@ public sealed class RuntimeUiGpuRenderer : IDisposable
             var pass = RenderPass.New(targetColor, colorConfig)
                 .SetPipelineState(uiStates);
 
-            var structs = new List<Gfx.ShaderStruct>((int)nativeFrame.DrawCmdCount);
             int vpW = (int)targetWidth;
             int vpH = (int)targetHeight;
-            try
+            var drawIndexHandle = Gfx.BufferHandle.FromGPUBuffer(drawIndexBuffer);
+            var uniformHandle = Gfx.BufferHandle.FromGPUBuffer(unifiedUniformBuffer);
+
+            DrawCallBatch activeBatch = null;
+            uint activeTexKey = uint.MaxValue;
+
+            for (uint i = 0; i < drawCount; ++i)
             {
-                for (uint i = 0; i < nativeFrame.DrawCmdCount; ++i)
+                var cmd = nativeFrame.DrawCmds[i];
+                if (!geometries.TryGetValue(cmd.GeometryId, out var geom) || geom.IndexCount == 0)
+                    continue;
+
+                // ALWAYS set explicit scissor on EVERY DrawCall to prevent Vulkan sticky scissor state.
+                int sx = cmd.ScissorEnabled != 0 ? Math.Clamp(cmd.ScissorX, 0, vpW) : 0;
+                int sy = cmd.ScissorEnabled != 0 ? Math.Clamp(cmd.ScissorY, 0, vpH) : 0;
+                int sw = cmd.ScissorEnabled != 0 ? Math.Clamp(cmd.ScissorW, 0, vpW - sx) : vpW;
+                int sh = cmd.ScissorEnabled != 0 ? Math.Clamp(cmd.ScissorH, 0, vpH - sy) : vpH;
+                if (sw <= 0 || sh <= 0) continue;
+
+                uint texKey = (cmd.TextureId != 0 && textures.ContainsKey(cmd.TextureId)) ? cmd.TextureId : 0u;
+                if (activeBatch == null || texKey != activeTexKey)
                 {
-                    var cmd = nativeFrame.DrawCmds[i];
-                    if (!geometries.TryGetValue(cmd.GeometryId, out var geom) || geom.IndexCount == 0)
-                        continue;
+                    if (activeBatch != null)
+                        pass.Batch(activeBatch);
 
-                    var tex = (cmd.TextureId != 0 && textures.TryGetValue(cmd.TextureId, out var foundTex))
-                        ? foundTex
-                        : whiteTexture;
+                    if (!cachedTextureStructs.TryGetValue(texKey, out var param))
+                    {
+                        var tex = texKey != 0u ? textures[texKey] : whiteTexture;
+                        param = frame.Device.CreateShaderStruct(structTypeName);
+                        param.SetBuffer("drawData", uniformHandle, 0);
+                        param.SetImage("uiTex", tex, 0u);
+                        param.SetSampler("uiSamp", UiSampler, 0u);
+                        cachedTextureStructs[texKey] = param;
+                        ++shaderStructAllocations;
+                    }
 
-                    // ALWAYS set explicit scissor on EVERY DrawCall to prevent Vulkan sticky scissor state.
-                    int sx = cmd.ScissorEnabled != 0 ? Math.Clamp(cmd.ScissorX, 0, vpW) : 0;
-                    int sy = cmd.ScissorEnabled != 0 ? Math.Clamp(cmd.ScissorY, 0, vpH) : 0;
-                    int sw = cmd.ScissorEnabled != 0 ? Math.Clamp(cmd.ScissorW, 0, vpW - sx) : vpW;
-                    int sh = cmd.ScissorEnabled != 0 ? Math.Clamp(cmd.ScissorH, 0, vpH - sy) : vpH;
-                    if (sw <= 0 || sh <= 0) continue;
-
-                    var param = frame.Device.CreateShaderStruct(structTypeName);
-                    structs.Add(param);
-                    param.SetBuffer("drawData", Gfx.BufferHandle.FromGPUBuffer(uniformSlots[(int)i].Buffer), 0);
-                    param.SetImage("uiTex", tex, 0u);
-                    param.SetSampler("uiSamp", UiSampler, 0u);
-
-                    var call = DrawCall.New()
-                        .SetVertexBuffer("vertices", Gfx.BufferHandle.FromGPUBuffer(geom.VertexBuffer))
-                        .SetIndexBuffer(EIndexBufferType.e32, Gfx.BufferHandle.FromGPUBuffer(geom.IndexBuffer))
-                        .ViewPort(0, 0, vpW, vpH)
-                        .Scissor(sx, sy, sw, sh)
-                        .DrawIndexed(geom.IndexCount);
-
-                    pass.Batch(DrawCallBatch.New()
+                    activeBatch = DrawCallBatch.New()
                         .SetPipelineState(uiStates)
-                        .SetShaderInfo(new ShaderInfo { path = shaderPath })
+                        .SetShaderInfo(shaderInfo)
                         .SetParam(ParamBlockName, param)
                         .VertexStream("vertices", UiVertexLayout)
-                        .DrawCall(call));
+                        .VertexStream("drawIndices", DrawIndexLayout);
+                    activeTexKey = texKey;
+                    ++batchCount;
                 }
 
-                frame.Graph.Rast(pass);
+                var call = DrawCall.New()
+                    .SetVertexBuffer("vertices", Gfx.BufferHandle.FromGPUBuffer(geom.VertexBuffer))
+                    .SetVertexBuffer("drawIndices", drawIndexHandle)
+                    .SetIndexBuffer(EIndexBufferType.e32, Gfx.BufferHandle.FromGPUBuffer(geom.IndexBuffer))
+                    .ViewPort(0, 0, vpW, vpH)
+                    .Scissor(sx, sy, sw, sh)
+                    .DrawIndexed(geom.IndexCount, 1u, 0u, 0, i);
+
+                activeBatch.DrawCall(call);
+                ++drawCallCount;
             }
-            finally
-            {
-                foreach (var s in structs) s.Dispose();
-            }
+
+            if (activeBatch != null)
+                pass.Batch(activeBatch);
+
+            graph.Rast(pass);
         });
 
+        LastDrawCallCount = drawCallCount;
+        LastBatchCount = batchCount;
+        LastExtraUploadSubmissions = extraUploadSubmissions;
+        LastShaderStructAllocations = shaderStructAllocations;
         return rendered && ok;
+    }
+
+    private string ResolveStructTypeName(ViewportFrame frame)
+    {
+        if (!string.IsNullOrEmpty(cachedStructTypeName))
+            return cachedStructTypeName;
+
+        var root = frame.Device.FindShaderRootStructData(shaderPath);
+        if (root == null)
+        {
+            frame.Diagnostic = $"RuntimeUI shader '{shaderPath}' is not mounted.";
+            return null;
+        }
+        var subs = root.m_SubStructReferences;
+        if (subs != null)
+        {
+            for (int i = 0; i < subs.Length; ++i)
+            {
+                if (string.Equals(subs[i].m_Name, ParamBlockName, StringComparison.Ordinal) &&
+                    !string.IsNullOrEmpty(subs[i].m_StructTypeName))
+                {
+                    cachedStructTypeName = subs[i].m_StructTypeName;
+                    return cachedStructTypeName;
+                }
+            }
+        }
+        frame.Diagnostic = $"RuntimeUI shader '{shaderPath}' missing parameter block '{ParamBlockName}'.";
+        return null;
+    }
+
+    private void InvalidateTextureStructs()
+    {
+        foreach (var s in cachedTextureStructs.Values) s.Dispose();
+        cachedTextureStructs.Clear();
     }
 
     public void ResetSessionCache()
     {
+        InvalidateTextureStructs();
         foreach (var g in geometries.Values) g.Dispose();
         geometries.Clear();
         foreach (var t in textures.Values) t.Dispose();
         textures.Clear();
-        foreach (var u in uniformSlots) u.Dispose();
-        uniformSlots.Clear();
+        unifiedUniformBuffer?.Dispose();
+        unifiedUniformBuffer = null;
+        drawIndexBuffer?.Dispose();
+        drawIndexBuffer = null;
+        uniformCapacity = 0;
+        uniformScratch = Array.Empty<UiDrawUniform>();
+        lastUploadedUniforms = Array.Empty<UiDrawUniform>();
+        lastUploadedDrawCount = 0;
+        uniformBufferDirty = true;
+        cachedStructTypeName = null;
     }
 
     public void Dispose()

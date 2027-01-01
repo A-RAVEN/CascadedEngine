@@ -24,6 +24,7 @@ struct VertexInput
     float2 position : POSITION;
     float4 color : COLOR;
     float2 uv : TEXCOORD0;
+    uint drawIndex : TEXCOORD1;
 };
 
 struct UiVertex
@@ -36,7 +37,7 @@ struct UiVertex
 [shader("vertex")]
 UiVertex vert(VertexInput v)
 {
-    UiDrawData d = uiParams.drawData[0];
+    UiDrawData d = uiParams.drawData[v.drawIndex];
     float2 p = v.position + d.screenInvAndTranslate.zw;
     float4 tp = float4(p.x, p.y, 0.0, 1.0);
     if (d.flags.x > 0.5)

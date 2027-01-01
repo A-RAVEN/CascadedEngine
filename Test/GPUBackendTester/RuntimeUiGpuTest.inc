@@ -99,6 +99,21 @@ void TestRuntimeUiGpu(TestContext& ctx)
 	checkRgba(f4, 145, 120, 0, 20, 145, 190, 0, 20, "empty_clear_button_green");
 	checkRgba(f4, 280, 200, 0, 20, 145, 190, 0, 20, "empty_clear_bottom_right_green");
 
-	CA_LOG("TestRuntimeUiGpu PASSED ({}): overlay, premul-alpha, scissor+post-scissor recovery, CJK glyphs ({} px), click state transition, RenderToTarget offscreen & empty-frame clear OK",
+	// Frame 5 (UI-PERF warmup): 220 tiles rendered at (4 + col*15, 4 + row*16), size 12x12; even=blue (#2299ff), odd=orange-red (#ff4422)
+	auto f5 = captureFrame(5, "batch220_warmup");
+	checkRgba(f5, 8, 8, 20, 50, 135, 175, 225, 255, "batch220_tile0_blue");
+	checkRgba(f5, 23, 8, 225, 255, 50, 85, 20, 50, "batch220_tile1_red");
+	// Tile 219 -> col=19, row=10 -> x=4+285=289..301, y=4+160=164..176 (odd -> red)
+	checkRgba(f5, 294, 170, 225, 255, 50, 85, 20, 50, "batch220_tile219_red");
+
+	// Frame 6 (UI-PERF steady-state dynamic): all 220 tiles shifted by (+8, +6) via transform; asserts draws>=200, batches<=4, extraUploads==0, shaderStructAllocs==0
+	auto f6 = captureFrame(6, "batch220_shifted");
+	// Old tile 0 top-left (6, 6) is now background green; shifted tile 0 is at (12..24, 10..22) -> check (16, 14) blue!
+	checkRgba(f6, 6, 6, 0, 20, 145, 190, 0, 20, "batch220_shifted_old_tile0_green");
+	checkRgba(f6, 16, 14, 20, 50, 135, 175, 225, 255, "batch220_shifted_tile0_blue");
+	// Shifted tile 219 is at (297..309, 170..182) -> check (302, 176) red!
+	checkRgba(f6, 302, 176, 225, 255, 50, 85, 20, 50, "batch220_shifted_tile219_red");
+
+	CA_LOG("TestRuntimeUiGpu PASSED ({}): overlay, premul-alpha, scissor+post-scissor recovery, CJK glyphs ({} px), click state transition, RenderToTarget offscreen & empty-frame clear, and 220-widget UI-PERF batching OK",
 		ctx.backendName.c_str(), glyphBrightPixels);
 }
