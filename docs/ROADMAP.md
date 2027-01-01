@@ -782,14 +782,38 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | P6 | [`2027-01-01-add-editor-engine-stats-monitor`](../openspec/changes/archive/2027-01-01-add-editor-engine-stats-monitor/evidence/verification.md) | 已归档（2027-01-01） | 零外部浏览器弹窗、零耦合 `CascadedPlayer` 的编辑器内原生实时「性能监视器」（8 个零领域耦合 `IImGui` 原语、300 帧聚合+CSV 均耗 `0.0783 ms`、真实 `EntityBehavior` 归因与点击行直选并聚焦 Inspector、显存 `disabled`/`ok` 诚实回报、`monitor.*` 命令、普通 `ExecuteGraph` 零计时污染）；双配置构建、双独立复审与双后端零抢焦点交互门禁（13/13 + 13/13 及 `12/13/14` 截图目视核验）全绿。 |
 | UI-PERF | [`2027-01-01-optimize-runtime-ui-gpu-renderer`](../openspec/changes/archive/2027-01-01-optimize-runtime-ui-gpu-renderer/evidence/verification.md) | 已归档（2027-01-01） | 零 C++ 锁变更重构 `RuntimeUiGpuRenderer.cs` 并同步升级两处 `RuntimeUi.slang`；220+ 动态控件双配置双后端压测稳态 `draws=222, batches=1, extraUploads=0, shaderStructAllocs=0`、负坐标 `Scissor` 与屏外剔除像素断言通过、Vulkan/D3D12 全部 6 帧 `max_diff=0`；`check_standalone_player.py`、`check_external_project.py`（10/10 含 `7e`）、双独立复审与双后端交互门禁全绿。 |
 
+#### 已立项（批次 G：编辑器百毫秒长帧治理、播放器后台交互通道与动态 CJK 字形图集）
+
+> **背景与架构裁定（2027-01-01）**：
+> 在切入动画管线之前，先用刚落地的 `P4/P5/P6` 性能工具链与零抢焦点后台通道集中收口三项长期底座挂账（零 `CA_BIND()` 绑定锁变更）：
+> 1. **编辑器偶发百毫秒长帧诊断与治理（`PERF-01`）**：严格按「先测后改」沉淀 `Tools/check_editor_frame_pacing.py`（冷启动 vs 稳态、空场景 vs `PhysicsSandbox3D`、CEF 资产页 vs 空白页、静止 vs 脚本热重载对照），利用 `Profiler_Builtin` `CAPF` 实测归因消除 `Editor.ServiceTick`/`ServiceEvents`/`AdvanceScripts`/`CefPump`/`contextWait`/`executor.resources` 主线程同步阻塞，不以限帧或关面板遮羞，清账 `docs/backlog.md` `[2026-12-17]`。
+> 2. **独立播放器对称后台交互通道与 ImGui 动态 CJK 字形图集（`ED-11`）**：将 `CascadedEditor` 已验证的 `--no-activate`/`--background-input` 通道对称扩展到 `CascadedPlayer.exe` 与 `check_standalone_player.py --interactive`（默认 `release` 保持零管道暴露，后台模式以 `player.screenshot` 替代遮挡敏感抓屏并全程断言零抢焦点）；在 `IMGUIContext`（ImGui `1.91.6`）实现按需 UTF-8 非 ASCII 码点追踪、帧前安全重建图集与当帧 `GPUGraph` 同图上传，彻底告别手工维护字表与生僻字/用户中文名 `?` 缺字，清账 `docs/backlog.md` `[2026-11-30]`。
+
+| 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
+| --- | --- | --- | --- |
+| PERF-01 | [`diagnose-and-fix-editor-long-frames`](../openspec/changes/diagnose-and-fix-editor-long-frames/tasks.md) | P6、CLI-01（已立项） | 零抢焦点 `Tools/check_editor_frame_pacing.py` 三组对照基线与优化前后量化对比；稳态窗口（跳过前 60 帧）引擎侧 `>=100 ms` 长帧归零、冷启动与 P95/P99/Max 明确改善；双配置构建、全套静默与后台交互门禁零回归并关闭 `backlog` 长帧挂账。 |
+| ED-11 | [`unify-background-interactive-and-dynamic-cjk`](../openspec/changes/unify-background-interactive-and-dynamic-cjk/tasks.md) | CLI-01（可与 PERF-01 顺序/并行，已立项） | `CascadedPlayer.exe` 显式门控 `--no-activate`/`--background-input` + `player.screenshot` 与 `check_standalone_player.py --interactive` 双后端零抢焦点通过（`release` 零暴露不变）；`WindowSystem` 后台隔离回归测试；`IMGUIContext` 动态按需 CJK 图集重建与双后端 `TestImGuiDynamicCjk`（生僻字 `饕餮鎏` 像素非 `?`/非白块）通过并关闭 `backlog` 字形挂账。 |
+
+#### 已立项（批次 H：前后端分离模型/动画导入管线、1:N 子资产与双后端 GPU 蒙皮）
+
+> **背景与架构裁定（2027-01-01）**：
+> 紧接批次 G 推进骨骼动画与现代 3D 模型资产闭环，采用 **前后端彻底分离** 与 **纯托管可选包** 路线（全程零 C++ `CA_BIND()` 绑定锁变更）：
+> 1. **前后端分离导入管线、glTF 2.0 前端与 `1:N` 子资产模型（`ANIM-01`）**：将模型导入重构为 `IModelFormatParser`（格式前端：新增纯 C# 零重依赖 `GltfFormatParser` 并将既有 `.obj` 收敛为薄前端 `ObjFormatParser`，未来 `.fbx` 仅需新增前端）→ `ImportedSceneIR`（统一中间表示，含外部 `.bin`/贴图依赖追踪）→ `ModelAssetCompiler`（全格式唯一编译后端，支持静态/骨骼/纯动作三形态、`importAsStatic` 与跨文件 `targetSkeletonGuid` 关节重映射）；严守 `ASSET-06` 禁令不将 `.scene`/`.mat` 写进 `AssetArtifacts.json`，受管二进制子产物严格限定为 `.mesh`/`.skel`/`.anim`/`.tex`；`.mesh`（`CAMH` v2 向后兼容）预留光追友好的分离 `Position-Only` 流、Submesh `Opaque/AlphaTest/DoubleSided` 标志与可选 24B `SkinStream`，新增拓扑序 `.skel`（`CASK`）与 SoA `.anim`（`CAAN`，含 `CubicSpline` 三元组）；全链向后兼容升级 `ASSET-06`（C# 清单/身份索引/引用校验 + Python `asset_artifact_manifest.py`/`cascaded_project.py`）支持 `(sourcePath, subAssetKey)` `1:N` 稳定 GUID、整源删除 vs 重导子键差集 `I2` 安全清理与稀疏工程校验；资产浏览器默认折叠多产物源卡片，支持展开子资产直接拖放、搜索直达与右键「提取独立副本（Extract）」，联动 `PKG-02` 单剪辑粒度裁剪。
+> 2. **可选动画运行时包与双后端 GPU 蒙皮（`ANIM-02`）**：新增纯托管可选包 `Packages/Animation`（`Cascaded.Animation.dll`，接入 `stage_engine_sdk.py` 与 `cascaded_project.py`，2D/静态 3D 工程零载荷且可经 `PKG-03` 裁剪），采用标准 `AssetRef<T>` 双写引用提供 `SkinnedMeshRenderer`/`Animator`、O(1) 游标 SoA 采样（`Step` 左闭右开/`Linear` 最短路径 `Slerp`/`CubicSpline` 三元组 Hermite）、Crossfade、跨循环边界事件、骨骼挂点 `TryGetBoneWorldMatrix`；在 `ScriptTaskScope` 补齐通用分块并行原语 `ParallelFor`（零绑定锁变更）支撑多核无递归拓扑 FK（统一行向量约定与单次 GPU 转置上传）；单一 2× 扩容 `StructuredBuffer<float4x4>` 同图合并上传（零额外同步提交）与双后端 `SkinnedLit.slang`（两个 `eR32_UInt` 属性解包 4 关节索引、零 C++ RHI 改动、CPU 参考真值 + Vulkan/D3D12 像素双验）、Inspector 非破坏性剪辑预览与独立播放器端到端验证。
+
+| 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
+| --- | --- | --- | --- |
+| ANIM-01 | [`add-gltf-import-and-skeletal-assets`](../openspec/changes/add-gltf-import-and-skeletal-assets/tasks.md) | ASSET-06、ED-11（已立项） | `IModelFormatParser → ImportedSceneIR → ModelAssetCompiler` 前后端解耦（`.obj` 薄前端零回归 + 纯 C# `.gltf`/`.glb` 静态/骨骼/纯动作三形态与外部 `.bin`/贴图依赖失效）；严守 `.scene`/`.mat` 禁令；`CAMH` v2（分离位置流/Submesh 标志/24B `SkinStream`）+ `CASK`（`.skel`）+ `CAAN`（`.anim`）与 `AssetRef`/`ReferenceFields` 二进制校验；全链（C#/Python）`1:N` 稳定 GUID、`I2` 剪辑差集清理与 `targetSkeletonGuid` 重映射；资产浏览器默认折叠/展开拖放/搜索/Extract 副本与 `PKG-02` 单剪辑粒度裁剪（零绑定锁变更）。 |
+| ANIM-02 | [`add-skeletal-animation-and-gpu-skinning`](../openspec/changes/add-skeletal-animation-and-gpu-skinning/tasks.md) | ANIM-01（已立项） | 可选包 `Packages/Animation`（`Cascaded.Animation.dll`，接入 `stage_engine_sdk.py` & `cascaded_project.py`、零绑定锁变更与 `PKG-03` 可裁剪）；`AssetRef<T>` 双写引用、`Step`/`Linear`/`CubicSpline` 采样、Crossfade、跨循环事件、骨骼挂点与 `ScriptTaskScope.ParallelFor` 多核拓扑 FK；单 `StructuredBuffer` 同图合并上传（0 额外同步提交）与双后端 `SkinnedLit.slang` GPU 蒙皮（`eR32_UInt` 打包解包、CPU 参考真值 + Vulkan/D3D12 像素一致）；Inspector 非破坏性预览与 `CascadedPlayer.exe` 独立发布动画渲染验证。 |
+
 #### 后续候选 change
 
 下表为排期建议，尚未创建 OpenSpec 工件。前置列标明可以并行的部分。
 
 | 方向 | 编号与候选名 | 前置 | 预期结果 |
 | --- | --- | --- | --- |
-| 资产与内容管线扩展 | ASSET-08（待立项） | ASSET-06 | 按实际项目需要扩展更多外部源格式导入器（如 glTF/GLB 或贴图压缩）与材质参数可视化编辑。 |
-| 玩法与渲染内容层 | GAME-01（待立项） | ED-10、PKG-02 | 按内容需求排期通用光照/阴影、骨骼动画采样与蒙皮、空间音频及手柄/输入重绑定。 |
+| 玩法与渲染内容层 | GAME-01（待立项） | ED-10、PKG-02 | 按内容需求排期通用光照/阴影、材质可视化编辑、空间音频及 `InputAction` 手柄/输入重绑定。 |
+| 现代模型格式扩展与光追加速 | RT-01 / FBX-01（待立项） | ANIM-01、ANIM-02 | 按需接入新格式前端（如 `.fbx` 实现 `IModelFormatParser` 零后端重复），以及在 Vulkan/D3D12 后端消费 `CAMH` 分离位置流与 Submesh 标志构建本机硬件光追 BLAS/TLAS。 |
 
 **优先跑通试玩。** 资源身份和 Prefab 依次推进，这条线可与物理和角色控制并行，首个手工摆放的关卡无需等待两者。沙盒可玩后，按内容需要分别立项骨骼与动画采样、蒙皮接入、空间音频和运行时 UI。蒙皮与图形开发线共同核对接口。阶段 7 用同一工程验证独立发布。
 
