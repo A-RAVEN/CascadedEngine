@@ -170,67 +170,102 @@ public sealed class BlendSpace1D
         return -1;
     }
 
-    /// <summary>计算时间 t 在指定同名标记区间内的归一化相位 [0,1]（环形处理多处/单处标记）。</summary>
-    private static float ComputeMarkerPhase(SyncMarker[] markers, string name, float t, float duration)
+    /// <summary>计算时间 t 在指定同名标记区间内的归一化相位 [0,1] 及 0-based 区间序数（环形处理多处/单处重复同名标记，零 GC）。</summary>
+    private static float ComputeMarkerPhase(SyncMarker[] markers, string name, float t, float duration, out int intervalIndex)
     {
+        intervalIndex = 0;
         if (markers == null || duration <= 0f) return 0f;
         float first = float.PositiveInfinity;
         float last = float.NegativeInfinity;
         float prev = float.NegativeInfinity;
         float next = float.PositiveInfinity;
-        bool any = false;
+        int count = 0;
         for (int i = 0; i < markers.Length; ++i)
         {
             if (!string.Equals(markers[i].Name, name, StringComparison.Ordinal)) continue;
-            any = true;
             float mt = markers[i].Time;
             if (!float.IsFinite(mt)) continue;
+            count++;
             if (mt < first) first = mt;
             if (mt > last) last = mt;
             if (mt <= t && mt > prev) prev = mt;
             if (mt > t && mt < next) next = mt;
         }
-        if (!any) return 0f;
+        if (count == 0) return 0f;
         if (prev == float.NegativeInfinity)
         {
             prev = last - duration;
             next = first;
+            intervalIndex = count - 1;
         }
-        else if (next == float.PositiveInfinity)
+        else
         {
-            next = first + duration;
+            int rank = 0;
+            for (int i = 0; i < markers.Length; ++i)
+            {
+                if (!string.Equals(markers[i].Name, name, StringComparison.Ordinal)) continue;
+                float mt = markers[i].Time;
+                if (float.IsFinite(mt) && mt < prev) rank++;
+            }
+            intervalIndex = rank;
+            if (next == float.PositiveInfinity)
+                next = first + duration;
         }
         float span = next - prev;
         if (!(span > 1e-8f)) return 0f;
         return Math.Clamp((t - prev) / span, 0f, 1f);
     }
 
-    private static void FindFollowerInterval(SyncMarker[] markers, string name, float duration, out float first, out float next)
+    private static void FindFollowerInterval(SyncMarker[] markers, string name, float duration, int intervalIndex, out float start, out float end)
     {
-        first = float.PositiveInfinity;
-        float second = float.PositiveInfinity;
-        if (markers != null)
+        start = 0f;
+        end = duration;
+        if (markers == null || duration <= 0f) return;
+
+        int count = 0;
+        float minTime = float.PositiveInfinity;
+        for (int i = 0; i < markers.Length; ++i)
         {
-            for (int i = 0; i < markers.Length; ++i)
-            {
-                if (!string.Equals(markers[i].Name, name, StringComparison.Ordinal)) continue;
-                float mt = markers[i].Time;
-                if (!float.IsFinite(mt)) continue;
-                if (mt < first) first = mt;
-            }
-            for (int i = 0; i < markers.Length; ++i)
-            {
-                if (!string.Equals(markers[i].Name, name, StringComparison.Ordinal)) continue;
-                float mt = markers[i].Time;
-                if (!float.IsFinite(mt)) continue;
-                if (mt > first && mt < second) second = mt;
-            }
+            if (!string.Equals(markers[i].Name, name, StringComparison.Ordinal)) continue;
+            float mt = markers[i].Time;
+            if (!float.IsFinite(mt)) continue;
+            count++;
+            if (mt < minTime) minTime = mt;
         }
-        if (!float.IsFinite(first)) first = 0f;
-        next = float.IsFinite(second) ? second : first + duration;
+        if (count == 0 || !float.IsFinite(minTime)) return;
+
+        int targetRank = ((intervalIndex % count) + count) % count;
+        // 零 GC 选择第 targetRank 小的同名标记时间及其后继标记时间。
+        float lowerBound = float.NegativeInfinity;
+        float chosen = minTime;
+        for (int step = 0; step <= targetRank; ++step)
+        {
+            float best = float.PositiveInfinity;
+            for (int i = 0; i < markers.Length; ++i)
+            {
+                if (!string.Equals(markers[i].Name, name, StringComparison.Ordinal)) continue;
+                float mt = markers[i].Time;
+                if (float.IsFinite(mt) && mt > lowerBound && mt < best)
+                    best = mt;
+            }
+            if (!float.IsFinite(best)) break;
+            chosen = best;
+            lowerBound = best;
+        }
+
+        float next = float.PositiveInfinity;
+        for (int i = 0; i < markers.Length; ++i)
+        {
+            if (!string.Equals(markers[i].Name, name, StringComparison.Ordinal)) continue;
+            float mt = markers[i].Time;
+            if (float.IsFinite(mt) && mt > chosen && mt < next)
+                next = mt;
+        }
+        start = chosen;
+        end = float.IsFinite(next) ? next : minTime + duration;
     }
 
-    /// <summary>按 Leader 的同步标记相位计算 Follower 的采样秒时间；无共享标记时按归一化时间线性映射。</summary>
+    /// <summary>按 Leader 的同步标记相位与区间序数计算 Follower 的采样秒时间；无共享标记时按归一化时间线性映射。</summary>
     private static float ComputeFollowerTime(in SampleEntry leader, in SampleEntry follower, float leaderTime, float normalizedTime)
     {
         float fDuration = follower.Clip?.Duration ?? 0f;
@@ -247,9 +282,9 @@ public sealed class BlendSpace1D
                 string name = lm[i].Name;
                 if (string.IsNullOrEmpty(name)) continue;
                 if (IndexOfMarkerName(fm, name) < 0) continue;
-                float phase = ComputeMarkerPhase(lm, name, leaderTime, lDuration);
-                FindFollowerInterval(fm, name, fDuration, out float fFirst, out float fNext);
-                float ft = fFirst + phase * (fNext - fFirst);
+                float phase = ComputeMarkerPhase(lm, name, leaderTime, lDuration, out int intervalIndex);
+                FindFollowerInterval(fm, name, fDuration, intervalIndex, out float fStart, out float fEnd);
+                float ft = fStart + phase * (fEnd - fStart);
                 ft %= fDuration;
                 if (ft < 0f) ft += fDuration;
                 return ft;
@@ -258,32 +293,30 @@ public sealed class BlendSpace1D
         return Wrap01(normalizedTime) * fDuration;
     }
 
-    /// <summary>从归一化时间映射到 Follower 剪辑秒时间（支持未取整循环数）。</summary>
-    private static float MapFollowerNormalizedTime(in SampleEntry leader, in SampleEntry follower, float normalizedTime)
+    /// <summary>把归一化推进区间单调展开为 Follower 剪辑秒区间（避免跨 Marker 时间倒流或跨循环虚增整周期）。</summary>
+    private static void ComputeFollowerEventSpan(
+        in SampleEntry leader, in SampleEntry follower,
+        float prevNormalized, float currentNormalized,
+        out float prevTime, out float currTime)
     {
         float fDuration = follower.Clip?.Duration ?? 0f;
-        if (fDuration <= 0f) return 0f;
-        float lDuration = leader.Clip?.Duration ?? 0f;
-        if (lDuration <= 0f) return normalizedTime * fDuration;
-        if (!float.IsFinite(normalizedTime)) return 0f;
-        float loops = MathF.Floor(normalizedTime);
-        float frac = normalizedTime - loops;
-        float leaderTime = frac * lDuration;
-        var lm = leader.Markers;
-        var fm = follower.Markers;
-        if (lm != null && fm != null)
+        if (fDuration <= 0f || !float.IsFinite(prevNormalized) || !float.IsFinite(currentNormalized) || !(currentNormalized > prevNormalized))
         {
-            for (int i = 0; i < lm.Length; ++i)
-            {
-                string name = lm[i].Name;
-                if (string.IsNullOrEmpty(name)) continue;
-                if (IndexOfMarkerName(fm, name) < 0) continue;
-                float phase = ComputeMarkerPhase(lm, name, leaderTime, lDuration);
-                FindFollowerInterval(fm, name, fDuration, out float fFirst, out float fNext);
-                return loops * fDuration + fFirst + phase * (fNext - fFirst);
-            }
+            prevTime = 0f;
+            currTime = 0f;
+            return;
         }
-        return normalizedTime * fDuration;
+        float deltaNorm = currentNormalized - prevNormalized;
+        float fullLoops = MathF.Floor(deltaNorm);
+        float prevLeaderT = SampleTime(leader, prevNormalized);
+        float currLeaderT = SampleTime(leader, currentNormalized);
+        float prevMod = ComputeFollowerTime(leader, follower, prevLeaderT, prevNormalized);
+        float currMod = ComputeFollowerTime(leader, follower, currLeaderT, currentNormalized);
+        float forwardDelta = currMod - prevMod;
+        if (forwardDelta < -1e-6f) forwardDelta += fDuration;
+        if (forwardDelta < 0f) forwardDelta = 0f;
+        prevTime = prevMod;
+        currTime = prevMod + fullLoops * fDuration + forwardDelta;
     }
 
     /// <summary>
@@ -390,8 +423,7 @@ public sealed class BlendSpace1D
         }
         else
         {
-            prevTime = MapFollowerNormalizedTime(leader, sample, prevNormalized);
-            currTime = MapFollowerNormalizedTime(leader, sample, currentNormalized);
+            ComputeFollowerEventSpan(leader, sample, prevNormalized, currentNormalized, out prevTime, out currTime);
         }
         EmitClipEvents(clip, prevTime, currTime, output);
     }

@@ -354,6 +354,29 @@ internal sealed class PbrCheckPipeline : IViewportPipeline
                 $"extraSubmits={renderer.LastExtraUploadSubmissions} structAllocs={renderer.LastShaderStructAllocations} " +
                 $"shadowEnabled={(renderer.LastShadowEnabled ? 1 : 0)} draws={renderer.LastDrawCount} " +
                 $"frame={frameIndex} size={frame.Width}x{frame.Height}");
+            // Feature-coverage scene (Features.scene): NormalTexture, MetallicRoughnessTexture & AlphaTest shadow cutout.
+            (int X, int Y) fFlatN = Project(new Vector3(-3.0f, 1.8f, 0f), vp, frame.Width, frame.Height);
+            (int X, int Y) fTiltN = Project(new Vector3(-1.4f, 1.8f, 0f), vp, frame.Width, frame.Height);
+            Vector3 fMetalTexPos = new(1.4f, 1.5f, 0.4f);
+            Vector3 fRoughTexPos = new(3.3f, 1.5f, 0.4f);
+            (int X, int Y) fMetalTex = Project(fMetalTexPos, vp, frame.Width, frame.Height);
+            (int X, int Y) fRoughTex = Project(fRoughTexPos, vp, frame.Width, frame.Height);
+            int fMetalTexR = PixelRadius(fMetalTexPos, 0.75f, vp, frame.Height);
+            int fRoughTexR = PixelRadius(fRoughTexPos, 0.75f, vp, frame.Height);
+            Vector3 cutoutCenter = new(-0.2f, 1.4f, 1.2f);
+            Vector3 cutoutHoleGround = cutoutCenter + lightDir * (cutoutCenter.Y / -lightDir.Y);
+            Vector3 cutoutBorderWorld = cutoutCenter + new Vector3(-0.78f, 0f, 0f);
+            Vector3 cutoutBorderGround = cutoutBorderWorld + lightDir * (cutoutBorderWorld.Y / -lightDir.Y);
+            (int X, int Y) fHoleG = Project(cutoutHoleGround, vp, frame.Width, frame.Height);
+            (int X, int Y) fBorderG = Project(cutoutBorderGround, vp, frame.Width, frame.Height);
+            (int X, int Y) fCutoutCenter = Project(cutoutCenter, vp, frame.Width, frame.Height);
+            Console.WriteLine(
+                $"PBR_FEATURES flatN=({fFlatN.X},{fFlatN.Y}) tiltN=({fTiltN.X},{fTiltN.Y}) " +
+                $"metalTex=({fMetalTex.X},{fMetalTex.Y},{fMetalTexR}) roughTex=({fRoughTex.X},{fRoughTex.Y},{fRoughTexR}) " +
+                $"holeGround=({fHoleG.X},{fHoleG.Y}) borderShadow=({fBorderG.X},{fBorderG.Y}) cutoutCenter=({fCutoutCenter.X},{fCutoutCenter.Y}) " +
+                $"extraSubmits={renderer.LastExtraUploadSubmissions} structAllocs={renderer.LastShaderStructAllocations} " +
+                $"shadowEnabled={(renderer.LastShadowEnabled ? 1 : 0)} draws={renderer.LastDrawCount} " +
+                $"frame={frameIndex} size={frame.Width}x{frame.Height}");
             Console.Out.Flush();
         }
         return ok;
@@ -364,18 +387,21 @@ internal sealed class PbrCheckPipeline : IViewportPipeline
 """
 
 def write_material(path: Path, guid: str, base_color: list[float], metallic: float, roughness: float,
-                   cast_shadows: bool, receive_shadows: bool, base_texture: dict | None) -> None:
+                   cast_shadows: bool, receive_shadows: bool, base_texture: dict | None,
+                   alpha_cutoff: float = 0.0, double_sided: bool = False,
+                   normal_texture: dict | None = None,
+                   metallic_roughness_texture: dict | None = None) -> None:
     data = {
         "BaseColorFactor": base_color,
         "MetallicFactor": metallic,
         "RoughnessFactor": roughness,
-        "AlphaCutoff": 0.0,
-        "DoubleSided": False,
+        "AlphaCutoff": alpha_cutoff,
+        "DoubleSided": double_sided,
         "CastShadows": cast_shadows,
         "ReceiveShadows": receive_shadows,
         "BaseColorTexture": base_texture,
-        "NormalTexture": None,
-        "MetallicRoughnessTexture": None,
+        "NormalTexture": normal_texture,
+        "MetallicRoughnessTexture": metallic_roughness_texture,
     }
     doc = {"type": "cascaded.rendering.pbr", "version": 1, "assetGuid": guid, "data": data}
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -558,6 +584,71 @@ def verify_refs_png(png_path: Path, refs: dict[str, object], backend: str) -> st
     )
 
 
+def parse_features(line: str) -> dict[str, object]:
+    def point(tag: str) -> tuple[int, ...]:
+        token = line.split(f"{tag}=(")[1].split(")")[0]
+        return tuple(int(v) for v in token.split(","))
+
+    result: dict[str, object] = {
+        tag: point(tag)
+        for tag in ("flatN", "tiltN", "metalTex", "roughTex", "holeGround", "borderShadow", "cutoutCenter")
+    }
+    for key in ("extraSubmits", "structAllocs", "shadowEnabled", "draws", "frame"):
+        result[key] = int(line.split(f"{key}=")[1].split()[0])
+    return result
+
+
+def verify_features_png(png_path: Path, feat: dict[str, object], backend: str) -> str:
+    w, h, rgba = read_png_rgba(png_path)
+
+    def rgb(x: int, y: int, radius: int = 2) -> tuple[float, float, float]:
+        return sample_region_rgb(rgba, w, h, x, y, radius)
+
+    def peak(cx: int, cy: int, radius: int) -> tuple[float, tuple[int, int, int]]:
+        half = max(4, int(radius * 0.72))
+        best = -1.0
+        best_rgb = (0, 0, 0)
+        for py in range(max(0, cy - half), min(h, cy + half + 1)):
+            for px in range(max(0, cx - half), min(w, cx + half + 1)):
+                off = (py * w + px) * 4
+                pixel = (rgba[off], rgba[off + 1], rgba[off + 2])
+                value = luma(pixel)
+                if value > best:
+                    best = value
+                    best_rgb = pixel
+        return best, best_rgb
+
+    flat_luma = luma(rgb(*feat["flatN"]))
+    tilt_luma = luma(rgb(*feat["tiltN"]))
+    assert abs(flat_luma - tilt_luma) >= 20.0, (
+        f"[{backend}:features] NormalTexture did not shift lighting enough: "
+        f"flatLuma={flat_luma:.1f} tiltLuma={tilt_luma:.1f}"
+    )
+
+    metal_peak, metal_rgb = peak(*feat["metalTex"])
+    rough_peak, rough_rgb = peak(*feat["roughTex"])
+    assert metal_peak > rough_peak + 30.0 and metal_peak > 150.0, (
+        f"[{backend}:features] MetallicRoughnessTexture failed metal vs rough contrast: "
+        f"metal={metal_peak:.1f} RGB={metal_rgb} rough={rough_peak:.1f} RGB={rough_rgb}"
+    )
+
+    hole_luma = luma(rgb(*feat["holeGround"], radius=2))
+    border_luma = luma(rgb(*feat["borderShadow"], radius=2))
+    assert border_luma < 90.0 and hole_luma > border_luma + 45.0, (
+        f"[{backend}:features] AlphaTest shadow cutout failed: "
+        f"holeGroundLuma={hole_luma:.1f} borderShadowLuma={border_luma:.1f}"
+    )
+    cc_r, cc_g, cc_b = rgb(*feat["cutoutCenter"], radius=2)
+    assert cc_r - cc_b < 45.0, (
+        f"[{backend}:features] AlphaTest forward discard failed (cutout center still red): "
+        f"RGB=({cc_r:.1f},{cc_g:.1f},{cc_b:.1f})"
+    )
+    return (
+        f"flatN={flat_luma:.0f} tiltN={tilt_luma:.0f} metalTexPeak={metal_peak:.0f} "
+        f"roughTexPeak={rough_peak:.0f} cutoutHoleGround={hole_luma:.0f} cutoutBorderShadow={border_luma:.0f}"
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="RENDER-01 dual-backend forward PBR & shadow pixel oracle")
     parser.add_argument("--config", default="RelWithDebInfo", choices=["RelWithDebInfo", "Debug"])
@@ -608,6 +699,21 @@ def main() -> int:
             ("Red", (255, 0, 0)), ("Green", (0, 255, 0)), ("Blue", (0, 0, 255)), ("Yellow", (255, 255, 0)),
         ):
             write_png_rgba(tex_src / f"{swatch_name}.png", 2, 2, bytes(list(swatch_rgb) + [255]) * 4)
+        # Feature-coverage textures:
+        #   TiltedNormal.png  -> tangent-space normal tilted strongly away from light (-X, -Y, +Z)
+        #   MrMetal.png       -> G=Roughness(45/255), B=Metallic(255/255)
+        #   MrRough.png       -> G=Roughness(240/255), B=Metallic(0/255)
+        #   CutoutFrame.png   -> 64x64 solid red border (alpha=255) with transparent 32x32 center hole (alpha=0)
+        write_png_rgba(tex_src / "TiltedNormal.png", 4, 4, bytes([20, 20, 140, 255]) * 16)
+        write_png_rgba(tex_src / "MrMetal.png", 4, 4, bytes([0, 45, 255, 255]) * 16)
+        write_png_rgba(tex_src / "MrRough.png", 4, 4, bytes([0, 240, 0, 255]) * 16)
+        cutout_rgba = bytearray(64 * 64 * 4)
+        for py in range(64):
+            for px in range(64):
+                in_hole = (16 <= px < 48) and (16 <= py < 48)
+                off = (py * 64 + px) * 4
+                cutout_rgba[off : off + 4] = bytes([230, 25, 25, 0 if in_hole else 255])
+        write_png_rgba(tex_src / "CutoutFrame.png", 64, 64, bytes(cutout_rgba))
 
         model_src = proj_dir / "CAResources" / "Models"
         model_src.mkdir(parents=True, exist_ok=True)
@@ -631,7 +737,12 @@ def main() -> int:
         green_entry = find_manifest_product(entries, "Textures/Green.png", ".tex")
         blue_entry = find_manifest_product(entries, "Textures/Blue.png", ".tex")
         yellow_entry = find_manifest_product(entries, "Textures/Yellow.png", ".tex")
+        tilted_n_entry = find_manifest_product(entries, "Textures/TiltedNormal.png", ".tex")
+        mr_metal_entry = find_manifest_product(entries, "Textures/MrMetal.png", ".tex")
+        mr_rough_entry = find_manifest_product(entries, "Textures/MrRough.png", ".tex")
+        cutout_entry = find_manifest_product(entries, "Textures/CutoutFrame.png", ".tex")
         ref_mat_guids = {k: str(uuid.uuid4()) for k in ("alpha", "beta", "gamma", "delta")}
+        feat_mat_guids = {k: str(uuid.uuid4()) for k in ("flatN", "tiltN", "metalTex", "roughTex", "cutout")}
 
         # Author .mat assets (embedded-header structured JSON in CAAssets/, never imported).
         mats_dir = proj_dir / "CAAssets" / "Materials"
@@ -668,6 +779,22 @@ def main() -> int:
         write_material(mats_dir / "RefDelta.mat", ref_mat_guids["delta"], [1.0, 1.0, 1.0, 1.0], 0.0, 0.9,
                        cast_shadows=False, receive_shadows=False,
                        base_texture={"guid": yellow_entry["assetGuid"], "path": yellow_entry["productPath"]})
+        # Feature-coverage materials (Features.scene: NormalTexture, MetallicRoughnessTexture, AlphaTest shadow).
+        write_material(mats_dir / "FeatFlatN.mat", feat_mat_guids["flatN"], [0.65, 0.65, 0.65, 1.0], 0.0, 0.9,
+                       cast_shadows=False, receive_shadows=False, base_texture=None)
+        write_material(mats_dir / "FeatTiltN.mat", feat_mat_guids["tiltN"], [0.65, 0.65, 0.65, 1.0], 0.0, 0.9,
+                       cast_shadows=False, receive_shadows=False, base_texture=None,
+                       normal_texture={"guid": tilted_n_entry["assetGuid"], "path": tilted_n_entry["productPath"]})
+        write_material(mats_dir / "FeatMetalTex.mat", feat_mat_guids["metalTex"], [0.25, 0.25, 0.25, 1.0], 1.0, 1.0,
+                       cast_shadows=False, receive_shadows=False, base_texture=None,
+                       metallic_roughness_texture={"guid": mr_metal_entry["assetGuid"], "path": mr_metal_entry["productPath"]})
+        write_material(mats_dir / "FeatRoughTex.mat", feat_mat_guids["roughTex"], [0.25, 0.25, 0.25, 1.0], 1.0, 1.0,
+                       cast_shadows=False, receive_shadows=False, base_texture=None,
+                       metallic_roughness_texture={"guid": mr_rough_entry["assetGuid"], "path": mr_rough_entry["productPath"]})
+        write_material(mats_dir / "FeatCutout.mat", feat_mat_guids["cutout"], [1.0, 1.0, 1.0, 1.0], 0.0, 0.9,
+                       cast_shadows=True, receive_shadows=False,
+                       base_texture={"guid": cutout_entry["assetGuid"], "path": cutout_entry["productPath"]},
+                       alpha_cutoff=0.5, double_sided=True)
 
         def binding(mat: str) -> dict:
             return {
@@ -786,6 +913,32 @@ def main() -> int:
         }
         refs_scene_path = proj_dir / "CAAssets" / "Scenes" / "Refs.scene"
         refs_scene_path.write_text(json.dumps(refs_scene_doc, indent=2), encoding="utf-8")
+
+        features_scene_doc = {
+            "formatVersion": 5,
+            "assetGuid": str(uuid.uuid4()),
+            "scene": {
+                "name": "Features",
+                "entities": [
+                    entity(20, "Sun", [0.0, 3.0, 0.0], list(LIGHT_ROTATION), [1.0, 1.0, 1.0],
+                           None, None, components=sun_components),
+                    entity(21, "Ground", [0.0, 0.0, 0.0], [-math.pi / 2.0, 0.0, 0.0], [9.0, 6.0, 1.0],
+                           quad_entry, "Ground"),
+                    entity(22, "FlatNormalQuad", [-3.0, 1.8, 0.0], [0.0, 0.0, 0.0], [1.2, 1.2, 1.0],
+                           quad_entry, None, components=[ref_binding({"guid": feat_mat_guids["flatN"], "path": "Materials/FeatFlatN.mat"})]),
+                    entity(23, "TiltedNormalQuad", [-1.4, 1.8, 0.0], [0.0, 0.0, 0.0], [1.2, 1.2, 1.0],
+                           quad_entry, None, components=[ref_binding({"guid": feat_mat_guids["tiltN"], "path": "Materials/FeatTiltN.mat"})]),
+                    entity(24, "MetalTexSphere", [1.4, 1.5, 0.4], [0.0, 0.0, 0.0], [1.5, 1.5, 1.5],
+                           sphere_entry, None, components=[ref_binding({"guid": feat_mat_guids["metalTex"], "path": "Materials/FeatMetalTex.mat"})]),
+                    entity(25, "RoughTexSphere", [3.3, 1.5, 0.4], [0.0, 0.0, 0.0], [1.5, 1.5, 1.5],
+                           sphere_entry, None, components=[ref_binding({"guid": feat_mat_guids["roughTex"], "path": "Materials/FeatRoughTex.mat"})]),
+                    entity(26, "CutoutOccluder", [-0.2, 1.4, 1.2], [0.0, 0.0, 0.0], [2.2, 2.2, 1.0],
+                           quad_entry, None, components=[ref_binding({"guid": feat_mat_guids["cutout"], "path": "Materials/FeatCutout.mat"})]),
+                ],
+            },
+        }
+        (proj_dir / "CAAssets" / "Scenes" / "Features.scene").write_text(
+            json.dumps(features_scene_doc, indent=2), encoding="utf-8")
 
         # Explicit zero-warning shader compilation on BOTH hosts (cache outside the shader source tree).
         slc = bin_dir / "ShaderLibraryCompiler.exe"
@@ -927,7 +1080,8 @@ def main() -> int:
                        bg_err_log.read_text(encoding="utf-8", errors="replace"))
             assert_no_validation_errors(bg_text, backend, "background-input")
             bg_oracle_lines = [ln.strip() for ln in bg_text.splitlines() if "PBR_ORACLE" in ln]
-            bg_oracle_line = bg_oracle_lines[-1] if bg_oracle_lines else oracle_line
+            assert bg_oracle_lines, f"[{backend}:bg] Missing PBR_ORACLE output:\n{bg_text}"
+            bg_oracle_line = bg_oracle_lines[-1]
             bg_oracle = parse_oracle(bg_oracle_line)
             assert bg_oracle["frame"] >= 2 and bg_oracle["extraSubmits"] == 0 and bg_oracle["structAllocs"] == 0, (
                 f"[{backend}:bg] steady-state metrics regressed: {bg_oracle_line}"
@@ -968,7 +1122,32 @@ def main() -> int:
             )
             assert refs["draws"] == 5, f"[{backend}:refs] Expected 5 swatch draws: {refs_line}"
             refs_summary = verify_refs_png(refs_shot, refs, backend)
-            print(f"[RENDER-01] 6/6 [{backend}] dev-mode dual-root AssetRef resolution PASS: {refs_summary}", flush=True)
+            print(f"[RENDER-01] 6/7 [{backend}] dev-mode dual-root AssetRef resolution PASS: {refs_summary}", flush=True)
+
+            # 7. Real GPU pixel verification for NormalTexture, MetallicRoughnessTexture & AlphaTest shadow cutout.
+            feat_shot = tmp_root / f"pbr_features_{backend}.png"
+            feat_res = run([
+                str(bin_dir / "CascadedPlayer.exe"),
+                "--project", str(proj_dir),
+                "--scene", "Scenes/Features.scene",
+                "--assembly", str(dev_assembly),
+                "--backend", backend,
+                "--headless", "6",
+                "--screenshot", str(feat_shot),
+            ], proj_dir, env=clean_env, timeout=120)
+            feat_text = feat_res.stdout + "\n" + feat_res.stderr
+            assert_no_validation_errors(feat_text, backend, "features")
+            feat_lines = [ln.strip() for ln in feat_text.splitlines() if "PBR_FEATURES" in ln]
+            assert feat_lines, f"[{backend}:features] Missing PBR_FEATURES output:\n{feat_text}"
+            feat = parse_features(feat_lines[-1])
+            assert feat["frame"] >= 2 and feat["extraSubmits"] == 0 and feat["structAllocs"] == 0, (
+                f"[{backend}:features] steady-state metrics regressed: {feat_lines[-1]}"
+            )
+            assert feat["shadowEnabled"] == 1 and feat["draws"] == 6, (
+                f"[{backend}:features] unexpected shadow/draws: {feat_lines[-1]}"
+            )
+            feat_summary = verify_features_png(feat_shot, feat, backend)
+            print(f"[RENDER-01] 7/7 [{backend}] NormalTexture + MetallicRoughnessTexture + AlphaTest shadow PASS: {feat_summary}", flush=True)
 
         print("PASS check_forward_pbr: dual-backend forward PBR + main shadow oracle, prune closure, PKG-03 purity, "
               "validation layer & dev-mode dual-root AssetRef resolution verified")

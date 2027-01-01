@@ -42,7 +42,7 @@ DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:")
 # Native / non-importable asset types that must NEVER appear as productPath in AssetArtifacts.json
 # or become a DDC hydration target.
 FORBIDDEN_ARTIFACT_PRODUCT_EXTS = {
-    ".scene", ".mat", ".cue", ".mix", ".rml", ".rcss", ".shlib", ".cs", ".meta",
+    ".scene", ".mat", ".cue", ".mix", ".montage", ".rml", ".rcss", ".shlib", ".cs", ".meta",
 }
 BUILTIN_ARTIFACT_PRODUCT_EXTS = {".tex", ".mesh", ".skel", ".anim", ".aud", ".res"}
 FORBIDDEN_ARTIFACT_SOURCE_EXTS = {".cs", ".slang", ".hslang", ".meta"}
@@ -94,6 +94,7 @@ DEFAULT_IDENTITY_POLICIES: dict[str, tuple[str, str]] = {
     ".mat": ("embeddedHeader", "assets"),
     ".cue": ("embeddedHeader", "assets"),
     ".mix": ("embeddedHeader", "assets"),
+    ".montage": ("embeddedHeader", "assets"),
     # SidecarMeta + SourceFiles (CAResources)
     ".png": ("sidecarMeta", "source"),
     ".jpg": ("sidecarMeta", "source"),

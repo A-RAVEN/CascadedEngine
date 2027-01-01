@@ -138,7 +138,7 @@ let currentSignature = '';
 let renderedSignature = '';
 
 let viewportGroup: SVGGElement | null = null;
-let edgeEls: Array<{ el: SVGGElement; edge: AnimEdge }> = [];
+let edgeEls: Array<{ el: SVGGElement; index: number }> = [];
 let nodeEls = new Map<string, { el: SVGGElement; w: number; fill: SVGRectElement }>();
 let layoutNodes = new Map<string, LayoutNode>();
 let layoutBounds = { minX: 0, minY: 0, maxX: 1, maxY: 1 };
@@ -303,7 +303,9 @@ function rebuildTopology(snapshot: AnimSnapshot): void {
   viewportGroup.appendChild(edgeLayer);
   viewportGroup.appendChild(nodeLayer);
 
-  for (const edge of snapshot.edges ?? []) {
+  const edges = snapshot.edges ?? [];
+  for (let i = 0; i < edges.length; ++i) {
+    const edge = edges[i];
     if (!edge) continue;
     const isAny = edge.kind === 'any' || edge.from === '*';
     const src = isAny ? layoutNodes.get('__any__') : layoutNodes.get(edge.from);
@@ -354,7 +356,7 @@ function rebuildTopology(snapshot: AnimSnapshot): void {
     group.appendChild(title);
 
     edgeLayer.appendChild(group);
-    edgeEls.push({ el: group, edge });
+    edgeEls.push({ el: group, index: i });
   }
 
   for (const node of layoutNodes.values()) {
@@ -419,8 +421,10 @@ function updateHighlights(snapshot: AnimSnapshot): void {
     const progress = Math.max(0, Math.min(1, Number(node.progress) || 0));
     entry.fill.setAttribute('width', String(entry.w * progress));
   }
+  const latestEdges = snapshot.edges ?? [];
   for (const item of edgeEls) {
-    item.el.classList.toggle('active', !!item.edge.active);
+    const latest = latestEdges[item.index];
+    item.el.classList.toggle('active', !!(latest && latest.active));
   }
 }
 

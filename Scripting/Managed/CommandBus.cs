@@ -377,6 +377,7 @@ namespace Scripting.Managed
 
         public static EngineCommandResult Execute(string name, string argsJson = "{}")
         {
+            Commands.AnimInspectCommand.Register();
             if (string.IsNullOrWhiteSpace(name))
                 return EngineCommandResult.Error("E_CMD_INVALID_ARGS", "Command name is required");
             string normalizedArgs = string.IsNullOrWhiteSpace(argsJson) ? "{}" : argsJson;
@@ -431,6 +432,7 @@ namespace Scripting.Managed
 
         public static string ListCommandsJson(string prefix = "")
         {
+            Commands.AnimInspectCommand.Register();
             ICommandBus nativeBus;
             lock (s_gate) nativeBus = s_nativeBus;
             if (nativeBus != null)
@@ -465,6 +467,7 @@ namespace Scripting.Managed
 
         internal static void BindAndPump(EngineApiMirror* api)
         {
+            Commands.AnimInspectCommand.Register();
             if (api == null) return;
             EnsureBoundNative(api);
 

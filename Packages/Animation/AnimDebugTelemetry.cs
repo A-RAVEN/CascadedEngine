@@ -176,7 +176,7 @@ public sealed class AnimPipelineRuntime<TState> : IDisposable where TState : str
     {
         if (m_disposed) return;
         m_disposed = true;
-        AnimDebugRegistry.UnregisterProvider(EntityId);
+        AnimDebugRegistry.UnregisterProvider(EntityId, m_snapshotProvider);
         Montage.Dispose();
     }
 }

@@ -35,7 +35,8 @@ internal static class AnimPipelineTests
         TwoBoneIK_Reachable_Unreachable_And_LookAt_Clamp();
         PipelineRuntime_MontageInterrupt_Inertializer_ZeroAllocAndSnapshotOnDemand();
         AnimInspectCommand_Json_Mermaid_And_EditorProtocolWhitelist();
-        Console.WriteLine("PASS: ANIM-03 AnimPipelineTests (9 suites incl. FSM/BlendSpace/AvatarMask/Montage/Notify/Inertializer/IK/anim.inspect)");
+        ReviewRegressions_BlendSpace_Inertializer_Montage_Mermaid_Registry_And_Pkg02Prune();
+        Console.WriteLine("PASS: ANIM-03 AnimPipelineTests (10 suites incl. FSM/BlendSpace/AvatarMask/Montage/Notify/Inertializer/IK/anim.inspect/PKG-02 prune)");
     }
 
     // ------------------------------------------------------------------
@@ -780,9 +781,9 @@ internal static class AnimPipelineTests
         inertializer.Update(poseD, 0.016f, output); // moving in +Z direction establishes clamped positive velocity (20 rad/s)
         Check(SignedAngleZ(output[0].Rotation) > 0.5f, "velocity setup failed");
         inertializer.Request(0.3f);
-        // Target ahead (60°) of previous output (45°): x0 = -15°, v0 = +20 rad/s => opposing => clamp duration to 5*|x0|/v0.
+        // Target ahead (60°) of previous output (45°): x0 = -15°, v0 = +20 rad/s => opposing => clamp duration to 2.5*|x0|/v0 (strictly overshoot-free for a0=0 quintic).
         inertializer.Update(poseE, 0.016f, output);
-        float expectedClamped = 5f * 0.2617994f / 20f; // ~0.06545s < requested 0.3s
+        float expectedClamped = 2.5f * 0.2617994f / 20f; // ~0.03272s < requested 0.3s
         Check(inertializer.IsActive && inertializer.Duration < 0.3f &&
               MathF.Abs(inertializer.Duration - expectedClamped) < 2e-3f,
             $"x0·v0 < 0 must clamp effective duration: {inertializer.Duration} vs {expectedClamped}");
@@ -790,7 +791,7 @@ internal static class AnimPipelineTests
         for (int i = 0; i < 40; ++i)
         {
             float angle = SignedAngleZ(output[0].Rotation);
-            if (angle < MathF.PI / 4f - 0.05f || angle > MathF.PI / 3f + 0.15f) overshootOk = false;
+            if (angle < MathF.PI / 4f - 0.005f || angle > MathF.PI / 3f + 0.005f) overshootOk = false;
             inertializer.Update(poseE, 0.016f, output);
         }
         Check(overshootOk, "clamped inertializer must not overshoot wildly beyond [old, new] angle bounds");
@@ -1255,5 +1256,256 @@ internal static class AnimPipelineTests
         }
         Check(AnimDebugRegistry.ProviderCount == 0 || !AnimDebugRegistry.TryGetSnapshot("inspect_hero", out _),
             "inspect runtime should unregister on dispose");
+    }
+
+    // ------------------------------------------------------------------
+    // 10. Adversarial & Dual-Review Regressions + PKG-02 .montage Prune
+    // ------------------------------------------------------------------
+
+    private static void ReviewRegressions_BlendSpace_Inertializer_Montage_Mermaid_Registry_And_Pkg02Prune()
+    {
+        var skeleton = CreateTwoBoneSkeleton();
+
+        // 10a. BlendSpace1D: EventFilterMode.All cross-marker & cross-loop monotonic events + duplicate marker names.
+        var leaderClip = new AnimationClip
+        {
+            Duration = 1.0f,
+            Tracks = new[]
+            {
+                new AnimationJointTrack
+                {
+                    JointName = "Root",
+                    JointIndex = 0,
+                    TranslationTimes = new[] { 0f, 1f },
+                    TranslationValues = new[] { Vector3.Zero, new Vector3(1f, 0f, 0f) },
+                },
+            },
+        };
+        var followerClip = new AnimationClip
+        {
+            Duration = 1.0f,
+            Tracks = new[]
+            {
+                new AnimationJointTrack
+                {
+                    JointName = "Root",
+                    JointIndex = 0,
+                    TranslationTimes = new[] { 0f, 1f },
+                    TranslationValues = new[] { Vector3.Zero, new Vector3(1f, 0f, 0f) },
+                },
+            },
+            Events = new[]
+            {
+                new AnimationEvent(0.10f, "FollowerMid"),
+                new AnimationEvent(0.40f, "FollowerFootL"),
+            },
+        };
+        var bs = new BlendSpace1D(
+            new BlendSpace1D.SampleEntry(0f, leaderClip, 1f, new[] { new SyncMarker("Foot", 0.20f) }),
+            new BlendSpace1D.SampleEntry(1f, followerClip, 1f, new[] { new SyncMarker("Foot", 0.40f) }))
+        {
+            EventFilterMode = EventFilterMode.All,
+        };
+        var evs = new List<AnimationEvent>(8);
+        // Cross marker 0.15 -> 0.25 on leader (weight 0.7 -> leader) must fire FollowerFootL@0.40 once.
+        bs.CollectEvents(0.3f, 0.15f, 0.25f, evs);
+        Check(evs.Count == 1 && evs[0].Name == "FollowerFootL",
+            $"cross-marker follower event dropped: count={evs.Count}");
+        // Cross loop 0.95 -> 1.05 on leader (follower moves 0.15 -> 0.25, no event in [0.15, 0.25)) must NOT double-fire.
+        evs.Clear();
+        bs.CollectEvents(0.3f, 0.95f, 1.05f, evs);
+        Check(evs.Count == 0, $"cross-loop follower events spuriously fired: count={evs.Count}");
+
+        // Duplicate marker names: leader [0.1, 0.6], follower [0.2, 0.7] must map 0.59->~0.69 and 0.61->~0.71 continuously.
+        var bsDup = new BlendSpace1D(
+            new BlendSpace1D.SampleEntry(0f, leaderClip, 1f, new[] { new SyncMarker("Step", 0.10f), new SyncMarker("Step", 0.60f) }),
+            new BlendSpace1D.SampleEntry(1f, followerClip, 1f, new[] { new SyncMarker("Step", 0.20f), new SyncMarker("Step", 0.70f) }));
+        var pose = new JointLocalPose[skeleton.JointCount];
+        var scratch = new PoseBuffer(skeleton.JointCount * 2);
+        // Parameter=0.4 => leader=entry0 (weight 0.6), follower=entry1 (weight 0.4).
+        // Result X = 0.6*leaderT + 0.4*followerT. At leaderT=0.61, followerT=0.71 => X=0.6*0.61+0.4*0.71=0.65.
+        bsDup.Evaluate(skeleton, 0.4f, 0.61f, pose, scratch);
+        float expectedX = 0.6f * 0.61f + 0.4f * 0.71f;
+        Check(MathF.Abs(pose[0].Translation.X - expectedX) < 1e-2f,
+            $"duplicate marker interval jumped: got={pose[0].Translation.X:F4} expected={expectedX:F4}");
+
+        // 10b. Inertializer: overshoot-free bound (-2.5 * x / v) under opposing high velocity.
+        var inert = new Inertializer();
+        inert.EnsureCapacity(skeleton.JointCount);
+        var p0 = new JointLocalPose[skeleton.JointCount];
+        var p1 = new JointLocalPose[skeleton.JointCount];
+        var pTarget = new JointLocalPose[skeleton.JointCount];
+        var pOut = new JointLocalPose[skeleton.JointCount];
+        AnimationSampler.FillBindPose(skeleton, p0);
+        AnimationSampler.FillBindPose(skeleton, p1);
+        AnimationSampler.FillBindPose(skeleton, pTarget);
+        p0[0] = new JointLocalPose(new Vector3(2.0f, 0f, 0f), Quaternion.Identity, Vector3.One);
+        p1[0] = new JointLocalPose(new Vector3(1.0f, 0f, 0f), Quaternion.Identity, Vector3.One);
+        pTarget[0] = new JointLocalPose(Vector3.Zero, Quaternion.Identity, Vector3.One);
+        inert.Update(p0, 0.1f, pOut);
+        inert.Update(p1, 0.1f, pOut); // v = -10.0, x0 = +1.0
+        inert.Request(1.0f);
+        float minX = float.PositiveInfinity;
+        for (int i = 0; i < 60; ++i)
+        {
+            inert.Update(pTarget, 0.01f, pOut);
+            if (pOut[0].Translation.X < minX) minX = pOut[0].Translation.X;
+        }
+        Check(minX >= -1e-4f, $"Inertializer overshot past target under opposing velocity: minX={minX:F4}");
+
+        // 10c. MontageSection.RateScale & contiguous same-clip NotifyState continuity.
+        var secMontage = AnimMontage.CreateCodeFirst("ComboScale", leaderClip, 0f, 0f)
+            .AddSection("Fast", 0f, 0.5f, 2.0f)
+            .AddSection("Follow", 0.5f, 1.0f, 1.0f)
+            .AddNotifyState("Span", 0.3f, 0.7f);
+        int spanBegins = 0, spanEnds = 0;
+        using (var slot = new MontageSlot("S", skeleton))
+        {
+            slot.SetNotifyCallbacks(
+                n => { if (n == "Span") spanBegins++; },
+                null,
+                n => { if (n == "Span") spanEnds++; });
+            Check(slot.Play(secMontage, "Fast", 1f), "Fast section play failed");
+            slot.Advance(0.20f); // 0.20 * 2.0 = 0.40 -> enters Span [0.3, 0.7)
+            Check(MathF.Abs(slot.CurrentTime - 0.40f) < 1e-3f, $"RateScale not honored: t={slot.CurrentTime:F4}");
+            Check(spanBegins == 1 && spanEnds == 0, $"Span should begin once: b={spanBegins} e={spanEnds}");
+            slot.Advance(0.15f); // 0.05s finishes Fast to 0.5, 0.10s enters Follow to 0.6 -> contiguous, no End+Begin split
+            Check(MathF.Abs(slot.CurrentTime - 0.60f) < 1e-3f, $"Contiguous section advance mismatch: t={slot.CurrentTime:F4}");
+            Check(spanBegins == 1 && spanEnds == 0,
+                $"Contiguous section seam split spanning NotifyState: b={spanBegins} e={spanEnds}");
+            slot.Advance(0.15f); // 0.75 -> leaves Span cleanly
+            Check(spanBegins == 1 && spanEnds == 1, $"Span should end cleanly at 0.7: b={spanBegins} e={spanEnds}");
+        }
+
+        // 10d. Multi-entity Mermaid unique global state IDs + AnimPipelineRuntime same-entityId replace/dispose isolation.
+        AnimDebugRegistry.Clear();
+        bool moveFlag = false;
+        var builder = new AnimStateMachine<AnimTestLocomotion>(AnimTestLocomotion.Idle)
+            .State(AnimTestLocomotion.Idle, "Idle")
+            .State(AnimTestLocomotion.Move, "Move")
+            .Transition(AnimTestLocomotion.Idle, AnimTestLocomotion.Move, () => moveFlag)
+            .AnyTransition(AnimTestLocomotion.Move, () => moveFlag);
+        builder.Name = "Multi";
+        var def = builder.Build();
+        var oldRt = new AnimPipelineRuntime<AnimTestLocomotion>("hero-1", skeleton, def);
+        var newRt = new AnimPipelineRuntime<AnimTestLocomotion>("hero-1", skeleton, def);
+        oldRt.Dispose(); // Must NOT unregister newRt!
+        Check(AnimDebugRegistry.TryGetSnapshot("hero-1", out _),
+            "old AnimPipelineRuntime.Dispose() unregistered live replacement with same entityId");
+        var peerRt = new AnimPipelineRuntime<AnimTestLocomotion>("hero_1", skeleton, def);
+        try
+        {
+            var mRes = EngineCommands.Execute(AnimInspectCommand.CommandName, "{\"format\":\"mermaid\"}");
+            Check(mRes.Ok, "multi-entity mermaid failed: " + mRes.ErrorMessage);
+            string mermaid = JsonSerializer.Deserialize<string>(mRes.ResultJson) ?? string.Empty;
+            var declared = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string rawLine in mermaid.Split('\n'))
+            {
+                string line = rawLine.Trim();
+                int asIdx = line.IndexOf(" as ", StringComparison.Ordinal);
+                if (line.StartsWith("state ", StringComparison.Ordinal) && asIdx > 0)
+                {
+                    string tail = line[(asIdx + 4)..].Trim();
+                    string id = tail.EndsWith('{') ? tail[..^1].Trim() : tail;
+                    Check(declared.Add(id), "duplicate global Mermaid state ID detected: " + id + "\n" + mermaid);
+                }
+            }
+            Check(declared.Count >= 8, $"expected unique entity + state + AnyState IDs, got {declared.Count}");
+        }
+        finally
+        {
+            newRt.Dispose();
+            peerRt.Dispose();
+        }
+
+        // 10e. PKG-02 --prune-assets: .scene -> .montage -> .anim -> .skel closure + unreferenced pruned.
+        string repoRoot = AppContext.BaseDirectory;
+        while (!string.IsNullOrEmpty(repoRoot) && !System.IO.File.Exists(System.IO.Path.Combine(repoRoot, "Tools", "export_standalone.py")))
+            repoRoot = System.IO.Path.GetDirectoryName(repoRoot);
+        Check(!string.IsNullOrEmpty(repoRoot), "cannot locate repo root for PKG-02 .montage prune test");
+        string tmp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cascaded-montage-prune-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            string caAssets = System.IO.Path.Combine(tmp, "CAAssets");
+            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(caAssets, "Scenes"));
+            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(caAssets, "Animations"));
+            string skelGuid = Guid.NewGuid().ToString();
+            string clipGuid = Guid.NewGuid().ToString();
+            string unusedClipGuid = Guid.NewGuid().ToString();
+            string montageGuid = Guid.NewGuid().ToString();
+            string unusedMontageGuid = Guid.NewGuid().ToString();
+
+            var skel = CreateTwoBoneSkeleton();
+            var usedClip = new AnimationClip { Duration = 0.5f, TargetSkeletonGuid = skelGuid };
+            var unusedClip = new AnimationClip { Duration = 0.5f };
+            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(tmp, "CAResources"));
+            System.IO.File.WriteAllText(System.IO.Path.Combine(tmp, "EditorProject.json"),
+                "{\"name\":\"MontagePrune\",\"defaultScene\":\"Scenes/Main.scene\"}");
+            byte[] skelBytes = skel.Serialize();
+            byte[] usedClipBytes = usedClip.Serialize();
+            byte[] unusedClipBytes = unusedClip.Serialize();
+            System.IO.File.WriteAllBytes(System.IO.Path.Combine(caAssets, "Animations", "Hero.skel"), skelBytes);
+            System.IO.File.WriteAllBytes(System.IO.Path.Combine(caAssets, "Animations", "Attack.anim"), usedClipBytes);
+            System.IO.File.WriteAllBytes(System.IO.Path.Combine(caAssets, "Animations", "Unused.anim"), unusedClipBytes);
+            var dummyHash = new string('a', 64);
+            var manifest = new AssetArtifactManifest(new[]
+            {
+                AssetArtifactEntry.Create(skelGuid, "Animations/Hero.skel", "Models/Hero.glb", "builtin.model", 1, "any",
+                    dummyHash, string.Empty, dummyHash, skelBytes.Length),
+                AssetArtifactEntry.Create(clipGuid, "Animations/Attack.anim", "Models/Attack.glb", "builtin.model", 1, "any",
+                    dummyHash, string.Empty, dummyHash, usedClipBytes.Length),
+                AssetArtifactEntry.Create(unusedClipGuid, "Animations/Unused.anim", "Models/Unused.glb", "builtin.model", 1, "any",
+                    dummyHash, string.Empty, dummyHash, unusedClipBytes.Length),
+            });
+            manifest.Save(tmp);
+            var usedMontage = new AnimMontage
+            {
+                Name = "Attack",
+                Clip = AssetRef<AnimationClip>.FromKeyAndGuid("Animations/Attack.anim", clipGuid),
+            };
+            var unusedMontage = new AnimMontage
+            {
+                Name = "UnusedMontage",
+                Clip = AssetRef<AnimationClip>.FromKeyAndGuid("Animations/Unused.anim", unusedClipGuid),
+            };
+            System.IO.File.WriteAllBytes(System.IO.Path.Combine(caAssets, "Animations", "Attack.montage"),
+                AnimMontage.GeneratedCodec.Encode(usedMontage, montageGuid));
+            System.IO.File.WriteAllBytes(System.IO.Path.Combine(caAssets, "Animations", "Unused.montage"),
+                AnimMontage.GeneratedCodec.Encode(unusedMontage, unusedMontageGuid));
+            string sceneJson =
+                "{\"formatVersion\":5,\"assetGuid\":\"" + Guid.NewGuid() + "\",\"scene\":{\"name\":\"Main\",\"entities\":[{" +
+                "\"id\":\"10000000-0000-4000-8000-000000000001\",\"name\":\"Hero\",\"components\":[{\"type\":\"game.montage_ref\",\"version\":1,\"data\":{" +
+                "\"Montage\":{\"guid\":\"" + montageGuid + "\",\"path\":\"Animations/Attack.montage\"}}}]" +
+                "}]}}";
+            System.IO.File.WriteAllText(System.IO.Path.Combine(caAssets, "Scenes", "Main.scene"), sceneJson);
+
+            string pyCode =
+                "import sys, pathlib; sys.path.insert(0, r'" + System.IO.Path.Combine(repoRoot, "Tools") + "'); " +
+                "import export_standalone as es; " +
+                "keep, seeds, errs = es.compute_reachable_assets(pathlib.Path(r'" + tmp + "'), pathlib.Path(r'" + caAssets + "'), 'Scenes/Main.scene', [], [], ['vulkan']); " +
+                "assert not errs, f'errs={errs}'; " +
+                "assert 'Animations/Attack.montage' in keep, f'missing montage: {keep}'; " +
+                "assert 'Animations/Attack.anim' in keep, f'missing anim: {keep}'; " +
+                "assert 'Animations/Hero.skel' in keep, f'missing skel: {keep}'; " +
+                "assert 'Animations/Unused.montage' not in keep, f'unused montage leaked: {keep}'; " +
+                "assert 'Animations/Unused.anim' not in keep, f'unused anim leaked: {keep}'; " +
+                "print('MONTAGE_PRUNE_OK')";
+            var psi = new System.Diagnostics.ProcessStartInfo("python", "-B -c \"" + pyCode + "\"")
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            using var proc = System.Diagnostics.Process.Start(psi);
+            string stdout = proc.StandardOutput.ReadToEnd();
+            string stderr = proc.StandardError.ReadToEnd();
+            Check(proc.WaitForExit(30000) && proc.ExitCode == 0 && stdout.Contains("MONTAGE_PRUNE_OK"),
+                $"PKG-02 .montage -> .anim -> .skel prune test failed: rc={proc.ExitCode} out={stdout} err={stderr}");
+        }
+        finally
+        {
+            try { if (System.IO.Directory.Exists(tmp)) System.IO.Directory.Delete(tmp, true); } catch { }
+        }
     }
 }

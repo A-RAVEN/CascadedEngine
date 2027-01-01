@@ -92,6 +92,7 @@ public sealed class MontageSlot : IDisposable
 
     private readonly AnimationSamplingCursors m_cursors = new();
     private JointLocalPose[] m_clipPose = Array.Empty<JointLocalPose>();
+    private AnimationClip m_baseClip;
     private int m_sectionIndex = -1;
     private float m_elapsedSincePlay;
     private float m_blendIn;
@@ -221,6 +222,7 @@ public sealed class MontageSlot : IDisposable
         NotifyStates.FlushInterrupted();
 
         CurrentMontage = montage;
+        m_baseClip = clip;
         CurrentClip = clip;
         m_blendIn = float.IsFinite(montage.BlendIn) && montage.BlendIn > 0f ? montage.BlendIn : 0f;
         m_blendOut = float.IsFinite(montage.BlendOut) && montage.BlendOut > 0f ? montage.BlendOut : 0f;
@@ -249,6 +251,7 @@ public sealed class MontageSlot : IDisposable
             if (idx < 0) idx = 0;
         }
         m_sectionIndex = idx;
+        CurrentClip = ResolveSectionClip(idx);
         CurrentTime = CurrentSectionStart;
         NotifyStates.Configure(montage.NotifyStates);
         Weight = m_blendIn > 0f ? 0f : 1f;
@@ -276,6 +279,7 @@ public sealed class MontageSlot : IDisposable
 
         NotifyStates.FlushInterrupted();
         m_sectionIndex = idx;
+        CurrentClip = ResolveSectionClip(idx);
         CurrentTime = CurrentSectionStart;
         NotifyStates.Update(CurrentTime, 0f);
         return true;
@@ -325,35 +329,46 @@ public sealed class MontageSlot : IDisposable
         }
 
         m_elapsedSincePlay += deltaSeconds;
-        float remaining = deltaSeconds * Rate;
-        if (remaining > 1e-7f)
+        float remainingWall = deltaSeconds * Rate;
+        if (remainingWall > 1e-7f)
         {
             int guard = 0;
-            while (remaining > 1e-7f && IsPlaying && guard++ < 16)
+            while (remainingWall > 1e-7f && IsPlaying && guard++ < 16)
             {
+                float sectionRate = CurrentSectionRateScale;
                 float sectionEnd = CurrentSectionEnd;
-                float toEnd = sectionEnd - CurrentTime;
-                if (toEnd > remaining)
+                float toEndClip = MathF.Max(0f, sectionEnd - CurrentTime);
+                float advanceClip = remainingWall * sectionRate;
+                if (toEndClip > advanceClip)
                 {
-                    CurrentTime += remaining;
-                    remaining = 0f;
+                    CurrentTime += advanceClip;
+                    remainingWall = 0f;
                 }
                 else
                 {
-                    remaining -= MathF.Max(0f, toEnd);
+                    remainingWall -= toEndClip / sectionRate;
                     CurrentTime = sectionEnd;
                     var sections = CurrentMontage?.Sections;
                     int sectionCount = sections?.Length ?? 0;
                     if (sectionCount > 0 && m_sectionIndex >= 0 && m_sectionIndex + 1 < sectionCount)
                     {
-                        NotifyStates.FlushInterrupted();
-                        m_sectionIndex++;
+                        int nextIdx = m_sectionIndex + 1;
+                        AnimationClip prevClip = CurrentClip;
+                        AnimationClip nextClip = ResolveSectionClip(nextIdx);
+                        float nextStart = sections[nextIdx]?.StartTime ?? 0f;
+                        bool contiguousSameClip = ReferenceEquals(prevClip, nextClip) &&
+                                                  MathF.Abs(nextStart - sectionEnd) <= 1e-4f;
+                        if (!contiguousSameClip)
+                            NotifyStates.FlushInterrupted();
+                        m_sectionIndex = nextIdx;
+                        CurrentClip = nextClip;
                         CurrentTime = CurrentSectionStart;
                     }
                     else if (CurrentMontage != null && CurrentMontage.Loop)
                     {
                         NotifyStates.FlushInterrupted();
                         m_sectionIndex = sectionCount > 0 ? 0 : -1;
+                        CurrentClip = ResolveSectionClip(m_sectionIndex);
                         CurrentTime = CurrentSectionStart;
                     }
                     else
@@ -401,6 +416,35 @@ public sealed class MontageSlot : IDisposable
             return;
         }
         AnimationSampler.BlendPoses(basePose, clipPose, Weight, dstPose);
+    }
+
+    private float CurrentSectionRateScale
+    {
+        get
+        {
+            var sections = CurrentMontage?.Sections;
+            if (sections != null && m_sectionIndex >= 0 && m_sectionIndex < sections.Length)
+            {
+                float rs = sections[m_sectionIndex]?.RateScale ?? 1f;
+                if (float.IsFinite(rs) && rs > 1e-4f) return rs;
+            }
+            return 1f;
+        }
+    }
+
+    private AnimationClip ResolveSectionClip(int sectionIdx)
+    {
+        var sections = CurrentMontage?.Sections;
+        if (sections != null && sectionIdx >= 0 && sectionIdx < sections.Length)
+        {
+            var sec = sections[sectionIdx];
+            if (sec != null && !sec.Clip.IsEmpty && ClipResolver != null)
+            {
+                var resolved = ClipResolver(sec.Clip);
+                if (resolved != null) return resolved;
+            }
+        }
+        return m_baseClip;
     }
 
     private float GetRemainingTimeToEnd()

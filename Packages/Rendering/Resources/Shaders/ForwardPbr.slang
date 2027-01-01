@@ -58,7 +58,7 @@ ForwardVertexOutput vert(ForwardVertexInput v)
 }
 
 [shader("fragment")]
-float4 frag(ForwardVertexOutput v) : SV_TARGET0
+float4 frag(ForwardVertexOutput v, bool isFrontFace : SV_IsFrontFace) : SV_TARGET0
 {
     PbrSceneLight light = pbrParams.sceneLight[0];
 
@@ -75,19 +75,22 @@ float4 frag(ForwardVertexOutput v) : SV_TARGET0
     bool useNormalMap = (flags & 1u) != 0u;
     bool receiveShadows = (flags & 2u) != 0u;
 
-    float3 n = normalize(v.worldNormal);
+    float3 geomN = normalize(v.worldNormal);
+    if (!isFrontFace)
+        geomN = -geomN;
+    float3 n = geomN;
     float3 tangentWorld = v.worldTangent.xyz;
     float tangentLenSq = dot(tangentWorld, tangentWorld);
     if (useNormalMap && abs(v.worldTangent.w) > 0.5 && tangentLenSq > 1e-8)
     {
-        float3 t = tangentWorld - n * dot(n, tangentWorld);
+        float3 t = tangentWorld - geomN * dot(geomN, tangentWorld);
         float tLenSq = dot(t, t);
         if (tLenSq > 1e-8)
         {
             t = t / sqrt(tLenSq);
-            float3 b = cross(n, t) * (v.worldTangent.w < 0.0 ? -1.0 : 1.0);
+            float3 b = cross(geomN, t) * (v.worldTangent.w < 0.0 ? -1.0 : 1.0);
             float3 nTS = pbrParams.normalTex.SampleLevel(pbrParams.texSampler, v.uv0, 0.0).xyz * 2.0 - 1.0;
-            float3 mapped = t * nTS.x + b * nTS.y + n * nTS.z;
+            float3 mapped = t * nTS.x + b * nTS.y + geomN * nTS.z;
             float mappedLenSq = dot(mapped, mapped);
             if (mappedLenSq > 1e-8)
                 n = mapped / sqrt(mappedLenSq);
@@ -112,7 +115,7 @@ float4 frag(ForwardVertexOutput v) : SV_TARGET0
             pbrParams.shadowSampler,
             light.lightVP,
             v.worldPos,
-            n,
+            geomN,
             light.shadowParams.x,
             light.ambientColorShadowDepthBias.w,
             light.lightColorShadowTexel.w,

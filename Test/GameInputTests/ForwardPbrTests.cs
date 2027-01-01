@@ -577,6 +577,12 @@ internal static class ForwardPbrTests
         Check(ForwardPbrRenderer.TryLoadMaterial(db, exportRoot, AssetRef<PbrMaterial>.FromKeyAndGuid("Materials/Hero.mat", null),
             out PbrMaterial m6, out _, out _) && m6.MetallicFactor == 0.75f, "single-root material path-only");
 
+        // ---- Single-root embedded-header .mat must resolve cleanly via AssetDatabase (no false self-conflict) ----
+        var singleRootRes = db.ResolveReference(exportRoot, "Materials/Hero.mat", heroMatGuid);
+        Check(singleRootRes != null && singleRootRes.Kind == AssetReferenceResolutionKind.ResolvedByGuid &&
+            singleRootRes.ResolvedPath == "Materials/Hero.mat",
+            $"single-root .mat ResolveReference must return ResolvedByGuid without self-conflict: kind={singleRootRes?.Kind}");
+
         // ---- Conflict: duplicate embedded-header GUIDs (two distinct paths) must fail closed without throwing ----
         string conflictRoot = Directory.CreateDirectory(Path.Combine(root, "conflict-" + Guid.NewGuid().ToString("N")[..8], "CAAssets")).FullName;
         string dupGuid = Guid.NewGuid().ToString();
@@ -585,6 +591,20 @@ internal static class ForwardPbrTests
         Check(!ForwardPbrRenderer.TryResolveReferencePath(db, conflictRoot, "A.mat", dupGuid, out _, out _) &&
             !ForwardPbrRenderer.TryLoadMaterial(db, conflictRoot, AssetRef<PbrMaterial>.FromKeyAndGuid(null, dupGuid), out _, out _, out _),
             "conflicting duplicate material GUID must fail closed without throwing");
+
+        // ---- Conflict: dual-root CAResources/Hero.mat + CAAssets/Hero.mat sharing same GUID must ALSO fail closed ----
+        string dualConflictProj = Directory.CreateDirectory(Path.Combine(root, "dual-conflict-" + Guid.NewGuid().ToString("N")[..8])).FullName;
+        string dualSrc = Directory.CreateDirectory(Path.Combine(dualConflictProj, "CAResources", "Materials")).FullName;
+        string dualAssets = Directory.CreateDirectory(Path.Combine(dualConflictProj, "CAAssets", "Materials")).FullName;
+        string dualDupGuid = Guid.NewGuid().ToString();
+        byte[] dupMatBytes = PbrMaterial.GeneratedCodec.Encode(new PbrMaterial(), dualDupGuid);
+        File.WriteAllBytes(Path.Combine(dualAssets, "Hero.mat"), dupMatBytes);
+        File.WriteAllBytes(Path.Combine(dualSrc, "Hero.mat"), dupMatBytes);
+        new AssetArtifactManifest(Array.Empty<AssetArtifactEntry>()).Save(dualConflictProj);
+        var dualConflictRes = db.ResolveReference(dualConflictProj, "Materials/Hero.mat", dualDupGuid);
+        Check(dualConflictRes != null && dualConflictRes.Kind == AssetReferenceResolutionKind.Conflict &&
+            !ForwardPbrRenderer.TryResolveReferencePath(db, dualConflictProj, "Materials/Hero.mat", dualDupGuid, out _, out _),
+            $"dual-root CAResources/CAAssets duplicate GUID must fail closed: kind={dualConflictRes?.Kind}");
     }
 
     private static string FindRepoRoot()

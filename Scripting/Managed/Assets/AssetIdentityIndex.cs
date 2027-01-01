@@ -139,12 +139,6 @@ public sealed class AssetIdentityIndex
             }
         }
 
-        foreach (var (rel, guid) in pathClaims)
-        {
-            if (effectiveHint == AssetTargetRoot.RuntimeAssets) guidToProductPath.TryAdd(guid, rel);
-            else if (effectiveHint == AssetTargetRoot.SourceFiles) guidToSourcePath.TryAdd(guid, rel);
-        }
-
         return FinalizeIndex(
             fullRoot,
             projectRoot,

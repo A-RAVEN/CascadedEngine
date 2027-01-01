@@ -139,6 +139,18 @@ public static class AnimDebugRegistry
         }
     }
 
+    /// <summary>仅当当前已注册提供者与 <paramref name="expectedProvider"/> 引用一致时移除，防止旧实例延迟 Dispose 误删同名新实例。</summary>
+    public static bool UnregisterProvider(string entityId, Func<AnimDebugSnapshot> expectedProvider)
+    {
+        if (string.IsNullOrEmpty(entityId) || expectedProvider == null) return false;
+        lock (s_gate)
+        {
+            if (s_providers.TryGetValue(entityId, out var current) && ReferenceEquals(current, expectedProvider))
+                return s_providers.Remove(entityId);
+            return false;
+        }
+    }
+
     public static void Clear()
     {
         lock (s_gate)

@@ -1257,7 +1257,7 @@ def build_editor_web() -> None:
     # editor-asset-browser 3.1：两个页面都要在（index.html = 右面板对象检查器，assets.html = 底部资产
     # 浏览器 dock，各由一个 WebView2 控制器加载）。少一个就在构建期报出来，不留"运行时才发现缺页面"。
     # editor-web-render-spike 1.2：spike.html = 渲染原型页（全客户区单控制器加载），同样必须在产物里。
-    for page in ("index.html", "assets.html", "spike.html"):
+    for page in ("index.html", "assets.html", "spike.html", "anim-graph.html"):
         if not (dist / page).is_file():
             raise RuntimeError(f"前端构建没有产出 {page}：{dist}")
     target = BUILD_DIR / "bin" / "editor-web"

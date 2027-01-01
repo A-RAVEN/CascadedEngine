@@ -115,7 +115,7 @@ public static class AssetTypeCapabilities
         }
 
         Add(AssetIdentityStorageMode.EmbeddedHeader, AssetTargetRoot.RuntimeAssets,
-            ".scene", ".mat", ".cue", ".mix");
+            ".scene", ".mat", ".cue", ".mix", ".montage");
         Add(AssetIdentityStorageMode.SidecarMeta, AssetTargetRoot.SourceFiles,
             ".png", ".jpg", ".jpeg", ".tga", ".bmp",
             ".obj", ".fbx", ".gltf", ".glb",

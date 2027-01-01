@@ -20,7 +20,6 @@ public sealed class Inertializer
 
     private int m_jointCount;
     private JointLocalPose[] m_lastOutput = Array.Empty<JointLocalPose>();
-    private JointLocalPose[] m_lastTarget = Array.Empty<JointLocalPose>();
     private Vector3[] m_outVelT = Array.Empty<Vector3>();
     private Vector3[] m_outVelR = Array.Empty<Vector3>();
     private Vector3[] m_outVelS = Array.Empty<Vector3>();
@@ -56,7 +55,6 @@ public sealed class Inertializer
     {
         if (jointCount <= m_jointCount) return;
         m_lastOutput = new JointLocalPose[jointCount];
-        m_lastTarget = new JointLocalPose[jointCount];
         m_outVelT = new Vector3[jointCount];
         m_outVelR = new Vector3[jointCount];
         m_outVelS = new Vector3[jointCount];
@@ -217,7 +215,6 @@ public sealed class Inertializer
                     m_outVelR[j] = vR;
                 }
                 m_lastOutput[j] = outPose;
-                m_lastTarget[j] = targetPose[j];
             }
             m_hasLastOutput = true;
         }
@@ -227,7 +224,6 @@ public sealed class Inertializer
             {
                 JointLocalPose outPose = dstPose[j];
                 m_lastOutput[j] = outPose;
-                m_lastTarget[j] = targetPose[j];
                 m_outVelT[j] = Vector3.Zero;
                 m_outVelS[j] = Vector3.Zero;
                 m_outVelR[j] = Vector3.Zero;
@@ -250,7 +246,8 @@ public sealed class Inertializer
         if (!float.IsFinite(x) || !float.IsFinite(v)) return duration;
         if (x * v < 0f)
         {
-            float bound = -5f * x / v;
+            // 对无初加速度项（a0=0）的五次 Hermite 基函数 h0/h1，严格无过冲上限为 d <= -2.5 * x / v。
+            float bound = -2.5f * x / v;
             if (float.IsFinite(bound) && bound > 0f && bound < duration)
                 return bound;
         }

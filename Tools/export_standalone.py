@@ -109,7 +109,7 @@ FORBIDDEN_DIR_NAMES = {"caresources", "cef", "editorshaders", "editor-web", ".ca
 # ASSET-06：导出包（CascadedPlayer）必须零 AssetArtifacts.json 清单。
 FORBIDDEN_EXACT_NAMES = {"assetartifacts.json"}
 # 导出副本里需要固化 GUID 引用的结构化 JSON 资产后缀。
-JSON_ASSET_SUFFIXES = {".scene", ".cue", ".mat", ".mix", ".json"}
+JSON_ASSET_SUFFIXES = {".scene", ".cue", ".mat", ".mix", ".montage", ".json"}
 FORBIDDEN_EXTS = {
     ".pdb", ".ilk", ".exp", ".lib",
     ".cs", ".slang", ".hslang",

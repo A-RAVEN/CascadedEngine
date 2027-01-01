@@ -535,15 +535,18 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
                 samples = EMultiSampleCount.e1,
             });
 
-            var shadowStates = ScriptRenderGraph.CreatePipelineStates();
-            shadowStates.depthStencilStates.depthTestEnable = true;
-            shadowStates.depthStencilStates.depthWriteEnable = true;
-            shadowStates.depthStencilStates.depthCompareOp = ECompareOp.eLess;
-            shadowStates.rasterizationStates.cullMode = ECullMode.eNone;
+            var shadowStatesCulled = ScriptRenderGraph.CreatePipelineStates();
+            shadowStatesCulled.depthStencilStates.depthTestEnable = true;
+            shadowStatesCulled.depthStencilStates.depthWriteEnable = true;
+            shadowStatesCulled.depthStencilStates.depthCompareOp = ECompareOp.eLess;
+            shadowStatesCulled.rasterizationStates.cullMode = ECullMode.eBack;
+
+            var shadowStatesDoubleSided = shadowStatesCulled;
+            shadowStatesDoubleSided.rasterizationStates.cullMode = ECullMode.eNone;
 
             var shadowColorAttach = AttachmentConfig.Clear(GraphicsClearValue.ClearColor(1f, 1f, 1f, 1f));
             var shadowPass = RenderPass.New(shadowLinear, shadowImage, shadowColorAttach, AttachmentConfig.ClearDepthStencil())
-                .SetPipelineState(shadowStates);
+                .SetPipelineState(shadowStatesCulled);
 
             var shadowBatches = new Dictionary<CachedMaterial, DrawCallBatch>();
             var shadowBatchOrder = new List<DrawCallBatch>();
@@ -557,7 +560,7 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
                 {
                     bool alphaTest = material.AlphaCutoff > 0f;
                     batch = DrawCallBatch.New()
-                        .SetPipelineState(shadowStates)
+                        .SetPipelineState(material.DoubleSided ? shadowStatesDoubleSided : shadowStatesCulled)
                         .SetShaderInfo(m_shadowShaderInfo)
                         .SetParam(ShadowParamBlockName, material.ShadowParams)
                         .VertexStream("positions", alphaTest ? PositionStreamLayout : OpaqueShadowPositionLayout)
@@ -592,17 +595,20 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
             mipLevels = 1,
             samples = EMultiSampleCount.e1,
         });
-        var states = ScriptRenderGraph.CreatePipelineStates();
-        states.depthStencilStates.depthTestEnable = true;
-        states.depthStencilStates.depthWriteEnable = true;
-        states.depthStencilStates.depthCompareOp = ECompareOp.eLess;
-        states.rasterizationStates.cullMode = ECullMode.eNone;
+        var statesCulled = ScriptRenderGraph.CreatePipelineStates();
+        statesCulled.depthStencilStates.depthTestEnable = true;
+        statesCulled.depthStencilStates.depthWriteEnable = true;
+        statesCulled.depthStencilStates.depthCompareOp = ECompareOp.eLess;
+        statesCulled.rasterizationStates.cullMode = ECullMode.eBack;
+
+        var statesDoubleSided = statesCulled;
+        statesDoubleSided.rasterizationStates.cullMode = ECullMode.eNone;
 
         Vector3 clearColor = ClearColor;
         var colorAttach = AttachmentConfig.Clear(
             GraphicsClearValue.ClearColor(clearColor.X, clearColor.Y, clearColor.Z, 1f));
         var pass = RenderPass.New(frame.Color, depth, colorAttach, AttachmentConfig.ClearDepthStencil())
-            .SetPipelineState(states);
+            .SetPipelineState(statesCulled);
 
         var forwardBatches = new Dictionary<CachedMaterial, DrawCallBatch>();
         var forwardBatchOrder = new List<DrawCallBatch>();
@@ -614,7 +620,7 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
             if (!forwardBatches.TryGetValue(material, out DrawCallBatch batch))
             {
                 batch = DrawCallBatch.New()
-                    .SetPipelineState(states)
+                    .SetPipelineState(material.DoubleSided ? statesDoubleSided : statesCulled)
                     .SetShaderInfo(m_forwardShaderInfo)
                     .SetParam(ForwardParamBlockName, material.ForwardParams)
                     .VertexStream("positions", PositionStreamLayout)
@@ -712,18 +718,6 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
                 resolution.Kind == AssetReferenceResolutionKind.ResolvedByPathFallback)
             {
                 resolvedPath = resolution.ResolvedPath;
-            }
-            else if (resolution.Kind == AssetReferenceResolutionKind.Conflict &&
-                resolution.ConflictingPaths != null && resolution.ConflictingPaths.Count == 1)
-            {
-                // Single-root sourceless export layout (CAAssets only, no AssetArtifacts.json/.meta): the public
-                // identity index claims an embedded-header .mat GUID once as asset and once as product from the
-                // SAME relative path, so ResolveReference reports a single-candidate Conflict. Genuine duplicate
-                // GUID conflicts always carry two or more distinct candidate paths and stay rejected below.
-                string candidate = resolution.ConflictingPaths[0];
-                string candidateFull = CombineContentPath(contentRoot, candidate);
-                if (candidateFull != null && File.Exists(candidateFull))
-                    resolvedPath = NormalizeKey(candidate);
             }
             if (string.IsNullOrEmpty(resolvedPath)) return false;
             string fullPath = CombineContentPath(contentRoot, resolvedPath);
@@ -1082,8 +1076,15 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
 
         if (cached != null)
         {
-            if (cached.Texture != null && !string.IsNullOrEmpty(cached.ResolvedFullPath))
+            if (cached.Texture != null)
             {
+                if (string.IsNullOrEmpty(cached.ResolvedFullPath))
+                {
+                    // Prepare<Texture2D> succeeded without a probe file path (e.g. legacy .png key without manifest):
+                    // keep reusing the uploaded GPU texture instead of re-uploading every frame.
+                    usedUserTexture = true;
+                    return cached.Texture;
+                }
                 try
                 {
                     if (File.Exists(cached.ResolvedFullPath) &&

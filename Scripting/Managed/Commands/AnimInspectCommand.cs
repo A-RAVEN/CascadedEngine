@@ -26,10 +26,6 @@ public static class AnimInspectCommand
     };
     private static int s_registered;
 
-    /// <summary>托管程序集加载时自动注册只读命令（幂等；EditorService 也会再调一次兜底）。</summary>
-    [ModuleInitializer]
-    internal static void ModuleInit() => Register();
-
     /// <summary>幂等注册 <c>anim.inspect</c>（ReadOnly 标志；ownerTag 固定，不受游戏脚本版本切换影响）。</summary>
     public static bool Register()
     {
@@ -121,7 +117,7 @@ public static class AnimInspectCommand
         sb.Append(MermaidHeader);
         sb.Append('\n');
         if (snapshot == null) return sb.ToString();
-        AppendMermaidBody(sb, snapshot, "    ");
+        AppendMermaidBody(sb, snapshot, "    ", string.Empty);
         return sb.ToString();
     }
 
@@ -133,19 +129,21 @@ public static class AnimInspectCommand
         for (int i = 0; i < snapshots.Length; ++i)
         {
             var s = snapshots[i];
-            string id = SanitizeId("entity_" + s.EntityId);
+            string id = SanitizeId($"entity_{i}_" + s.EntityId);
+            string prefix = $"e{i}_";
             sb.Append("    state \"").Append(EscapeLabel(string.IsNullOrEmpty(s.EntityId) ? "entity" : s.EntityId))
               .Append("\" as ").Append(id).Append(" {\n");
-            AppendMermaidBody(sb, s, "        ");
+            AppendMermaidBody(sb, s, "        ", prefix);
             sb.Append("    }\n");
         }
         return sb.ToString();
     }
 
-    private static void AppendMermaidBody(StringBuilder sb, AnimDebugSnapshot snapshot, string indent)
+    private static void AppendMermaidBody(StringBuilder sb, AnimDebugSnapshot snapshot, string indent, string idPrefix)
     {
         var nodes = snapshot.Nodes ?? new List<AnimDebugNode>();
         var edges = snapshot.Edges ?? new List<AnimDebugEdge>();
+        string anyId = string.IsNullOrEmpty(idPrefix) ? "AnyState" : idPrefix + "AnyState";
 
         bool anyEdge = false;
         for (int i = 0; i < edges.Count; ++i)
@@ -161,16 +159,16 @@ public static class AnimInspectCommand
         for (int i = 0; i < nodes.Count; ++i)
         {
             var node = nodes[i];
-            string id = SanitizeId(node.Key);
+            string id = QualifyId(idPrefix, node.Key);
             string label = string.IsNullOrEmpty(node.Name) ? node.Key : node.Name;
             sb.Append(indent).Append("state \"").Append(EscapeLabel(label)).Append("\" as ").Append(id).Append('\n');
         }
         if (anyEdge)
-            sb.Append(indent).Append("state \"Any\" as AnyState\n");
+            sb.Append(indent).Append("state \"Any\" as ").Append(anyId).Append('\n');
 
         if (!string.IsNullOrEmpty(snapshot.InitialState))
         {
-            sb.Append(indent).Append("[*] --> ").Append(SanitizeId(snapshot.InitialState)).Append('\n');
+            sb.Append(indent).Append("[*] --> ").Append(QualifyId(idPrefix, snapshot.InitialState)).Append('\n');
         }
 
         for (int i = 0; i < edges.Count; ++i)
@@ -179,8 +177,8 @@ public static class AnimInspectCommand
             if (edge == null) continue;
             bool isAny = string.Equals(edge.Kind, "any", StringComparison.Ordinal) ||
                          string.Equals(edge.From, "*", StringComparison.Ordinal);
-            string from = isAny ? "AnyState" : SanitizeId(edge.From);
-            string to = SanitizeId(edge.To);
+            string from = isAny ? anyId : QualifyId(idPrefix, edge.From);
+            string to = QualifyId(idPrefix, edge.To);
             sb.Append(indent).Append(from).Append(" --> ").Append(to);
             string label = edge.Condition ?? string.Empty;
             if (isAny && label.Length == 0) label = "any";
@@ -188,6 +186,12 @@ public static class AnimInspectCommand
                 sb.Append(" : ").Append(EscapeLabel(label));
             sb.Append('\n');
         }
+    }
+
+    private static string QualifyId(string idPrefix, string raw)
+    {
+        string baseId = SanitizeId(raw);
+        return string.IsNullOrEmpty(idPrefix) ? baseId : idPrefix + baseId;
     }
 
     private static string SanitizeId(string raw)
