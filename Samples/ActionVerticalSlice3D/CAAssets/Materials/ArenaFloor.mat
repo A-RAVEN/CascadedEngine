@@ -1,0 +1,31 @@
+{
+  "type": "cascaded.rendering.pbr",
+  "version": 1,
+  "assetGuid": "b079bc0e-2832-5b73-a1fc-3f54805af700",
+  "data": {
+    "BaseColorFactor": [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "MetallicFactor": 0.0,
+    "RoughnessFactor": 0.92,
+    "AlphaCutoff": 0.0,
+    "DoubleSided": false,
+    "CastShadows": false,
+    "ReceiveShadows": true,
+    "BaseColorTexture": {
+      "guid": "9ccb502e-5c83-4bf5-80f0-9929e95d186a",
+      "path": "Textures/ArenaFloorBase.tex"
+    },
+    "NormalTexture": {
+      "guid": "fd71eeaa-c41b-46ae-8b05-50463b0b94ba",
+      "path": "Textures/ArenaFloorNormal.tex"
+    },
+    "MetallicRoughnessTexture": {
+      "guid": "dd9fd78d-45de-4e9e-b912-d1f0f6fb3af3",
+      "path": "Textures/ArenaFloorMR.tex"
+    }
+  }
+}

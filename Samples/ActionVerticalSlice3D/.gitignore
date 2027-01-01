@@ -1,0 +1,2 @@
+# Editor/runtime local caches (never part of the asset closure)
+.cascaded/

@@ -11,5 +11,7 @@
     <ProjectReference Include="../../Packages/Rendering/Cascaded.Rendering.csproj" />
     <ProjectReference Include="../../Scripting/AssetGenerator/Cascaded.AssetGenerator.csproj"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <!-- GAME-01: link the sample's pure-CPU animation graph/driver contracts (no engine-private access). -->
+    <Compile Include="../../Samples/ActionVerticalSlice3D/CAResources/Game/ActionSliceAnimGraph.cs" Link="ActionSliceAnimGraph.cs" />
   </ItemGroup>
 </Project>

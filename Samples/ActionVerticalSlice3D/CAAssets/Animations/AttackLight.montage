@@ -1,0 +1,30 @@
+{
+  "type": "cascaded.animation.montage",
+  "version": 1,
+  "assetGuid": "0695b527-3278-598e-bc93-347c740ba5b6",
+  "data": {
+    "Name": "AttackLight",
+    "Clip": {
+      "guid": "59ef7f56-0295-4254-93af-f8dfb8f26273",
+      "path": "Models/.imported/Hero/AttackLight.anim"
+    },
+    "Sections": [
+      {
+        "Name": "Attack",
+        "StartTime": 0.0,
+        "EndTime": 0.6,
+        "RateScale": 1.0
+      }
+    ],
+    "NotifyStates": [
+      {
+        "Name": "HitboxActive",
+        "StartTime": 0.12,
+        "EndTime": 0.35
+      }
+    ],
+    "BlendIn": 0.05,
+    "BlendOut": 0.12,
+    "Loop": false
+  }
+}

@@ -1,0 +1,288 @@
+﻿// Shared forward PBR lighting and main directional shadow helpers (RENDER-01).
+// Included by ForwardPbr.slang and ShadowDepth.slang for both Vulkan SPIR-V and D3D12 DXIL.
+
+#ifndef PBR_COMMON_HSLANG
+#define PBR_COMMON_HSLANG
+
+static const float PBR_PI = 3.14159265358979323846;
+static const float PBR_MIN_ROUGHNESS = 0.04;
+
+struct PbrSceneLight
+{
+    float4x4 viewProj;
+    float4x4 lightVP;
+    float4 cameraPosAmbientIntensity;    // xyz: camera world position, w: ambient intensity
+    float4 lightDirIntensity;            // xyz: normalised world-space light travel direction, w: intensity
+    float4 lightColorShadowTexel;        // rgb: light colour, w: 1.0 / shadowMapSize
+    float4 ambientColorShadowDepthBias;  // rgb: ambient colour, w: shadow depth bias
+    float4 shadowParams;                 // x: normal bias, y: shadow map size, z: shadows enabled (0/1), w: reserved
+};
+
+struct PbrObjectData
+{
+    float4x4 model;          // CPU model transposed for mul(model, position)
+    float4x4 normalMatrix;   // inverse(model) uploaded for mul(normalMatrix, normal)
+    float4 baseColorFactor;  // RGBA base colour factor
+    float4 materialParams;   // x: metallic, y: roughness, z: alpha cutoff, w: flags (bit0 = normal map, bit1 = receive shadows)
+};
+
+// Skinned draw object record (RENDER-02): reuses the PbrObjectData fields and appends the skin slice
+// offset / joint count. Layout is 176 bytes (matches ForwardPbrRenderer.SkinnedObjectUniform).
+struct PbrSkinnedObjectData
+{
+    float4x4 model;
+    float4x4 normalMatrix;
+    float4 baseColorFactor;
+    float4 materialParams;
+    uint4 skinInfo;          // x: skin matrix offset, y: joint count, z/w: reserved
+};
+
+float3 PbrSrgbToLinear(float3 srgb)
+{
+    return pow(max(srgb, 0.0), 2.2);
+}
+
+float3 PbrLinearToSrgb(float3 linearColor)
+{
+    return pow(saturate(linearColor), 1.0 / 2.2);
+}
+
+float3 PbrAcesFilm(float3 x)
+{
+    const float a = 2.51;
+    const float b = 0.03;
+    const float c = 2.43;
+    const float d = 0.59;
+    const float e = 0.14;
+    return saturate((x * (a * x + b)) / (x * (c * x + d) + e));
+}
+
+float PbrDistributionGGX(float nDotH, float roughness)
+{
+    float alpha = roughness * roughness;
+    float alpha2 = alpha * alpha;
+    float denom = nDotH * nDotH * (alpha2 - 1.0) + 1.0;
+    return alpha2 / (PBR_PI * denom * denom + 1e-6);
+}
+
+float PbrGeometrySchlickGGX(float nDotX, float roughness)
+{
+    float r = roughness + 1.0;
+    float k = (r * r) / 8.0;
+    return nDotX / (nDotX * (1.0 - k) + k + 1e-6);
+}
+
+float PbrGeometrySmith(float nDotV, float nDotL, float roughness)
+{
+    return PbrGeometrySchlickGGX(nDotV, roughness) * PbrGeometrySchlickGGX(nDotL, roughness);
+}
+
+float3 PbrFresnelSchlick(float cosTheta, float3 f0)
+{
+    float f = pow(saturate(1.0 - cosTheta), 5.0);
+    return f0 + (1.0 - f0) * f;
+}
+
+// 3x3 cofactor matrix of a column-vector transform. Column-convention normals transform by
+// M^-T = cofactor(M) / det(M), so cofactor handles non-uniform bone scaling without inverse/extra buffers.
+float3x3 PbrCofactor3x3(float3x3 m)
+{
+    float3 r0 = m[0];
+    float3 r1 = m[1];
+    float3 r2 = m[2];
+    return float3x3(cross(r1, r2), cross(r2, r0), cross(r0, r1));
+}
+
+// Linear-blend skin matrix evaluation from the existing 24B Mesh.SkinStream: two eR32_UInt packed
+// 4 x ushort joint index words plus float4 weights. skinMatrices is the CPU-transposed (column-vector
+// mul) buffer. Joint indices are clamped to jointCount - 1; empty weights / zero joints fall back to
+// the identity matrix (safe bind pose).
+float4x4 PbrEvaluateSkinMatrix(
+    StructuredBuffer<float4x4> skinMatrices,
+    uint offset,
+    uint jointCount,
+    uint jointsPacked0,
+    uint jointsPacked1,
+    float4 weights)
+{
+    uint4 joint = uint4(
+        jointsPacked0 & 0xFFFFu,
+        jointsPacked0 >> 16u,
+        jointsPacked1 & 0xFFFFu,
+        jointsPacked1 >> 16u);
+    uint maxIdx = jointCount > 0u ? (jointCount - 1u) : 0u;
+    joint = min(joint, uint4(maxIdx, maxIdx, maxIdx, maxIdx));
+
+    float wSum = weights.x + weights.y + weights.z + weights.w;
+    if (wSum > 1e-5 && jointCount > 0u)
+    {
+        float4 w = weights / wSum;
+        return w.x * skinMatrices[offset + joint.x] +
+               w.y * skinMatrices[offset + joint.y] +
+               w.z * skinMatrices[offset + joint.z] +
+               w.w * skinMatrices[offset + joint.w];
+    }
+    return float4x4(
+        1.0, 0.0, 0.0, 0.0,
+        0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        0.0, 0.0, 0.0, 1.0);
+}
+
+// Cook-Torrance GGX specular + Lambert diffuse for a single directional light.
+float3 PbrDirectRadiance(
+    float3 albedo, float metallic, float roughness,
+    float3 worldNormal, float3 viewDir, float3 lightDir, float3 lightColor, float lightIntensity)
+{
+    float3 n = normalize(worldNormal);
+    float3 v = normalize(viewDir);
+    float3 l = normalize(lightDir);
+    float nDotL = max(dot(n, l), 0.0);
+    if (nDotL <= 0.0)
+        return float3(0.0, 0.0, 0.0);
+    float nDotV = max(dot(n, v), 1e-4);
+    float3 h = normalize(l + v);
+    float nDotH = max(dot(n, h), 0.0);
+    float vDotH = max(dot(v, h), 0.0);
+
+    float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metallic);
+    float d = PbrDistributionGGX(nDotH, roughness);
+    float g = PbrGeometrySmith(nDotV, nDotL, roughness);
+    float3 f = PbrFresnelSchlick(vDotH, f0);
+    float3 specular = (d * g * f) / (4.0 * nDotV * nDotL + 1e-4);
+    float3 kd = (float3(1.0, 1.0, 1.0) - f) * (1.0 - metallic);
+    return (kd * albedo / PBR_PI + specular) * nDotL * lightColor * lightIntensity;
+}
+
+// 3x3 PCF soft shadow sampling against the main directional shadow depth map.
+// Returns 1.0 fully lit (including outside the shadow frustum) and 0.0 fully occluded.
+float PbrShadowPcf(
+    Texture2D<float> shadowTex,
+    SamplerState shadowSamp,
+    float4x4 lightVP,
+    float3 worldPos,
+    float3 worldNormal,
+    float normalBias,
+    float depthBias,
+    float texelSize,
+    float shadowsEnabled)
+{
+    if (shadowsEnabled <= 0.5)
+        return 1.0;
+
+    float3 biasedPos = worldPos + normalize(worldNormal) * normalBias;
+    float4 lightClip = mul(lightVP, float4(biasedPos, 1.0));
+    float invW = abs(lightClip.w) > 1e-6 ? (1.0 / lightClip.w) : 1.0;
+    float3 ndc = lightClip.xyz * invW;
+    float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    float z = ndc.z - depthBias;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || z < 0.0 || z > 1.0)
+        return 1.0;
+
+    float occluded = 0.0;
+    for (int dy = -1; dy <= 1; ++dy)
+    {
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            float2 sampleUv = clamp(uv + float2(dx, dy) * texelSize,
+                float2(texelSize, texelSize), float2(1.0 - texelSize, 1.0 - texelSize));
+            float sampleDepth = shadowTex.SampleLevel(shadowSamp, sampleUv, 0.0);
+            if (z > sampleDepth)
+                occluded += 1.0;
+        }
+    }
+    return 1.0 - occluded / 9.0;
+}
+
+// Shared forward surface shading used by both ForwardPbr.slang (static) and ForwardPbrSkinned.slang
+// (skinned): base colour + normal + metallic-roughness sampling, AlphaTest clip, DoubleSided back-face
+// normal flip, Cook-Torrance GGX direct light, 3x3 PCF main shadow, hemisphere ambient, ACES tonemap
+// and sRGB output stay identical for static and skinned draws.
+float4 PbrShadeSurface(
+    StructuredBuffer<PbrSceneLight> sceneLight,
+    Texture2D<float4> baseColorTex,
+    Texture2D<float4> normalTex,
+    Texture2D<float4> metallicRoughnessTex,
+    Texture2D<float> shadowTex,
+    SamplerState texSampler,
+    SamplerState shadowSampler,
+    float3 worldPos,
+    float3 worldNormal,
+    float2 uv0,
+    float4 worldTangent,
+    float4 baseColorFactor,
+    float4 materialParams,
+    bool isFrontFace)
+{
+    PbrSceneLight light = sceneLight[0];
+
+    float4 baseTexel = baseColorTex.SampleLevel(texSampler, uv0, 0.0);
+    float alpha = baseTexel.a * baseColorFactor.a;
+    float alphaCutoff = materialParams.z;
+    if (alphaCutoff > 0.0 && alpha < alphaCutoff)
+        discard;
+
+    float3 albedo = PbrSrgbToLinear(baseTexel.rgb) * baseColorFactor.rgb;
+    float metallicFactor = materialParams.x;
+    float roughnessFactor = materialParams.y;
+    uint flags = (uint)(materialParams.w + 0.5);
+    bool useNormalMap = (flags & 1u) != 0u;
+    bool receiveShadows = (flags & 2u) != 0u;
+
+    float3 geomN = normalize(worldNormal);
+    if (!isFrontFace)
+        geomN = -geomN;
+    float3 n = geomN;
+    float3 tangentWorld = worldTangent.xyz;
+    float tangentLenSq = dot(tangentWorld, tangentWorld);
+    if (useNormalMap && abs(worldTangent.w) > 0.5 && tangentLenSq > 1e-8)
+    {
+        float3 t = tangentWorld - geomN * dot(geomN, tangentWorld);
+        float tLenSq = dot(t, t);
+        if (tLenSq > 1e-8)
+        {
+            t = t / sqrt(tLenSq);
+            float3 b = cross(geomN, t) * (worldTangent.w < 0.0 ? -1.0 : 1.0);
+            float3 nTS = normalTex.SampleLevel(texSampler, uv0, 0.0).xyz * 2.0 - 1.0;
+            float3 mapped = t * nTS.x + b * nTS.y + geomN * nTS.z;
+            float mappedLenSq = dot(mapped, mapped);
+            if (mappedLenSq > 1e-8)
+                n = mapped / sqrt(mappedLenSq);
+        }
+    }
+
+    float4 mrTexel = metallicRoughnessTex.SampleLevel(texSampler, uv0, 0.0);
+    float metallic = saturate(mrTexel.b * metallicFactor);
+    float roughness = clamp(mrTexel.g * roughnessFactor, PBR_MIN_ROUGHNESS, 1.0);
+
+    float3 viewDir = light.cameraPosAmbientIntensity.xyz - worldPos;
+    float3 lightDir = -light.lightDirIntensity.xyz;
+    float3 direct = PbrDirectRadiance(albedo, metallic, roughness, n, viewDir, lightDir,
+        light.lightColorShadowTexel.rgb, light.lightDirIntensity.w);
+
+    float shadow = 1.0;
+    if (receiveShadows)
+    {
+        float shadowsEnabled = light.shadowParams.z;
+        shadow = PbrShadowPcf(
+            shadowTex,
+            shadowSampler,
+            light.lightVP,
+            worldPos,
+            geomN,
+            light.shadowParams.x,
+            light.ambientColorShadowDepthBias.w,
+            light.lightColorShadowTexel.w,
+            shadowsEnabled);
+    }
+
+    float hemi = n.y * 0.5 + 0.5;
+    float3 ambientColor = light.ambientColorShadowDepthBias.rgb * light.cameraPosAmbientIntensity.w;
+    float3 ambient = ambientColor * lerp(0.65, 1.0, hemi) * albedo * (1.0 - metallic * 0.5);
+
+    float3 color = ambient + direct * shadow;
+    color = PbrAcesFilm(color);
+    color = PbrLinearToSrgb(color);
+    return float4(saturate(color), 1.0);
+}
+#endif

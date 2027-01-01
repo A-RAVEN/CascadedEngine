@@ -1,0 +1,14 @@
+{
+  "formatVersion": 1,
+  "guid": "de920592-0893-43ac-8332-96f80237e166",
+  "subAssets": {
+    "anim:AttackLight": "59ef7f56-0295-4254-93af-f8dfb8f26273",
+    "anim:Dodge": "49aeddec-0502-4df3-92bf-7c9f8ef7beb1",
+    "anim:Idle": "87265ae7-3e06-477a-aedd-61cc550aae57",
+    "anim:Jump": "8ffac903-e5f1-457f-b4c0-91f0610538d6",
+    "anim:Run": "faf5e4a0-b368-41cf-9d13-c951e2d48d68",
+    "anim:Walk": "212da06c-1d04-4ee7-9c5a-b84f7268fe8e",
+    "mesh": "cef3c15a-81f7-47ea-9ebe-4f1706a6a7a6",
+    "skeleton": "223de21d-6b8d-4a65-a3a0-18f52f896523"
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "type": "cascaded.rendering.pbr",
+  "version": 1,
+  "assetGuid": "a0c3f58a-245f-5707-a66e-b8735c2f53c5",
+  "data": {
+    "BaseColorFactor": [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "MetallicFactor": 0.1,
+    "RoughnessFactor": 0.8,
+    "AlphaCutoff": 0.0,
+    "DoubleSided": false,
+    "CastShadows": true,
+    "ReceiveShadows": true,
+    "BaseColorTexture": {
+      "guid": "e668c63f-c82a-4ae5-a5fb-a11aef379ed9",
+      "path": "Textures/PillarBase.tex"
+    },
+    "NormalTexture": {
+      "guid": "07f6a6d3-83b7-47e9-9bb6-4bd41865d054",
+      "path": "Textures/PillarNormal.tex"
+    },
+    "MetallicRoughnessTexture": {
+      "guid": "d022850f-1be7-4fcd-9abf-8c4db9628c78",
+      "path": "Textures/PillarMR.tex"
+    }
+  }
+}

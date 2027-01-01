@@ -1,0 +1,31 @@
+{
+  "type": "cascaded.rendering.pbr",
+  "version": 1,
+  "assetGuid": "77817755-ffae-5039-be46-8db1e7cda8aa",
+  "data": {
+    "BaseColorFactor": [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "MetallicFactor": 0.1,
+    "RoughnessFactor": 0.55,
+    "AlphaCutoff": 0.0,
+    "DoubleSided": false,
+    "CastShadows": true,
+    "ReceiveShadows": true,
+    "BaseColorTexture": {
+      "guid": "19455acc-92e5-418e-b400-8bfc4527c62a",
+      "path": "Textures/HeroBase.tex"
+    },
+    "NormalTexture": {
+      "guid": "f944cf9e-e67e-4c5a-bb0e-a1dfd36935e8",
+      "path": "Textures/HeroNormal.tex"
+    },
+    "MetallicRoughnessTexture": {
+      "guid": "e9672b34-8d13-4d2e-bd9e-69a8eee1c08f",
+      "path": "Textures/HeroMR.tex"
+    }
+  }
+}
