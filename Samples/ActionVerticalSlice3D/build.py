@@ -482,10 +482,11 @@ def generate_sources(sample_dir: Path) -> None:
 # Engine-toolchain helpers
 # --------------------------------------------------------------------------------------
 
-def ensure_native_dll(candidates: list[Path], build_cmd: list[str], label: str) -> Path:
+def ensure_native_dll(candidates: list[Path], cfg_cmd: list[str], build_cmd: list[str], label: str) -> Path:
     for c in candidates:
         if c.is_file():
             return c
+    run(cfg_cmd, cwd=REPO_ROOT)
     run(build_cmd, cwd=REPO_ROOT)
     for c in candidates:
         if c.is_file():
@@ -1081,10 +1082,7 @@ def main() -> int:
             for c in candidates:
                 if c.is_file():
                     c.unlink()
-        dll = ensure_native_dll(candidates, cfg, name)
-        if not dll.is_file():
-            run(build, cwd=REPO_ROOT)
-            dll = ensure_native_dll(candidates, build, name)
+        dll = ensure_native_dll(candidates, cfg, build, name)
         native_dlls.append((name, dll))
 
     csproj = SAMPLE_DIR / "Scripting" / "Game" / "Cascaded.Game.csproj"

@@ -18,9 +18,13 @@
   - **Vulkan / D3D12 像素一致性**：`SkinnedBind=0.00`, `SkinnedRotate=0.00`, `SkinnedAlpha=0.00`。
 - `python -B Tools/check_skeletal_animation.py --config RelWithDebInfo` → **5/5 全绿**（双后端无回归）。
 
-## 3. 编辑器双门禁与截图目视核验
+## 3. 编辑器双门禁与截图目视核验（复审修订后全量复跑）
 - **静默门禁** `python -B Tools/check_editor_launcher.py` → `PASS`（含 `anim_graph_missing_503_and_assets_intact=PASS`、`TwoPass2D`/`PhysicsSandbox3D` 帧步调与零残留）。
-- **交互门禁** `python -B Tools/check_editor_launcher.py --interactive`（Vulkan & D3D12 全 14 阶段 PASS）：
-  - `7c2_embedded_cef_mode_switch=PASS`（Vulkan & D3D12 均为 `animTitle='Cascaded 动画拓扑（只读）'`, `switchDiff=17.27`, `backDiff=17.32`, `treeFiles=27`, `newBrowsers=0`）；
+- **真实前景桌面交互门禁** `python -B Tools/check_editor_launcher.py --interactive --input-mode foreground`（Vulkan & D3D12 双后端全 14 阶段真前台 `SendInput` + GPU 读回全部 PASS）：
+  - `7c2_embedded_cef_mode_switch=PASS`（Vulkan & D3D12 均为 `animTitle='Cascaded 动画拓扑（只读）'`, `switchDiff=17.30`, `backDiff=17.30`, `treeFiles=27`, `newBrowsers=0`）；
+  - `8_clean_exit_and_scene_intact=PASS`（`0 graph errors`，`PhysicsSandbox3D` 零脏改）；
   - 已目视核验 `14_cef_assets_before.png`、`15_cef_anim_graph.png`（Vulkan & D3D12 均在底部停靠面板清晰渲染暗色只读动画拓扑视图与「返回资产浏览器」按钮）、`16_cef_back_to_assets.png`（切回后资产树完整恢复）。
-- 批次收尾前将再补跑一次真实前台桌面 `--interactive --input-mode foreground` 验证最终全批状态。
+- **复审修订补强**：
+  - `Scripting/Managed/Editor/PROTOCOL.md` 与 `EditorWeb/src/protocol.ts` 补齐 `set-cef-mode` / `anim-inspect` 三处镜像同步，`npm --prefix EditorWeb run build` (`tsc --noEmit && vite build`) 通过；
+  - `ForwardPbrRenderer.BuildIdentitySkinStream` 改为零权重（无蒙皮网格遇非空 `CpuSkinMatrices` 仍严格走单位矩阵），`PbrCofactor3x3` 乘以 `sign(det)` 支持负缩放法线并归一化，均已写入 `ForwardPbrTests` 并通过双配置 `check_forward_pbr.py` 9/9 + `stage_engine_sdk.py` 着色器清单校验；
+  - `ImGuiEditorShell.cs` `editor.panel.mode` 显式空串/空白 `mode` 统一回 `E_INVALID_ARG`（缺省/`null` 仍查询当前模式）。

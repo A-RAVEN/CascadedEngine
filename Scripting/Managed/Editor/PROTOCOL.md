@@ -44,10 +44,10 @@
 - `requestId`：整数，由客户端分配，连接内不要求唯一，但客户端应保证在收到对应结果前不重复，否则
   结果无法区分。服务端原样回填。
 - `command`：`get-object` / `list-objects` / `set-title` / `set-size` / `undo` / `list-assets` / `asset-details` /
-  `scene-asset-action` / `asset-authoring` / `ui-screenshot` / `ui-action` / `ui-query`（后三条是 agent 控制命令，见 2.8；命令集共十二条）。
+  `scene-asset-action` / `asset-authoring` / `anim-inspect` / `set-cef-mode` / `ui-screenshot` / `ui-action` / `ui-query`（后三条是 agent 控制命令，见 2.8；命令集共十四条）。
 - `objectId`：对象编号。对象作用域命令（`get-object` / `set-title` / `set-size` / `undo`）必填；
-  **非对象作用域命令**（`list-objects` / `list-assets` / `asset-details` / `ui-screenshot` / `ui-action` /
-  `ui-query`）不使用该字段（缺省即可，给了也被忽略）。
+  **非对象作用域命令**（`list-objects` / `list-assets` / `asset-details` / `scene-asset-action` / `asset-authoring` /
+  `anim-inspect` / `set-cef-mode` / `ui-screenshot` / `ui-action` / `ui-query`）不使用该字段（缺省即可，给了也被忽略）。
 - `args`：
   - `get-object`：无（可省略）。
   - `list-objects`：无（可省略）。
@@ -66,6 +66,8 @@
     `expression` **二选一必填**：给 `target` = `select-tab`（切到该 ImGui 窗口的页签），给 `expression` =
     `page-eval`（在该面板页面里求值）。两者同给或都不给 = `E_BAD_MESSAGE`（args 形状不符）。
   - `ui-query`：`{ "selftest"?: <string> }`，无必填字段。
+  - `anim-inspect`：`{ "entityId"?: <string>, "format"?: "json" | "mermaid" }`（`args` 可省略，默认 `format = "json"`）。用于内嵌只读动画拓扑页 `anim-graph.html` 拉取 `anim.inspect` 快照或 `stateDiagram-v2` 文本；非字符串返回 `E_BAD_MESSAGE`，非法 `format` 返回 `E_INVALID_ARG`。
+  - `set-cef-mode`：`{ "mode": "assets" | "anim-graph" }`（`args` 与 `mode` 均必填，用于单实例 CEF 面板内嵌模式切换；缺 `args` 返回 `E_BAD_MESSAGE`，`mode` 缺失/非字符串/非枚举值返回 `E_INVALID_ARG`）。
 
 ### 2.4 S→C `result`
 
@@ -97,6 +99,8 @@
 | `ui-action` | `{ "action": <string>, "window": <string>, "selected": <string>, "result": <any> }`（`action` = `select-tab` 时 `window` / `selected` 有值；`action` = `page-eval` 时只有 `result`；见 2.8） |
 | `asset-authoring` | 见 2.9 |
 | `scene-asset-action` | `{ "message": <string> }`（见场景资产操作） |
+| `anim-inspect` | `format = "json"` 时为 `anim.inspect` 拓扑与实时态 JSON 对象；`format = "mermaid"` 时为 `stateDiagram-v2` 字符串 |
+| `set-cef-mode` | `{ "mode": "assets" \| "anim-graph" }`（切换后 `CefPanelHost` 当前模式真值） |
 | `ui-query` | `{ "tick": <int>, "cpp": { ... }, "shell": { ... }, "page": { ... } }`（分组聚合，见 2.8） |
 
 对象快照 `object` 的字段类型：`id`、`width`、`height` 为整数，`title` 为字符串。

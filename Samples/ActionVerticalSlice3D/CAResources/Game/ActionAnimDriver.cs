@@ -185,7 +185,7 @@ internal sealed class ActionAnimDriver : IDisposable
     private readonly BlendSpace1D blendSpace;
     private readonly AnimPipelineRuntime<ActionAnimState> runtime;
     private readonly AnimationSamplingCursors stateCursors = new();
-    private float blendClock;
+    private float blendPhase;
     private bool disposed;
 
     public ActionAnimContext Context { get; } = new();
@@ -231,7 +231,7 @@ internal sealed class ActionAnimDriver : IDisposable
             throw new InvalidOperationException($"Hero skeleton must have {JointCount} joints, got {skeleton.JointCount}.");
 
         ActionSliceAnimGraph.AssembleLocomotionClips(assets.Walk, assets.Run);
-        var definition = ActionSliceAnimGraph.BuildStateMachine(Context);
+        var definition = ActionSliceAnimGraph.BuildStateMachine(Context, assets.Idle, assets.Jump);
         blendSpace = ActionSliceAnimGraph.CreateBlendSpace(assets.Walk, assets.Run);
 
         runtime = new AnimPipelineRuntime<ActionAnimState>(entityId, skeleton, definition);
@@ -287,9 +287,7 @@ internal sealed class ActionAnimDriver : IDisposable
     public bool PlayAttack()
     {
         if (disposed || assets.AttackMontage == null) return false;
-        bool wasDodge = DodgeMontageActive;
         bool ok = runtime.PlayMontage(assets.AttackMontage, "Attack", 1f);
-        if (ok && wasDodge) InterruptOnDodgeCount++;
         if (ok) runtime.Inertializer.Request(ActionSliceAnimContract.InertialBlendSeconds);
         return ok;
     }
@@ -335,12 +333,11 @@ internal sealed class ActionAnimDriver : IDisposable
         float loop = ActionSliceAnimGraph.ResolveLocomotionLoopDuration(Gait);
         runtime.BlendSpaceLoopDuration = loop;
 
-        float normalized = 0f;
+        float normalized = blendPhase;
         if (dt > 0f && locomotion)
         {
-            float prevNorm = blendClock / loop;
-            blendClock += dt;
-            float currNorm = blendClock / loop;
+            float prevNorm = blendPhase;
+            float currNorm = prevNorm + dt / loop;
             footstepEvents.Clear();
             blendSpace.CollectEvents(Gait, prevNorm, currNorm, footstepEvents);
             for (int i = 0; i < footstepEvents.Count; ++i)
@@ -351,13 +348,14 @@ internal sealed class ActionAnimDriver : IDisposable
                     OnFootstep?.Invoke(footstepEvents[i].Name);
                 }
             }
-            normalized = currNorm - MathF.Floor(currNorm);
+            blendPhase = currNorm - MathF.Floor(currNorm);
+            normalized = blendPhase;
         }
-        else
+        else if (dt > 0f)
         {
-            blendClock += dt;
-            float raw = blendClock / loop;
-            normalized = raw - MathF.Floor(raw);
+            float currNorm = blendPhase + dt / loop;
+            blendPhase = currNorm - MathF.Floor(currNorm);
+            normalized = blendPhase;
         }
 
         // 1) Local pose only (no FK, no skinning): mirrors the ANIM-03 pipeline stages through public APIs.

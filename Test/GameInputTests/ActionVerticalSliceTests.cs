@@ -176,6 +176,13 @@ internal static class ActionVerticalSliceTests
         Check(inst.Update(0.016f) && inst.IsInState(ActionAnimState.Locomotion), "Land -> Locomotion on Moving");
         Check(inst.LastFromStateName == "Land" && inst.LastToStateName == "Locomotion", "Land->Locomotion names");
         Check(inst.TransitionCount == 8, $"expected 8 transitions, got {inst.TransitionCount}");
+
+        // State clip binding: Idle and Airborne attach the provided clips for Play-mode sampling.
+        var idleClip = MakeClip("Idle", 1.2f);
+        var jumpClip = MakeClip("Jump", 0.5f);
+        var defWithClips = ActionSliceAnimGraph.BuildStateMachine(ctx, idleClip, jumpClip);
+        Check(ReferenceEquals(defWithClips.GetStateClip(ActionAnimState.Idle), idleClip), "Idle state must bind idleClip");
+        Check(ReferenceEquals(defWithClips.GetStateClip(ActionAnimState.Airborne), jumpClip), "Airborne state must bind jumpClip");
     }
 
     // ------------------------------------------------------------------

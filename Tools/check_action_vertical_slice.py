@@ -1219,7 +1219,7 @@ def stage4_background(backend: str, export_dir: pathlib.Path, tmp: pathlib.Path,
 
     text = out_log.read_text(encoding="utf-8", errors="replace") + "\n" + err_log.read_text(encoding="utf-8", errors="replace")
     assert_no_validation_errors(text, backend, "background-input")
-    fatal = [m for m in ("Unhandled exception", "HUD init failed", "init failed", "Fatal error", "terminate called") if m in text]
+    fatal = [m for m in ("Unhandled exception", "HUD init failed", "init failed", "Fatal error", "terminate called", "Animation asset fallback in use") if m in text]
     require(not fatal, f"[{backend}:bg] log fatal markers {fatal}:\n{tail_text(text)}")
     recs = parse_telemetry(text)
     require(len(recs) >= 20, f"[{backend}:bg] too few telemetry frames: {len(recs)}")

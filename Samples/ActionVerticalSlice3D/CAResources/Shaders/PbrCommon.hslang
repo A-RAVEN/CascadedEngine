@@ -83,14 +83,18 @@ float3 PbrFresnelSchlick(float cosTheta, float3 f0)
     return f0 + (1.0 - f0) * f;
 }
 
-// 3x3 cofactor matrix of a column-vector transform. Column-convention normals transform by
-// M^-T = cofactor(M) / det(M), so cofactor handles non-uniform bone scaling without inverse/extra buffers.
+// 3x3 signed cofactor matrix of a column-vector transform. Column-convention normals transform by
+// M^-T = cofactor(M) / det(M); multiplying by sign(det(M)) preserves orientation under mirrored
+// (negative-determinant) bone scales while handling non-uniform scaling without inverse/extra buffers.
 float3x3 PbrCofactor3x3(float3x3 m)
 {
     float3 r0 = m[0];
     float3 r1 = m[1];
     float3 r2 = m[2];
-    return float3x3(cross(r1, r2), cross(r2, r0), cross(r0, r1));
+    float3 c0 = cross(r1, r2);
+    float det = dot(r0, c0);
+    float s = det < 0.0 ? -1.0 : 1.0;
+    return float3x3(c0 * s, cross(r2, r0) * s, cross(r0, r1) * s);
 }
 
 // Linear-blend skin matrix evaluation from the existing 24B Mesh.SkinStream: two eR32_UInt packed

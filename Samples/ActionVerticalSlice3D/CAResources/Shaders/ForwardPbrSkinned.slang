@@ -58,8 +58,12 @@ SkinnedForwardVertexOutput vert(SkinnedForwardVertexInput v)
 
     float4 skinnedPos = mul(skinM, float4(v.position, 1.0));
     float4 worldPos = mul(obj.model, skinnedPos);
-    // Cofactor3x3(skinM) transforms normals correctly under non-uniform bone scaling.
+    // Signed Cofactor3x3(skinM) transforms normals correctly under non-uniform and mirrored bone scaling;
+    // normalize before model normalMatrix so varying per-vertex bone scales do not skew interpolation.
     float3 skinnedNormal = mul(PbrCofactor3x3((float3x3)skinM), v.normal);
+    float skinnedNormalLenSq = dot(skinnedNormal, skinnedNormal);
+    if (skinnedNormalLenSq > 1e-12)
+        skinnedNormal *= rsqrt(skinnedNormalLenSq);
     float3 worldNormal = mul((float3x3)obj.normalMatrix, skinnedNormal);
     float3 skinnedTangent = mul((float3x3)skinM, v.tangent.xyz);
     float3 worldTangent = mul((float3x3)obj.model, skinnedTangent);

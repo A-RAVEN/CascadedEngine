@@ -977,14 +977,12 @@ MSVC 自己会折叠那个模式，clang 不会 —— 于是生成物里的 `st
 为什么、谁来收尾；每次运行都会把它逐条打印出来。当前例外数为 **0**（原 `PipelineStateDesc` 死代码链已在
 `HYGIENE-01` 移除）。
 
-### 直接复制运行的示例（本机实跑，输出逐字照抄）
+### 直接复制运行的示例（本机实跑）
 
 ```
 > python Tools/CodeGen/check_hash_sources.py
-扫描 270 个文件、命中 0 个来源不明的键类型
-例外 1 个（hash_source_exceptions.txt，逐条列出）：
-  PipelineStateDesc：例外：唯一的用户 PipelineStatesDic 是死代码；补它要连带 ShaderStateDescriptor / CRenderPassInfo / D3DVertexBindingSlot，另立改动（出现在 D3D12RenderBackend/private/GPUObjects/PipelineStatesObject.h）
-清单 74 个类型；键类型共 35 个
+扫描 487 个文件、命中 0 个来源不明的键类型
+清单 78 个类型；键类型共 110 个
 > echo %ERRORLEVEL%
 0
 ```
@@ -993,24 +991,22 @@ MSVC 自己会折叠那个模式，clang 不会 —— 于是生成物里的 `st
 
 ```
 > python Tools/CodeGen/check_hash_sources.py --list-all
-扫描 270 个文件、命中 0 个来源不明的键类型
+扫描 487 个文件、命中 0 个来源不明的键类型
   手写声明     BufferHandle                                 6 处
   生成物      CPipelineStateObject                         4 处
   手写声明     ComPtr                                       1 处
   内置档      ResourceHandleKey                            1 处
 ```
 
-把某个声明注释掉（例如 `Interface/RenderInterface/header/GPUTexture.h` 里那份
-`custom_hash_trait<::graphics_backend::GPUTextureView>`）之后，它立刻变红 —— 这条自检是
-**本 change 的判据之一**，实测输出：
+把某个声明注释掉（例如 `VulkanRenderBackendNew/private/VulkanIncludes.h` 里的
+`CA_HASH_BY_BYTES(::vk::PushConstantRange)`，无论是 `//` 行注释还是 `/* ... */` 块注释）之后，
+它立刻变红 —— 实测输出：
 
 ```
 > python Tools/CodeGen/check_hash_sources.py
-扫描 270 个文件、命中 1 个来源不明的键类型
-  来源不明: GPUTextureView（出现在 D3D12RenderBackend/private/ResourceManagment/GPUResourceStates.h, VulkanRenderBackendNew/private/VulkanObjects/VulkanTexture.h）
-例外 1 个（hash_source_exceptions.txt，逐条列出）：
-  PipelineStateDesc：…
-清单 74 个类型；键类型共 35 个
+扫描 487 个文件、命中 1 个来源不明的键类型
+  来源不明: vk::PushConstantRange（出现在 VulkanRenderBackendNew/private/VulkanObjects/VulkanPipelineLayout.h）
+清单 78 个类型；键类型共 110 个
 > echo %ERRORLEVEL%
 1
 ```

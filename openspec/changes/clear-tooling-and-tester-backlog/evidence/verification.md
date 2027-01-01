@@ -5,9 +5,10 @@
 
 ## 1. `Tools/CodeGen/check_hash_sources.py` 扩展扫描与实仓负控
 - `python -B Tools/CodeGen/check_hash_sources.py --self-test` → 退出码 `0`：
-  `[self-test] PASS (clean=0, unknown_struct=1, line_comment=1, block_comment=1, alias=1, container_elem=1)`
+  `[self-test] PASS (clean=0, unknown_struct=1, line_comment=1, block_comment=1, alias=1, container_elem=1, var_suffix=1, str_lit=1, direct_vec_multi_arg=1)`
+  （复审修订已补齐：平衡 `<...>` 模板参数解析防止变量名后缀/`.GetHash()` 漏扫、剥离字符串字面量防止假 trait 声明、支持直接容器键 `HashObj<castl::vector<T>>`、支持多参 `hasher.hash(obj.a, obj.b)`、并将 `VKHashFunc<T>` 纳入直接入口而将幽灵包装 `TypedVKHashVal<T>` 归位其 `custom_hash_trait`）。
 - `python -B Tools/CodeGen/check_hash_sources.py` → 退出码 `0`：
-  `扫描 487 个文件、命中 0 个来源不明的键类型`、`清单 78 个类型；键类型共 111 个`（**例外数 0**）。
+  `扫描 487 个文件、命中 0 个来源不明的键类型`、`清单 78 个类型；键类型共 110 个`（**例外数 0**）。
 - **实仓负控**（临时注释 `VulkanRenderBackendNew/private/Utils/VulkanIncludes.h:81` `CA_HASH_BY_BYTES(::vk::PushConstantRange)`）：
   - 行注释 `//` → 退出码 `1`，点名 `来源不明: vk::PushConstantRange（出现在 VulkanRenderBackendNew/private/PipelineStates/PipelineLayout.h）`；
   - 块注释 `/* ... */` → 退出码 `1`，点名 `来源不明: vk::PushConstantRange（出现在 VulkanRenderBackendNew/private/PipelineStates/PipelineLayout.h）`；

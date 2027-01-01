@@ -231,7 +231,6 @@ public sealed class ActionSliceProject : IGameScript, IWorkerConsumer, IProjectR
             lastHudRendered = false;
             if (activePlay == null)
             {
-                EmitTelemetry(ActionSliceGameState.CaptureSnapshot(), null);
                 return true;
             }
             if (uiContext == null || uiContext.IsDisposed)

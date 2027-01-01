@@ -703,6 +703,17 @@ internal static class ForwardPbrTests
               ForwardPbrRenderer.NextBufferCapacity(512, 600, 256) == 1024 &&
               ForwardPbrRenderer.NextBufferCapacity(256, 300, 256) == 512,
               "capacity grows geometrically 256 -> 512 -> 1024 (2x next=max(required, cur*2))");
+
+        // Unskinned fallback stream must emit zero weights so PbrEvaluateSkinMatrix yields identity
+        // even when CpuSkinMatrices contains non-identity joint 0.
+        var buildIdentityMethod = typeof(ForwardPbrRenderer).GetMethod(
+            "BuildIdentitySkinStream",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Check(buildIdentityMethod != null, "ForwardPbrRenderer.BuildIdentitySkinStream exists");
+        byte[] identityStream = (byte[])buildIdentityMethod.Invoke(null, new object[] { 2 });
+        Check(identityStream != null && identityStream.Length == 2 * (int)Mesh.SkinStreamStride &&
+              identityStream.All(b => b == 0),
+              "BuildIdentitySkinStream must zero all weights so unskinned meshes never bind to joint 0");
     }
 
     private static void SkinnedShaders_AndPkg03_AndEditorNoExternalBrowser()
@@ -726,9 +737,14 @@ internal static class ForwardPbrTests
         string forwardSkinned = File.ReadAllText(Path.Combine(shaderDir, "ForwardPbrSkinned.slang"));
         string shadowSkinned = File.ReadAllText(Path.Combine(shaderDir, "ShadowDepthSkinned.slang"));
         Check(common.Contains("struct PbrSkinnedObjectData") && common.Contains("skinInfo") &&
-              common.Contains("PbrCofactor3x3") && common.Contains("PbrEvaluateSkinMatrix") &&
-              common.Contains("PbrShadeSurface"),
-            "PbrCommon.hslang provides shared skinning + PBR shading helpers");
+              common.Contains("PbrCofactor3x3") && common.Contains("det < 0.0") &&
+              common.Contains("PbrEvaluateSkinMatrix") && common.Contains("PbrShadeSurface"),
+            "PbrCommon.hslang provides shared skinning + signed cofactor + PBR shading helpers");
+        string protocolMd = File.ReadAllText(Path.Combine(repo, "Scripting", "Managed", "Editor", "PROTOCOL.md"));
+        string protocolTs = File.ReadAllText(Path.Combine(repo, "EditorWeb", "src", "protocol.ts"));
+        Check(protocolMd.Contains("`set-cef-mode`") && protocolTs.Contains("'set-cef-mode'") &&
+              protocolMd.Contains("`anim-inspect`") && protocolTs.Contains("'anim-inspect'"),
+            "PROTOCOL.md and EditorWeb/src/protocol.ts mirror set-cef-mode and anim-inspect");
         Check(forward.Contains("PbrShadeSurface("), "ForwardPbr.slang reuses shared PbrShadeSurface");
         Check(forwardSkinned.Contains("struct PbrSkinnedParameters") &&
               forwardSkinned.Contains("ParameterBlock<PbrSkinnedParameters> pbrSkinnedParams") &&

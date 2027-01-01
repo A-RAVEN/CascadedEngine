@@ -40,15 +40,9 @@ EXCLUDE_DIRS = {
     ".review_tmp", ".review_tmp_reverse", "_deps", "Tools",
 }
 
-# 「谁被当键用」的直接写法（含命名空间前缀）。
-SOURCE_PATTERNS = (
-    re.compile(r"\bHashObj<\s*((?:[A-Za-z_]\w*::)*[A-Za-z_]\w*)"),
-    re.compile(r"\bcacore::hash<\s*((?:[A-Za-z_]\w*::)*[A-Za-z_]\w*)"),
-    re.compile(r"\bcacore::hash_256<\s*((?:[A-Za-z_]\w*::)*[A-Za-z_]\w*)"),
-    re.compile(r"\bunordered_map<\s*((?:[A-Za-z_]\w*::)*[A-Za-z_]\w*)"),
-    re.compile(r"\bunordered_set<\s*((?:[A-Za-z_]\w*::)*[A-Za-z_]\w*)"),
-    re.compile(r"\bshared_dic<\s*((?:[A-Za-z_]\w*::)*[A-Za-z_]\w*)"),
-    re.compile(r"\bHashDictionary<\s*((?:[A-Za-z_]\w*::)*[A-Za-z_]\w*)"),
+# 「谁被当键用」的直接写法（用平衡 `<...>` 提取首个模板实参，仅在容器的自定义 Hasher/Equal 模板位跳过）。
+DIRECT_WRAPPER_RE = re.compile(
+    r"\b(HashObj|cacore::hash|cacore::hash_256|VKHashFunc|unordered_map|unordered_set|shared_dic|HashDictionary)\s*<"
 )
 
 # 标准库内置可哈希键类型。
@@ -84,8 +78,9 @@ CONTAINER_WRAPPERS = {
     "HashDictionary", "bitset",
 }
 
-# 值包装模板：内部包裹被哈希的目标类型，自身自带 trait。
-VALUE_HASH_WRAPPERS = {"HashObj", "TypedVKHashVal"}
+# 值包装模板：内部直接对模板实参 T 求哈希（`TypedVKHashVal<T>` 只含已算好的 `VKHashVal` 幽灵类型包装，
+# 其 `custom_hash_trait` 只哈希 `obj.hashVal`，实际对 T 求哈希的入口是上方的 `VKHashFunc<T>`）。
+VALUE_HASH_WRAPPERS = {"HashObj"}
 
 # 显式手写特化与按字节声明宏（排除 `friend struct custom_hash_trait<...>`）。
 TRAIT_STRUCT_RE = re.compile(
@@ -160,7 +155,7 @@ EXCEPTIONS_FILE = Path(__file__).resolve().parent / "hash_source_exceptions.txt"
 
 
 def strip_comments(text: str) -> str:
-    """剥离 C/C++ 行注释 (`//`) 与块注释 (`/* ... */`)，保留换行与字符串字面量。"""
+    """剥离 C/C++ 行注释 (`//`)、块注释 (`/* ... */`) 与字符串/字符字面量内容，保留换行。"""
     out: list[str] = []
     i = 0
     n = len(text)
@@ -169,13 +164,16 @@ def strip_comments(text: str) -> str:
         ch = text[i]
         nxt = text[i + 1] if i + 1 < n else ""
         if in_str:
-            out.append(ch)
             if ch == "\\" and i + 1 < n:
-                out.append(text[i + 1])
+                if text[i + 1] == "\n":
+                    out.append("\n")
                 i += 2
                 continue
             if ch == in_str:
+                out.append(ch)
                 in_str = ""
+            elif ch == "\n":
+                out.append("\n")
             i += 1
             continue
         if ch in ('"', "'"):
@@ -358,11 +356,12 @@ def _parse_struct_fields(code: str, out_fields: dict[str, dict[str, str]]) -> No
 
 
 def _parse_trait_member_hashes(code: str, rel: str, out_hashes: list[tuple[str, str, str]]) -> None:
-    """解析 `struct custom_hash_trait<Owner> { ... hasher.hash(obj.<member>); ... }`。"""
+    """解析 `struct custom_hash_trait<Owner> { ... hasher.hash(obj.<m1>, obj.<m2>, ...); ... }`。"""
     trait_re = re.compile(
         r"(?<!friend\s)\bstruct\s+custom_hash_trait<\s*(?:::)?\s*((?:[A-Za-z_]\w*::)*[A-Za-z_]\w*)\s*>\s*\{"
     )
-    hash_call_re = re.compile(r"\b[A-Za-z_]\w*\.hash\(\s*[A-Za-z_]\w*(?:\.|->)([A-Za-z_]\w*)\s*\)")
+    hash_call_open_re = re.compile(r"\b[A-Za-z_]\w*\.hash\s*\(")
+    member_arg_re = re.compile(r"^\s*(?:[&*]\s*)?[A-Za-z_]\w*(?:\.|->)([A-Za-z_]\w*)\b")
     pos = 0
     n = len(code)
     while pos < n:
@@ -374,8 +373,15 @@ def _parse_trait_member_hashes(code: str, rel: str, out_hashes: list[tuple[str, 
         brace_idx = m.end() - 1
         body, end_idx = _extract_balanced(code, brace_idx, "{", "}")
         if body:
-            for hm in hash_call_re.finditer(body):
-                out_hashes.append((owner_short, hm.group(1), rel))
+            for hm in hash_call_open_re.finditer(body):
+                paren_idx = hm.end() - 1
+                args_str, _ = _extract_balanced(body, paren_idx, "(", ")")
+                if not args_str:
+                    continue
+                for arg in _split_top_level(args_str, ","):
+                    mm = member_arg_re.match(arg)
+                    if mm:
+                        out_hashes.append((owner_short, mm.group(1), rel))
         pos = end_idx
 
 
@@ -553,20 +559,25 @@ def scan_repo(
         _parse_struct_fields(code, struct_fields)
         _parse_trait_member_hashes(code, rel, trait_member_hashes)
 
-        for line in code.splitlines():
-            if not line.strip():
+        for m in DIRECT_WRAPPER_RE.finditer(code):
+            wrapper = m.group(1)
+            lt_idx = m.end() - 1
+            inner, _ = _extract_balanced(code, lt_idx, "<", ">")
+            if not inner:
                 continue
-            for pat in SOURCE_PATTERNS:
-                for m in pat.finditer(line):
-                    full = m.group(1).lstrip(":")
-                    if full in STD_TYPE_TRAIT_META:
-                        continue
-                    tail = line[m.end(1):]
-                    if re.match(r"\s*(?:const\s*)?\*", tail):
-                        continue
-                    if re.search(r"\b[A-Za-z_]\w*(Hash|Equal|Hasher)\b", tail):
-                        continue
-                    direct_seeds.append((full, rel))
+            targs = _split_top_level(inner, ",")
+            if not targs:
+                continue
+            key_expr = targs[0].strip()
+            if not key_expr or "*" in key_expr:
+                continue
+            if wrapper in {"unordered_map", "shared_dic", "HashDictionary"}:
+                if len(targs) >= 3 and any(re.search(r"\b[A-Za-z_]\w*(Hash|Equal|Hasher)\b", a) for a in targs[2:]):
+                    continue
+            elif wrapper == "unordered_set":
+                if len(targs) >= 2 and any(re.search(r"\b[A-Za-z_]\w*(Hash|Equal|Hasher)\b", a) for a in targs[1:]):
+                    continue
+            direct_seeds.append((key_expr, rel))
 
     # 识别经单参宏间接声明的 `MACRO_WRAPPER(TargetType)`
     if macro_hash_wrappers:
@@ -733,7 +744,43 @@ def run_self_test() -> int:
             print(f"[self-test] FAIL container element negative control: rc={rc} unknown={unknown}")
             return 1
 
-    print("[self-test] PASS (clean=0, unknown_struct=1, line_comment=1, block_comment=1, alias=1, container_elem=1)")
+        # 7. 负控 F：变量名含 Hash / .GetHash() 不得绕过模板实参扫描
+        src.write_text(
+            src_orig + "HashObj<UnhashedVarSuffixA> cachedHash;\n"
+            "std::unordered_map<UnhashedVarSuffixB, int> lookupHash;\n",
+            encoding="utf-8",
+        )
+        rc, _, unknown, _, _, _, _, _ = scan_repo(root, manifest, exc_file)
+        if rc != 1 or "UnhashedVarSuffixA" not in unknown or "UnhashedVarSuffixB" not in unknown:
+            print(f"[self-test] FAIL variable suffix negative control: rc={rc} unknown={unknown}")
+            return 1
+
+        # 8. 负控 G：字符串字面量里的 CA_HASH_BY_BYTES(...) 不得被当成真实声明
+        src.write_text(
+            src_orig + 'const char* doc = "CA_HASH_BY_BYTES(StringLitUnhashed)";\n'
+            "HashObj<StringLitUnhashed> strBad;\n",
+            encoding="utf-8",
+        )
+        rc, _, unknown, _, _, _, _, _ = scan_repo(root, manifest, exc_file)
+        if rc != 1 or "StringLitUnhashed" not in unknown:
+            print(f"[self-test] FAIL string literal trait negative control: rc={rc} unknown={unknown}")
+            return 1
+
+        # 9. 负控 H：直接容器键 HashObj<castl::vector<DirectElemUnhashed>> 与多参 hasher.hash(obj.a, obj.b)
+        src.write_text(
+            src_orig + "HashObj<castl::vector<DirectElemUnhashed>> vecKey;\n"
+            "struct MultiArgOwner { KnownType a; MultiArgSecondUnhashed b; };\n"
+            "namespace cacore::codegen { template<> struct custom_hash_trait<MultiArgOwner> {\n"
+            "  static void hash(MultiArgOwner const& obj, auto& hasher) { hasher.hash(obj.a, obj.b); }\n"
+            "}; }\n",
+            encoding="utf-8",
+        )
+        rc, _, unknown, _, _, _, _, _ = scan_repo(root, manifest, exc_file)
+        if rc != 1 or "DirectElemUnhashed" not in unknown or "MultiArgSecondUnhashed" not in unknown:
+            print(f"[self-test] FAIL direct container / multi-arg negative control: rc={rc} unknown={unknown}")
+            return 1
+
+    print("[self-test] PASS (clean=0, unknown_struct=1, line_comment=1, block_comment=1, alias=1, container_elem=1, var_suffix=1, str_lit=1, direct_vec_multi_arg=1)")
     return 0
 
 

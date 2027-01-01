@@ -152,16 +152,17 @@ public static class ActionSliceAnimGraph
     public const string HeroMaterialKey = "Materials/Hero.mat";
 
     /// <summary>Builds the immutable four-state locomotion machine (Idle / Locomotion / Airborne / Land).</summary>
-    public static AnimStateMachineDefinition<ActionAnimState> BuildStateMachine(ActionAnimContext ctx)
+    public static AnimStateMachineDefinition<ActionAnimState> BuildStateMachine(
+        ActionAnimContext ctx, AnimationClip idleClip = null, AnimationClip jumpClip = null)
     {
         ArgumentNullException.ThrowIfNull(ctx);
         return new AnimStateMachine<ActionAnimState>(ActionAnimState.Idle)
         {
             Name = ActionSliceAnimContract.MachineName,
         }
-        .State(ActionAnimState.Idle, "Idle")
+        .State(ActionAnimState.Idle, "Idle", clip: idleClip)
         .State(ActionAnimState.Locomotion, "Locomotion")
-        .State(ActionAnimState.Airborne, "Airborne")
+        .State(ActionAnimState.Airborne, "Airborne", clip: jumpClip)
         .State(ActionAnimState.Land, "Land", duration: ActionSliceAnimContract.LandDuration)
         .AnyTransition(ActionAnimState.Airborne, () => !ctx.Grounded, 0.10f, priority: 30)
         .Transition(ActionAnimState.Idle, ActionAnimState.Locomotion, () => ctx.Moving, 0.15f, priority: 10)

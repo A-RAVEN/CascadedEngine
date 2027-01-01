@@ -1313,11 +1313,9 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
 
     private static byte[] BuildIdentitySkinStream(int vertexCount)
     {
-        byte[] dst = new byte[vertexCount * (int)Mesh.SkinStreamStride];
-        Span<byte> span = dst;
-        for (int i = 0; i < vertexCount; ++i)
-            BinaryPrimitives.WriteSingleLittleEndian(span.Slice(i * (int)Mesh.SkinStreamStride + 8), 1f); // weight.x = 1 on joint 0
-        return dst;
+        // Zero weights (0,0,0,0) trigger PbrEvaluateSkinMatrix's wSum <= 1e-5 fallback to the identity matrix,
+        // so unskinned meshes always stay in bind pose even when CpuSkinMatrices is non-empty.
+        return new byte[vertexCount * (int)Mesh.SkinStreamStride];
     }
 
     private static byte[] ExtractPositionsFromV1(Mesh mesh)

@@ -2244,13 +2244,10 @@ namespace Scripting.Managed.Editor
                         if (modeEl.ValueKind != System.Text.Json.JsonValueKind.String)
                             return EngineCommandResult.Error("E_INVALID_ARG", "editor.panel.mode 的 mode 必须是字符串（assets | anim-graph）");
                         string rawMode = (modeEl.GetString() ?? string.Empty).Trim().ToLowerInvariant();
-                        if (rawMode.Length > 0)
-                        {
-                            if (rawMode != CefPanelHost.AssetsModeKey && rawMode != CefPanelHost.AnimGraphModeKey)
-                                return EngineCommandResult.Error("E_INVALID_ARG", "editor.panel.mode 的 mode 只认 assets / anim-graph，实际 " + rawMode);
-                            mode = rawMode;
-                            hasMode = true;
-                        }
+                        if (rawMode != CefPanelHost.AssetsModeKey && rawMode != CefPanelHost.AnimGraphModeKey)
+                            return EngineCommandResult.Error("E_INVALID_ARG", "editor.panel.mode 的 mode 只认 assets / anim-graph，实际 " + (rawMode.Length == 0 ? "（空串）" : rawMode));
+                        mode = rawMode;
+                        hasMode = true;
                     }
                     if (hasMode)
                     {

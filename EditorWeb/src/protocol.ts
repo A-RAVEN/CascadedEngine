@@ -23,6 +23,9 @@ export type CommandName =
   | 'asset-details'
   | 'scene-asset-action'
   | 'asset-authoring'
+  // ANIM-03 / RENDER-02（PROTOCOL.md 2.3/2.4）：只读动画拓扑自省与单实例 CEF 面板模式切换（非对象作用域）。
+  | 'anim-inspect'
+  | 'set-cef-mode'
   // editor-agent-control（PROTOCOL.md 2.8）：agent 控制命令，非对象作用域，受门控 CASCADED_EDITOR_AGENT 约束。
   | 'ui-screenshot'
   | 'ui-action'
@@ -249,6 +252,11 @@ export interface CommandMessage {
     newName?: string;
     gesture?: string;
     ticket?: string;
+    /** anim-inspect（PROTOCOL.md 2.3）：可选目标实体 ID 与输出格式（json / mermaid）。 */
+    entityId?: string;
+    format?: 'json' | 'mermaid';
+    /** set-cef-mode（PROTOCOL.md 2.3）：单实例 CEF 面板目标模式（assets / anim-graph）。 */
+    mode?: 'assets' | 'anim-graph';
     /**
      * agent 命令（PROTOCOL.md 2.8）：`ui-screenshot` 的 target = `window` / `panel:<窗口名>`；
      * `ui-action` 的 target = 要切换到的页签所属 ImGui 窗口名（select-tab）。
@@ -334,6 +342,8 @@ export interface ResultOk {
     window?: string;
     selected?: string;
     result?: unknown;
+    /** set-cef-mode（PROTOCOL.md 2.4）：切换后的 CEF 面板模式真值。 */
+    mode?: 'assets' | 'anim-graph';
     /** ui-query：壳帧号 + 三组聚合（字段名保留来源原命名）。 */
     tick?: number;
     cpp?: Record<string, string | number>;
