@@ -19,6 +19,12 @@ Verifies end-to-end without stealing OS focus:
    - the occluder's main-light shadow region on the ground is significantly darker than lit ground;
    - steady-state extraSubmits == 0 and structAllocs == 0;
    - Debug validation layer / D3D12 debug layer reports 0 errors.
+6. Dev-mode CascadedPlayer.exe (--project on the editor dual-root layout: CAAssets + CAResources +
+   AssetArtifacts.json) runs Scenes/Refs.scene on BOTH Vulkan and D3D12: material and texture
+   AssetRefs authored in editor styles (.png+guid, guid-only, stale path+guid, .tex+guid, legacy
+   path-only material and missing refs) resolve through the public AssetDatabase.ResolveReference /
+   Prepare contracts and render the expected red/green/blue/yellow swatches (default fallback for
+   missing material), with shadows disabled (1x1 R32 fallback texture) and steady-state metrics.
 """
 
 import argparse
@@ -336,6 +342,18 @@ internal sealed class PbrCheckPipeline : IViewportPipeline
                 $"extraSubmits={renderer.LastExtraUploadSubmissions} structAllocs={renderer.LastShaderStructAllocations} " +
                 $"shadowEnabled={(renderer.LastShadowEnabled ? 1 : 0)} draws={renderer.LastDrawCount} " +
                 $"frame={frameIndex} size={frame.Width}x{frame.Height}");
+            // Reference-resolution swatch centers (Refs.scene: 5 quads at x=-3.2..3.2, y=1.5, z=0).
+            (int X, int Y) s0 = Project(new Vector3(-3.2f, 1.5f, 0f), vp, frame.Width, frame.Height);
+            (int X, int Y) s1 = Project(new Vector3(-1.6f, 1.5f, 0f), vp, frame.Width, frame.Height);
+            (int X, int Y) s2 = Project(new Vector3(0f, 1.5f, 0f), vp, frame.Width, frame.Height);
+            (int X, int Y) s3 = Project(new Vector3(1.6f, 1.5f, 0f), vp, frame.Width, frame.Height);
+            (int X, int Y) s4 = Project(new Vector3(3.2f, 1.5f, 0f), vp, frame.Width, frame.Height);
+            Console.WriteLine(
+                $"PBR_REFS alpha=({s0.X},{s0.Y}) beta=({s1.X},{s1.Y}) gamma=({s2.X},{s2.Y}) " +
+                $"delta=({s3.X},{s3.Y}) missing=({s4.X},{s4.Y}) " +
+                $"extraSubmits={renderer.LastExtraUploadSubmissions} structAllocs={renderer.LastShaderStructAllocations} " +
+                $"shadowEnabled={(renderer.LastShadowEnabled ? 1 : 0)} draws={renderer.LastDrawCount} " +
+                $"frame={frameIndex} size={frame.Width}x{frame.Height}");
             Console.Out.Flush();
         }
         return ok;
@@ -484,6 +502,62 @@ def verify_oracle_png(png_path: Path, oracle: dict[str, object], backend: str, l
     )
 
 
+def parse_refs(line: str) -> dict[str, object]:
+    def point(tag: str) -> tuple[int, int]:
+        token = line.split(f"{tag}=(")[1].split(")")[0]
+        x, y = token.split(",")
+        return int(x), int(y)
+
+    result: dict[str, object] = {tag: point(tag) for tag in ("alpha", "beta", "gamma", "delta", "missing")}
+    for key in ("extraSubmits", "structAllocs", "shadowEnabled", "draws", "frame"):
+        result[key] = int(line.split(f"{key}=")[1].split()[0])
+    return result
+
+
+def verify_refs_png(png_path: Path, refs: dict[str, object], backend: str) -> str:
+    w, h, rgba = read_png_rgba(png_path)
+
+    def rgb(x: int, y: int, radius: int = 3) -> tuple[float, float, float]:
+        return sample_region_rgb(rgba, w, h, x, y, radius)
+
+    r_bg, g_bg, b_bg = rgb(8, 8)
+    assert r_bg < 50 and g_bg < 50 and b_bg < 110 and b_bg > r_bg + 4, (
+        f"[{backend}:refs] background expected dark blue clear, got RGB=({r_bg:.1f},{g_bg:.1f},{b_bg:.1f})"
+    )
+
+    def channels(tag: str) -> tuple[float, float, float]:
+        px, py = refs[tag]
+        return rgb(px, py)
+
+    ar, ag, ab = channels("alpha")
+    assert ar > 100 and ar > ag + 50 and ar > ab + 50, (
+        f"[{backend}:refs] alpha(.png+guid -> Red.tex) expected RED swatch, got RGB=({ar:.1f},{ag:.1f},{ab:.1f})"
+    )
+    br, bg, bb = channels("beta")
+    assert bg > 100 and bg > br + 50 and bg > bb + 50, (
+        f"[{backend}:refs] beta(guid-only -> Green.tex) expected GREEN swatch, got RGB=({br:.1f},{bg:.1f},{bb:.1f})"
+    )
+    gr, gg, gb = channels("gamma")
+    assert gb > 100 and gb > gr + 50 and gb > gg + 50, (
+        f"[{backend}:refs] gamma(stale .png path + valid guid -> Blue.tex) expected BLUE swatch, got RGB=({gr:.1f},{gg:.1f},{gb:.1f})"
+    )
+    dr, dg, db = channels("delta")
+    assert dr > 90 and dg > 90 and dr > db + 50 and dg > db + 50, (
+        f"[{backend}:refs] delta(.tex+guid -> Yellow.tex) expected YELLOW swatch, got RGB=({dr:.1f},{dg:.1f},{db:.1f})"
+    )
+    mr, mg, mb = channels("missing")
+    spread = max(mr, mg, mb) - min(mr, mg, mb)
+    assert luma((mr, mg, mb)) > 70.0 and spread < 55.0, (
+        f"[{backend}:refs] invalid/missing material target must fall back to neutral default material, "
+        f"got RGB=({mr:.1f},{mg:.1f},{mb:.1f})"
+    )
+    return (
+        f"alphaRGB=({ar:.0f},{ag:.0f},{ab:.0f}) betaRGB=({br:.0f},{bg:.0f},{bb:.0f}) "
+        f"gammaRGB=({gr:.0f},{gg:.0f},{gb:.0f}) deltaRGB=({dr:.0f},{dg:.0f},{db:.0f}) "
+        f"fallbackRGB=({mr:.0f},{mg:.0f},{mb:.0f})"
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="RENDER-01 dual-backend forward PBR & shadow pixel oracle")
     parser.add_argument("--config", default="RelWithDebInfo", choices=["RelWithDebInfo", "Debug"])
@@ -508,7 +582,7 @@ def main() -> int:
         assert (rendering_sdk / "Cascaded.Rendering.dll").is_file(), "SDK missing Cascaded.Rendering.dll"
         for shader in ("ForwardPbr.slang", "ShadowDepth.slang", "PbrCommon.hslang"):
             assert (rendering_sdk / "resources" / "Shaders" / shader).is_file(), f"SDK missing Rendering shader {shader}"
-        print("[RENDER-01] 1/5 SDK staged with Rendering package + shaders", flush=True)
+        print("[RENDER-01] 1/6 SDK staged with Rendering package + shaders", flush=True)
 
         # 2. Create external 3D project with Math3D,Rendering and author programmatic assets.
         proj_dir = tmp_root / "PbrDemo"
@@ -529,6 +603,11 @@ def main() -> int:
         ])
         write_png_rgba(tex_src / "Albedo.png", 2, 2, checker_rgba)
         write_png_rgba(tex_src / "Unused.png", 1, 1, bytes([128, 128, 128, 255]))
+        # Solid swatch textures for the dev-mode AssetRef resolution scene (editor-saved reference styles).
+        for swatch_name, swatch_rgb in (
+            ("Red", (255, 0, 0)), ("Green", (0, 255, 0)), ("Blue", (0, 0, 255)), ("Yellow", (255, 255, 0)),
+        ):
+            write_png_rgba(tex_src / f"{swatch_name}.png", 2, 2, bytes(list(swatch_rgb) + [255]) * 4)
 
         model_src = proj_dir / "CAResources" / "Models"
         model_src.mkdir(parents=True, exist_ok=True)
@@ -548,6 +627,11 @@ def main() -> int:
         sphere_entry = find_manifest_product(entries, "Models/Sphere.glb", ".mesh")
         albedo_entry = find_manifest_product(entries, "Textures/Albedo.png", ".tex")
         unused_tex_entry = find_manifest_product(entries, "Textures/Unused.png", ".tex")
+        red_entry = find_manifest_product(entries, "Textures/Red.png", ".tex")
+        green_entry = find_manifest_product(entries, "Textures/Green.png", ".tex")
+        blue_entry = find_manifest_product(entries, "Textures/Blue.png", ".tex")
+        yellow_entry = find_manifest_product(entries, "Textures/Yellow.png", ".tex")
+        ref_mat_guids = {k: str(uuid.uuid4()) for k in ("alpha", "beta", "gamma", "delta")}
 
         # Author .mat assets (embedded-header structured JSON in CAAssets/, never imported).
         mats_dir = proj_dir / "CAAssets" / "Materials"
@@ -567,6 +651,23 @@ def main() -> int:
                        cast_shadows=True, receive_shadows=True, base_texture=None)
         write_material(mats_dir / "Unused.mat", mat_guids["Unused"], [1.0, 0.0, 1.0, 1.0], 0.0, 0.5,
                        cast_shadows=True, receive_shadows=True, base_texture=unused_tex_ref)
+        # Editor-saved AssetRef styles used by Scenes/Refs.scene (dev-mode dual-root regression):
+        #   RefAlpha  -> texture {guid, .png source path}   (editor dual-write)
+        #   RefBeta   -> texture {guid only}
+        #   RefGamma  -> texture {guid, stale renamed .png path}
+        #   RefDelta  -> texture {guid, .tex product path}  (export style)
+        write_material(mats_dir / "RefAlpha.mat", ref_mat_guids["alpha"], [1.0, 1.0, 1.0, 1.0], 0.0, 0.9,
+                       cast_shadows=False, receive_shadows=False,
+                       base_texture={"guid": red_entry["assetGuid"], "path": "Textures/Red.png"})
+        write_material(mats_dir / "RefBeta.mat", ref_mat_guids["beta"], [1.0, 1.0, 1.0, 1.0], 0.0, 0.9,
+                       cast_shadows=False, receive_shadows=False,
+                       base_texture={"guid": green_entry["assetGuid"]})
+        write_material(mats_dir / "RefGamma.mat", ref_mat_guids["gamma"], [1.0, 1.0, 1.0, 1.0], 0.0, 0.9,
+                       cast_shadows=False, receive_shadows=False,
+                       base_texture={"guid": blue_entry["assetGuid"], "path": "Textures/Old/RenamedBlue.png"})
+        write_material(mats_dir / "RefDelta.mat", ref_mat_guids["delta"], [1.0, 1.0, 1.0, 1.0], 0.0, 0.9,
+                       cast_shadows=False, receive_shadows=False,
+                       base_texture={"guid": yellow_entry["assetGuid"], "path": yellow_entry["productPath"]})
 
         def binding(mat: str) -> dict:
             return {
@@ -636,6 +737,56 @@ def main() -> int:
         scene_path.parent.mkdir(parents=True, exist_ok=True)
         scene_path.write_text(json.dumps(scene_doc, indent=2), encoding="utf-8")
 
+        # Refs.scene: dev-mode dual-root AssetRef resolution swatches (flat color material bindings).
+        def ref_binding(material_ref: object) -> dict:
+            return {
+                "type": "cascaded.rendering.pbr_material_binding",
+                "version": 1,
+                "data": {"Material": material_ref},
+            }
+
+        sun_no_shadow_components = [{
+            "type": "cascaded.rendering.directional_light",
+            "version": 1,
+            "data": {
+                "Color": [1.0, 1.0, 1.0],
+                "Intensity": 3.0,
+                "AmbientColor": [0.05, 0.06, 0.08],
+                "AmbientIntensity": 1.0,
+                "CastShadows": False,
+                "ShadowOrthoExtent": 8.0,
+                "ShadowDepthBias": 0.0015,
+                "ShadowNormalBias": 0.02,
+            },
+        }]
+        # Negative fallback probe: a GUID-only material binding that resolves to a non-material product
+        # (texture) fails closed inside the renderer's material loader and must fall back to the default
+        # PBR material. (A truly unknown GUID would be rejected by check_assets.py's broken-ref gate.)
+        invalid_mat_guid = yellow_entry["assetGuid"]
+        refs_scene_doc = {
+            "formatVersion": 5,
+            "assetGuid": str(uuid.uuid4()),
+            "scene": {
+                "name": "Refs",
+                "entities": [
+                    entity(10, "SunNoShadow", [0.0, 3.0, 0.0], list(LIGHT_ROTATION), [1.0, 1.0, 1.0],
+                           None, None, components=sun_no_shadow_components),
+                    entity(11, "SwatchAlpha", [-3.2, 1.5, 0.0], [0.0, 0.0, 0.0], [1.2, 1.2, 1.0],
+                           quad_entry, None, components=[ref_binding({"guid": ref_mat_guids["alpha"], "path": "Materials/RefAlpha.mat"})]),
+                    entity(12, "SwatchBeta", [-1.6, 1.5, 0.0], [0.0, 0.0, 0.0], [1.2, 1.2, 1.0],
+                           quad_entry, None, components=[ref_binding({"guid": ref_mat_guids["beta"]})]),
+                    entity(13, "SwatchGamma", [0.0, 1.5, 0.0], [0.0, 0.0, 0.0], [1.2, 1.2, 1.0],
+                           quad_entry, None, components=[ref_binding({"guid": ref_mat_guids["gamma"], "path": "Materials/Old/RefGammaMoved.mat"})]),
+                    entity(14, "SwatchDelta", [1.6, 1.5, 0.0], [0.0, 0.0, 0.0], [1.2, 1.2, 1.0],
+                           quad_entry, None, components=[ref_binding("Materials/RefDelta.mat")]),
+                    entity(15, "SwatchMissing", [3.2, 1.5, 0.0], [0.0, 0.0, 0.0], [1.2, 1.2, 1.0],
+                           quad_entry, None, components=[ref_binding({"guid": invalid_mat_guid})]),
+                ],
+            },
+        }
+        refs_scene_path = proj_dir / "CAAssets" / "Scenes" / "Refs.scene"
+        refs_scene_path.write_text(json.dumps(refs_scene_doc, indent=2), encoding="utf-8")
+
         # Explicit zero-warning shader compilation on BOTH hosts (cache outside the shader source tree).
         slc = bin_dir / "ShaderLibraryCompiler.exe"
         for host in ("Vulkan", "D3D12"):
@@ -649,7 +800,7 @@ def main() -> int:
             assert "warning" not in shader_log and "error" not in shader_log, (
                 f"[{host}] ForwardPbr/ShadowDepth shader compile produced warnings/errors:\n{res.stdout}\n{res.stderr}"
             )
-        print("[RENDER-01] 2/5 ForwardPbr.slang + ShadowDepth.slang compiled cleanly on Vulkan SPIR-V & D3D12 DXIL", flush=True)
+        print("[RENDER-01] 2/6 ForwardPbr.slang + ShadowDepth.slang compiled cleanly on Vulkan SPIR-V & D3D12 DXIL", flush=True)
 
         # 3. Validate assets & build the project (compiles game scripts against Cascaded.Rendering.dll + project shaders).
         run([sys.executable, "-B", str(sdk_dir / "tools" / "check_assets.py"),
@@ -659,7 +810,7 @@ def main() -> int:
             "build", str(proj_dir), "--engine-sdk", str(sdk_dir), "--backend", "all",
         ], REPO_ROOT)
         assert "warning" not in build_res.stderr.lower(), f"Shader warnings detected:\n{build_res.stderr}"
-        print("[RENDER-01] 3/5 check_assets PASS + project build (Cascaded.Rendering.dll reference + shaders) PASS", flush=True)
+        print("[RENDER-01] 3/6 check_assets PASS + project build (Cascaded.Rendering.dll reference + shaders) PASS", flush=True)
 
         # 4. Export with --prune-assets: .scene -> .mat -> .tex closure kept, unreferenced assets pruned.
         export_dir = tmp_root / "export-pbr"
@@ -697,7 +848,7 @@ def main() -> int:
             "--backend", "vulkan", "--engine-sdk", str(sdk_dir),
         ], REPO_ROOT)
         assert not list(export_2d.rglob("*Rendering*")), "Cascaded.Rendering leaked into clean 2D export"
-        print("[RENDER-01] 4/5 Standalone export pruning (.scene->.mat->.tex) & PKG-03 2D purity PASS", flush=True)
+        print("[RENDER-01] 4/6 Standalone export pruning (.scene->.mat->.tex) & PKG-03 2D purity PASS", flush=True)
 
         # 5. Dual-backend (Vulkan & D3D12) GPU pixel oracle, steady-state metrics, validation layer & background input.
         clean_env = {k: v for k, v in os.environ.items() if not k.upper().startswith("CASCADED_")}
@@ -721,7 +872,7 @@ def main() -> int:
             assert oracle["shadowEnabled"] == 1, f"[{backend}] Expected shadow pass enabled: {oracle_line}"
             assert oracle["draws"] == 5, f"[{backend}] Expected 5 PBR draws: {oracle_line}"
             summary = verify_oracle_png(shot_path, oracle, backend, "headless")
-            print(f"[RENDER-01] 4/5 [{backend}] headless GPU pixel oracle PASS: {summary}", flush=True)
+            print(f"[RENDER-01] 5/6 [{backend}] headless GPU pixel oracle PASS: {summary}", flush=True)
 
             # Live --background-input + player.screenshot RPC (zero focus theft, steady-state metrics).
             sys.path.insert(0, str(REPO_ROOT / "Tools"))
@@ -782,9 +933,45 @@ def main() -> int:
                 f"[{backend}:bg] steady-state metrics regressed: {bg_oracle_line}"
             )
             bg_summary = verify_oracle_png(bg_shot, bg_oracle, backend, "background-input")
-            print(f"[RENDER-01] 5/5 [{backend}] --background-input pixel oracle PASS (0 focus theft): {bg_summary}", flush=True)
+            print(f"[RENDER-01] 5/6 [{backend}] --background-input pixel oracle PASS (0 focus theft): {bg_summary}", flush=True)
 
-        print("PASS check_forward_pbr: dual-backend forward PBR + main shadow oracle, prune closure, PKG-03 purity & validation layer verified")
+        # 6. Dev-mode player on the editor dual-root project (CAAssets + CAResources + AssetArtifacts.json):
+        #    material/texture AssetRefs saved in editor styles (.png+guid, guid-only, stale path+guid, .tex+guid,
+        #    legacy path-only material, missing material) must resolve via AssetDatabase.ResolveReference/Prepare.
+        dev_assembly = proj_dir / ".cascaded" / "build" / "GameScripts.dll"
+        assert dev_assembly.is_file(), f"Missing project GameScripts.dll at {dev_assembly}"
+        assert (proj_dir / "AssetArtifacts.json").is_file(), "Missing AssetArtifacts.json for dual-root dev-mode check"
+        assert (proj_dir / "CAResources").is_dir(), "Missing CAResources for dual-root dev-mode check"
+        for backend in ("vulkan", "d3d12"):
+            refs_shot = tmp_root / f"pbr_refs_{backend}.png"
+            refs_res = run([
+                str(bin_dir / "CascadedPlayer.exe"),
+                "--project", str(proj_dir),
+                "--scene", "Scenes/Refs.scene",
+                "--assembly", str(dev_assembly),
+                "--backend", backend,
+                "--headless", "6",
+                "--screenshot", str(refs_shot),
+            ], proj_dir, env=clean_env, timeout=120)
+            refs_text = refs_res.stdout + "\n" + refs_res.stderr
+            assert_no_validation_errors(refs_text, backend, "dev-mode-refs")
+            refs_lines = [ln.strip() for ln in refs_text.splitlines() if "PBR_REFS" in ln]
+            refs_line = refs_lines[-1] if refs_lines else None
+            assert refs_line is not None, f"[{backend}:refs] Missing PBR_REFS output:\n{refs_text}"
+            refs = parse_refs(refs_line)
+            assert refs["frame"] >= 2, f"[{backend}:refs] Expected steady-state frame: {refs_line}"
+            assert refs["extraSubmits"] == 0 and refs["structAllocs"] == 0, (
+                f"[{backend}:refs] steady-state metrics regressed: {refs_line}"
+            )
+            assert refs["shadowEnabled"] == 0, (
+                f"[{backend}:refs] Refs scene disables shadows (1x1 R32 fallback texture path): {refs_line}"
+            )
+            assert refs["draws"] == 5, f"[{backend}:refs] Expected 5 swatch draws: {refs_line}"
+            refs_summary = verify_refs_png(refs_shot, refs, backend)
+            print(f"[RENDER-01] 6/6 [{backend}] dev-mode dual-root AssetRef resolution PASS: {refs_summary}", flush=True)
+
+        print("PASS check_forward_pbr: dual-backend forward PBR + main shadow oracle, prune closure, PKG-03 purity, "
+              "validation layer & dev-mode dual-root AssetRef resolution verified")
         return 0
     finally:
         if os.environ.get("CASCADED_RENDER01_KEEP") == "1":

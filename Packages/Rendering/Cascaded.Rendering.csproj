@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -9,5 +9,6 @@
     <Reference Include="Scripting.Managed" HintPath="$(GameHostAssembly)" Private="false" Condition="'$(GameHostAssembly)' != ''" />
     <ProjectReference Include="../../Scripting/AssetGenerator/Cascaded.AssetGenerator.csproj"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <InternalsVisibleTo Include="GameInputTests" />
   </ItemGroup>
 </Project>

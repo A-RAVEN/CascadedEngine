@@ -177,6 +177,7 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
 
     private const uint InitialObjectCapacity = 64;
     private const int DeferredRetireFrames = 4;
+    private const int UnresolvedRetryFrames = 30;
 
     [StructLayout(LayoutKind.Explicit, Size = 208)]
     private struct SceneLightUniform
@@ -214,13 +215,17 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
     private sealed class CachedTexture
     {
         public Gfx.GPUTexture Texture;
+        public string ResolvedFullPath;
         public long Stamp;
+        public int NextRetryFrame;
     }
 
     private sealed class CachedMaterial
     {
-        public string Key;
+        public string CacheKey;
+        public string ResolvedFullPath;
         public long Stamp;
+        public int NextRetryFrame;
         public Vector4 BaseColorFactor = Vector4.One;
         public float MetallicFactor;
         public float RoughnessFactor = 0.5f;
@@ -228,9 +233,9 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         public bool DoubleSided;
         public bool CastShadows = true;
         public bool ReceiveShadows = true;
-        public string BaseColorKey;
-        public string NormalKey;
-        public string MetallicRoughnessKey;
+        public AssetRef<Texture2D> BaseColorTexture;
+        public AssetRef<Texture2D> NormalTexture;
+        public AssetRef<Texture2D> MetallicRoughnessTexture;
         public Gfx.ShaderStruct ForwardParams;
         public Gfx.ShaderStruct ShadowParams;
         public Gfx.GPUTexture BoundBaseColor;
@@ -261,7 +266,8 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
 
     private string m_forwardStructTypeName;
     private string m_shadowStructTypeName;
-    private string m_assetRoot;
+    private string m_contentRoot;
+    private AssetDatabase m_assetDatabase;
 
     private Gfx.GPUBuffer m_sceneLightBuffer;
     private Gfx.GPUBuffer m_objectBuffer;
@@ -415,8 +421,10 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
             return false;
         }
 
-        m_assetRoot = GetResourceRoot();
+        m_assetDatabase = ResolveAssetDatabase();
         Scene scene = frame.GetSceneSnapshot();
+        m_contentRoot = ResolveContentRoot(scene, m_assetDatabase);
+
         SceneComponentRegistry registry = SceneComponentRegistry.Active;
         ForwardPbrCamera camera = ResolveCamera(frame, scene);
         Matrix4x4 viewProjection = camera.CreateViewProjection(frame.Width, frame.Height);
@@ -641,9 +649,17 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         return cache;
     }
 
-    private static string GetResourceRoot()
+    private static AssetDatabase ResolveAssetDatabase()
     {
-        try { return AssetDatabase.Current.Registry.GetResourceRootPath(); }
+        try { return AssetDatabase.Current; }
+        catch { return null; }
+    }
+
+    private static string ResolveContentRoot(Scene scene, AssetDatabase db)
+    {
+        if (!string.IsNullOrWhiteSpace(scene?.ContentRoot)) return scene.ContentRoot;
+        if (db == null) return null;
+        try { return db.Registry?.GetResourceRootPath(); }
         catch { return null; }
     }
 
@@ -653,10 +669,102 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         return key.Replace('\\', '/').TrimStart('/');
     }
 
-    private string ResolveFullPath(string key)
+    private static string CombineContentPath(string contentRoot, string relativePath)
     {
-        if (string.IsNullOrEmpty(key) || string.IsNullOrEmpty(m_assetRoot)) return null;
-        return Path.Combine(m_assetRoot, key.Replace('/', Path.DirectorySeparatorChar));
+        if (string.IsNullOrWhiteSpace(contentRoot) || string.IsNullOrWhiteSpace(relativePath)) return null;
+        string rel = relativePath.Replace('\\', '/').Trim();
+        if (rel.Length == 0 || rel.StartsWith("/", StringComparison.Ordinal) || rel.Contains(':')) return null;
+        string[] parts = rel.Split('/');
+        for (int i = 0; i < parts.Length; ++i)
+        {
+            if (parts[i].Length == 0 || parts[i] == "." || parts[i] == "..") return null;
+        }
+        return Path.Combine(contentRoot, rel.Replace('/', Path.DirectorySeparatorChar));
+    }
+
+    // Reference cache identity preserves full AssetRef semantics: GUID wins when present so guid-only and
+    // stale-path+guid references share one cache entry; otherwise the normalized relative key is used.
+    internal static string ReferenceCacheKey<T>(in AssetRef<T> reference) where T : Scripting.Generated.Bindings.ResourceManagement.ResourceBase
+    {
+        if (!string.IsNullOrEmpty(reference.Guid)) return "g:" + reference.Guid.ToLowerInvariant();
+        string key = NormalizeKey(reference.Key);
+        return key.Length == 0 ? string.Empty : "k:" + key;
+    }
+
+    /// <summary>
+    /// Resolves a full AssetRef (key and/or guid) through the public AssetDatabase.ResolveReference contract
+    /// relative to the scene content root. Returns false for empty, missing, conflicting or unsafe references.
+    /// </summary>
+    internal static bool TryResolveReferencePath(
+        AssetDatabase db, string contentRoot, string key, string guid,
+        out string resolvedRelativePath, out string resolvedFullPath)
+    {
+        resolvedRelativePath = null;
+        resolvedFullPath = null;
+        if (db == null || string.IsNullOrWhiteSpace(contentRoot)) return false;
+        if (string.IsNullOrWhiteSpace(key) && string.IsNullOrWhiteSpace(guid)) return false;
+        try
+        {
+            AssetReferenceResolution resolution = db.ResolveReference(contentRoot, key, guid);
+            if (resolution == null) return false;
+            string resolvedPath = null;
+            if (resolution.Kind == AssetReferenceResolutionKind.ResolvedByGuid ||
+                resolution.Kind == AssetReferenceResolutionKind.ResolvedByPathFallback)
+            {
+                resolvedPath = resolution.ResolvedPath;
+            }
+            else if (resolution.Kind == AssetReferenceResolutionKind.Conflict &&
+                resolution.ConflictingPaths != null && resolution.ConflictingPaths.Count == 1)
+            {
+                // Single-root sourceless export layout (CAAssets only, no AssetArtifacts.json/.meta): the public
+                // identity index claims an embedded-header .mat GUID once as asset and once as product from the
+                // SAME relative path, so ResolveReference reports a single-candidate Conflict. Genuine duplicate
+                // GUID conflicts always carry two or more distinct candidate paths and stay rejected below.
+                string candidate = resolution.ConflictingPaths[0];
+                string candidateFull = CombineContentPath(contentRoot, candidate);
+                if (candidateFull != null && File.Exists(candidateFull))
+                    resolvedPath = NormalizeKey(candidate);
+            }
+            if (string.IsNullOrEmpty(resolvedPath)) return false;
+            string fullPath = CombineContentPath(contentRoot, resolvedPath);
+            if (fullPath == null) return false;
+            resolvedRelativePath = resolvedPath;
+            resolvedFullPath = fullPath;
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Loads a PbrMaterial through the public AssetDatabase.ResolveReference contract plus the embedded-header
+    /// codec (no hand-built asset paths). Used by the renderer cache and by tests.
+    /// </summary>
+    internal static bool TryLoadMaterial(
+        AssetDatabase db, string contentRoot, in AssetRef<PbrMaterial> reference,
+        out PbrMaterial material, out string resolvedFullPath, out long stamp)
+    {
+        material = null;
+        resolvedFullPath = null;
+        stamp = 0;
+        if (reference.IsEmpty) return false;
+        if (!TryResolveReferencePath(db, contentRoot, reference.Key, reference.Guid, out string resolvedRel, out string fullPath))
+            return false;
+        try
+        {
+            if (!File.Exists(fullPath)) return false;
+            resolvedFullPath = fullPath;
+            stamp = File.GetLastWriteTimeUtc(fullPath).Ticks;
+            byte[] bytes = File.ReadAllBytes(fullPath);
+            material = GeneratedAssetCodec.Decode(bytes, resolvedRel) as PbrMaterial;
+            return material != null;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     private static float SanitizeIntensity(float v) => float.IsFinite(v) && v > 0f ? MathF.Min(v, 1000f) : 0f;
@@ -745,15 +853,15 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
             if (worlds.TryGetValue(entity.Id, out Matrix4x4 world)) model = world;
             if (!IsFiniteMatrix(model)) continue;
 
-            string materialKey = string.Empty;
+            AssetRef<PbrMaterial> materialRef = default;
             if (registry != null && entity.TryGetComponent(out PbrMaterialBinding binding, registry) && !binding.Material.IsEmpty)
-                materialKey = NormalizeKey(binding.Material.Key);
+                materialRef = binding.Material;
 
             m_draws.Add(new DrawEntry
             {
                 Mesh = mesh,
                 Model = model,
-                Material = GetOrLoadMaterial(materialKey),
+                Material = GetOrLoadMaterial(m_assetDatabase, m_contentRoot, materialRef),
             });
         }
     }
@@ -766,7 +874,7 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
 
     private CachedMesh ResolveMesh(Gfx.CRenderBackend device, Gfx.GPUGraph graph, string key)
     {
-        string fullPath = ResolveFullPath(key);
+        string fullPath = CombineContentPath(m_contentRoot, key);
         if (fullPath == null || !File.Exists(fullPath)) return null;
         long stamp = File.GetLastWriteTimeUtc(fullPath).Ticks;
         if (m_meshes.TryGetValue(key, out CachedMesh cached) && cached.Stamp == stamp)
@@ -836,33 +944,53 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         return dst;
     }
 
-    private CachedMaterial GetOrLoadMaterial(string key)
+    private CachedMaterial GetOrLoadMaterial(AssetDatabase db, string contentRoot, in AssetRef<PbrMaterial> reference)
     {
-        string fullPath = key.Length == 0 ? null : ResolveFullPath(key);
-        long stamp = fullPath != null && File.Exists(fullPath) ? File.GetLastWriteTimeUtc(fullPath).Ticks : 0;
-        if (m_materials.TryGetValue(key, out CachedMaterial cached))
+        string cacheKey = ReferenceCacheKey(reference);
+        m_materials.TryGetValue(cacheKey, out CachedMaterial cached);
+        if (cached == null)
         {
-            if (key.Length == 0 || cached.Stamp == stamp) return cached;
-        }
-        else
-        {
-            cached = new CachedMaterial { Key = key };
-            m_materials[key] = cached;
-        }
-
-        cached.Stamp = stamp;
-        ApplyMaterialDefaults(cached);
-        if (key.Length == 0 || fullPath == null || !File.Exists(fullPath)) return cached;
-        try
-        {
-            byte[] bytes = File.ReadAllBytes(fullPath);
-            if (GeneratedAssetCodec.Decode(bytes, key) is PbrMaterial material)
-                ApplyMaterialFields(cached, material);
-        }
-        catch (Exception)
-        {
+            cached = new CachedMaterial { CacheKey = cacheKey };
+            m_materials[cacheKey] = cached;
             ApplyMaterialDefaults(cached);
         }
+        if (cacheKey.Length == 0 || db == null || string.IsNullOrWhiteSpace(contentRoot)) return cached;
+
+        // Hot path: once resolved, only the resolved file stamp is probed per frame (no identity-index rebuild).
+        if (!string.IsNullOrEmpty(cached.ResolvedFullPath))
+        {
+            try
+            {
+                if (File.Exists(cached.ResolvedFullPath) &&
+                    File.GetLastWriteTimeUtc(cached.ResolvedFullPath).Ticks == cached.Stamp)
+                    return cached;
+            }
+            catch (Exception)
+            {
+            }
+        }
+        else if (cached.NextRetryFrame != 0 && m_frameCounter < cached.NextRetryFrame)
+        {
+            return cached;
+        }
+
+        bool loaded = TryLoadMaterial(db, contentRoot, reference, out PbrMaterial material, out string resolvedFullPath, out long stamp);
+
+        if (resolvedFullPath != null)
+        {
+            cached.ResolvedFullPath = resolvedFullPath;
+            cached.Stamp = stamp;
+            cached.NextRetryFrame = 0;
+            ApplyMaterialDefaults(cached);
+            if (loaded) ApplyMaterialFields(cached, material);
+            return cached;
+        }
+
+        // Missing / conflicting / not-yet-imported reference: safe default material, retried periodically.
+        cached.ResolvedFullPath = null;
+        cached.Stamp = 0;
+        cached.NextRetryFrame = m_frameCounter + UnresolvedRetryFrames;
+        ApplyMaterialDefaults(cached);
         return cached;
     }
 
@@ -875,9 +1003,9 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         target.DoubleSided = false;
         target.CastShadows = true;
         target.ReceiveShadows = true;
-        target.BaseColorKey = string.Empty;
-        target.NormalKey = string.Empty;
-        target.MetallicRoughnessKey = string.Empty;
+        target.BaseColorTexture = default;
+        target.NormalTexture = default;
+        target.MetallicRoughnessTexture = default;
     }
 
     private static void ApplyMaterialFields(CachedMaterial target, PbrMaterial material)
@@ -892,9 +1020,9 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         target.DoubleSided = material.DoubleSided;
         target.CastShadows = material.CastShadows;
         target.ReceiveShadows = material.ReceiveShadows;
-        target.BaseColorKey = material.BaseColorTexture.IsEmpty ? string.Empty : NormalizeKey(material.BaseColorTexture.Key);
-        target.NormalKey = material.NormalTexture.IsEmpty ? string.Empty : NormalizeKey(material.NormalTexture.Key);
-        target.MetallicRoughnessKey = material.MetallicRoughnessTexture.IsEmpty ? string.Empty : NormalizeKey(material.MetallicRoughnessTexture.Key);
+        target.BaseColorTexture = material.BaseColorTexture;
+        target.NormalTexture = material.NormalTexture;
+        target.MetallicRoughnessTexture = material.MetallicRoughnessTexture;
     }
     private void EnsureFallbackTextures(Gfx.CRenderBackend device, Gfx.GPUGraph graph)
     {
@@ -944,55 +1072,88 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
     }
 
     private Gfx.GPUTexture ResolveMaterialTexture(
-        Gfx.CRenderBackend device, Gfx.GPUGraph graph, string key, Gfx.GPUTexture fallback, out bool usedUserTexture)
+        AssetDatabase db, string contentRoot, Gfx.CRenderBackend device, Gfx.GPUGraph graph,
+        in AssetRef<Texture2D> reference, Gfx.GPUTexture fallback, out bool usedUserTexture)
     {
         usedUserTexture = false;
-        if (string.IsNullOrEmpty(key)) return fallback;
-        string fullPath = ResolveFullPath(key);
-        if (fullPath == null || !File.Exists(fullPath)) return fallback;
-        long stamp = File.GetLastWriteTimeUtc(fullPath).Ticks;
-        if (m_textures.TryGetValue(key, out CachedTexture cached) && cached.Stamp == stamp)
-        {
-            usedUserTexture = true;
-            return cached.Texture;
-        }
-        if (!TryReadCatxRgba8(fullPath, out int width, out int height, out byte[] rgba)) return fallback;
+        if (reference.IsEmpty || db == null || string.IsNullOrWhiteSpace(contentRoot)) return fallback;
+        string cacheKey = ReferenceCacheKey(reference);
+        m_textures.TryGetValue(cacheKey, out CachedTexture cached);
+
         if (cached != null)
         {
-            RetireTexture(cached.Texture);
-            m_textures.Remove(key);
+            if (cached.Texture != null && !string.IsNullOrEmpty(cached.ResolvedFullPath))
+            {
+                try
+                {
+                    if (File.Exists(cached.ResolvedFullPath) &&
+                        File.GetLastWriteTimeUtc(cached.ResolvedFullPath).Ticks == cached.Stamp)
+                    {
+                        usedUserTexture = true;
+                        return cached.Texture;
+                    }
+                }
+                catch (Exception)
+                {
+                }
+            }
+            else if (cached.NextRetryFrame != 0 && m_frameCounter < cached.NextRetryFrame)
+            {
+                return fallback;
+            }
         }
-        Gfx.GPUTexture texture = CreateUploadTexture(device, graph, width, height, rgba);
-        m_textures[key] = new CachedTexture { Texture = texture, Stamp = stamp };
-        usedUserTexture = true;
-        return texture;
-    }
+        else
+        {
+            cached = new CachedTexture { NextRetryFrame = m_frameCounter + UnresolvedRetryFrames };
+            m_textures[cacheKey] = cached;
+        }
 
-    private static bool TryReadCatxRgba8(string fullPath, out int width, out int height, out byte[] rgba)
-    {
-        width = 0;
-        height = 0;
-        rgba = null;
-        try
+        // Resolve through the public AssetDatabase.Prepare<Texture2D> contract: covers the editor dual-root
+        // layout (CAAssets + CAResources + AssetArtifacts.json) and sourceless single-root exports for
+        // .png+guid, guid-only, stale path+guid and .tex references. No hand-written CATX parsing.
+        Texture2D prepared = null;
+        try { prepared = db.Prepare<Texture2D>(contentRoot, reference); }
+        catch (Exception) { prepared = null; }
+
+        bool valid = prepared != null && prepared.Width > 0 && prepared.Height > 0 &&
+            prepared.Format == ETextureFormat.E_R8G8B8A8_UNORM && prepared.Pixels != null &&
+            (long)prepared.Pixels.Length == (long)prepared.Width * prepared.Height * 4L;
+        if (!valid)
         {
-            byte[] bytes = File.ReadAllBytes(fullPath);
-            if (bytes.Length < 28 || bytes[0] != 'C' || bytes[1] != 'A' || bytes[2] != 'T' || bytes[3] != 'X') return false;
-            if (BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(4)) != 1u) return false;
-            width = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(8));
-            height = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(12));
-            int format = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(16));
-            ulong pixelLength = BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(20));
-            if (width <= 0 || height <= 0 || format != (int)ETextureFormat.E_R8G8B8A8_UNORM) return false;
-            if (pixelLength != (ulong)width * (ulong)height * 4UL) return false;
-            if (pixelLength != (ulong)(bytes.Length - 28)) return false;
-            rgba = new byte[(int)pixelLength];
-            Array.Copy(bytes, 28, rgba, 0, rgba.Length);
-            return true;
+
+            if (cached.Texture != null)
+            {
+                RetireTexture(cached.Texture);
+                cached.Texture = null;
+            }
+            cached.ResolvedFullPath = null;
+            cached.Stamp = 0;
+            cached.NextRetryFrame = m_frameCounter + UnresolvedRetryFrames;
+            return fallback;
         }
-        catch (Exception)
+
+        // Resolution probe only feeds the hot-reload stamp; pixel data always comes from Prepare<Texture2D>.
+        cached.ResolvedFullPath = null;
+        cached.Stamp = 0;
+        if (TryResolveReferencePath(db, contentRoot, reference.Key, reference.Guid, out _, out string probeFullPath))
         {
-            return false;
+            try
+            {
+                if (File.Exists(probeFullPath))
+                {
+                    cached.ResolvedFullPath = probeFullPath;
+                    cached.Stamp = File.GetLastWriteTimeUtc(probeFullPath).Ticks;
+                }
+            }
+            catch (Exception)
+            {
+            }
         }
+        if (cached.Texture != null) RetireTexture(cached.Texture);
+        cached.Texture = CreateUploadTexture(device, graph, prepared.Width, prepared.Height, prepared.Pixels);
+        cached.NextRetryFrame = 0;
+        usedUserTexture = true;
+        return cached.Texture;
     }
 
     private void EnsureUniformBuffers(Gfx.CRenderBackend device, Gfx.GPUGraph graph, int drawCount, out bool objectsRebuilt)
@@ -1030,9 +1191,9 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         Gfx.BufferHandle sceneLightHandle, Gfx.BufferHandle objectHandle,
         bool shadowsActive, ref int structAllocs)
     {
-        Gfx.GPUTexture baseColor = ResolveMaterialTexture(device, graph, material.BaseColorKey, m_whiteTexture, out _);
-        Gfx.GPUTexture normal = ResolveMaterialTexture(device, graph, material.NormalKey, m_flatNormalTexture, out bool hasNormal);
-        Gfx.GPUTexture metallicRoughness = ResolveMaterialTexture(device, graph, material.MetallicRoughnessKey, m_whiteTexture, out _);
+        Gfx.GPUTexture baseColor = ResolveMaterialTexture(m_assetDatabase, m_contentRoot, device, graph, material.BaseColorTexture, m_whiteTexture, out _);
+        Gfx.GPUTexture normal = ResolveMaterialTexture(m_assetDatabase, m_contentRoot, device, graph, material.NormalTexture, m_flatNormalTexture, out bool hasNormal);
+        Gfx.GPUTexture metallicRoughness = ResolveMaterialTexture(m_assetDatabase, m_contentRoot, device, graph, material.MetallicRoughnessTexture, m_whiteTexture, out _);
 
         if (material.ForwardParams == null)
         {

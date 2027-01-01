@@ -28,7 +28,8 @@ internal static class ForwardPbrTests
             LightDirection_UsesTransformRotationForward();
             CameraViewProjection_DepthRangeAndSanitize();
             Pkg02Prune_SceneToMaterialToTextureClosure(root);
-            Console.WriteLine("PASS: RENDER-01 ForwardPbrTests (6 suites incl. PBR asset codec, component round-trip, shadow math & PKG-02 prune closure)");
+            RendererAssetRefResolution_DualAndSingleRoot(root);
+            Console.WriteLine("PASS: RENDER-01 ForwardPbrTests (7 suites incl. PBR asset codec, component round-trip, shadow math, PKG-02 prune closure & renderer AssetRef resolution chain)");
         }
         finally
         {
@@ -438,6 +439,152 @@ internal static class ForwardPbrTests
         string stderr = proc.StandardError.ReadToEnd();
         Check(proc.WaitForExit(30000), "prune python timed out");
         Check(proc.ExitCode == 0 && stdout.Contains("PBR_PRUNE_OK"), "PKG-02 .scene->.mat->.tex prune failed:\n" + stdout + "\n" + stderr);
+    }
+
+    private static string Sha256Hex(byte[] data) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data)).ToLowerInvariant();
+
+    // AssetDatabase only needs an IResourceRegistry instance for its public ResolveReference contract here;
+    // ResolveReference is pure managed identity resolution and never calls into the native registry.
+    private static AssetDatabase CreateDatabaseWithoutHost()
+    {
+        var lease = new Scripting.Generated.Bindings.CsScript.IResourceRegistryLease();
+        var registry = new Scripting.Generated.Bindings.CsScript.IResourceRegistry(lease);
+        return new AssetDatabase(registry);
+    }
+
+    private static void RendererAssetRefResolution_DualAndSingleRoot(string root)
+    {
+        AssetDatabase db = CreateDatabaseWithoutHost();
+
+        // ---- Editor dual-root layout: CAAssets products + CAResources sources + AssetArtifacts.json ----
+        string proj = Directory.CreateDirectory(Path.Combine(root, "refs-" + Guid.NewGuid().ToString("N")[..8])).FullName;
+        string assetsDir = Directory.CreateDirectory(Path.Combine(proj, "CAAssets")).FullName;
+        string srcDir = Directory.CreateDirectory(Path.Combine(proj, "CAResources")).FullName;
+        Directory.CreateDirectory(Path.Combine(assetsDir, "Materials"));
+        Directory.CreateDirectory(Path.Combine(assetsDir, "Textures"));
+        Directory.CreateDirectory(Path.Combine(srcDir, "Textures"));
+
+        string albedoGuid = Guid.NewGuid().ToString();
+        string heroMatGuid = Guid.NewGuid().ToString();
+        string secondMatGuid = Guid.NewGuid().ToString();
+        var albedo = new Texture2D
+        {
+            Width = 2,
+            Height = 2,
+            Pixels = new byte[] { 255, 0, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 255, 0, 0, 255 },
+        };
+        byte[] catx = albedo.Serialize();
+        string texPath = Path.Combine(assetsDir, "Textures", "Albedo.tex");
+        File.WriteAllBytes(texPath, catx);
+        byte[] pngPlaceholder = { 137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4 };
+        File.WriteAllBytes(Path.Combine(srcDir, "Textures", "Albedo.png"), pngPlaceholder);
+        var texEntry = AssetArtifactEntry.Create(albedoGuid, "Textures/Albedo.tex", "Textures/Albedo.png",
+            "builtin.png", 1, "any", Sha256Hex(pngPlaceholder), string.Empty, Sha256Hex(catx), catx.Length);
+        new AssetArtifactManifest(new[] { texEntry }).Save(proj);
+
+        var heroMat = new PbrMaterial
+        {
+            BaseColorFactor = new Vector4(0.1f, 0.8f, 0.2f, 1f),
+            MetallicFactor = 0.25f,
+            RoughnessFactor = 0.6f,
+            BaseColorTexture = AssetRef<Texture2D>.FromKeyAndGuid("Textures/Albedo.png", albedoGuid),
+        };
+        string heroMatPath = Path.Combine(assetsDir, "Materials", "Hero.mat");
+        File.WriteAllBytes(heroMatPath, PbrMaterial.GeneratedCodec.Encode(heroMat, heroMatGuid));
+        var secondMat = new PbrMaterial { BaseColorFactor = new Vector4(0.7f, 0.1f, 0.1f, 1f), MetallicFactor = 0.9f, RoughnessFactor = 0.15f };
+        File.WriteAllBytes(Path.Combine(assetsDir, "Materials", "Second.mat"), PbrMaterial.GeneratedCodec.Encode(secondMat, secondMatGuid));
+
+        // Texture AssetRef semantics in the editor dual-root layout: .png+guid, guid-only, stale path+guid, .tex+guid, .tex path-only.
+        Check(ForwardPbrRenderer.TryResolveReferencePath(db, assetsDir, "Textures/Albedo.png", albedoGuid, out string rel, out string full) &&
+            rel == "Textures/Albedo.tex" && full == texPath, "dual-root .png+guid must resolve to .tex product");
+        Check(ForwardPbrRenderer.TryResolveReferencePath(db, assetsDir, null, albedoGuid, out rel, out full) &&
+            rel == "Textures/Albedo.tex", "dual-root guid-only texture must resolve to .tex");
+        Check(ForwardPbrRenderer.TryResolveReferencePath(db, assetsDir, "Textures/Old/Albedo.png", albedoGuid, out rel, out full) &&
+            rel == "Textures/Albedo.tex", "dual-root stale .png path + valid guid must resolve to .tex");
+        Check(ForwardPbrRenderer.TryResolveReferencePath(db, assetsDir, "Textures/Albedo.tex", albedoGuid, out rel, out full) &&
+            rel == "Textures/Albedo.tex", "dual-root .tex+guid must keep .tex");
+        Check(ForwardPbrRenderer.TryResolveReferencePath(db, assetsDir, "Textures/Albedo.tex", null, out rel, out full) &&
+            rel == "Textures/Albedo.tex", "dual-root path-only .tex");
+        Check(!ForwardPbrRenderer.TryResolveReferencePath(db, assetsDir, null, Guid.NewGuid().ToString(), out _, out _),
+            "missing texture guid must fail closed");
+
+        // Material AssetRef semantics in the editor dual-root layout.
+        Check(ForwardPbrRenderer.TryLoadMaterial(db, assetsDir, AssetRef<PbrMaterial>.FromKeyAndGuid("Materials/Hero.mat", heroMatGuid),
+            out PbrMaterial m1, out string full1, out long stamp1) &&
+            m1.BaseColorFactor == heroMat.BaseColorFactor && m1.MetallicFactor == 0.25f &&
+            m1.BaseColorTexture.Guid == albedoGuid && m1.BaseColorTexture.Key == "Textures/Albedo.png" &&
+            full1 == heroMatPath && stamp1 > 0, "dual-root material path+guid");
+        Check(ForwardPbrRenderer.TryLoadMaterial(db, assetsDir, AssetRef<PbrMaterial>.FromKeyAndGuid("Materials/Old/Hero.mat", heroMatGuid),
+            out PbrMaterial m2, out _, out _) && m2.BaseColorFactor == heroMat.BaseColorFactor, "dual-root material stale path + valid guid");
+        Check(ForwardPbrRenderer.TryLoadMaterial(db, assetsDir, AssetRef<PbrMaterial>.FromKeyAndGuid(null, heroMatGuid),
+            out PbrMaterial m3, out _, out _) && m3.BaseColorFactor == heroMat.BaseColorFactor, "dual-root material guid-only");
+        Check(ForwardPbrRenderer.TryLoadMaterial(db, assetsDir, AssetRef<PbrMaterial>.FromKeyAndGuid("Materials/Hero.mat", null),
+            out PbrMaterial m4, out _, out _) && m4.BaseColorFactor == heroMat.BaseColorFactor, "dual-root material path-only");
+        Check(!ForwardPbrRenderer.TryLoadMaterial(db, assetsDir, AssetRef<PbrMaterial>.FromKeyAndGuid(null, Guid.NewGuid().ToString()), out _, out _, out _) &&
+            !ForwardPbrRenderer.TryLoadMaterial(db, assetsDir, AssetRef<PbrMaterial>.FromKeyAndGuid("Materials/Missing.mat", null), out _, out _, out _) &&
+            !ForwardPbrRenderer.TryLoadMaterial(db, assetsDir, default, out _, out _, out _),
+            "missing/empty material references must fail closed without throwing");
+
+        // Cache identity keeps GUID semantics: stale path+guid and guid-only share one entry; path-only differs.
+        Check(ForwardPbrRenderer.ReferenceCacheKey(AssetRef<PbrMaterial>.FromKeyAndGuid("Materials/Old.mat", heroMatGuid)) ==
+            ForwardPbrRenderer.ReferenceCacheKey(AssetRef<PbrMaterial>.FromKeyAndGuid(null, heroMatGuid)) &&
+            ForwardPbrRenderer.ReferenceCacheKey(AssetRef<PbrMaterial>.FromKeyAndGuid("Materials/Hero.mat", heroMatGuid)) !=
+            ForwardPbrRenderer.ReferenceCacheKey(AssetRef<PbrMaterial>.FromKeyAndGuid("Materials/Hero.mat", null)),
+            "reference cache identity keeps full AssetRef semantics");
+
+        // Hot reload: rewriting the resolved material changes data + stamp; moving a texture rebinds by GUID.
+        var heroMatReloaded = new PbrMaterial
+        {
+            BaseColorFactor = new Vector4(0.2f, 0.3f, 0.9f, 1f),
+            MetallicFactor = 0.75f,
+            RoughnessFactor = 0.3f,
+        };
+        File.WriteAllBytes(heroMatPath, PbrMaterial.GeneratedCodec.Encode(heroMatReloaded, heroMatGuid));
+        File.SetLastWriteTimeUtc(heroMatPath, DateTime.UtcNow.AddSeconds(5));
+        Check(ForwardPbrRenderer.TryLoadMaterial(db, assetsDir, AssetRef<PbrMaterial>.FromKeyAndGuid(null, heroMatGuid),
+            out PbrMaterial reloaded, out _, out long stamp2) &&
+            reloaded.BaseColorFactor == heroMatReloaded.BaseColorFactor && reloaded.MetallicFactor == 0.75f && stamp2 != stamp1,
+            "material hot reload must return new data and stamp");
+
+        Directory.CreateDirectory(Path.Combine(assetsDir, "Textures", "Moved"));
+        string movedTexPath = Path.Combine(assetsDir, "Textures", "Moved", "Albedo.tex");
+        File.Move(texPath, movedTexPath);
+        var movedEntry = AssetArtifactEntry.Create(albedoGuid, "Textures/Moved/Albedo.tex", "Textures/Albedo.png",
+            "builtin.png", 1, "any", Sha256Hex(pngPlaceholder), string.Empty, Sha256Hex(catx), catx.Length);
+        new AssetArtifactManifest(new[] { movedEntry }).Save(proj);
+        Check(ForwardPbrRenderer.TryResolveReferencePath(db, assetsDir, "Textures/Albedo.png", albedoGuid, out rel, out full) &&
+            rel == "Textures/Moved/Albedo.tex" && full == movedTexPath, "moved texture must rebind by GUID");
+
+        // ---- Single-root export layout: <export>/CAAssets only (no CAResources, no AssetArtifacts.json) ----
+        string exportProj = Directory.CreateDirectory(Path.Combine(root, "export-" + Guid.NewGuid().ToString("N")[..8])).FullName;
+        string exportRoot = Directory.CreateDirectory(Path.Combine(exportProj, "CAAssets")).FullName;
+        Directory.CreateDirectory(Path.Combine(exportRoot, "Materials"));
+        Directory.CreateDirectory(Path.Combine(exportRoot, "Textures"));
+        File.Copy(heroMatPath, Path.Combine(exportRoot, "Materials", "Hero.mat"));
+        File.Copy(movedTexPath, Path.Combine(exportRoot, "Textures", "Albedo.tex"));
+        Check(ForwardPbrRenderer.TryResolveReferencePath(db, exportRoot, "Textures/Albedo.tex", albedoGuid, out rel, out full) &&
+            rel == "Textures/Albedo.tex" && full == Path.Combine(exportRoot, "Textures", "Albedo.tex"),
+            "single-root exported .tex+guid path fallback");
+        Check(ForwardPbrRenderer.TryResolveReferencePath(db, exportRoot, null, heroMatGuid, out rel, out full) &&
+            rel == "Materials/Hero.mat", "single-root embedded-header material guid-only");
+        Check(ForwardPbrRenderer.TryLoadMaterial(db, exportRoot, AssetRef<PbrMaterial>.FromKeyAndGuid("Materials/Hero.mat", heroMatGuid),
+            out PbrMaterial mExported, out _, out _) && mExported.BaseColorFactor == heroMatReloaded.BaseColorFactor,
+            "single-root exported material path+guid (single-candidate self-claim resolution)");
+        Check(ForwardPbrRenderer.TryLoadMaterial(db, exportRoot, AssetRef<PbrMaterial>.FromKeyAndGuid("Materials/Old.mat", heroMatGuid),
+            out PbrMaterial m5, out _, out _) && m5.BaseColorFactor == heroMatReloaded.BaseColorFactor,
+            "single-root material stale path + embedded guid");
+        Check(ForwardPbrRenderer.TryLoadMaterial(db, exportRoot, AssetRef<PbrMaterial>.FromKeyAndGuid("Materials/Hero.mat", null),
+            out PbrMaterial m6, out _, out _) && m6.MetallicFactor == 0.75f, "single-root material path-only");
+
+        // ---- Conflict: duplicate embedded-header GUIDs (two distinct paths) must fail closed without throwing ----
+        string conflictRoot = Directory.CreateDirectory(Path.Combine(root, "conflict-" + Guid.NewGuid().ToString("N")[..8], "CAAssets")).FullName;
+        string dupGuid = Guid.NewGuid().ToString();
+        File.WriteAllBytes(Path.Combine(conflictRoot, "A.mat"), PbrMaterial.GeneratedCodec.Encode(new PbrMaterial(), dupGuid));
+        File.WriteAllBytes(Path.Combine(conflictRoot, "B.mat"), PbrMaterial.GeneratedCodec.Encode(new PbrMaterial(), dupGuid));
+        Check(!ForwardPbrRenderer.TryResolveReferencePath(db, conflictRoot, "A.mat", dupGuid, out _, out _) &&
+            !ForwardPbrRenderer.TryLoadMaterial(db, conflictRoot, AssetRef<PbrMaterial>.FromKeyAndGuid(null, dupGuid), out _, out _, out _),
+            "conflicting duplicate material GUID must fail closed without throwing");
     }
 
     private static string FindRepoRoot()
