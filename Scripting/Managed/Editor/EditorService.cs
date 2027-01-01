@@ -2217,6 +2217,16 @@ namespace Scripting.Managed.Editor
         /// 日志，不当错误（不静默：日志点名缺哪个文件）。源文件缺失是合法结果（历史路径的 kind 用
         /// missing 变体表达），不在这里失败。
         /// </summary>
+        private sealed class CachedShaderSources
+        {
+            internal long Length;
+            internal long LastWriteUtcTicks;
+            internal List<string> SourcePaths;
+        }
+
+        private static readonly Dictionary<string, CachedShaderSources> s_shaderSourceCache =
+            new Dictionary<string, CachedShaderSources>(StringComparer.OrdinalIgnoreCase);
+
         private static bool TryCollectShaderSourceFiles(string shaderLibraryFullPath, string contentRoot,
             List<AssetSourceFile> sourceFiles, out string errorMessage)
         {
@@ -2228,50 +2238,85 @@ namespace Scripting.Managed.Editor
                 return true; // The host already reports this artifact in Console. Source files remain browsable.
             if (!File.Exists(shaderLibraryFullPath))
             {
+                s_shaderSourceCache.Remove(shaderLibraryFullPath);
                 LogMissingShaderLibraryOnce(shaderLibraryFullPath);
                 return true;
             }
-            byte[] bytes;
+            string fullKey = Path.GetFullPath(shaderLibraryFullPath);
+            List<string> sourcePaths = null;
+            long fileLength = -1;
+            long lastWriteTicks = -1;
             try
             {
-                // 原生侧 IOManager 的写批流缓存对着色器库保持着文件打开（写批提交后不关流、进程寿命常驻），
-                // 所以这里照 `AssetDatabase.ReadAllBytes` 的既有写法显式用 FileShare.ReadWrite 读 ——
-                // 默认 `File.ReadAllBytes` 的共享模式（FileShare.Read）会与已有的写句柄冲突，报「文件被
-                // 另一个进程使用」并把整条 list-assets 打成 E_ASSET_ROOT（真实工程开编辑器时的现场）。
-                // 保证边界：只解共享位、不是快照 —— 持有者共享相容、已 flush 且不再写时读到完整字节；
-                // 独占持有者仍在打开时抛 IOException → 下面显式报错，不静默跳过被锁的库。
-                using var stream = new FileStream(shaderLibraryFullPath, FileMode.Open, FileAccess.Read,
-                                                  FileShare.ReadWrite);
-                if (stream.Length > int.MaxValue)
+                var info = new FileInfo(fullKey);
+                fileLength = info.Length;
+                lastWriteTicks = info.LastWriteTimeUtc.Ticks;
+                if (s_shaderSourceCache.TryGetValue(fullKey, out CachedShaderSources cached) &&
+                    cached.Length == fileLength && cached.LastWriteUtcTicks == lastWriteTicks)
                 {
-                    throw new IOException("文件过大：" + stream.Length + " 字节（着色器库不可能是这个量级）");
+                    sourcePaths = cached.SourcePaths;
                 }
-                bytes = new byte[(int)stream.Length];
-                int read = 0;
-                while (read < bytes.Length)
+            }
+            catch (Exception)
+            {
+                // Fall through to real FileStream read which reports exact IO error.
+            }
+
+            if (sourcePaths == null)
+            {
+                byte[] bytes;
+                try
                 {
-                    int count = stream.Read(bytes, read, bytes.Length - read);
-                    if (count == 0)
+                    // 原生侧 IOManager 的写批流缓存对着色器库保持着文件打开（写批提交后不关流、进程寿命常驻），
+                    // 所以这里照 `AssetDatabase.ReadAllBytes` 的既有写法显式用 FileShare.ReadWrite 读 ——
+                    // 默认 `File.ReadAllBytes` 的共享模式（FileShare.Read）会与已有的写句柄冲突，报「文件被
+                    // 另一个进程使用」并把整条 list-assets 打成 E_ASSET_ROOT（真实工程开编辑器时的现场）。
+                    // 保证边界：只解共享位、不是快照 —— 持有者共享相容、已 flush 且不再写时读到完整字节；
+                    // 独占持有者仍在打开时抛 IOException → 下面显式报错，不静默跳过被锁的库。
+                    using var stream = new FileStream(shaderLibraryFullPath, FileMode.Open, FileAccess.Read,
+                                                      FileShare.ReadWrite);
+                    if (stream.Length > int.MaxValue)
                     {
-                        break;
+                        throw new IOException("文件过大：" + stream.Length + " 字节（着色器库不可能是这个量级）");
                     }
-                    read += count;
+                    bytes = new byte[(int)stream.Length];
+                    int read = 0;
+                    while (read < bytes.Length)
+                    {
+                        int count = stream.Read(bytes, read, bytes.Length - read);
+                        if (count == 0)
+                        {
+                            break;
+                        }
+                        read += count;
+                    }
+                    if (read != bytes.Length)
+                    {
+                        throw new IOException("读取不完整：期望 " + bytes.Length + " 字节，实际 " + read + " 字节");
+                    }
                 }
-                if (read != bytes.Length)
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException ||
+                                           ex is NotSupportedException || ex is ArgumentException)
                 {
-                    throw new IOException("读取不完整：期望 " + bytes.Length + " 字节，实际 " + read + " 字节");
+                    s_shaderSourceCache.Remove(fullKey);
+                    errorMessage = "读 shLib 字节失败（源映射需要它）：\"" + shaderLibraryFullPath + "\"：" + ex.Message;
+                    return false;
                 }
-            }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException ||
-                                       ex is NotSupportedException || ex is ArgumentException)
-            {
-                errorMessage = "读 shLib 字节失败（源映射需要它）：\"" + shaderLibraryFullPath + "\"：" + ex.Message;
-                return false;
-            }
-            if (!Assets.ShaderLibrarySources.TryRead(bytes, out List<string> sourcePaths, out errorMessage))
-            {
-                errorMessage = "shLib 源映射失败（\"" + shaderLibraryFullPath + "\"）：" + errorMessage;
-                return false;
+                if (!Assets.ShaderLibrarySources.TryRead(bytes, out sourcePaths, out errorMessage))
+                {
+                    s_shaderSourceCache.Remove(fullKey);
+                    errorMessage = "shLib 源映射失败（\"" + shaderLibraryFullPath + "\"）：" + errorMessage;
+                    return false;
+                }
+                if (fileLength >= 0 && lastWriteTicks >= 0)
+                {
+                    s_shaderSourceCache[fullKey] = new CachedShaderSources
+                    {
+                        Length = fileLength,
+                        LastWriteUtcTicks = lastWriteTicks,
+                        SourcePaths = sourcePaths,
+                    };
+                }
             }
             foreach (string sourcePath in sourcePaths)
             {

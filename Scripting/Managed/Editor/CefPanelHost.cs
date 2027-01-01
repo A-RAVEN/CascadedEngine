@@ -329,7 +329,7 @@ namespace Scripting.Managed.Editor
             {
                 s_error = "E_CEF_PANEL_TICK：" + ex.GetType().Name + ":" + ex.Message;
             }
-            if (EditorService.FrameReadingsDue)
+            if (!string.IsNullOrEmpty(s_readingsPath) && EditorService.FrameReadingsDue)
             {
                 try
                 {
@@ -954,6 +954,11 @@ namespace Scripting.Managed.Editor
 
         private static void WriteBlock()
         {
+            string path = s_readingsPath;
+            if (string.IsNullOrEmpty(path))
+            {
+                return;
+            }
             var block = new StringBuilder(1600);
             Append(block, "cef_mode", "cef");
             Append(block, "cef_fallback", s_fallback ? 1 : 0);
@@ -1040,11 +1045,6 @@ namespace Scripting.Managed.Editor
             Append(block, "cef_pump_early", s_pumpEarly);
             Append(block, "cef_button_events", s_buttonEvents);
             Append(block, "cef_button_last", s_previousButtonDown ? 1 : 0);
-            string path = s_readingsPath;
-            if (string.IsNullOrEmpty(path))
-            {
-                return;
-            }
             try
             {
                 EditorReadings.Append(path, block.ToString());

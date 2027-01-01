@@ -44,7 +44,16 @@ internal sealed class SandboxRenderer(SandboxProject project) : IViewportPipelin
     {
         internal Gfx.GPUBuffer Buffer;
         internal byte[] Bytes;
+        internal bool StaticUploaded;
         public void Dispose() => Buffer?.Dispose();
+    }
+
+    private sealed class CachedParam : IDisposable
+    {
+        internal Gfx.ShaderStruct Struct;
+        internal Gfx.GPUBuffer CameraBuf;
+        internal Gfx.GPUBuffer ObjectBuf;
+        public void Dispose() => Struct?.Dispose();
     }
 
     private sealed record DrawItem(
@@ -59,6 +68,10 @@ internal sealed class SandboxRenderer(SandboxProject project) : IViewportPipelin
     private readonly TransformGizmo3D gizmo = new();
     private readonly RuntimeUiGpuRenderer uiRenderer = new();
     private readonly Dictionary<string, BufferEntry> buffers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ProceduralMeshes.LitMesh> meshCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CachedParam> paramCache = new(StringComparer.Ordinal);
+    private Gfx.CRenderBackend cachedDevice;
+    private string cachedStructTypeName;
     private string gizmoEntityId;
     private Vector3 gizmoLastPos, gizmoLastRot, gizmoLastScale;
     private bool gizmoHasPendingEdit;
@@ -95,7 +108,7 @@ internal sealed class SandboxRenderer(SandboxProject project) : IViewportPipelin
         return new Vector3(0.72f, 0.74f, 0.78f);
     }
 
-    private static List<DrawItem> BuildSceneDraws(Scene scene, TransformHierarchyResult hierarchy)
+    private List<DrawItem> BuildSceneDraws(Scene scene, TransformHierarchyResult hierarchy)
     {
         var list = new List<DrawItem>();
         if (scene == null) return list;
@@ -129,27 +142,44 @@ internal sealed class SandboxRenderer(SandboxProject project) : IViewportPipelin
                               entity.TryGetComponent<CapsuleCollider3D>(out capsule, reg);
 
             var color = ColorForEntity(entity, hasRb, hasChar, hasSphere);
+            string colorKey = $"{color.X:F2},{color.Y:F2},{color.Z:F2}";
             ProceduralMeshes.LitMesh mesh;
             string geomKey;
             if (hasChar)
             {
-                mesh = ProceduralMeshes.CreateCapsule(motor.HalfHeight, motor.Radius, Vector3.Zero, color);
-                geomKey = $"char:{entity.Id}:{motor.HalfHeight:F3}:{motor.Radius:F3}";
+                geomKey = $"char:{entity.Id}:{motor.HalfHeight:F3}:{motor.Radius:F3}:{colorKey}";
+                if (!meshCache.TryGetValue(geomKey, out mesh))
+                {
+                    mesh = ProceduralMeshes.CreateCapsule(motor.HalfHeight, motor.Radius, Vector3.Zero, color);
+                    meshCache[geomKey] = mesh;
+                }
             }
             else if (hasBox)
             {
-                mesh = ProceduralMeshes.CreateBox(box.HalfExtents, box.Center, color);
-                geomKey = $"box:{entity.Id}:{box.HalfExtents.X:F3}:{box.HalfExtents.Y:F3}:{box.HalfExtents.Z:F3}:{box.Center.X:F3}:{box.Center.Y:F3}:{box.Center.Z:F3}";
+                geomKey = $"box:{entity.Id}:{box.HalfExtents.X:F3}:{box.HalfExtents.Y:F3}:{box.HalfExtents.Z:F3}:{box.Center.X:F3}:{box.Center.Y:F3}:{box.Center.Z:F3}:{colorKey}";
+                if (!meshCache.TryGetValue(geomKey, out mesh))
+                {
+                    mesh = ProceduralMeshes.CreateBox(box.HalfExtents, box.Center, color);
+                    meshCache[geomKey] = mesh;
+                }
             }
             else if (hasSphere)
             {
-                mesh = ProceduralMeshes.CreateSphere(sphere.Radius, sphere.Center, color);
-                geomKey = $"sph:{entity.Id}:{sphere.Radius:F3}:{sphere.Center.X:F3}:{sphere.Center.Y:F3}:{sphere.Center.Z:F3}";
+                geomKey = $"sph:{entity.Id}:{sphere.Radius:F3}:{sphere.Center.X:F3}:{sphere.Center.Y:F3}:{sphere.Center.Z:F3}:{colorKey}";
+                if (!meshCache.TryGetValue(geomKey, out mesh))
+                {
+                    mesh = ProceduralMeshes.CreateSphere(sphere.Radius, sphere.Center, color);
+                    meshCache[geomKey] = mesh;
+                }
             }
             else if (hasCapsule)
             {
-                mesh = ProceduralMeshes.CreateCapsule(capsule.HalfHeight, capsule.Radius, capsule.Center, color);
-                geomKey = $"cap:{entity.Id}:{capsule.HalfHeight:F3}:{capsule.Radius:F3}";
+                geomKey = $"cap:{entity.Id}:{capsule.HalfHeight:F3}:{capsule.Radius:F3}:{capsule.Center.X:F3}:{capsule.Center.Y:F3}:{capsule.Center.Z:F3}:{colorKey}";
+                if (!meshCache.TryGetValue(geomKey, out mesh))
+                {
+                    mesh = ProceduralMeshes.CreateCapsule(capsule.HalfHeight, capsule.Radius, capsule.Center, color);
+                    meshCache[geomKey] = mesh;
+                }
             }
             else
             {
@@ -408,26 +438,33 @@ internal sealed class SandboxRenderer(SandboxProject project) : IViewportPipelin
             return true;
         }
 
-        var root = frame.Device.FindShaderRootStructData(LitShaderPath);
-        if (root == null)
+        if (!ReferenceEquals(cachedDevice, frame.Device) || string.IsNullOrEmpty(cachedStructTypeName))
         {
-            frame.Diagnostic = $"Sandbox shader '{LitShaderPath}' is not mounted.";
-            return false;
+            foreach (var p in paramCache.Values) p.Dispose();
+            paramCache.Clear();
+            cachedDevice = frame.Device;
+            var root = frame.Device.FindShaderRootStructData(LitShaderPath);
+            if (root == null)
+            {
+                frame.Diagnostic = $"Sandbox shader '{LitShaderPath}' is not mounted.";
+                return false;
+            }
+            var blockRef = root.m_SubStructReferences?.FirstOrDefault(r => r.m_Name == ParamBlockName) ?? default;
+            if (string.IsNullOrEmpty(blockRef.m_StructTypeName))
+            {
+                frame.Diagnostic = $"Sandbox shader '{LitShaderPath}' missing parameter block '{ParamBlockName}'.";
+                return false;
+            }
+            cachedStructTypeName = blockRef.m_StructTypeName;
         }
-        var blockRef = root.m_SubStructReferences?.FirstOrDefault(r => r.m_Name == ParamBlockName) ?? default;
-        if (string.IsNullOrEmpty(blockRef.m_StructTypeName))
-        {
-            frame.Diagnostic = $"Sandbox shader '{LitShaderPath}' missing parameter block '{ParamBlockName}'.";
-            return false;
-        }
-        string structTypeName = blockRef.m_StructTypeName;
+        string structTypeName = cachedStructTypeName;
 
         var staged = new Dictionary<string, BufferEntry>(StringComparer.Ordinal);
         var used = new HashSet<string>(StringComparer.Ordinal);
-        var writes = new List<(string Key, BufferEntry Entry, byte[] Bytes, bool New, BufferEntry Replaced)>();
+        var writes = new List<(string Key, BufferEntry Entry, byte[] Bytes, bool New, BufferEntry Replaced, bool StaticGeometry)>();
         var pending = new List<BufferEntry>();
 
-        BufferEntry StageBuffer(string key, ReadOnlySpan<byte> bytes, uint stride, EBufferUsage usage)
+        BufferEntry StageBuffer(string key, ReadOnlySpan<byte> bytes, uint stride, EBufferUsage usage, bool staticGeometry)
         {
             if (!used.Add(key)) return staged[key];
             buffers.TryGetValue(key, out var prev);
@@ -440,8 +477,8 @@ internal sealed class SandboxRenderer(SandboxProject project) : IViewportPipelin
                 pending.Add(entry);
             }
             staged[key] = entry;
-            if (entry.Bytes == null || !bytes.SequenceEqual(entry.Bytes))
-                writes.Add((key, entry, bytes.ToArray(), replace, replace ? prev : null));
+            if (replace || !entry.StaticUploaded || (!staticGeometry && (entry.Bytes == null || !bytes.SequenceEqual(entry.Bytes))))
+                writes.Add((key, entry, bytes.ToArray(), replace, replace ? prev : null, staticGeometry));
             return entry;
         }
 
@@ -450,35 +487,30 @@ internal sealed class SandboxRenderer(SandboxProject project) : IViewportPipelin
         {
             var camData = CameraUniform.Create(viewProjection);
             StageBuffer("camera", MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref camData, 1)),
-                CameraUniform.Stride, EBufferUsage.eStructuredBuffer);
+                CameraUniform.Stride, EBufferUsage.eStructuredBuffer, staticGeometry: false);
 
             for (int i = 0; i < orderedDraws.Count; ++i)
             {
                 var d = orderedDraws[i];
+                bool isStaticMesh = !d.Overlay;
                 StageBuffer("v:" + d.GeometryKey, MemoryMarshal.AsBytes(d.Mesh.Vertices.AsSpan()),
-                    ProceduralMeshes.VertexStride, EBufferUsage.eVertexBuffer);
+                    ProceduralMeshes.VertexStride, EBufferUsage.eVertexBuffer, staticGeometry: isStaticMesh);
                 StageBuffer("i:" + d.GeometryKey, MemoryMarshal.AsBytes(d.Mesh.Indices.AsSpan()),
-                    sizeof(uint), EBufferUsage.eIndexBuffer);
+                    sizeof(uint), EBufferUsage.eIndexBuffer, staticGeometry: isStaticMesh);
                 var objData = ObjectUniform.Create(d.Model, d.Tint);
                 StageBuffer($"o:{d.Id}#{i}", MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref objData, 1)),
-                    ObjectUniform.Stride, EBufferUsage.eStructuredBuffer);
+                    ObjectUniform.Stride, EBufferUsage.eStructuredBuffer, staticGeometry: false);
             }
 
+            // Merge buffer uploads directly into frame.Graph (zero extra synchronous GPU submit).
             if (writes.Count > 0)
             {
-                using var upload = Gfx.GPUGraph.Create();
-                foreach (var w in writes)
-                    upload.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(w.Entry.Buffer), w.Bytes, 0, true);
-                var outcome = frame.Device.ExecuteGraphWithResult(upload);
-                if (outcome.status != Gfx.GraphStatus.Success || outcome.error != Gfx.GraphError.None || outcome.submissions == 0)
-                {
-                    frame.Diagnostic = $"PhysicsSandbox3D upload failed: {outcome.status}/{outcome.error}";
-                    return false;
-                }
                 foreach (var w in writes)
                 {
+                    graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(w.Entry.Buffer), w.Bytes, 0, true);
                     if (w.New) buffers[w.Key] = w.Entry;
-                    w.Entry.Bytes = w.Bytes;
+                    w.Entry.StaticUploaded = w.StaticGeometry;
+                    w.Entry.Bytes = w.StaticGeometry ? null : w.Bytes;
                     w.Replaced?.Dispose();
                 }
                 pending.Clear();
@@ -525,37 +557,50 @@ internal sealed class SandboxRenderer(SandboxProject project) : IViewportPipelin
         };
 
         Gfx.BufferHandle Buf(string key) => Gfx.BufferHandle.FromGPUBuffer(buffers[key].Buffer);
-        var structs = new List<Gfx.ShaderStruct>(draws.Count);
-        try
+        var camEntry = buffers["camera"];
+        var camBuf = Gfx.BufferHandle.FromGPUBuffer(camEntry.Buffer);
+        var usedParams = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < orderedDraws.Count; ++i)
         {
-            var camBuf = Buf("camera");
-            for (int i = 0; i < orderedDraws.Count; ++i)
+            var d = orderedDraws[i];
+            string objKey = $"o:{d.Id}#{i}";
+            usedParams.Add(objKey);
+            var objEntry = buffers[objKey];
+            if (!paramCache.TryGetValue(objKey, out var cached))
             {
-                var d = orderedDraws[i];
-                var param = frame.Device.CreateShaderStruct(structTypeName);
-                structs.Add(param);
-                param.SetBuffer("camera", camBuf, 0);
-                param.SetBuffer("objectData", Buf($"o:{d.Id}#{i}"), 0);
-
-                var call = DrawCall.New()
-                    .SetVertexBuffer("vertices", Buf("v:" + d.GeometryKey))
-                    .SetIndexBuffer(EIndexBufferType.e32, Buf("i:" + d.GeometryKey))
-                    .DrawIndexed((uint)d.Mesh.Indices.Length);
-
-                pass.Batch(DrawCallBatch.New()
-                    .SetPipelineState(d.Overlay ? overlayStates : sceneStates)
-                    .SetShaderInfo(new ShaderInfo { path = LitShaderPath })
-                    .SetParam(ParamBlockName, param)
-                    .VertexStream("vertices", layout)
-                    .DrawCall(call));
+                cached = new CachedParam { Struct = frame.Device.CreateShaderStruct(structTypeName) };
+                paramCache[objKey] = cached;
             }
-            graph.Rast(pass);
-        }
-        finally
-        {
-            foreach (var s in structs) s.Dispose();
-        }
+            if (!ReferenceEquals(cached.CameraBuf, camEntry.Buffer))
+            {
+                cached.Struct.SetBuffer("camera", camBuf, 0);
+                cached.CameraBuf = camEntry.Buffer;
+            }
+            if (!ReferenceEquals(cached.ObjectBuf, objEntry.Buffer))
+            {
+                cached.Struct.SetBuffer("objectData", Gfx.BufferHandle.FromGPUBuffer(objEntry.Buffer), 0);
+                cached.ObjectBuf = objEntry.Buffer;
+            }
 
+            var call = DrawCall.New()
+                .SetVertexBuffer("vertices", Buf("v:" + d.GeometryKey))
+                .SetIndexBuffer(EIndexBufferType.e32, Buf("i:" + d.GeometryKey))
+                .DrawIndexed((uint)d.Mesh.Indices.Length);
+
+            pass.Batch(DrawCallBatch.New()
+                .SetPipelineState(d.Overlay ? overlayStates : sceneStates)
+                .SetShaderInfo(new ShaderInfo { path = LitShaderPath })
+                .SetParam(ParamBlockName, cached.Struct)
+                .VertexStream("vertices", layout)
+                .DrawCall(call));
+        }
+        graph.Rast(pass);
+
+        foreach (var k in paramCache.Keys.Where(k => !usedParams.Contains(k)).ToArray())
+        {
+            paramCache[k].Dispose();
+            paramCache.Remove(k);
+        }
         foreach (var k in buffers.Keys.Where(k => !used.Contains(k)).ToArray())
         {
             buffers[k].Dispose();
@@ -567,6 +612,9 @@ internal sealed class SandboxRenderer(SandboxProject project) : IViewportPipelin
     public void Dispose()
     {
         uiRenderer.Dispose();
+        foreach (var p in paramCache.Values) p.Dispose();
+        paramCache.Clear();
+        meshCache.Clear();
         foreach (var b in buffers.Values) b.Dispose();
         buffers.Clear();
     }

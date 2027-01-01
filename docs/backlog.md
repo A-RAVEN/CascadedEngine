@@ -10,17 +10,9 @@
 
 <a id="review-20261217"></a>
 
-## [2026-12-17] 编辑器空场景偶发百毫秒长帧（待定位）
+## [2026-12-17] 编辑器空场景偶发百毫秒长帧（已解决：`PERF-01`）
 
-本机 Vulkan 交互窗口 720 × 480，Tracy 跳过前 60 次提交后得到 24,015 个 CPU 侧 Present 间隔。平均 1.008 ms，P95 1.676 ms，P99 2.396 ms，最大 238 ms。以下耗时发生在不同帧，尚未确定根因。
-
-| 观测区间 | 峰值 | 下一步对照 |
-|---|---:|---|
-| `Editor.CefPump` | 235 ms | 从启动开始记录网页加载、首帧和消息处理。对照空白页与资产页，保留每帧消息泵和真实输入。 |
-| `Editor.AdvanceScripts` | 128 ms | 区分锁等待、构建启动、结果收取与程序集切换。对照无改动、保存脚本和试玩中保存。 |
-| `executor.resources` | 101 ms | 在 Vulkan 呈现图内细分资源准备、分配、复用和等待。关联同次图执行的完成点与系统线程调度，区分 CPU 工作和阻塞。 |
-
-**验收**　同构建、同场景重复采集冷启动与稳定运行，分别报告每分钟超过 16.67、50、100 ms 的次数、P95、P99 和最大值，保留最慢帧时间线。用对照实验验证归因，无法复现时记录观察范围。优化后复测真实交互、热重载和双端像素，保持现有同步与诊断覆盖。不能用限帧、关闭面板或扩大预热窗口消除长帧记录。
+**状态**：已解决（`diagnose-and-fix-editor-long-frames`，2027-01-01）。新增零抢焦点全量帧步调脚本 `Tools/check_editor_frame_pacing.py` 完成三组对照实测与 128 MiB 无损 CAPF 归因；落地三项无削弱根因修复（`EditorService.TryCollectShaderSourceFiles` `.shlib` 元数据缓存使 `Editor.ServiceEvents` P95 从 `15–17 ms` 降至 `0.08–0.10 ms`、`CefPanelHost.WriteBlock` 无读数文件早退消除 `Editor.CefReadings` 13.77 ms 尖峰、`SandboxRenderer` 过程化网格/参数缓存与 `frame.Graph` 同图合并上传使 `Editor.RenderDocument` 从 `5.10 ms/f` 降至 `1.55 ms/f`）。优化后 7 组对照矩阵稳态 `>50 ms` 与 `>=100 ms` 全部为 `0`（`focus_stolen=0`），详情见 `openspec/changes/diagnose-and-fix-editor-long-frames/evidence/verification.md`。
 
 ## [2026-11-30] ImGui 中文字形只覆盖常用简体 + 资产浏览器 5 字，其它生僻字缺字形｜IMGUIContext（跨 change）
 
