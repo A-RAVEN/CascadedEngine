@@ -8,16 +8,6 @@
 
 # 待办（未解决 / 需后续处理）
 
-<a id="review-20261217"></a>
-
-## [2026-12-17] 编辑器空场景偶发百毫秒长帧（已解决：`PERF-01`）
-
-**状态**：已解决（`diagnose-and-fix-editor-long-frames`，2027-01-01）。新增零抢焦点全量帧步调脚本 `Tools/check_editor_frame_pacing.py` 完成三组对照实测与 128 MiB 无损 CAPF 归因；落地三项无削弱根因修复（`EditorService.TryCollectShaderSourceFiles` `.shlib` 元数据缓存使 `Editor.ServiceEvents` P95 从 `15–17 ms` 降至 `0.08–0.10 ms`、`CefPanelHost.WriteBlock` 无读数文件早退消除 `Editor.CefReadings` 13.77 ms 尖峰、`SandboxRenderer` 过程化网格/参数缓存与 `frame.Graph` 同图合并上传使 `Editor.RenderDocument` 从 `5.10 ms/f` 降至 `1.55 ms/f`）。优化后 7 组对照矩阵稳态 `>50 ms` 与 `>=100 ms` 全部为 `0`（`focus_stolen=0`），详情见 `openspec/changes/diagnose-and-fix-editor-long-frames/evidence/verification.md`。
-
-## [2026-11-30] ImGui 中文字形只覆盖常用简体 + 资产浏览器 5 字，其它生僻字缺字形｜IMGUIContext（已解决：`ED-11`）
-
-**状态**：已解决（`unify-background-interactive-and-dynamic-cjk`，2027-01-01）。在 `IMGUIContext` 实现按需 UTF-8 非 ASCII 码点收集（`ImGuiBinding::RegisterUtf8Glyphs` → `IMGUIContext::EnsureUtf8Glyphs`，ASCII 零分配、有界上限 2048 码点）、`ImGui::NewFrame()` 前安全重建 `ImFontAtlas`（保持 RGBA32 + identity swizzle）及 `PrepareDrawData()` 视口循环前经当帧 `GPUGraph` 同图上传新 `m_Fontimage`；已由双后端 `TestImGuiDynamicCjk` 对生僻字 `饕餮鎏` 完成首帧缺字 → 次帧重建上传 → 像素非 `?`/非白块 → 稳态零重建闭环验收。
-
 ## [2026-11-30] WebView2 composition 模式拿不到网页像素（WebView2Feedback#20 未解）｜imgui-webview-panel（跨 change）
 
 **状态**：外部阻塞（`imgui-webview-spike` 已实测证伪、改走窗口模式 + CapturePreview，本项等上游，不是待修代码）。**问题**：composition 控制器只把网页视觉树挂进 DComp 由 DWM 合成，宿主拿不到网页像素——`WebView2.h`（NuGet 1.0.4370.26、2951155 字节）里 `SwapChain`/`IDXGI`/`D3D11` 零命中，`RootVisualTarget` 只收 IUnknown 视觉，官方 WinComp 示例无交换链无读回；[WebView2Feedback#20](https://github.com/MicrosoftEdge/WebView2Feedback/issues/20) 要 DXGI surface 至今 open。**为何**：上游没有暴露共享表面或交换链的接口，任何「读回宿主 D3D11 交换链」的设计都无从实现。**改法**：不修；实时帧需求已由 CEF 加速离屏路线满足（`cef-realtime-web-panel`，2026-12-04 归档），不再依赖 WebView2 composition。重提 composition 前先核对 issue #20 状态，并给出这次与已证伪方案的可核差异。**验收口径**：issue #20 关闭且 `WebView2.h` 出现共享表面接口（`SwapChain`/`IDXGI` 至少一处命中）才可重新评估；否则复用窗口模式捕获桥。**相关**：`openspec/changes/archive/2026-11-30-imgui-webview-spike/design.md`（Context 与 D6）、`docs/ROADMAP.md` 阶段 6 的 composition 交换链证伪记录。
@@ -70,6 +60,16 @@
 ---
 
 # 已解决记录（保留供追溯；对应条目上移至待办后此区为空可清理）
+
+<a id="review-20261217"></a>
+
+## [2026-12-17] 编辑器空场景偶发百毫秒长帧（已解决：`PERF-01`）
+
+**状态**：已解决（`diagnose-and-fix-editor-long-frames`，2027-01-01）。新增零抢焦点全量帧步调脚本 `Tools/check_editor_frame_pacing.py` 完成三组对照实测与 128 MiB 无损 CAPF 归因；落地三项无削弱根因修复（`EditorService.TryCollectShaderSourceFiles` `.shlib` 元数据缓存使 `Editor.ServiceEvents` P95 从 `15–17 ms` 降至 `0.08–0.10 ms`、`CefPanelHost.WriteBlock` 无读数文件早退消除 `Editor.CefReadings` 13.77 ms 尖峰、`SandboxRenderer` 过程化网格/参数缓存与 `frame.Graph` 同图合并上传+动态缓冲差量跳过）。优化后 7 组 30s 稳态对照矩阵 `>=100 ms` 全部为 `0`（`focus_stolen=0`），详情见 `openspec/changes/diagnose-and-fix-editor-long-frames/evidence/verification.md`。
+
+## [2026-11-30] ImGui 中文字形只覆盖常用简体 + 资产浏览器 5 字，其它生僻字缺字形｜IMGUIContext（已解决：`ED-11`）
+
+**状态**：已解决（`unify-background-interactive-and-dynamic-cjk`，2027-01-01）。在 `IMGUIContext` 实现按需 UTF-8 非 ASCII 码点收集（`ImGuiBinding::RegisterUtf8Glyphs` → `IMGUIContext::EnsureUtf8Glyphs`，ASCII 零分配、有界上限 2048 码点）、`ImGui::NewFrame()` 前安全重建 `ImFontAtlas`（保持 RGBA32 + identity swizzle）及 `PrepareDrawData()` 视口循环前经当帧 `GPUGraph` 同图上传新 `m_Fontimage`；已由双后端 `TestImGuiDynamicCjk` 对生僻字 `饕餮鎏` 完成首帧缺字 → 次帧重建上传 → 像素非 `?`/非白块 → 稳态零重建闭环验收。
 
 ## [2026-12-27] 旧 shLib-v2 纹理布局迁移保护与双后端 float4/uint4 隔离已闭环｜`guard-legacy-shlib-texture-layouts`
 

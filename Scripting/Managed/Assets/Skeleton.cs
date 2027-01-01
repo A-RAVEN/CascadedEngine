@@ -28,13 +28,14 @@ namespace Scripting.Managed.Assets
         public Matrix4x4[] InverseBindMatrices { get; set; } = Array.Empty<Matrix4x4>();
 
         private Dictionary<string, int> m_jointLookup;
+        private string[] m_jointLookupSource;
 
         public int FindJointIndex(string jointName)
         {
             if (string.IsNullOrEmpty(jointName) || JointNames == null || JointNames.Length == 0)
                 return -1;
             var map = m_jointLookup;
-            if (map == null || map.Count != JointNames.Length)
+            if (map == null || !ReferenceEquals(m_jointLookupSource, JointNames))
             {
                 map = new Dictionary<string, int>(JointNames.Length, StringComparer.Ordinal);
                 for (int i = 0; i < JointNames.Length; ++i)
@@ -43,11 +44,16 @@ namespace Scripting.Managed.Assets
                         map[JointNames[i]] = i;
                 }
                 m_jointLookup = map;
+                m_jointLookupSource = JointNames;
             }
             return map.TryGetValue(jointName, out int index) ? index : -1;
         }
 
-        public void InvalidateLookupCache() => m_jointLookup = null;
+        public void InvalidateLookupCache()
+        {
+            m_jointLookup = null;
+            m_jointLookupSource = null;
+        }
 
         public void Validate(string sourcePath = "Skeleton")
         {

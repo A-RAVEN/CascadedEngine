@@ -96,10 +96,11 @@ public sealed class AnimatorInstance
         PreviousClip = null;
         CrossfadeDuration = 0f;
         CrossfadeElapsed = 0f;
+        if (float.IsNaN(time)) time = 0f;
         if (CurrentClip != null && CurrentClip.Duration > 0f)
             CurrentTime = Math.Clamp(time, 0f, CurrentClip.Duration);
         else
-            CurrentTime = MathF.Max(0f, time);
+            CurrentTime = float.IsPositiveInfinity(time) ? 0f : MathF.Max(0f, time);
         EvaluatePoseOnly();
     }
 
@@ -193,10 +194,27 @@ public sealed class AnimatorInstance
         SkeletonPoseEvaluator.TryGetBoneWorldMatrix(
             Skeleton, BoneModelWorlds, entityWorldMatrix, jointName, out boneWorldMatrix);
 
+    private static void SortSlice(List<AnimationEvent> list, int startIndex)
+    {
+        // In-place insertion sort: stable, O(k) for already-ordered events, and strictly 0 B GC allocation.
+        for (int i = startIndex + 1; i < list.Count; ++i)
+        {
+            AnimationEvent key = list[i];
+            int j = i - 1;
+            while (j >= startIndex && list[j].Time > key.Time)
+            {
+                list[j + 1] = list[j];
+                --j;
+            }
+            list[j + 1] = key;
+        }
+    }
+
     private static void CollectLinearEvents(AnimationClip clip, float prevTime, float nextTime, float duration, List<AnimationEvent> output)
     {
         var events = clip.Events;
         if (events == null || events.Length == 0 || nextTime <= prevTime) return;
+        int start = output.Count;
         bool reachedEnd = nextTime >= duration;
         for (int i = 0; i < events.Length; ++i)
         {
@@ -204,7 +222,7 @@ public sealed class AnimatorInstance
             bool hit = (t >= prevTime && t < nextTime) || (reachedEnd && MathF.Abs(t - duration) <= 1e-6f && prevTime < duration);
             if (hit) output.Add(events[i]);
         }
-        if (output.Count > 1) output.Sort((a, b) => a.Time.CompareTo(b.Time));
+        SortSlice(output, start);
     }
 
     private static void CollectLoopEvents(AnimationClip clip, float prevTime, float wrappedNext, int wraps, List<AnimationEvent> output)
@@ -214,37 +232,44 @@ public sealed class AnimatorInstance
         float duration = clip.Duration;
         if (wraps <= 0)
         {
+            int start = output.Count;
             for (int i = 0; i < events.Length; ++i)
                 if (events[i].Time >= prevTime && events[i].Time < wrappedNext)
                     output.Add(events[i]);
-            if (output.Count > 1) output.Sort((a, b) => a.Time.CompareTo(b.Time));
+            SortSlice(output, start);
             return;
         }
 
-        // Segment 1: [prevTime, duration)
-        var seg1 = new List<AnimationEvent>();
+        // Segment 1: [prevTime, duration] (include exact t == duration boundary when advancing across loop end)
+        int seg1Start = output.Count;
         for (int i = 0; i < events.Length; ++i)
-            if (events[i].Time >= prevTime && events[i].Time < duration)
-                seg1.Add(events[i]);
-        seg1.Sort((a, b) => a.Time.CompareTo(b.Time));
-        output.AddRange(seg1);
+        {
+            float t = events[i].Time;
+            bool hit = (t >= prevTime && t < duration) || (MathF.Abs(t - duration) <= 1e-6f && prevTime < duration);
+            if (hit) output.Add(events[i]);
+        }
+        SortSlice(output, seg1Start);
 
-        // Full intermediate loops if dt spanned > 1 loop
+        // Full intermediate loops if dt spanned > 1 loop (in-place sort, zero extra List alloc)
         if (wraps > 1)
         {
-            var fullLoop = new List<AnimationEvent>(events);
-            fullLoop.Sort((a, b) => a.Time.CompareTo(b.Time));
-            for (int w = 1; w < wraps; ++w)
-                output.AddRange(fullLoop);
+            int fullStart = output.Count;
+            for (int i = 0; i < events.Length; ++i)
+                if (events[i].Time >= 0f && events[i].Time <= duration + 1e-6f)
+                    output.Add(events[i]);
+            SortSlice(output, fullStart);
+            int fullCount = output.Count - fullStart;
+            for (int w = 2; w < wraps; ++w)
+                for (int k = 0; k < fullCount; ++k)
+                    output.Add(output[fullStart + k]);
         }
 
         // Segment 2: [0, wrappedNext)
-        var seg2 = new List<AnimationEvent>();
+        int seg2Start = output.Count;
         for (int i = 0; i < events.Length; ++i)
             if (events[i].Time >= 0f && events[i].Time < wrappedNext)
-                seg2.Add(events[i]);
-        seg2.Sort((a, b) => a.Time.CompareTo(b.Time));
-        output.AddRange(seg2);
+                output.Add(events[i]);
+        SortSlice(output, seg2Start);
     }
 }
 
@@ -428,5 +453,31 @@ public sealed class AnimationSystem
                     onEvent(inst, ev);
             }
         }
+    }
+
+    /// <summary>
+    /// 在编辑态 Preview 视口中非破坏性地应用 Inspector 动画预览时间点（ANIM-02 D6）：
+    /// 仅当 <paramref name="frame"/> 为 Preview 视口且匹配目标实体时，将 <paramref name="instance"/>
+    /// 定位到预览剪辑与预览时间并求值姿态，不触发游戏事件，也不修改任何场景或资产数据。
+    /// </summary>
+    public static bool ApplyPreviewOverride(
+        ViewportFrame frame,
+        string entityId,
+        AnimatorInstance instance,
+        Func<string, AnimationClip> clipResolver = null)
+    {
+        if (frame == null || frame.Purpose != ViewportPurpose.Preview || instance == null || string.IsNullOrEmpty(entityId))
+            return false;
+        AnimationPreviewOverride ov = frame.AnimationPreview;
+        if (!ov.Active || !string.Equals(ov.EntityId, entityId, StringComparison.Ordinal))
+            return false;
+        if (!string.IsNullOrEmpty(ov.ClipPath) && clipResolver != null)
+        {
+            AnimationClip clip = clipResolver(ov.ClipPath);
+            if (clip != null && !ReferenceEquals(instance.CurrentClip, clip))
+                instance.Play(clip, loop: true);
+        }
+        instance.Scrub(ov.Time);
+        return true;
     }
 }

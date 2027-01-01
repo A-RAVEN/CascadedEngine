@@ -6,29 +6,59 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Text;
-using System.Text.Json;
 using System.Threading;
+using Scripting.Managed;
 using Scripting.Managed.Assets;
 using Scripting.Managed.Assets.Importers;
 using Scripting.Managed.Editor;
-using Xunit;
+using Scripting.Managed.Scene;
 
-namespace GameInputTests;
-
-public sealed class ModelImportPipelineTests : IDisposable
+internal static class ModelImportPipelineTests
 {
-    private readonly string m_tempDir;
-
-    public ModelImportPipelineTests()
+    private static void Check(bool cond, string message)
     {
-        m_tempDir = Path.Combine(Path.GetTempPath(), "cascaded-anim01-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(m_tempDir);
+        if (!cond) throw new InvalidOperationException("ModelImportPipelineTests: " + message);
     }
 
-    public void Dispose()
+    private static void ExpectThrows<TEx>(Action action, string message) where TEx : Exception
     {
-        try { if (Directory.Exists(m_tempDir)) Directory.Delete(m_tempDir, recursive: true); }
-        catch (Exception) { }
+        try
+        {
+            action();
+        }
+        catch (TEx)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(
+                $"ModelImportPipelineTests: {message} (expected {typeof(TEx).Name}, got {ex.GetType().Name}: {ex.Message})", ex);
+        }
+        throw new InvalidOperationException($"ModelImportPipelineTests: {message} (expected {typeof(TEx).Name}, did not throw)");
+    }
+
+    internal static void Run()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "cascaded-anim01-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            StaticAndSkinnedGlb_DecoupledIR_CamhV2_CaskTopologicalSort_CaanCubicSpline(tempDir);
+            ExternalBinDependency_I2DiffCleanup_SkeletonRetargeting_ReadOnlyGuard_And_Extract(tempDir);
+            RenameAndWholeSourceDelete_GuidStabilityAndZeroOrphans(tempDir);
+            AdversarialDuplicateNames_NegSparseOffset_And_DuplicateJointLookup(tempDir);
+            AdversarialMalformedGlbAndGltf_FailClosedWithoutCorruptingOldProducts(tempDir);
+            ObjPipelineRegression_StillProducesIdenticalCamhV1(tempDir);
+            GlbParentDrop_And_AssetDetailsImportSettings(tempDir);
+            ExportStandalonePruneAssets_PerClipPruningAndZeroGlbLeak(tempDir);
+            Console.WriteLine("PASS: ANIM-01 ModelImportPipelineTests (8 suites incl. rename/delete/drop/details & adversarial)");
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); }
+            catch (Exception) { }
+        }
     }
 
     // ---- Programmatic GLB / glTF 2.0 builders (zero external binary fixtures needed) ----
@@ -107,6 +137,10 @@ public sealed class ModelImportPipelineTests : IDisposable
         public byte[] ToArray() => m_ms.ToArray();
     }
 
+    // Minimal valid 1x1 RGBA PNG
+    private static readonly byte[] Minimal1x1Png = Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+
     private static byte[] BuildStaticTriangleGlb()
     {
         var bin = new BinBuilder();
@@ -141,7 +175,7 @@ public sealed class ModelImportPipelineTests : IDisposable
         return PackGlb(json, binBytes);
     }
 
-    private static byte[] BuildSkinnedCharacterGlb(bool includeRunClip = true, float bone2OffsetY = 2.0f)
+    private static byte[] BuildSkinnedCharacterGlb(bool includeRunClip = true, bool includeJumpClip = false, float bone2OffsetY = 2.0f)
     {
         var bin = new BinBuilder();
         int posOff = bin.AppendFloats(0, 0, 0, 1, 0, 0, 0, 2, 0);
@@ -149,9 +183,9 @@ public sealed class ModelImportPipelineTests : IDisposable
         int uvOff = bin.AppendFloats(0, 0, 1, 0, 0, 1);
         // Intentionally put child bone at index 0 and root bone at index 1 in glTF skins.joints to test topological sorting!
         int jointOff = bin.AppendUShorts(
-            1, 0, 0, 0,   // vertex 0 -> old joint 1 (Root)
-            0, 1, 0, 0,   // vertex 1 -> 50/50 old joint 0 (Child) & old joint 1 (Root)
-            0, 0, 0, 0);  // vertex 2 -> old joint 0 (Child)
+            1, 0, 0, 0,
+            0, 1, 0, 0,
+            0, 0, 0, 0);
         // Intentionally non-normalized weights on vertex 1 (2.0 + 2.0 = 4.0) to verify compiler normalization!
         int weightOff = bin.AppendFloats(
             1f, 0f, 0f, 0f,
@@ -159,16 +193,13 @@ public sealed class ModelImportPipelineTests : IDisposable
             1f, 0f, 0f, 0f);
         int idxOff = bin.AppendUShorts(0, 1, 2);
 
-        // InverseBindMatrices for [oldJoint0=Child(at Y=bone2OffsetY), oldJoint1=Root(at 0)]
         var ibmChild = Matrix4x4.CreateTranslation(0, -bone2OffsetY, 0);
         var ibmRoot = Matrix4x4.Identity;
         int ibmOff = bin.AppendMat4s(ibmChild, ibmRoot);
 
-        // Idle clip: 2 keyframes LINEAR on Child translation
         int idleTimeOff = bin.AppendFloats(0.0f, 1.0f);
         int idleTransOff = bin.AppendFloats(0, bone2OffsetY, 0, 0, bone2OffsetY + 0.5f, 0);
 
-        // Run clip: 2 keyframes CUBICSPLINE (6 Vec3 = 2*(in, val, out)) on Child translation
         int runTimeOff = bin.AppendFloats(0.0f, 0.5f);
         int runCubicOff = bin.AppendFloats(
             0, 0, 0,   0, bone2OffsetY, 0,        0, 1, 0,
@@ -176,12 +207,14 @@ public sealed class ModelImportPipelineTests : IDisposable
 
         byte[] binBytes = bin.ToArray();
 
-        string runAnimJson = includeRunClip ? $@",
-            {{
-              ""name"": ""Run"",
-              ""samplers"": [{{ ""input"": 9, ""output"": 10, ""interpolation"": ""CUBICSPLINE"" }}],
-              ""channels"": [{{ ""sampler"": 0, ""target"": {{ ""node"": 1, ""path"": ""translation"" }} }}]
-            }}" : string.Empty;
+        var anims = new List<string>
+        {
+            @"{""name"":""Idle"",""samplers"":[{""input"":7,""output"":8,""interpolation"":""LINEAR""}],""channels"":[{""sampler"":0,""target"":{""node"":1,""path"":""translation""}}]}"
+        };
+        if (includeRunClip)
+            anims.Add(@"{""name"":""Run"",""samplers"":[{""input"":9,""output"":10,""interpolation"":""CUBICSPLINE""}],""channels"":[{""sampler"":0,""target"":{""node"":1,""path"":""translation""}}]}");
+        if (includeJumpClip)
+            anims.Add(@"{""name"":""Jump"",""samplers"":[{""input"":7,""output"":8,""interpolation"":""STEP""}],""channels"":[{""sampler"":0,""target"":{""node"":1,""path"":""translation""}}]}");
 
         string json = $@"{{
           ""asset"": {{ ""version"": ""2.0"" }},
@@ -229,13 +262,7 @@ public sealed class ModelImportPipelineTests : IDisposable
             ""joints"": [1, 0],
             ""inverseBindMatrices"": 6
           }}],
-          ""animations"": [
-            {{
-              ""name"": ""Idle"",
-              ""samplers"": [{{ ""input"": 7, ""output"": 8, ""interpolation"": ""LINEAR"" }}],
-              ""channels"": [{{ ""sampler"": 0, ""target"": {{ ""node"": 1, ""path"": ""translation"" }} }}]
-            }}{runAnimJson}
-          ]
+          ""animations"": [{string.Join(",", anims)}]
         }}";
         return PackGlb(json, binBytes);
     }
@@ -270,9 +297,9 @@ public sealed class ModelImportPipelineTests : IDisposable
         return PackGlb(json, binBytes);
     }
 
-    private (string ProjectRoot, string SourceRoot, string AssetRoot) CreateProject()
+    private static (string ProjectRoot, string SourceRoot, string AssetRoot) CreateProject(string tempDir)
     {
-        string proj = Path.Combine(m_tempDir, "Proj_" + Guid.NewGuid().ToString("N")[..8]);
+        string proj = Path.Combine(tempDir, "Proj_" + Guid.NewGuid().ToString("N")[..8]);
         string src = Path.Combine(proj, "CAResources");
         string dst = Path.Combine(proj, "CAAssets");
         Directory.CreateDirectory(src);
@@ -309,14 +336,13 @@ public sealed class ModelImportPipelineTests : IDisposable
         using var proc = Process.Start(psi)!;
         string stdout = proc.StandardOutput.ReadToEnd();
         string stderr = proc.StandardError.ReadToEnd();
-        Assert.True(proc.WaitForExit(30000), "Python process timed out");
+        Check(proc.WaitForExit(30000), "Python process timed out");
         return (proc.ExitCode, stdout + "\n" + stderr);
     }
 
-    [Fact]
-    public void StaticAndSkinnedGlb_DecoupledIR_CamhV2_CaskTopologicalSort_CaanCubicSpline()
+    private static void StaticAndSkinnedGlb_DecoupledIR_CamhV2_CaskTopologicalSort_CaanCubicSpline(string tempDir)
     {
-        var (proj, src, dst) = CreateProject();
+        var (proj, src, dst) = CreateProject(tempDir);
         string staticPath = Path.Combine(src, "Props", "Leaf.glb");
         string heroPath = Path.Combine(src, "Characters", "Hero.glb");
         Directory.CreateDirectory(Path.GetDirectoryName(staticPath)!);
@@ -325,87 +351,71 @@ public sealed class ModelImportPipelineTests : IDisposable
         File.WriteAllBytes(heroPath, BuildSkinnedCharacterGlb(includeRunClip: true));
 
         var summary = EditorAssetReimporter.RunUnattendedImport(proj, pushCache: false);
-        Assert.True(summary.Imported >= 5); // Leaf.mesh + Hero.mesh + Skeleton.skel + Idle.anim + Run.anim
+        Check(summary.Imported >= 5, $"expected >=5 imported, got {summary.Imported}");
 
         var manifest = AssetArtifactManifest.Load(proj);
-        // Verify ASSET-06 ban: zero .scene or .mat in AssetArtifacts.json!
-        Assert.DoesNotContain(manifest.Entries, e =>
+        Check(!manifest.Entries.Any(e =>
             e.ProductPath.EndsWith(".scene", StringComparison.OrdinalIgnoreCase) ||
-            e.ProductPath.EndsWith(".mat", StringComparison.OrdinalIgnoreCase));
+            e.ProductPath.EndsWith(".mat", StringComparison.OrdinalIgnoreCase)),
+            "ASSET-06 ban violated: .scene or .mat in AssetArtifacts.json");
 
-        // 1. Static GLB -> static CAMH v2 (HasSkinning == false, 0 skin bytes, Submesh flags AlphaTest|DoubleSided)
+        // 1. Static GLB -> static CAMH v2
         var leafEntry = manifest.FindBySourceAndSubKey("Props/Leaf.glb", "mesh");
-        Assert.NotNull(leafEntry);
+        Check(leafEntry != null, "missing Props/Leaf.glb mesh entry");
         var leafMesh = Mesh.ParseMesh(File.ReadAllBytes(Path.Combine(dst, leafEntry.ProductPath)), leafEntry.ProductPath);
-        Assert.False(leafMesh.HasSkinning);
-        Assert.Empty(leafMesh.SkinStream);
-        Assert.True(leafMesh.HasPositionStream);
-        Assert.Single(leafMesh.Submeshes);
-        Assert.True(leafMesh.Submeshes[0].SurfaceFlags.HasFlag(MeshSubmeshSurfaceFlags.AlphaTest));
-        Assert.True(leafMesh.Submeshes[0].SurfaceFlags.HasFlag(MeshSubmeshSurfaceFlags.DoubleSided));
-        Assert.Single(leafMesh.MaterialSlots);
-        Assert.Equal("LeafMat", leafMesh.MaterialSlots[0].Name);
+        Check(!leafMesh.HasSkinning && leafMesh.SkinStream.Length == 0, "static GLB must have 0 skin bytes");
+        Check(leafMesh.HasPositionStream, "CAMH v2 must have PositionStream");
+        Check(leafMesh.Submeshes.Length == 1, "expected 1 submesh");
+        Check(leafMesh.Submeshes[0].SurfaceFlags.HasFlag(MeshSubmeshSurfaceFlags.AlphaTest), "missing AlphaTest flag");
+        Check(leafMesh.Submeshes[0].SurfaceFlags.HasFlag(MeshSubmeshSurfaceFlags.DoubleSided), "missing DoubleSided flag");
+        Check(leafMesh.MaterialSlots.Length == 1 && leafMesh.MaterialSlots[0].Name == "LeafMat", "material slot mismatch");
 
-        // 2. Skinned GLB -> topologically sorted CASK (Hips=0 parent=-1, Spine=1 parent=0!)
+        // 2. Skinned GLB -> topologically sorted CASK (Hips=0 parent=-1, Spine=1 parent=0)
         var skelEntry = manifest.FindBySourceAndSubKey("Characters/Hero.glb", "skeleton");
-        Assert.NotNull(skelEntry);
+        Check(skelEntry != null, "missing skeleton entry");
         var skel = Skeleton.Parse(File.ReadAllBytes(Path.Combine(dst, skelEntry.ProductPath)), skelEntry.ProductPath);
-        Assert.Equal(2, skel.JointCount);
-        Assert.Equal("Hips", skel.JointNames[0]);
-        Assert.Equal(-1, skel.ParentIndices[0]);
-        Assert.Equal("Spine", skel.JointNames[1]);
-        Assert.Equal(0, skel.ParentIndices[1]);
+        Check(skel.JointCount == 2 && skel.JointNames[0] == "Hips" && skel.ParentIndices[0] == -1 &&
+              skel.JointNames[1] == "Spine" && skel.ParentIndices[1] == 0, "topological sort mismatch");
 
-        // Verify skinned mesh joints were remapped to sorted order and weights normalized!
         var heroMeshEntry = manifest.FindBySourceAndSubKey("Characters/Hero.glb", "mesh");
-        Assert.NotNull(heroMeshEntry);
+        Check(heroMeshEntry != null, "missing Hero mesh entry");
         var heroMesh = Mesh.ParseMesh(File.ReadAllBytes(Path.Combine(dst, heroMeshEntry.ProductPath)), heroMeshEntry.ProductPath);
-        Assert.True(heroMesh.HasSkinning);
-        Assert.Equal(3 * (int)Mesh.SkinStreamStride, heroMesh.SkinStream.Length);
-        // Vertex 0 was oldJoint 1 (Hips) -> remapped to sorted 0
-        Assert.Equal((ushort)0, BinaryPrimitives.ReadUInt16LittleEndian(heroMesh.SkinStream.AsSpan(0)));
-        // Vertex 1 had raw weights (2, 2, 0, 0) -> normalized to (0.5, 0.5, 0, 0)
+        Check(heroMesh.HasSkinning && heroMesh.SkinStream.Length == 3 * (int)Mesh.SkinStreamStride, "skin stream mismatch");
+        Check(BinaryPrimitives.ReadUInt16LittleEndian(heroMesh.SkinStream.AsSpan(0)) == 0, "joint remap failed");
         float w0 = BinaryPrimitives.ReadSingleLittleEndian(heroMesh.SkinStream.AsSpan(24 + 8));
         float w1 = BinaryPrimitives.ReadSingleLittleEndian(heroMesh.SkinStream.AsSpan(24 + 12));
-        Assert.InRange(w0, 0.499f, 0.501f);
-        Assert.InRange(w1, 0.499f, 0.501f);
+        Check(MathF.Abs(w0 - 0.5f) < 1e-3f && MathF.Abs(w1 - 0.5f) < 1e-3f, $"weight normalization failed: {w0}, {w1}");
 
-        // 3. Animations: Idle (LINEAR) and Run (CUBICSPLINE triplets = 3 * 2 = 6 Vector3 values)
+        // 3. Animations: Run (CUBICSPLINE triplets = 3 * 2 = 6 Vector3 values)
         var runEntry = manifest.FindBySourceAndSubKey("Characters/Hero.glb", "anim:Run");
-        Assert.NotNull(runEntry);
+        Check(runEntry != null, "missing Run clip entry");
         var runClip = AnimationClip.Parse(File.ReadAllBytes(Path.Combine(dst, runEntry.ProductPath)), runEntry.ProductPath);
-        Assert.Single(runClip.Tracks);
-        Assert.Equal("Spine", runClip.Tracks[0].JointName);
-        Assert.Equal(1, runClip.Tracks[0].JointIndex); // remapped to sorted Spine index!
-        Assert.Equal(AnimationInterpolation.CubicSpline, runClip.Tracks[0].TranslationInterpolation);
-        Assert.Equal(2, runClip.Tracks[0].TranslationTimes.Length);
-        Assert.Equal(6, runClip.Tracks[0].TranslationValues.Length);
+        Check(runClip.Tracks.Length == 1 && runClip.Tracks[0].JointName == "Spine" && runClip.Tracks[0].JointIndex == 1,
+            "Run track joint remap failed");
+        Check(runClip.Tracks[0].TranslationInterpolation == AnimationInterpolation.CubicSpline &&
+              runClip.Tracks[0].TranslationTimes.Length == 2 && runClip.Tracks[0].TranslationValues.Length == 6,
+            "Run CubicSpline triplets mismatch");
 
-        // 4. Full-chain C# AssetIdentityIndex + Python check_assets.py --verify-artifact-hashes (with source AND sparse!)
+        // 4. Full-chain C# AssetIdentityIndex + Python check_assets.py (with source AND sparse!)
         var index = AssetIdentityIndex.BuildForProject(proj);
-        Assert.Empty(index.DuplicateGuids);
-        Assert.Empty(index.MalformedMetas);
-        Assert.Equal(runEntry.ProductPath, index.GuidToProductPath[runEntry.AssetGuid]);
+        Check(index.DuplicateGuids.Count == 0 && index.MalformedMetas.Count == 0, "AssetIdentityIndex errors");
+        Check(index.GuidToProductPath[runEntry.AssetGuid] == runEntry.ProductPath, "GuidToProductPath mismatch");
 
         var (rc1, out1) = RunPython("Tools/check_assets.py", "--project", proj, "--verify-artifact-hashes");
-        Assert.True(rc1 == 0, out1);
+        Check(rc1 == 0, "check_assets with source failed:\n" + out1);
 
-        // Sparse no-source validation: remove CAResources/ and verify check_assets.py + AssetIdentityIndex still pass!
         Directory.Delete(src, recursive: true);
         var sparseIndex = AssetIdentityIndex.BuildForProject(proj);
-        Assert.Empty(sparseIndex.DuplicateGuids);
-        Assert.Empty(sparseIndex.MalformedMetas);
-        Assert.Equal(runEntry.ProductPath, sparseIndex.GuidToProductPath[runEntry.AssetGuid]);
+        Check(sparseIndex.DuplicateGuids.Count == 0 && sparseIndex.MalformedMetas.Count == 0, "sparse index errors");
+        Check(sparseIndex.GuidToProductPath[runEntry.AssetGuid] == runEntry.ProductPath, "sparse GUID lookup mismatch");
         var (rc2, out2) = RunPython("Tools/check_assets.py", "--project", proj, "--verify-artifact-hashes");
-        Assert.True(rc2 == 0, out2);
+        Check(rc2 == 0, "check_assets sparse failed:\n" + out2);
     }
 
-    [Fact]
-    public void ExternalBinDependency_I2DiffCleanup_SkeletonRetargeting_ReadOnlyGuard_And_Extract()
+    private static void ExternalBinDependency_I2DiffCleanup_SkeletonRetargeting_ReadOnlyGuard_And_Extract(string tempDir)
     {
-        var (proj, src, dst) = CreateProject();
+        var (proj, src, dst) = CreateProject(tempDir);
 
-        // 1. External .gltf + .bin dependency tracking
         string modelsDir = Path.Combine(src, "Models");
         Directory.CreateDirectory(modelsDir);
         var bin = new BinBuilder();
@@ -427,125 +437,271 @@ public sealed class ModelImportPipelineTests : IDisposable
           ""meshes"": [{{ ""name"": ""Box"", ""primitives"": [{{ ""attributes"": {{ ""POSITION"": 0 }}, ""indices"": 1 }}] }}]
         }}");
 
-        // 2. Hero.glb with 2 clips (Idle + Run)
         string heroPath = Path.Combine(src, "Hero.glb");
         File.WriteAllBytes(heroPath, BuildSkinnedCharacterGlb(includeRunClip: true));
 
         EditorAssetReimporter.RunUnattendedImport(proj, pushCache: false);
         var m1 = AssetArtifactManifest.Load(proj);
         var boxEntry1 = m1.FindBySourceAndSubKey("Models/Box.gltf", "mesh");
-        Assert.NotNull(boxEntry1);
-        Assert.True(boxEntry1.ExternalSourceHashes != null && boxEntry1.ExternalSourceHashes.ContainsKey("Models/box.bin"));
+        Check(boxEntry1 != null && boxEntry1.ExternalSourceHashes != null && boxEntry1.ExternalSourceHashes.ContainsKey("Models/box.bin"),
+            "external box.bin hash not tracked");
         string oldBoxHash = boxEntry1.ImportHash;
 
-        // Modify external box.bin -> importHash changes after reimport!
         var bin2 = new BinBuilder();
         bin2.AppendFloats(0, 0, 0, 2, 0, 0, 0, 2, 0);
         bin2.AppendUShorts(0, 1, 2);
         File.WriteAllBytes(Path.Combine(modelsDir, "box.bin"), bin2.ToArray());
 
-        // 3. Pure animation Walk.glb targeting Hero's skeleton via targetSkeletonGuid
         var heroSkelEntry = m1.FindBySourceAndSubKey("Hero.glb", "skeleton")!;
         string heroMeshGuidBefore = m1.FindBySourceAndSubKey("Hero.glb", "mesh")!.AssetGuid;
         string idleGuidBefore = m1.FindBySourceAndSubKey("Hero.glb", "anim:Idle")!.AssetGuid;
         var runEntryBefore = m1.FindBySourceAndSubKey("Hero.glb", "anim:Run")!;
         string runFullBefore = Path.Combine(dst, runEntryBefore.ProductPath);
-        Assert.True(File.Exists(runFullBefore));
+        Check(File.Exists(runFullBefore), "Run.anim missing before reimport");
 
         string walkPath = Path.Combine(src, "Walk.glb");
         File.WriteAllBytes(walkPath, BuildPureAnimationGlb("Walk"));
         AssetMeta.WriteSidecarMeta(walkPath, AssetMeta.NewGuid(), null,
             $"{{\"importMeshes\":false,\"importSkeleton\":false,\"targetSkeletonGuid\":\"{heroSkelEntry.AssetGuid}\"}}");
 
-        // 4. Managed sub-asset backend read-only guard (EVEN WITH source Hero.glb present!)
-        Assert.Throws<InvalidOperationException>(() =>
-            AssetDatabase.DeleteEntry(dst, runEntryBefore.ProductPath));
+        // Managed sub-asset backend read-only guard (EVEN WITH source Hero.glb present!)
+        ExpectThrows<InvalidOperationException>(() =>
+            AssetDatabase.DeleteEntry(dst, runEntryBefore.ProductPath),
+            "deleting managed sub-asset must be blocked even when source exists");
 
-        // 5. Extract independent copy of Run.anim outside .imported/
+        // Extract independent copy of Run.anim outside .imported/
         var extractedObj = AssetAuthoring.ExecuteExtractSubAsset(runEntryBefore.ProductPath, "ExtractedAnims", "MyRun", dst, src);
         string extractedRel = (string)extractedObj.GetType().GetProperty("path")!.GetValue(extractedObj)!;
-        Assert.Equal("ExtractedAnims/MyRun.anim", extractedRel);
+        Check(extractedRel == "ExtractedAnims/MyRun.anim", $"unexpected extracted path: {extractedRel}");
         string extractedFull = Path.Combine(dst, extractedRel);
-        Assert.True(File.Exists(extractedFull));
+        Check(File.Exists(extractedFull), "extracted copy missing");
 
-        // 6. Reimport Hero.glb WITHOUT Run clip -> Class 2 I2 diff cleanup removes managed Run.anim,
-        //    preserves Hero.mesh & Idle.anim GUIDs, and NEVER deletes ExtractedAnims/MyRun.anim!
-        File.WriteAllBytes(heroPath, BuildSkinnedCharacterGlb(includeRunClip: false));
+        // Reimport Hero.glb WITHOUT Run clip + WITH Jump clip -> Class 2 I2 diff cleanup removes Run, adds Jump, preserves GUIDs
+        File.WriteAllBytes(heroPath, BuildSkinnedCharacterGlb(includeRunClip: false, includeJumpClip: true));
         EditorAssetReimporter.RunUnattendedImport(proj, pushCache: false);
         var m2 = AssetArtifactManifest.Load(proj);
 
-        Assert.NotEqual(oldBoxHash, m2.FindBySourceAndSubKey("Models/Box.gltf", "mesh")!.ImportHash);
-        Assert.Equal(heroMeshGuidBefore, m2.FindBySourceAndSubKey("Hero.glb", "mesh")!.AssetGuid);
-        Assert.Equal(idleGuidBefore, m2.FindBySourceAndSubKey("Hero.glb", "anim:Idle")!.AssetGuid);
-        Assert.Null(m2.FindBySourceAndSubKey("Hero.glb", "anim:Run"));
-        Assert.False(File.Exists(runFullBefore));
-        Assert.True(File.Exists(extractedFull)); // Extracted copy survived!
-        Assert.Null(m2.FindByProductPath(extractedRel)); // Extracted copy not in manifest!
+        Check(oldBoxHash != m2.FindBySourceAndSubKey("Models/Box.gltf", "mesh")!.ImportHash, "box.bin edit did not update importHash");
+        Check(heroMeshGuidBefore == m2.FindBySourceAndSubKey("Hero.glb", "mesh")!.AssetGuid, "Hero mesh GUID drifted");
+        Check(idleGuidBefore == m2.FindBySourceAndSubKey("Hero.glb", "anim:Idle")!.AssetGuid, "Idle GUID drifted");
+        Check(m2.FindBySourceAndSubKey("Hero.glb", "anim:Run") == null && !File.Exists(runFullBefore), "removed Run clip not cleaned");
+        Check(m2.FindBySourceAndSubKey("Hero.glb", "anim:Jump") != null, "new Jump clip missing");
+        Check(File.Exists(extractedFull) && m2.FindByProductPath(extractedRel) == null, "extracted copy corrupted or tracked in manifest");
 
-        // Verify Walk.glb pure animation bound to external skeleton Spine index = 1 and records dependencyGuid!
         var walkEntry = m2.FindBySourceAndSubKey("Walk.glb", "anim:Walk");
-        Assert.NotNull(walkEntry);
-        Assert.Contains(heroSkelEntry.AssetGuid, walkEntry.DependencyGuids!);
+        Check(walkEntry != null && walkEntry.DependencyGuids != null && walkEntry.DependencyGuids.Contains(heroSkelEntry.AssetGuid),
+            "Walk.glb dependencyGuid missing");
         var walkClip = AnimationClip.Parse(File.ReadAllBytes(Path.Combine(dst, walkEntry.ProductPath)), walkEntry.ProductPath);
-        Assert.Equal(heroSkelEntry.AssetGuid, walkClip.TargetSkeletonGuid);
-        Assert.Equal(1, walkClip.Tracks[0].JointIndex);
+        Check(walkClip.TargetSkeletonGuid == heroSkelEntry.AssetGuid && walkClip.Tracks[0].JointIndex == 1,
+            "Walk.glb skeleton retargeting mismatch");
 
-        // Verify check_assets.py passes on the full multi-asset + cross-file dependency + extracted project!
         var (rc, output) = RunPython("Tools/check_assets.py", "--project", proj, "--verify-artifact-hashes");
-        Assert.True(rc == 0, output);
+        Check(rc == 0, "check_assets failed:\n" + output);
     }
 
-    [Fact]
-    public void AdversarialMalformedGlbAndGltf_FailClosedWithoutCorruptingOldProducts()
+    private static void RenameAndWholeSourceDelete_GuidStabilityAndZeroOrphans(string tempDir)
+    {
+        var (proj, src, dst) = CreateProject(tempDir);
+        string heroPath = Path.Combine(src, "Hero.glb");
+        File.WriteAllBytes(heroPath, BuildSkinnedCharacterGlb(includeRunClip: true));
+        EditorAssetReimporter.RunUnattendedImport(proj, pushCache: false);
+
+        var m1 = AssetArtifactManifest.Load(proj);
+        var beforeBySub = m1.FindAllBySourcePath("Hero.glb").ToDictionary(e => e.SubAssetKey, e => (e.AssetGuid, e.ProductPath));
+        Check(beforeBySub.Count == 4, $"expected 4 sub-assets for Hero.glb, got {beforeBySub.Count}");
+
+        // Rename Hero.glb -> Knight.glb (moves both .glb and .glb.meta carrying subAssets GUID map)
+        AssetDatabase.RenameEntry(src, "Hero.glb", "Knight.glb");
+        Check(!File.Exists(heroPath) && File.Exists(Path.Combine(src, "Knight.glb")), "rename did not move source");
+        Check(File.Exists(Path.Combine(src, "Knight.glb.meta")), "rename did not move sidecar .meta");
+
+        EditorAssetReimporter.RunUnattendedImport(proj, pushCache: false);
+        var m2 = AssetArtifactManifest.Load(proj);
+        Check(m2.FindAllBySourcePath("Hero.glb").Count == 0, "old Hero.glb entries remained after rename");
+        var afterBySub = m2.FindAllBySourcePath("Knight.glb").ToDictionary(e => e.SubAssetKey, e => (e.AssetGuid, e.ProductPath));
+        Check(afterBySub.Count == 4, $"expected 4 sub-assets for Knight.glb, got {afterBySub.Count}");
+        foreach (var kv in beforeBySub)
+        {
+            Check(afterBySub.TryGetValue(kv.Key, out var next), $"missing subAssetKey '{kv.Key}' after rename");
+            Check(next.AssetGuid == kv.Value.AssetGuid, $"GUID changed on rename for '{kv.Key}': {kv.Value.AssetGuid} -> {next.AssetGuid}");
+            Check(!File.Exists(Path.Combine(dst, kv.Value.ProductPath)), $"old product not cleaned after rename: {kv.Value.ProductPath}");
+            Check(File.Exists(Path.Combine(dst, next.ProductPath)), $"migrated product missing: {next.ProductPath}");
+        }
+
+        // Whole-source delete: delete Knight.glb & Knight.glb.meta -> ALL managed sub-products and manifest entries -> 0!
+        var knightProducts = afterBySub.Values.Select(v => Path.Combine(dst, v.ProductPath)).ToArray();
+        File.Delete(Path.Combine(src, "Knight.glb"));
+        File.Delete(Path.Combine(src, "Knight.glb.meta"));
+        EditorAssetReimporter.RunUnattendedImport(proj, pushCache: false);
+        var m3 = AssetArtifactManifest.Load(proj);
+        Check(m3.FindAllBySourcePath("Knight.glb").Count == 0, "Knight.glb entries remained after whole-source delete");
+        foreach (string p in knightProducts)
+            Check(!File.Exists(p), $"orphan product remained after whole-source delete: {p}");
+    }
+
+    private static void AdversarialDuplicateNames_NegSparseOffset_And_DuplicateJointLookup(string tempDir)
+    {
+        // 1. Duplicate mesh names ("Body", "Body") and duplicate embedded PNG names ("Diffuse", "Diffuse")
+        var (proj, src, dst) = CreateProject(tempDir);
+        var bin = new BinBuilder();
+        int pOff = bin.AppendFloats(0, 0, 0, 1, 0, 0, 0, 1, 0);
+        int iOff = bin.AppendUShorts(0, 1, 2);
+        int png1Off = bin.AppendAligned(Minimal1x1Png);
+        int png2Off = bin.AppendAligned(Minimal1x1Png);
+        byte[] binBytes = bin.ToArray();
+
+        string dupJson = $@"{{
+          ""asset"": {{ ""version"": ""2.0"" }},
+          ""buffers"": [{{ ""byteLength"": {binBytes.Length} }}],
+          ""bufferViews"": [
+            {{ ""buffer"": 0, ""byteOffset"": {pOff}, ""byteLength"": 36 }},
+            {{ ""buffer"": 0, ""byteOffset"": {iOff}, ""byteLength"": 6 }},
+            {{ ""buffer"": 0, ""byteOffset"": {png1Off}, ""byteLength"": {Minimal1x1Png.Length} }},
+            {{ ""buffer"": 0, ""byteOffset"": {png2Off}, ""byteLength"": {Minimal1x1Png.Length} }}
+          ],
+          ""accessors"": [
+            {{ ""bufferView"": 0, ""componentType"": 5126, ""count"": 3, ""type"": ""VEC3"" }},
+            {{ ""bufferView"": 1, ""componentType"": 5123, ""count"": 3, ""type"": ""SCALAR"" }}
+          ],
+          ""images"": [
+            {{ ""name"": ""Diffuse"", ""bufferView"": 2, ""mimeType"": ""image/png"" }},
+            {{ ""name"": ""Diffuse"", ""bufferView"": 3, ""mimeType"": ""image/png"" }}
+          ],
+          ""textures"": [{{ ""source"": 0 }}, {{ ""source"": 1 }}],
+          ""meshes"": [
+            {{ ""name"": ""Body"", ""primitives"": [{{ ""attributes"": {{ ""POSITION"": 0 }}, ""indices"": 1 }}] }},
+            {{ ""name"": ""Body"", ""primitives"": [{{ ""attributes"": {{ ""POSITION"": 0 }}, ""indices"": 1 }}] }}
+          ],
+          ""nodes"": [{{ ""name"": ""N0"", ""mesh"": 0 }}, {{ ""name"": ""N1"", ""mesh"": 1 }}]
+        }}";
+        File.WriteAllBytes(Path.Combine(src, "DupNames.glb"), PackGlb(dupJson, binBytes));
+        EditorAssetReimporter.RunUnattendedImport(proj, pushCache: false);
+        var manifest = AssetArtifactManifest.Load(proj);
+        var dupEntries = manifest.FindAllBySourcePath("DupNames.glb");
+        Check(dupEntries.Count == 4, $"expected 4 unique sub-assets for DupNames.glb, got {dupEntries.Count}");
+        Check(dupEntries.Select(e => e.SubAssetKey).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 4,
+            "duplicate SubAssetKeys emitted for duplicate mesh/tex names");
+
+        // 2. Negative sparse.indices.byteOffset -> AssetFormatException (NOT ArgumentOutOfRangeException)
+        var parser = new GltfFormatParser();
+        string negSparse = Path.Combine(tempDir, "neg_sparse.glb");
+        File.WriteAllBytes(negSparse, PackGlb(
+            @"{""asset"":{""version"":""2.0""},""buffers"":[{""byteLength"":36}],""bufferViews"":[{""buffer"":0,""byteOffset"":0,""byteLength"":36}],""accessors"":[{""componentType"":5126,""count"":3,""type"":""VEC3"",""sparse"":{""count"":1,""indices"":{""bufferView"":0,""byteOffset"":-16,""componentType"":5123},""values"":{""bufferView"":0,""byteOffset"":0}}}]}",
+            new byte[36]));
+        ExpectThrows<AssetFormatException>(() => parser.Parse(negSparse, CancellationToken.None),
+            "negative sparse byteOffset must throw AssetFormatException");
+
+        // 3. Duplicate joint names in Skeleton.FindJointIndex -> zero repeated dictionary allocation
+        var skel = new Skeleton
+        {
+            ParentIndices = new[] { -1, 0 },
+            JointNames = new[] { "Bone", "Bone" },
+            BindLocalTranslations = new[] { Vector3.Zero, Vector3.UnitY },
+            BindLocalRotations = new[] { Quaternion.Identity, Quaternion.Identity },
+            BindLocalScales = new[] { Vector3.One, Vector3.One },
+            InverseBindMatrices = new[] { Matrix4x4.Identity, Matrix4x4.Identity },
+        };
+        Check(skel.FindJointIndex("Bone") == 0, "FindJointIndex should return first matching joint");
+        long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; ++i)
+            Check(skel.FindJointIndex("Bone") == 0, "FindJointIndex unstable");
+        long allocDelta = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+        Check(allocDelta == 0, $"FindJointIndex allocated {allocDelta} B on duplicate joint names");
+    }
+
+    private static void AdversarialMalformedGlbAndGltf_FailClosedWithoutCorruptingOldProducts(string tempDir)
     {
         var parser = new GltfFormatParser();
 
-        // 1. Truncated GLB
-        string trunc = Path.Combine(m_tempDir, "truncated.glb");
+        string trunc = Path.Combine(tempDir, "truncated.glb");
         File.WriteAllBytes(trunc, new byte[] { 0x67, 0x6C, 0x54, 0x46, 2, 0, 0, 0 });
-        Assert.Throws<AssetFormatException>(() => parser.Parse(trunc, CancellationToken.None));
+        ExpectThrows<AssetFormatException>(() => parser.Parse(trunc, CancellationToken.None), "truncated GLB");
 
-        // 2. Path traversal URI in .gltf
-        string escapeGltf = Path.Combine(m_tempDir, "escape.gltf");
+        string escapeGltf = Path.Combine(tempDir, "escape.gltf");
         File.WriteAllText(escapeGltf, @"{""asset"":{""version"":""2.0""},""buffers"":[{""uri"":""../secret.bin"",""byteLength"":16}]}");
-        Assert.Throws<AssetFormatException>(() => parser.Parse(escapeGltf, CancellationToken.None));
+        ExpectThrows<AssetFormatException>(() => parser.Parse(escapeGltf, CancellationToken.None), "path traversal URI");
 
-        // 3. Node cycle in .gltf
-        string cycleGltf = Path.Combine(m_tempDir, "cycle.gltf");
+        string cycleGltf = Path.Combine(tempDir, "cycle.gltf");
         File.WriteAllText(cycleGltf, @"{""asset"":{""version"":""2.0""},""nodes"":[{""name"":""A"",""children"":[1]},{""name"":""B"",""children"":[0]}]}");
-        Assert.Throws<AssetFormatException>(() => parser.Parse(cycleGltf, CancellationToken.None));
+        ExpectThrows<AssetFormatException>(() => parser.Parse(cycleGltf, CancellationToken.None), "node cycle");
 
-        // 4. Out-of-bounds accessor
-        string oobGlb = Path.Combine(m_tempDir, "oob.glb");
+        string oobGlb = Path.Combine(tempDir, "oob.glb");
         File.WriteAllBytes(oobGlb, PackGlb(
             @"{""asset"":{""version"":""2.0""},""buffers"":[{""byteLength"":4}],""bufferViews"":[{""buffer"":0,""byteOffset"":0,""byteLength"":4}],""accessors"":[{""bufferView"":0,""componentType"":5126,""count"":10,""type"":""VEC3""}]}",
             new byte[4]));
-        Assert.Throws<AssetFormatException>(() => parser.Parse(oobGlb, CancellationToken.None));
+        ExpectThrows<AssetFormatException>(() => parser.Parse(oobGlb, CancellationToken.None), "OOB accessor");
     }
 
-    [Fact]
-    public void ObjPipelineRegression_StillProducesIdenticalCamhV1()
+    private static void ObjPipelineRegression_StillProducesIdenticalCamhV1(string tempDir)
     {
-        var (proj, src, dst) = CreateProject();
+        var (proj, src, dst) = CreateProject(tempDir);
         string objPath = Path.Combine(src, "Crate.obj");
         File.WriteAllText(objPath, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
 
         EditorAssetReimporter.RunUnattendedImport(proj, pushCache: false);
         string meshFull = Path.Combine(dst, "Crate.mesh");
-        Assert.True(File.Exists(meshFull));
+        Check(File.Exists(meshFull), "Crate.mesh missing");
         byte[] bytes = File.ReadAllBytes(meshFull);
-        Assert.Equal(1u, BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(4))); // Exact CAMH v1!
+        Check(BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(4)) == 1u, "OBJ must still emit CAMH v1");
         var manifest = AssetArtifactManifest.Load(proj);
         var entry = manifest.FindByProductPath("Crate.mesh");
-        Assert.NotNull(entry);
-        Assert.Equal("builtin.obj-to-mesh", entry.ImporterId);
-        Assert.Equal(string.Empty, entry.SubAssetKey);
+        Check(entry != null && entry.ImporterId == "builtin.obj-to-mesh" && entry.SubAssetKey == string.Empty,
+            "OBJ manifest metadata regression");
     }
 
-    [Fact]
-    public void ExportStandalonePruneAssets_PerClipPruningAndZeroGlbLeak()
+    private static void GlbParentDrop_And_AssetDetailsImportSettings(string tempDir)
     {
-        var (proj, src, dst) = CreateProject();
+        var (proj, src, dst) = CreateProject(tempDir);
+        string heroPath = Path.Combine(src, "Hero.glb");
+        File.WriteAllBytes(heroPath, BuildSkinnedCharacterGlb(includeRunClip: true));
+        AssetMeta.WriteSidecarMeta(heroPath, AssetMeta.NewGuid(), null, "{\"scaleFactor\":2.5,\"importAsStatic\":false}");
+        EditorAssetReimporter.RunUnattendedImport(proj, pushCache: false);
+
+        // 1. asset-details for Hero.glb exposes ModelImportSettings
+        var detailsCtx = new AssetDetailsContext
+        {
+            ProjectRoot = proj,
+            ContentRoot = src,
+            AssetRoot = dst,
+            Path = "Hero.glb",
+            Kind = AssetDisplayProviders.KindOf("Hero.glb"),
+        };
+        var details = DefaultFileDisplayProvider.Shared.DescribeDetails(detailsCtx);
+        Check(details != null && details.ImportSettings != null, "asset-details missing importSettings for Hero.glb");
+        Check(MathF.Abs(Convert.ToSingle(details.ImportSettings["scaleFactor"]) - 2.5f) < 1e-4f, "importSettings.scaleFactor mismatch");
+
+        // 2. Dropping parent Hero.glb card onto EditorSceneDocument instantiates primary .mesh with MeshGuid!
+        var manifest = AssetArtifactManifest.Load(proj);
+        var meshEntry = manifest.FindBySourceAndSubKey("Hero.glb", "mesh")!;
+        bool loadedHere = false;
+        string prevAsm = Environment.GetEnvironmentVariable("CASCADED_GAME_ASSEMBLY");
+        try
+        {
+            if (!GameAssembly.Loaded)
+            {
+                Environment.SetEnvironmentVariable("CASCADED_GAME_ASSEMBLY", typeof(RecordingScript).Assembly.Location);
+                Check(GameAssembly.Load(out string loadReason), "GameAssembly.Load failed: " + loadReason);
+                loadedHere = true;
+            }
+            var doc = new EditorSceneDocument(new Scene { Name = "DropTest", AssetGuid = AssetMeta.NewGuid() });
+            bool dropped = doc.DropAssetFromBrowser(src, "Hero.glb", null);
+            Check(dropped, "DropAssetFromBrowser failed for parent Hero.glb card: " + doc.Error);
+            Check(doc.Instance != null && doc.Instance.Entities.Count == 1, "expected 1 instantiated entity");
+            var ent = doc.Instance.Entities[0];
+            Check(ent.MeshRenderer != null && ent.MeshRenderer.MeshPath == meshEntry.ProductPath &&
+                  ent.MeshRenderer.MeshGuid == meshEntry.AssetGuid,
+                $"dropped Hero.glb MeshRenderer mismatch: path={ent.MeshRenderer?.MeshPath} guid={ent.MeshRenderer?.MeshGuid}");
+        }
+        finally
+        {
+            if (loadedHere) GameAssembly.Shutdown();
+            Environment.SetEnvironmentVariable("CASCADED_GAME_ASSEMBLY", prevAsm);
+        }
+    }
+
+    private static void ExportStandalonePruneAssets_PerClipPruningAndZeroGlbLeak(string tempDir)
+    {
+        var (proj, src, dst) = CreateProject(tempDir);
         string heroPath = Path.Combine(src, "Characters", "Hero.glb");
         Directory.CreateDirectory(Path.GetDirectoryName(heroPath)!);
         File.WriteAllBytes(heroPath, BuildSkinnedCharacterGlb(includeRunClip: true));
@@ -557,33 +713,33 @@ public sealed class ModelImportPipelineTests : IDisposable
         var idleEntry = manifest.FindBySourceAndSubKey("Characters/Hero.glb", "anim:Idle")!;
         var runEntry = manifest.FindBySourceAndSubKey("Characters/Hero.glb", "anim:Run")!;
 
-        // Write Main.scene referencing ONLY mesh + skeleton + Idle clip (NOT Run clip!)
         string sceneJson = $@"{{
           ""formatVersion"": 5,
           ""assetGuid"": ""{AssetMeta.NewGuid()}"",
-          ""name"": ""Main"",
-          ""entities"": [
-            {{
-              ""id"": ""hero"",
-              ""name"": ""Hero"",
-              ""transform"": {{ ""position"": [0,0,0], ""rotation"": [0,0,0], ""scale"": [1,1,1] }},
-              ""components"": [
-                {{
-                  ""id"": ""test.skinned"",
-                  ""version"": 1,
-                  ""data"": {{
-                    ""Mesh"": {{ ""guid"": ""{meshEntry.AssetGuid}"", ""path"": ""{meshEntry.ProductPath}"" }},
-                    ""Skeleton"": {{ ""guid"": ""{skelEntry.AssetGuid}"", ""path"": ""{skelEntry.ProductPath}"" }},
-                    ""DefaultClip"": {{ ""guid"": ""{idleEntry.AssetGuid}"", ""path"": ""{idleEntry.ProductPath}"" }}
+          ""scene"": {{
+            ""name"": ""Main"",
+            ""entities"": [
+              {{
+                ""id"": ""hero"",
+                ""name"": ""Hero"",
+                ""transform"": {{ ""position"": [0,0,0], ""rotation"": [0,0,0], ""scale"": [1,1,1] }},
+                ""components"": [
+                  {{
+                    ""type"": ""test.skinned"",
+                    ""version"": 1,
+                    ""data"": {{
+                      ""Mesh"": {{ ""guid"": ""{meshEntry.AssetGuid}"", ""path"": ""{meshEntry.ProductPath}"" }},
+                      ""Skeleton"": {{ ""guid"": ""{skelEntry.AssetGuid}"", ""path"": ""{skelEntry.ProductPath}"" }},
+                      ""DefaultClip"": {{ ""guid"": ""{idleEntry.AssetGuid}"", ""path"": ""{idleEntry.ProductPath}"" }}
+                    }}
                   }}
-                }}
-              ]
-            }}
-          ]
+                ]
+              }}
+            ]
+          }}
         }}";
         File.WriteAllText(Path.Combine(dst, "Main.scene"), sceneJson);
 
-        // Verify Tools/export_standalone.py compute_reachable_assets keeps Idle.anim/Hero.mesh/Skeleton.skel and prunes Run.anim!
         string repo = FindRepoRoot();
         string pySnippet =
             "import sys; sys.dont_write_bytecode=True; " +
@@ -611,8 +767,7 @@ public sealed class ModelImportPipelineTests : IDisposable
         using var proc = Process.Start(psi)!;
         string stdout = proc.StandardOutput.ReadToEnd();
         string stderr = proc.StandardError.ReadToEnd();
-        Assert.True(proc.WaitForExit(30000));
-        Assert.True(proc.ExitCode == 0, stdout + "\n" + stderr);
-        Assert.Contains("PRUNE_OK", stdout);
+        Check(proc.WaitForExit(30000), "prune python timed out");
+        Check(proc.ExitCode == 0 && stdout.Contains("PRUNE_OK"), "prune check failed:\n" + stdout + "\n" + stderr);
     }
 }

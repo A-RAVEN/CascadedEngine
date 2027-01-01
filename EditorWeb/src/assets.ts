@@ -761,13 +761,23 @@ function renderAssets(nextAssets: AssetEntry[], nextDirectories?: string[]): voi
   directories = nextDirectories ?? [];
   requestCatalog();
   const total = visibleAssets();
-  if (selectedPath !== '' && !total.some((entry) => entry.path === selectedPath)) {
+  const findSelected = (): { path: string; kind: string } | undefined => {
+    for (const entry of total) {
+      if (entry.path === selectedPath) return entry;
+      if (entry.subAssets) {
+        const sub = entry.subAssets.find((s) => s.path === selectedPath);
+        if (sub) return sub;
+      }
+    }
+    return undefined;
+  };
+  const currentSelected = selectedPath !== '' ? findSelected() : undefined;
+  if (selectedPath !== '' && !currentSelected) {
     clearSelection();
-  } else if (selectedPath !== '' && isDetailsShown()) {
+  } else if (selectedPath !== '' && currentSelected && isDetailsShown()) {
     // 同路径状态/种类切换（例如 product-missing → product-only）：重拉详情，不依赖旧缓存。
-    const current = total.find((entry) => entry.path === selectedPath);
-    if (current && current.kind !== selectedKind) {
-      selectedKind = current.kind;
+    if (currentSelected.kind !== selectedKind) {
+      selectedKind = currentSelected.kind;
       requestDetails(selectedPath, selectedKind, true);
     }
   }

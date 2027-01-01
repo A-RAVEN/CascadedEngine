@@ -78,6 +78,19 @@ public readonly record struct ViewportNavigation(
 
 public enum ViewportPurpose { Preview, Game }
 
+/// <summary>
+/// Non-destructive Inspector animation preview state passed to Preview viewports (ANIM-02 D6).
+/// Pure data contract in Scripting.Managed (zero dependency on Cascaded.Animation.dll).
+/// </summary>
+public readonly record struct AnimationPreviewOverride(
+    string EntityId,
+    string ClipPath,
+    float Time,
+    bool Playing)
+{
+    public bool Active => !string.IsNullOrEmpty(EntityId);
+}
+
 /// <summary>Implemented by a game script to register its viewport factories during assembly loading.</summary>
 public interface IProjectRendering
 {
@@ -218,6 +231,7 @@ public sealed class ViewportFrame
     public ViewportPointer Pointer { get; }
     public ViewportNavigation Navigation { get; }
     public ViewportSnapSettings Snap { get; }
+    public AnimationPreviewOverride AnimationPreview { get; }
     public string SelectedEntityId { get; }
     public int DocumentGeneration { get; }
     public SceneModel GetSceneSnapshot() => Live ? snapshot?.Invoke() : throw new InvalidOperationException("Expired viewport frame");
@@ -256,7 +270,8 @@ public sealed class ViewportFrame
 
     internal ViewportFrame(RenderViewport viewport, ScriptRenderTarget target, uint width, uint height,
         Func<SceneModel> snapshot, int generation, ViewportInputState navigation, string selectedEntityId = null,
-        ViewportSnapSettings snap = default, float cameraSpeed = 1.0f)
+        ViewportSnapSettings snap = default, float cameraSpeed = 1.0f,
+        AnimationPreviewOverride animationPreview = default)
     {
         Owner = viewport;
         Id = viewport.Id;
@@ -268,6 +283,7 @@ public sealed class ViewportFrame
         DocumentGeneration = generation;
         SelectedEntityId = viewport.Purpose == ViewportPurpose.Preview ? selectedEntityId : null;
         Snap = viewport.Purpose == ViewportPurpose.Preview ? snap.Normalize() : ViewportSnapSettings.Disabled;
+        AnimationPreview = viewport.Purpose == ViewportPurpose.Preview ? animationPreview : default;
         Pointer = new(navigation.orbitX, navigation.orbitY, navigation.panX, navigation.panY, navigation.zoom);
         Navigation = new(
             navigation.orbitX, navigation.orbitY,
@@ -481,7 +497,8 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
         Func<SceneModel> snapshot = null, int generation = 0, ViewportInputState navigation = default,
         string selectedEntityId = null, Action<string> onSelectionRequested = null,
         Action<string, TransformEditPhase, float3, float3, float3> onTransformEditRequested = null,
-        ViewportSnapSettings snap = default, float cameraSpeed = 1.0f)
+        ViewportSnapSettings snap = default, float cameraSpeed = 1.0f,
+        AnimationPreviewOverride animationPreview = default)
     {
         lock (GameAssembly.RenderGate)
         {
@@ -507,7 +524,7 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
             {
                 var pipeline = GameAssembly.Rendering?.Instance(this);
                 if (pipeline == null) return false;
-                var frame = new ViewportFrame(this, target, width, height, snapshot, generation, navigation, selectedEntityId, snap, cameraSpeed);
+                var frame = new ViewportFrame(this, target, width, height, snapshot, generation, navigation, selectedEntityId, snap, cameraSpeed, animationPreview);
                 ActiveFrame = frame;
                 bool completed = GameAssembly.Rendering.Automatic(Purpose)
                     ? RenderAutomatic(pipeline, frame) : pipeline.Render(frame);

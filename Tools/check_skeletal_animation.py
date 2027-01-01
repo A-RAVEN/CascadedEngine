@@ -248,7 +248,7 @@ def build_two_bone_skinned_glb() -> bytes:
     )
 
 
-GAME_SCRIPT_CS = r'''
+GAME_SCRIPT_CS = r"""
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -286,8 +286,13 @@ internal sealed class AnimCheckPipeline : IViewportPipeline
     private Mesh mesh;
     private Skeleton skeleton;
     private AnimationClip idleClip;
+    private AnimationClip rotatedHoldClip;
     private AnimatorInstance instBind;
     private AnimatorInstance instRotated;
+    private AnimatorInstance instCrossfade;
+    private AnimatorInstance instCrossfadeSerial;
+    private readonly List<AnimatorInstance> crowdInstances = new();
+    private readonly List<AnimatorInstance> crowdSerialRef = new();
     private int frameIndex;
     private bool loggedOracle;
 
@@ -300,13 +305,56 @@ internal sealed class AnimCheckPipeline : IViewportPipeline
         skeleton = Skeleton.Parse(File.ReadAllBytes(Path.Combine(baseDir, "Skeleton.skel")), "Skeleton.skel");
         idleClip = AnimationClip.Parse(File.ReadAllBytes(Path.Combine(baseDir, "Idle.anim")), "Idle.anim");
 
+        // Constant +90 deg Z clip for deterministic crossfade midpoint (alpha = 0.5 -> +45 deg Z)
+        var rot90 = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2f);
+        rotatedHoldClip = new AnimationClip
+        {
+            Duration = 1.0f,
+            Tracks = new[]
+            {
+                new AnimationJointTrack
+                {
+                    JointName = "Root",
+                    JointIndex = 0,
+                    RotationTimes = new[] { 0f, 1f },
+                    RotationValues = new[] { rot90, rot90 },
+                },
+            },
+        };
+
         instBind = new AnimatorInstance("bind_char", skeleton);
         instBind.Play(idleClip, 0f, loop: false);
-        instBind.Scrub(0.0f); // Bind pose: quad stays at (0, 2, 0) in model space
+        instBind.Scrub(0.0f);
 
         instRotated = new AnimatorInstance("rot_char", skeleton);
         instRotated.Play(idleClip, 0f, loop: false);
-        instRotated.Scrub(1.0f); // Rotated +90 deg CCW around Z: quad moves to (-2, 0, 0) in model space!
+        instRotated.Scrub(1.0f);
+
+        // Crossfade midpoint: start at bind (t=0 of idleClip) and crossfade 0.5/1.0 into rotatedHoldClip -> +45 deg Z!
+        instCrossfade = new AnimatorInstance("fade_char", skeleton);
+        instCrossfade.Play(idleClip, 0f, loop: false);
+        instCrossfade.Scrub(0.0f);
+        instCrossfade.Play(rotatedHoldClip, crossfadeSeconds: 1.0f, loop: true);
+        instCrossfade.Speed = 0f;
+        instCrossfade.Update(0.5f); // alpha = 0.5
+
+        instCrossfadeSerial = new AnimatorInstance("fade_char_ref", skeleton);
+        instCrossfadeSerial.Play(idleClip, 0f, loop: false);
+        instCrossfadeSerial.Scrub(0.0f);
+        instCrossfadeSerial.Play(rotatedHoldClip, crossfadeSeconds: 1.0f, loop: true);
+        instCrossfadeSerial.Speed = 0f;
+        instCrossfadeSerial.Update(0.5f);
+
+        // 140 extra 2-bone characters (>256 total skin matrices -> forces 2x StructuredBuffer growth to 512!)
+        for (int i = 0; i < 140; ++i)
+        {
+            var a = new AnimatorInstance($"crowd_{i}", skeleton) { Speed = 0.5f + (i % 5) * 0.1f };
+            var b = new AnimatorInstance($"crowd_{i}", skeleton) { Speed = 0.5f + (i % 5) * 0.1f };
+            a.Play(idleClip, 0f, loop: true);
+            b.Play(idleClip, 0f, loop: true);
+            crowdInstances.Add(a);
+            crowdSerialRef.Add(b);
+        }
     }
 
     public bool Render(ViewportFrame frame)
@@ -314,24 +362,50 @@ internal sealed class AnimCheckPipeline : IViewportPipeline
         EnsureLoaded();
         frameIndex++;
 
-        // Evaluate 2 independent characters via AnimationSystem (multi-character path).
-        var list = new List<AnimatorInstance> { instBind, instRotated };
-        animSystem.UpdateAll(list, 0f, forceSerial: false);
+        // Evaluate 140 characters via REAL engine ScriptTaskScope.ParallelFor and assert bit-for-bit match vs serial!
+        ScriptTaskScope taskScope = SceneRuntime.Active?.Tasks;
+        int taskScopeUsed = taskScope != null ? 1 : 0;
+        animSystem.UpdateAll(crowdInstances, 0.016f, tasks: taskScope, forceSerial: false);
+        animSystem.UpdateAll(crowdSerialRef, 0.016f, tasks: null, forceSerial: true);
+        int parallelExact = 1;
+        for (int i = 0; i < crowdInstances.Count; ++i)
+        {
+            var pa = crowdInstances[i].SkinMatrices;
+            var pb = crowdSerialRef[i].SkinMatrices;
+            if (pa.Length != pb.Length || pa[0] != pb[0] || pa[1] != pb[1]) { parallelExact = 0; break; }
+        }
 
-        // Camera looking straight down -Z at origin (aspect 16:9, fov 60)
-        var view = Matrix4x4.CreateLookAt(new Vector3(0f, 1.0f, 9.0f), new Vector3(0f, 1.0f, 0f), Space3D.Up);
-        var vp = CameraProjection3D.CreateViewProjection(view, 60f, frame.Width, frame.Height, 0.1f, 100f);
+        var view = Matrix4x4.CreateLookAt(new Vector3(0f, 0.5f, 11.5f), new Vector3(0f, 0.5f, 0f), Space3D.Up);
+        var vp = CameraProjection3D.CreateViewProjection(view, 60f, frame.Width, frame.Height, 0.1f, 200f);
 
-        // Left instance at world X = -2.2 (RED, bind pose: quad center at (-2.2, 2.0, 0))
-        // Right instance at world X = +2.8 (GREEN, +90 deg Z: quad center moves from (+2.8, 2.0, 0) -> (+0.8, 0.0, 0)!)
-        var modelBind = Matrix4x4.CreateTranslation(-2.2f, 0f, 0f);
-        var modelRot = Matrix4x4.CreateTranslation(2.8f, 0f, 0f);
+        // 4 oracle characters in distinct screen regions:
+        // 1) Bind pose (RED): quad tip at (-3.8, 2.0, 0)
+        // 2) +90 deg Z rotated (GREEN): quad tip moves from (+3.8, 2.0, 0) -> (+1.8, 0.0, 0)
+        // 3) Crossfade midpoint ~+45 deg Z (YELLOW): quad tip at (0.0 - 1.414, 0.5 + 1.414, 0) = (-1.414, 1.914, 0)
+        // 4) Unbound/missing Animator empty SkinMatrices fallback (CYAN): stays at bind tip (-3.8, -1.0, 0)
+        var modelBind = Matrix4x4.CreateTranslation(-3.8f, 0f, 0f);
+        var modelRot = Matrix4x4.CreateTranslation(3.8f, 0f, 0f);
+        var modelFade = Matrix4x4.CreateTranslation(0.0f, 0.5f, 0f);
+        var modelUnbound = Matrix4x4.CreateTranslation(-3.8f, -3.0f, 0f);
 
-        var subs = new[]
+        var subs = new List<SkinnedDrawSubmission>(144)
         {
             new SkinnedDrawSubmission("arm", mesh, modelBind, new Vector4(1f, 0.1f, 0.1f, 1f), instBind.SkinMatrices.ToArray()),
             new SkinnedDrawSubmission("arm", mesh, modelRot, new Vector4(0.1f, 1f, 0.1f, 1f), instRotated.SkinMatrices.ToArray()),
+            new SkinnedDrawSubmission("arm", mesh, modelFade, new Vector4(1f, 1f, 0.1f, 1f), instCrossfade.SkinMatrices.ToArray()),
+            new SkinnedDrawSubmission("arm", mesh, modelUnbound, new Vector4(0.1f, 1f, 1f, 1f), Array.Empty<Matrix4x4>()),
         };
+
+        // Frame 1 allocates initial 256-matrix palette; Frame 2+ adds 140 crowd instances (287 > 256)
+        // to exercise live 2x StructuredBuffer growth (256 -> 512) and deferred old-buffer retirement!
+        if (frameIndex >= 2)
+        {
+            for (int i = 0; i < crowdInstances.Count; ++i)
+            {
+                var mCrowd = Matrix4x4.CreateScale(0.01f) * Matrix4x4.CreateTranslation(50f + i * 0.1f, -50f, -150f);
+                subs.Add(new SkinnedDrawSubmission("arm", mesh, mCrowd, new Vector4(0.5f, 0.5f, 0.5f, 1f), crowdInstances[i].SkinMatrices.ToArray()));
+            }
+        }
 
         bool ok = gpu.RecordPass(
             frame.Device, frame.Graph, frame.Color, frame.Width, frame.Height,
@@ -340,15 +414,18 @@ internal sealed class AnimCheckPipeline : IViewportPipeline
         if (ok && frameIndex >= 4 && !loggedOracle)
         {
             loggedOracle = true;
-            // Compute exact CPU reference skinned positions and project to screen pixels!
             Vector3 cpuBindLocal = SkeletonPoseEvaluator.ComputeCpuReferenceSkinnedPosition(
                 new Vector3(0f, 2f, 0f), 1, 0, 0, 0, new Vector4(1, 0, 0, 0), instBind.SkinMatrices);
             Vector3 cpuRotLocal = SkeletonPoseEvaluator.ComputeCpuReferenceSkinnedPosition(
                 new Vector3(0f, 2f, 0f), 1, 0, 0, 0, new Vector4(1, 0, 0, 0), instRotated.SkinMatrices);
+            Vector3 cpuFadeLocal = SkeletonPoseEvaluator.ComputeCpuReferenceSkinnedPosition(
+                new Vector3(0f, 2f, 0f), 1, 0, 0, 0, new Vector4(1, 0, 0, 0), instCrossfade.SkinMatrices);
 
             Vector3 cpuBindWorld = Vector3.Transform(cpuBindLocal, modelBind);
             Vector3 cpuRotWorld = Vector3.Transform(cpuRotLocal, modelRot);
             Vector3 cpuOldTipWorld = Vector3.Transform(new Vector3(0f, 2f, 0f), modelRot);
+            Vector3 cpuFadeWorld = Vector3.Transform(cpuFadeLocal, modelFade);
+            Vector3 cpuUnboundWorld = Vector3.Transform(new Vector3(0f, 2f, 0f), modelUnbound);
 
             static (int X, int Y) Project(Vector3 world, Matrix4x4 viewProj, uint w, uint h)
             {
@@ -363,9 +440,13 @@ internal sealed class AnimCheckPipeline : IViewportPipeline
             var pBind = Project(cpuBindWorld, vp, frame.Width, frame.Height);
             var pRot = Project(cpuRotWorld, vp, frame.Width, frame.Height);
             var pOld = Project(cpuOldTipWorld, vp, frame.Width, frame.Height);
+            var pFade = Project(cpuFadeWorld, vp, frame.Width, frame.Height);
+            var pUnbound = Project(cpuUnboundWorld, vp, frame.Width, frame.Height);
             Console.WriteLine(
                 $"SKIN_ORACLE bind=({pBind.X},{pBind.Y}) rot=({pRot.X},{pRot.Y}) old=({pOld.X},{pOld.Y}) " +
-                $"extraSubmits={gpu.LastExtraUploadSubmissions} structAllocs={gpu.LastShaderStructAllocations}");
+                $"fade=({pFade.X},{pFade.Y}) unbound=({pUnbound.X},{pUnbound.Y}) " +
+                $"extraSubmits={gpu.LastExtraUploadSubmissions} structAllocs={gpu.LastShaderStructAllocations} " +
+                $"paletteCap={gpu.SkinMatrixBufferCapacity} taskScopeUsed={taskScopeUsed} parallelExact={parallelExact}");
             Console.Out.Flush();
         }
         return ok;
@@ -373,7 +454,7 @@ internal sealed class AnimCheckPipeline : IViewportPipeline
 
     public void Dispose() => gpu.Dispose();
 }
-'''
+"""
 
 
 def main() -> int:
@@ -521,6 +602,10 @@ def main() -> int:
             assert oracle_line is not None, f"[{backend}] Missing SKIN_ORACLE output:\n{player_res.stdout}\n{player_res.stderr}"
             assert "extraSubmits=0" in oracle_line, f"[{backend}] Expected extraSubmits=0: {oracle_line}"
             assert "structAllocs=0" in oracle_line, f"[{backend}] Expected steady structAllocs=0: {oracle_line}"
+            assert "taskScopeUsed=1" in oracle_line, f"[{backend}] Expected real ScriptTaskScope used: {oracle_line}"
+            assert "parallelExact=1" in oracle_line, f"[{backend}] Expected serial vs ScriptTaskScope bit-exact: {oracle_line}"
+            palette_cap = int(oracle_line.split("paletteCap=")[1].split()[0])
+            assert palette_cap >= 512, f"[{backend}] Expected 2x palette growth >=512, got {palette_cap}: {oracle_line}"
 
             def parse_xy(tag: str) -> tuple[int, int]:
                 token = oracle_line.split(f"{tag}=(")[1].split(")")[0]
@@ -530,30 +615,94 @@ def main() -> int:
             bx, by = parse_xy("bind")
             rx, ry = parse_xy("rot")
             ox, oy = parse_xy("old")
+            fx, fy = parse_xy("fade")
+            ux, uy = parse_xy("unbound")
 
-            w, h, rgba = read_png_rgba(shot_path)
-            r_bind, g_bind, b_bind = sample_region_rgb(rgba, w, h, bx, by)
-            r_rot, g_rot, b_rot = sample_region_rgb(rgba, w, h, rx, ry)
-            r_old, g_old, b_old = sample_region_rgb(rgba, w, h, ox, oy)
+            def verify_oracle_png(png_path: Path, mode_label: str) -> str:
+                w, h, rgba = read_png_rgba(png_path)
+                r_bind, g_bind, b_bind = sample_region_rgb(rgba, w, h, bx, by)
+                r_rot, g_rot, b_rot = sample_region_rgb(rgba, w, h, rx, ry)
+                r_old, g_old, b_old = sample_region_rgb(rgba, w, h, ox, oy)
+                r_fade, g_fade, b_fade = sample_region_rgb(rgba, w, h, fx, fy)
+                r_unb, g_unb, b_unb = sample_region_rgb(rgba, w, h, ux, uy)
 
-            # Bind-pose left quad is RED (R >> G, B); rotated right quad is GREEN (G >> R, B);
-            # old undeformed right tip must be dark blue clear sky (B > R and B > G)!
-            assert r_bind > g_bind + 60 and r_bind > b_bind + 40, (
-                f"[{backend}] CPU-oracle bind pixel ({bx},{by}) expected RED, got RGB=({r_bind:.1f},{g_bind:.1f},{b_bind:.1f})"
+                assert r_bind > g_bind + 60 and r_bind > b_bind + 40, (
+                    f"[{backend}:{mode_label}] bind({bx},{by}) expected RED, got RGB=({r_bind:.1f},{g_bind:.1f},{b_bind:.1f})"
+                )
+                assert g_rot > r_rot + 60 and g_rot > b_rot + 40, (
+                    f"[{backend}:{mode_label}] rot({rx},{ry}) expected GREEN, got RGB=({r_rot:.1f},{g_rot:.1f},{b_rot:.1f})"
+                )
+                assert b_old > g_old + 15 and g_old < 45, (
+                    f"[{backend}:{mode_label}] old({ox},{oy}) expected sky, got RGB=({r_old:.1f},{g_old:.1f},{b_old:.1f})"
+                )
+                assert r_fade > b_fade + 50 and g_fade > b_fade + 50, (
+                    f"[{backend}:{mode_label}] crossfade({fx},{fy}) expected YELLOW, got RGB=({r_fade:.1f},{g_fade:.1f},{b_fade:.1f})"
+                )
+                assert g_unb > r_unb + 50 and b_unb > r_unb + 50, (
+                    f"[{backend}:{mode_label}] unbound({ux},{uy}) expected CYAN bind-pose fallback, got RGB=({r_unb:.1f},{g_unb:.1f},{b_unb:.1f})"
+                )
+                return (
+                    f"bind=RGB({r_bind:.0f},{g_bind:.0f},{b_bind:.0f}) "
+                    f"rot=RGB({r_rot:.0f},{g_rot:.0f},{b_rot:.0f}) "
+                    f"fade=RGB({r_fade:.0f},{g_fade:.0f},{b_fade:.0f}) "
+                    f"unbound=RGB({r_unb:.0f},{g_unb:.0f},{b_unb:.0f}) "
+                    f"old=RGB({r_old:.0f},{g_old:.0f},{b_old:.0f})"
+                )
+
+            headless_summary = verify_oracle_png(shot_path, "headless")
+            print(f"[ANIM-02] 4/5 [{backend}] GPU skinning oracle PASS (headless, cap={palette_cap}): {headless_summary}", flush=True)
+
+            # 5. Live --background-input + player.screenshot verification (zero focus theft!)
+            import ctypes, time
+            sys.path.insert(0, str(REPO_ROOT / "Tools"))
+            import cascaded as cascaded_cli
+            user32 = ctypes.windll.user32
+            bg_inst_dir = tmp_root / f"bg-inst-{backend}"
+            bg_inst_dir.mkdir(parents=True, exist_ok=True)
+            bg_env = dict(clean_env)
+            bg_env["CASCADED_INSTANCE_DIR"] = str(bg_inst_dir)
+            bg_shot = tmp_root / f"skinned_bg_{backend}.png"
+            bg_out = (tmp_root / f"bg_{backend}.out.log").open("w", encoding="utf-8", errors="replace")
+            bg_err = (tmp_root / f"bg_{backend}.err.log").open("w", encoding="utf-8", errors="replace")
+            bg_proc = subprocess.Popen(
+                [str(export_dir / "CascadedPlayer.exe"), "--backend", backend, "--background-input"],
+                cwd=str(export_dir), env=bg_env, stdout=bg_out, stderr=bg_err,
             )
-            assert g_rot > r_rot + 60 and g_rot > b_rot + 40, (
-                f"[{backend}] CPU-oracle rotated pixel ({rx},{ry}) expected GREEN, got RGB=({r_rot:.1f},{g_rot:.1f},{b_rot:.1f})"
-            )
-            assert b_old > g_old + 15 and g_old < 45, (
-                f"[{backend}] Old undeformed tip ({ox},{oy}) expected dark-blue sky, got RGB=({r_old:.1f},{g_old:.1f},{b_old:.1f})"
-            )
-            print(
-                f"[ANIM-02] 4/5 [{backend}] GPU skinning pixel oracle PASS: "
-                f"bind({bx},{by})=RGB({r_bind:.0f},{g_bind:.0f},{b_bind:.0f}) "
-                f"rot({rx},{ry})=RGB({r_rot:.0f},{g_rot:.0f},{b_rot:.0f}) "
-                f"old({ox},{oy})=RGB({r_old:.0f},{g_old:.0f},{b_old:.0f}) | {oracle_line}",
-                flush=True,
-            )
+            try:
+                pipe_name = ""
+                deadline = time.monotonic() + 25.0
+                while time.monotonic() < deadline:
+                    assert bg_proc.poll() is None, f"[{backend}:bg] exited early rc={bg_proc.returncode}"
+                    for jf in bg_inst_dir.glob("*.json"):
+                        try:
+                            meta = json.loads(jf.read_text(encoding="utf-8"))
+                            if int(meta.get("pid", 0)) == bg_proc.pid and meta.get("pipeName"):
+                                pipe_name = str(meta["pipeName"])
+                                break
+                        except Exception:
+                            pass
+                    if pipe_name:
+                        break
+                    time.sleep(0.05)
+                assert pipe_name, f"[{backend}:bg] CommandBus pipe did not appear"
+                time.sleep(0.6)
+                fg = user32.GetForegroundWindow()
+                fg_pid = ctypes.c_ulong(0)
+                if fg:
+                    user32.GetWindowThreadProcessId(ctypes.c_void_p(fg), ctypes.byref(fg_pid))
+                assert int(fg_pid.value) != bg_proc.pid, f"[{backend}:bg] stole OS foreground focus!"
+                resp = cascaded_cli.rpc_call(pipe_name, "player.screenshot", {"path": str(bg_shot).replace("\\", "/")}, 15000)
+                assert "error" not in resp, f"[{backend}:bg] player.screenshot failed: {resp}"
+                bg_summary = verify_oracle_png(bg_shot, "background-input")
+                print(f"[ANIM-02] 5/5 [{backend}] --background-input pixel oracle PASS (0 focus theft): {bg_summary}", flush=True)
+            finally:
+                bg_proc.terminate()
+                try:
+                    bg_proc.wait(timeout=5)
+                except Exception:
+                    bg_proc.kill()
+                bg_out.close()
+                bg_err.close()
 
     print("PASS check_skeletal_animation: dual-backend GPU skinning oracle + export pruning + PKG-03 purity verified")
     return 0

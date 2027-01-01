@@ -180,6 +180,7 @@ namespace Scripting.Managed.Assets.Importers
 
             // 1. Textures (embedded or external PNGs -> CATX .tex)
             var texSubKeyByIndex = new Dictionary<int, string>();
+            var usedTexKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (settings.ImportTextures && ir.Textures != null && ir.Textures.Count > 0)
             {
                 for (int ti = 0; ti < ir.Textures.Count; ++ti)
@@ -207,8 +208,10 @@ namespace Scripting.Managed.Assets.Importers
                     _ = Texture2D.Parse(texBytes, tex.Name);
 
                     string safeName = SanitizeFileStem(string.IsNullOrWhiteSpace(tex.Name) ? $"Tex_{ti}" : tex.Name);
-                    string subKey = $"tex:{safeName}";
-                    if (texSubKeyByIndex.Values.Contains(subKey)) subKey = $"tex:{safeName}_{ti}";
+                    string baseKey = $"tex:{safeName}";
+                    string subKey = baseKey;
+                    int dup = 1;
+                    while (!usedTexKeys.Add(subKey)) subKey = $"{baseKey}_{dup++}";
                     string relPath = MakeUniqueRel(safeName, ".tex");
                     WriteProductAtomic(context.AssetRoot, relPath, texBytes, out string sha, out long size);
                     texSubKeyByIndex[ti] = relPath;
@@ -242,6 +245,7 @@ namespace Scripting.Managed.Assets.Importers
 
             // 3. Meshes (CAMH v2: PositionStream + AttributeStream + Submeshes + MaterialSlots + optional 24B SkinStream)
             bool primaryAssigned = false;
+            var usedMeshKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (settings.ImportMeshes && ir.Meshes != null && ir.Meshes.Count > 0)
             {
                 var materialSlots = BuildMaterialSlots(ir.Materials, texSubKeyByIndex);
@@ -258,9 +262,12 @@ namespace Scripting.Managed.Assets.Importers
                     byte[] meshBytes = compiledMesh.Serialize();
                     _ = Mesh.Parse(meshBytes, $"{context.RelativeSourcePath}#{srcMesh.Name}");
 
-                    string subKey = ir.Meshes.Count == 1
+                    string baseSubKey = ir.Meshes.Count == 1
                         ? "mesh"
                         : $"mesh:{SanitizeFileStem(string.IsNullOrWhiteSpace(srcMesh.Name) ? $"Mesh_{mi}" : srcMesh.Name)}";
+                    string subKey = baseSubKey;
+                    int meshDup = 1;
+                    while (!usedMeshKeys.Add(subKey)) subKey = $"{baseSubKey}_{meshDup++}";
                     string fileStem = ir.Meshes.Count == 1
                         ? sourceStem
                         : (string.IsNullOrWhiteSpace(srcMesh.Name) ? $"{sourceStem}_{mi}" : srcMesh.Name);

@@ -1973,6 +1973,40 @@ internal sealed class EditorAssetReimporter : IDisposable
                 .OrderBy(x => x.Rel, AssetArtifactManifest.Utf8OrdinalComparer)
                 .ToList();
 
+            // Class 1 whole-source orphan & rename cleanup (ANIM-01 / ASSET-06):
+            // Prune manifest entries whose SourcePath no longer exists in CAResources/ BEFORE importing renamed/new sources
+            // (preserving the product SHA-256 hash guard so hand-edited files are never deleted).
+            var existingSourceSet = new HashSet<string>(allFiles.Select(x => x.Rel), StringComparer.OrdinalIgnoreCase);
+            var staleEntries = updatedManifest.Entries
+                .Where(e => !string.IsNullOrEmpty(e.SourcePath) && !existingSourceSet.Contains(e.SourcePath))
+                .ToList();
+            foreach (var stale in staleEntries)
+            {
+                try
+                {
+                    string staleProdFull = AssetDatabase.AuthoringPath(assetRoot, stale.ProductPath);
+                    if (File.Exists(staleProdFull))
+                    {
+                        string diskHash = AssetArtifactManifest.ComputeFileSha256(staleProdFull);
+                        if (string.Equals(diskHash, stale.ProductSha256, StringComparison.OrdinalIgnoreCase))
+                        {
+                            File.Delete(staleProdFull);
+                            string dir = Path.GetDirectoryName(staleProdFull);
+                            while (!string.IsNullOrEmpty(dir) &&
+                                   !string.Equals(Path.GetFullPath(dir), Path.GetFullPath(assetRoot), StringComparison.OrdinalIgnoreCase) &&
+                                   dir.Contains(".imported", StringComparison.OrdinalIgnoreCase) &&
+                                   Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any())
+                            {
+                                Directory.Delete(dir);
+                                dir = Path.GetDirectoryName(dir);
+                            }
+                        }
+                    }
+                }
+                catch (Exception) { }
+                updatedManifest = updatedManifest.RemoveByProductPath(stale.ProductPath);
+            }
+
             foreach (var (srcFull, srcRel) in allFiles)
             {
                 string ext = Path.GetExtension(srcRel);

@@ -435,6 +435,8 @@ namespace Scripting.Managed.Assets.Importers
                     if (acc.SparseIndices.BufferView < 0 || acc.SparseIndices.BufferView >= bufferViews.Count ||
                         acc.SparseValues.BufferView < 0 || acc.SparseValues.BufferView >= bufferViews.Count)
                         throw new AssetFormatException(path, $"accessors[{idx}].sparse bufferView 越界");
+                    if (acc.SparseIndices.ByteOffset < 0 || acc.SparseValues.ByteOffset < 0)
+                        throw new AssetFormatException(path, $"accessors[{idx}].sparse 含负 byteOffset");
                 }
                 result.Add(acc);
                 idx++;

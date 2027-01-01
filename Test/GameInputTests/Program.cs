@@ -184,6 +184,12 @@ internal static class Program
         // ED-10: cross-panel asset drop routing, Hierarchy multi-select + atomic O(k) batch ops, editor prefs & camera speed
         EditorMultiSelectDropPrefsTests.Run();
 
+        // ANIM-01: decoupled glTF 2.0/OBJ IR pipeline, CAMH v2, CASK, CAAN, 1:N manifest, rename/delete, drop & adversarial
+        ModelImportPipelineTests.Run();
+
+        // ANIM-02: Step/Linear/CubicSpline, crossfade, loop boundary, FK/socket, ScriptTaskScope.ParallelFor & Preview override
+        SkeletalAnimationTests.Run();
+
         Console.WriteLine("PASS: windowless source, two scripts, short press, snapshot retention, target switch, 5-action input, standalone nav, split-root authoring, editor async export, project manager store, auto-reimport, undo/redo, entity behaviors, asset thumbnails and ED-09 level authoring");
     }
 

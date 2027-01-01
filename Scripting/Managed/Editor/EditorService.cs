@@ -2316,13 +2316,13 @@ namespace Scripting.Managed.Editor
             if (!string.IsNullOrEmpty(rejected) && string.Equals(Path.GetFullPath(rejected),
                     Path.GetFullPath(shaderLibraryFullPath), StringComparison.OrdinalIgnoreCase))
                 return true; // The host already reports this artifact in Console. Source files remain browsable.
+            string fullKey = Path.GetFullPath(shaderLibraryFullPath);
             if (!File.Exists(shaderLibraryFullPath))
             {
-                s_shaderSourceCache.Remove(shaderLibraryFullPath);
+                s_shaderSourceCache.Remove(fullKey);
                 LogMissingShaderLibraryOnce(shaderLibraryFullPath);
                 return true;
             }
-            string fullKey = Path.GetFullPath(shaderLibraryFullPath);
             List<string> sourcePaths = null;
             long fileLength = -1;
             long lastWriteTicks = -1;

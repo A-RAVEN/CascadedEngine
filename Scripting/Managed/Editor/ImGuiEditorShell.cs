@@ -241,7 +241,7 @@ namespace Scripting.Managed.Editor
             int generation = observeLivePlay ? Scene.SceneRuntime.Generation : Document.Generation;
             return preview.Draw(s_scene.Target, (uint)s_scene.Width, (uint)s_scene.Height, out error,
                 Snapshot, generation, Document.Play.Busy ? default : EditorHostBootstrap.ToViewportInput(s_lastSceneRect), selected, onSelect, onTransformEdit,
-                CurrentSnapSettings, s_sceneCameraSpeed);
+                CurrentSnapSettings, s_sceneCameraSpeed, Document.GetAnimationPreviewOverride());
         }
         private static bool s_initialized;
         private static bool s_active;

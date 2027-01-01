@@ -347,15 +347,22 @@ internal sealed class EditorSceneDocument
         if (action != "add-mesh")
             throw new ArgumentException("动作与源文件类型不匹配");
         bool isObjSource = path.EndsWith(".obj", StringComparison.OrdinalIgnoreCase);
+        bool isGltfSource = path.EndsWith(".glb", StringComparison.OrdinalIgnoreCase) ||
+                            path.EndsWith(".gltf", StringComparison.OrdinalIgnoreCase);
         bool isMeshProduct = path.EndsWith(".mesh", StringComparison.OrdinalIgnoreCase);
-        if (!isObjSource && !isMeshProduct)
+        if (!isObjSource && !isGltfSource && !isMeshProduct)
             throw new ArgumentException("动作与源文件类型不匹配");
         if (Instance == null) throw new InvalidOperationException("请先打开场景");
         CancelActivePreviewEditIfAny();
         string beforeMeshSel = selection;
-        string mesh = isObjSource
-            ? SourceImporterEnvironment.MirrorPath(path, ".obj", ".mesh")
-            : path.Replace('\\', '/');
+        string mesh;
+        if (isObjSource)
+            mesh = SourceImporterEnvironment.MirrorPath(path, ".obj", ".mesh");
+        else if (isGltfSource)
+            mesh = ResolveModelPrimaryMeshPath(contentRoot, path.Replace('\\', '/'))
+                   ?? throw new InvalidOperationException($"找不到 {path} 对应的已导入 .mesh 子产物");
+        else
+            mesh = path.Replace('\\', '/');
         if (!MeshRenderer.ValidMeshPath(mesh))
             throw new ArgumentException($"非法网格路径：{mesh}");
         if (AssetDatabase.TryGetCurrent(out var currentDb))
@@ -924,13 +931,13 @@ internal sealed class EditorSceneDocument
             return RejectDrop("非法资产路径：" + (assetPath ?? string.Empty));
         string normPath = assetPath.Trim().Replace('\\', '/');
         string ext = Path.GetExtension(normPath).ToLowerInvariant();
-        if (ext != ".scene" && ext != ".mesh" && ext != ".obj")
+        if (ext != ".scene" && ext != ".mesh" && ext != ".obj" && ext != ".glb" && ext != ".gltf")
             return RejectDrop("不支持直接拖放实例化该资产类型：" + normPath);
         string normParent = SceneParentLinks.NormalizeParentId(targetParentId);
         if (!string.IsNullOrEmpty(normParent) && Instance.FindEntity(normParent) == null)
             return RejectDrop("目标父实体不存在：" + normParent);
         if (ext == ".scene") return DropSceneAsset(assetRoot, normPath, normParent);
-        return DropMeshAsset(assetRoot, normPath, ext == ".obj", normParent);
+        return DropMeshAsset(assetRoot, normPath, ext == ".obj" || ext == ".glb" || ext == ".gltf", normParent);
     }
 
     private bool DropSceneAsset(string assetRoot, string normPath, string normParent)
@@ -998,9 +1005,19 @@ internal sealed class EditorSceneDocument
         try { full = AssetDatabase.ContentPath(assetRoot, normPath); }
         catch (Exception ex) { return RejectDrop("非法网格路径：" + ex.Message); }
         if (!File.Exists(full)) return RejectDrop("找不到拖放的网格资产：" + normPath);
-        string mesh = isObjSource
-            ? SourceImporterEnvironment.MirrorPath(normPath, ".obj", ".mesh")
-            : normPath;
+        string mesh;
+        if (isObjSource)
+        {
+            mesh = normPath.EndsWith(".obj", StringComparison.OrdinalIgnoreCase)
+                ? SourceImporterEnvironment.MirrorPath(normPath, ".obj", ".mesh")
+                : ResolveModelPrimaryMeshPath(assetRoot, normPath);
+            if (string.IsNullOrWhiteSpace(mesh))
+                return RejectDrop("找不到模型容器对应的主 .mesh 子产物：" + normPath);
+        }
+        else
+        {
+            mesh = normPath;
+        }
         if (!MeshRenderer.ValidMeshPath(mesh))
             return RejectDrop("非法网格产物路径：" + mesh);
         string assetsRoot = ResolveAssetsRootForMeshRead(assetRoot);
@@ -2711,9 +2728,48 @@ internal sealed class EditorSceneDocument
         if (ui.Button("复位##AnimPrevReset_" + selected.Id))
             animPreview.Scrub(0f);
 
-        float nextTime = ui.InputFloat("时间 (s)##AnimPrevTime_" + selected.Id, animPreview.Time);
+        float sliderMax = duration > 0f ? duration : 1.0f;
+        float nextTime = ui.SliderFloat("时间 (s)##AnimPrevTime_" + selected.Id, animPreview.Time, 0f, sliderMax);
         if (float.IsFinite(nextTime) && MathF.Abs(nextTime - animPreview.Time) > 1e-4f)
             animPreview.Scrub(nextTime);
+    }
+
+    internal AnimationPreviewOverride GetAnimationPreviewOverride()
+    {
+        if (Play.Busy || string.IsNullOrEmpty(animPreview.EntityId))
+            return default;
+        return new AnimationPreviewOverride(
+            animPreview.EntityId,
+            animPreview.ClipPath ?? string.Empty,
+            animPreview.Time,
+            animPreview.Playing);
+    }
+
+    private static string ResolveModelPrimaryMeshPath(string contentOrAssetRoot, string sourceRelPath)
+    {
+        if (string.IsNullOrWhiteSpace(contentOrAssetRoot) || string.IsNullOrWhiteSpace(sourceRelPath))
+            return null;
+        string normalized = sourceRelPath.Replace('\\', '/').TrimStart('/');
+        string projectRoot = Directory.GetParent(Path.GetFullPath(contentOrAssetRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))?.FullName;
+        if (string.IsNullOrWhiteSpace(projectRoot) || !AssetArtifactManifest.Exists(projectRoot))
+            return null;
+        if (!AssetArtifactManifest.TryLoad(projectRoot, out var manifest, out _, out _) || manifest == null)
+            return null;
+        var entries = manifest.FindAllBySourcePath(normalized);
+        if (entries == null || entries.Count == 0)
+            return null;
+        for (int i = 0; i < entries.Count; ++i)
+        {
+            if (string.Equals(entries[i].Role, "primary", StringComparison.OrdinalIgnoreCase) &&
+                entries[i].ProductPath.EndsWith(".mesh", StringComparison.OrdinalIgnoreCase))
+                return entries[i].ProductPath;
+        }
+        for (int i = 0; i < entries.Count; ++i)
+        {
+            if (entries[i].ProductPath.EndsWith(".mesh", StringComparison.OrdinalIgnoreCase))
+                return entries[i].ProductPath;
+        }
+        return null;
     }
 
     private List<(string Id, int Index, byte[] Bytes)> SnapshotEntitySetForUndo(ISet<string> entityIds)

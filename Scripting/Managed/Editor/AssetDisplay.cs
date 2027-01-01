@@ -154,6 +154,7 @@ namespace Scripting.Managed.Editor
         internal string ImportHash;
         internal string ImporterId;
         internal string ReadOnlyHint;
+        internal Dictionary<string, object> ImportSettings;
 
         internal Dictionary<string, object> ToJson()
         {
@@ -215,6 +216,10 @@ namespace Scripting.Managed.Editor
             if (!string.IsNullOrEmpty(ReadOnlyHint))
             {
                 json["readOnlyHint"] = ReadOnlyHint;
+            }
+            if (ImportSettings != null && ImportSettings.Count > 0)
+            {
+                json["importSettings"] = ImportSettings;
             }
             return json;
         }
@@ -352,6 +357,40 @@ namespace Scripting.Managed.Editor
             bool prodExists = !string.IsNullOrEmpty(prodFull) && File.Exists(prodFull);
             bool srcExists = Assets.AssetArtifactManifest.SourceExists(context.ProjectRoot, entry);
             PopulateFromEntry(details, entry, srcExists, prodExists, context.ArtifactCacheBackend);
+            TryAttachSourceImportSettings(details, context, entry.SourcePath);
+        }
+
+        private static void TryAttachSourceImportSettings(AssetDetails details, AssetDetailsContext context, string sourceRelPath)
+        {
+            if (details == null || context == null || string.IsNullOrWhiteSpace(context.ContentRoot) ||
+                string.IsNullOrWhiteSpace(sourceRelPath))
+                return;
+            string ext = Path.GetExtension(sourceRelPath);
+            if (!ext.Equals(".glb", StringComparison.OrdinalIgnoreCase) &&
+                !ext.Equals(".gltf", StringComparison.OrdinalIgnoreCase) &&
+                !ext.Equals(".obj", StringComparison.OrdinalIgnoreCase))
+                return;
+            try
+            {
+                string srcFull = Path.Combine(context.ContentRoot, sourceRelPath.Replace('/', Path.DirectorySeparatorChar));
+                string metaFull = srcFull + ".meta";
+                if (!File.Exists(metaFull))
+                    return;
+                var ms = Assets.Importers.ModelImportSettings.ReadFromMeta(metaFull);
+                var dict = new Dictionary<string, object>
+                {
+                    ["importAsStatic"] = ms.ImportAsStatic,
+                    ["importMeshes"] = ms.ImportMeshes,
+                    ["importSkeleton"] = ms.ImportSkeleton,
+                    ["importAnimations"] = ms.ImportAnimations,
+                    ["importTextures"] = ms.ImportTextures,
+                    ["scaleFactor"] = ms.ScaleFactor,
+                };
+                if (!string.IsNullOrWhiteSpace(ms.TargetSkeletonGuid))
+                    dict["targetSkeletonGuid"] = ms.TargetSkeletonGuid;
+                details.ImportSettings = dict;
+            }
+            catch (Exception) { }
         }
 
         private static void PopulateFromEntry(

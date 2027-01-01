@@ -1,33 +1,26 @@
-# Verification Evidence: `ANIM-01` (`add-gltf-import-and-skeletal-assets`)
+# ANIM-01 Verification Evidence
 
-## 1. Build & Binding Lock Verification
-- `EditorWeb`: `npm run build` (`tsc --noEmit && vite build`) — **PASS (0 errors)**
-- `python build.py --config RelWithDebInfo`: **BUILD SUCCESSFUL**
-- `Tools/CodeGen/interface-ids.lock` & `Tools/CodeGen/binding-methods.lock`: **0 diff**
-- `python -B Tools/check_interface_encapsulation.py --build-dir out/build/x64-relWithDebugInfo`: **PASS (0 violations)**
+- **Build**: `python build.py --config RelWithDebInfo` & `python build.py --config Debug` (**BUILD SUCCESSFUL**, 0 errors, `EditorWeb` `tsc --noEmit && vite build` 0 errors, 0 `CA_BIND()` lock changes).
+- **Interface Encapsulation**: `python -B Tools/check_interface_encapsulation.py` on both `x64-relWithDebugInfo` & `x64-debug` (**PASS, 0 violations**).
+- **Architecture Isolation Verified**: `ObjFormatParser` and `GltfFormatParser` only produce `ImportedSceneIR` with zero references to `CAAssets/`, `.meta`, `AssetArtifacts.json`, or `CAMH`/`CASK`/`CAAN` codecs; `ASSET-06` `.scene`/`.mat` manifest ban intact.
 
-## 2. Unit & Integration Verification (`GameInputTests`)
-- `dotnet test Test/GameInputTests/GameInputTests.csproj -c Release`: **PASS (100%, 0 failures)**
-  - `ModelImportPipelineTests.StaticAndSkinnedGlb_DecoupledIR_CamhV2_CaskTopologicalSort_CaanCubicSpline`:
-    - Static `.glb` -> CAMH v2 with `HasSkinning=false`, 0 skin bytes, `PositionStream`, `AlphaTest | DoubleSided` submesh flags, `MaterialSlots`.
-    - Skinned `.glb` -> topologically sorted `CASK` (`Hips=0 parent=-1`, `Spine=1 parent=0`), remapped joint indices, normalized weights `(0.5, 0.5, 0, 0)`, `CAAN` v1 `Linear` & `CubicSpline` `(inTangent, value, outTangent)` triplets.
-    - `ASSET-06` native ban preserved: 0 `.scene`/`.mat` entries in `AssetArtifacts.json`.
-    - Full-chain C# `AssetIdentityIndex.BuildForProject` & Python `Tools/check_assets.py --verify-artifact-hashes` passed both with-source and sparse no-source!
-  - `ModelImportPipelineTests.ExternalBinDependency_I2DiffCleanup_SkeletonRetargeting_ReadOnlyGuard_And_Extract`:
-    - External `.bin` tracked in `externalSourceHashes` and invalidates `importHash` on change.
-    - Pure animation `Walk.glb` retargeted to external `Hero.skel` via `targetSkeletonGuid` + `dependencyGuids`.
-    - Backend read-only guard blocks direct delete of managed sub-assets even when source exists.
-    - `ExecuteExtractSubAsset` writes independent copy outside `.imported/` (not in `AssetArtifacts.json`, survives source reimport/clip removal).
-    - Class 2 `I2` diff cleanup removes disappeared `Run.anim` while preserving `Hero.mesh` & `Idle.anim` GUIDs.
-  - `ModelImportPipelineTests.AdversarialMalformedGlbAndGltf_FailClosedWithoutCorruptingOldProducts`:
-    - Truncated GLB, `../secret.bin` path traversal, node hierarchy cycle, out-of-bounds accessor all rejected with `AssetFormatException`.
-  - `ModelImportPipelineTests.ObjPipelineRegression_StillProducesIdenticalCamhV1`:
-    - `.obj` routed through `ObjFormatParser -> ImportedSceneIR -> ModelAssetCompiler` produces exact CAMH v1 with `importerId="builtin.obj-to-mesh"` and `subAssetKey=""`.
-  - `ModelImportPipelineTests.ExportStandalonePruneAssets_PerClipPruningAndZeroGlbLeak`:
-    - `Tools/export_standalone.py` `compute_reachable_assets` keeps referenced `Hero.mesh` / `Skeleton.skel` / `Idle.anim`, prunes unreferenced `Run.anim`, and leaks 0 `.glb` files.
+## 1. Real Managed Unit & Integration Suites (`GameInputTests`, Release & Debug)
 
-## 3. External Project & Asset Pipeline Gate
-- `python -B Tools/check_external_project.py`: **PASS (10/10)** including `[6b/10]` PNG/OBJ auto-reimport, `[7f/10]` ASSET-06 E2E + HTTP DDC + sparse hydration, `[8/10]` all 11 negative tests, `[9/10]` read-only SDK zero-write invariant.
+Command:
+- `dotnet run --project Test/GameInputTests/GameInputTests.csproj -c Release --nologo` → **PASS (rc=0)**
+- `dotnet run --project Test/GameInputTests/GameInputTests.csproj -c Debug --nologo` → **PASS (rc=0)**
 
-## 4. Pending Final Batch Gate
-- Dual-config Debug build + full dual-gate (`--interactive` background + explicit `--input-mode foreground`) will be completed in the final Batch G+H verification pass before archive.
+Verified all 8 `ModelImportPipelineTests` suites:
+1. `StaticAndSkinnedGlb_DecoupledIR_CamhV2_CaskTopologicalSort_CaanCubicSpline`: static `.glb` → 0-skin-byte CAMH v2 with `PositionStream`, `AlphaTest|DoubleSided` submesh flags, `MaterialSlots`; skinned `.glb` → topological CASK (`parent[i] < i`), remapped & normalized 24B `SkinStream`, CAAN `CubicSpline` triplets (`3*N`); C# `AssetIdentityIndex` & Python `check_assets.py --verify-artifact-hashes` pass both with-source and sparse no-source.
+2. `ExternalBinDependency_I2DiffCleanup_SkeletonRetargeting_ReadOnlyGuard_And_Extract`: external `.gltf` + `.bin` hash tracking & invalidation, pure-animation `Walk.glb` with `targetSkeletonGuid` dependency tracking, backend read-only guard on managed sub-asset (even with source present), `Extract` outside `.imported/`, Class 2 I2 diff cleanup removing dropped `Run.anim` while adding `Jump.anim` and preserving `Mesh`/`Idle` GUIDs & extracted copy.
+3. `RenameAndWholeSourceDelete_GuidStabilityAndZeroOrphans`: `Hero.glb -> Knight.glb` moves sidecar `.meta`, migrates all 4 sub-assets with identical GUIDs and 0 old orphans (fixed Class 1 stale-source pre-cleanup in `EditorAssetReimporter.RunUnattendedImport`), and whole-source deletion cleans all sub-products and manifest entries to 0.
+4. `AdversarialDuplicateNames_NegSparseOffset_And_DuplicateJointLookup`: duplicate mesh/PNG names generate unique deterministic `SubAssetKey`s (fixed `usedTexKeys`/`usedMeshKeys` in `ModelAssetCompiler`), negative `sparse.indices/values.byteOffset` throws `AssetFormatException` (fixed in `GltfFormatParser`), duplicate joint names in `Skeleton.FindJointIndex` allocate 0 B on repeated lookups (fixed reference-based cache in `Skeleton.cs`).
+5. `AdversarialMalformedGlbAndGltf_FailClosedWithoutCorruptingOldProducts`: truncated GLB, `../secret.bin` traversal URI, node cycle, OOB accessor all fail closed with `AssetFormatException`.
+6. `ObjPipelineRegression_StillProducesIdenticalCamhV1`: `ObjAutoReimporter` routed via `ObjFormatParser` still outputs exact CAMH v1 with empty `subAssetKey`.
+7. `GlbParentDrop_And_AssetDetailsImportSettings`: `asset-details` exposes `importSettings` (`scaleFactor`, flags) for `.glb`/`.gltf`/`.obj`; dropping parent `Hero.glb` card in `EditorSceneDocument.DropAssetFromBrowser` resolves primary `.mesh` and populates `MeshGuid`; `EditorWeb/src/assets.ts` preserves selected sub-asset across `list-assets` refreshes.
+8. `ExportStandalonePruneAssets_PerClipPruningAndZeroGlbLeak`: `export_standalone.compute_reachable_assets` keeps referenced `Idle.anim` + `.mesh` + `.skel`, prunes unreferenced `Run.anim`, and leaks 0 `.glb` files.
+
+## 2. External Project & Editor Integration Gates
+
+- `python -B Tools/check_external_project.py`: **10/10 PASS** (including sparse `ASSET-06` hydration, live auto-reimport, standalone export, negative tests, read-only SDK zero-write).
+- `python -B Tools/check_editor_launcher.py` (quiet + `--interactive` background + `--interactive --input-mode foreground`): **PASS** on Vulkan & D3D12.

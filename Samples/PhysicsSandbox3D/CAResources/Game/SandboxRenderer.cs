@@ -477,7 +477,7 @@ internal sealed class SandboxRenderer(SandboxProject project) : IViewportPipelin
                 pending.Add(entry);
             }
             staged[key] = entry;
-            if (replace || !entry.StaticUploaded || (!staticGeometry && (entry.Bytes == null || !bytes.SequenceEqual(entry.Bytes))))
+            if (replace || (staticGeometry ? !entry.StaticUploaded : (entry.Bytes == null || !bytes.SequenceEqual(entry.Bytes))))
                 writes.Add((key, entry, bytes.ToArray(), replace, replace ? prev : null, staticGeometry));
             return entry;
         }
@@ -606,6 +606,10 @@ internal sealed class SandboxRenderer(SandboxProject project) : IViewportPipelin
             buffers[k].Dispose();
             buffers.Remove(k);
         }
+        var usedMeshKeys = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < orderedDraws.Count; ++i) usedMeshKeys.Add(orderedDraws[i].GeometryKey);
+        foreach (var k in meshCache.Keys.Where(k => !usedMeshKeys.Contains(k)).ToArray())
+            meshCache.Remove(k);
         return true;
     }
 
