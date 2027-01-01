@@ -158,6 +158,8 @@ namespace Scripting.Managed.Editor
         private static bool s_dockStaticErrorLogged;
         // 渲染原型页面缺失同样只写一行（editor-web-render-spike 1.2）。
         private static bool s_spikeStaticErrorLogged;
+        // RENDER-02：动画拓扑页（anim-graph.html）缺失诊断日志只写一行。
+        private static bool s_animGraphStaticErrorLogged;
 
         // 资产浏览（editor-asset-browser）：上次成功枚举的条目路径快照（null = 还没成功枚举过）。
         // 每次成功枚举与它比对，有增删就广播 assets-changed（design D5：v1 不轮询，差异靠枚举发现）。
@@ -1296,6 +1298,22 @@ namespace Scripting.Managed.Editor
                     // 非对象作用域命令（PROTOCOL.md 2.3 / 2.7）：详情按 kind 路由到显示提供者，同样只在
                     // 主线程命令执行内做（提供者要 stat / 查内容根）。
                     ExecuteAssetDetails(client, command);
+                    return;
+                }
+
+                if (command.Name == "set-cef-mode")
+                {
+                    // RENDER-02 D3：单实例 CEF 面板模式切换（assets / anim-graph），单一真相源在 CefPanelHost。
+                    if (command.CefMode == CefPanelHost.AnimGraphModeKey)
+                    {
+                        ImGuiEditorShell.EnsureAssetPanelVisible();
+                        CefPanelHost.SetMode(CefPanelHost.PanelMode.AnimGraph);
+                    }
+                    else
+                    {
+                        CefPanelHost.SetMode(CefPanelHost.PanelMode.AssetBrowser);
+                    }
+                    Enqueue(client, EditorProtocol.BuildSetCefModeResult(command.RequestId, CefPanelHost.CurrentModeKey));
                     return;
                 }
 
@@ -3107,6 +3125,23 @@ namespace Scripting.Managed.Editor
                     s_spikeStaticErrorLogged = true;
                     Host.LogFromEditor("[编辑器] 渲染原型页面缺失：" + root +
                                        " 下没有 spike.html —— 已返回说明原因的错误页（503），不是静默 404");
+                }
+                return;
+            }
+            // RENDER-02 D3：内置只读动画拓扑页（anim-graph.html）单独缺失时的显式 503 中文诊断页，
+            // 与 assets.html / spike.html 语义完全对齐（不是静默 404）。
+            if (path == "/anim-graph.html" && !File.Exists(Path.Combine(root, "anim-graph.html")))
+            {
+                const string animGraphMessage =
+                    "<!doctype html><meta charset=\"utf-8\"><title>动画拓扑页面未构建</title>" +
+                    "<h1>动画拓扑页面未构建</h1><p>原因：bin/editor-web/anim-graph.html 不存在（缺 node 或构建步被跳过）。</p>" +
+                    "<p>按 EditorWeb/README.md 构建面板（npm ci &amp;&amp; npm run build，然后重新跑 python build.py）。</p>";
+                WriteResponse(context, 503, "text/html; charset=utf-8", Encoding.UTF8.GetBytes(animGraphMessage));
+                if (!s_animGraphStaticErrorLogged)
+                {
+                    s_animGraphStaticErrorLogged = true;
+                    Host.LogFromEditor("[编辑器] 动画拓扑页面缺失：" + root +
+                                       " 下没有 anim-graph.html —— 已返回说明原因的错误页（503），不是静默 404");
                 }
                 return;
             }

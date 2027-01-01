@@ -12,19 +12,25 @@ Modes:
    - Atomic ReloadRelease freshness test (newer EditorProject.json gameAssembly invalidates stale
      .cascaded/shader-reload assembly + .shLib pair).
    - Zero lingering processes and zero tmp/editor-launcher-* leaks.
+   - RENDER-02 D3: missing /anim-graph.html returns the explicit Chinese 503 diagnostic page while
+     /assets.html stays 200 (file temporarily hidden + restored).
 
 2. --interactive mode (real desktop gate, exit code 3 = ENVIRONMENT_BLOCKED on locked desktop):
    - Real foreground Win32 SendInput (mouse/wheel/scancode keys; cursor restored in finally).
-   - Structured ui-query (zero hardcoded button coordinates, CDP kept OFF) + GPU ui-screenshot.
+   - Structured ui-query (zero hardcoded button coordinates; CDP enabled via CASCADED_CEF_CDP_PORT
+     for the embedded CEF mode-switch oracle/page-eval only) + GPU ui-screenshot.
    - Full user loop on Vulkan & D3D12: DPI -> maximize (<=1s sync) -> minimize 1s / restore ->
      custom resize -> LMB pick (Gizmo pixels) -> RMB drag camera diff / wheel / F/W/E/R ->
      Play window W/Space + resize + OS X close + Inspector Stop close -> keyframe PNG export ->
-     zero Sandbox.scene mutation & zero lingering processes.
+     RENDER-02 embedded CEF panel assets.html <-> anim-graph.html switching via View menu and
+     EditorWeb return button (real SendInput), editor.panel.mode CommandBus RPC round-trip and
+     zero external browser processes -> zero Sandbox.scene mutation & zero lingering processes.
 """
 import argparse
 import base64
 import ctypes
 from ctypes import wintypes
+import csv
 import hashlib
 import json
 import os
@@ -39,6 +45,12 @@ import tempfile
 import threading
 import time
 import zlib
+
+sys.dont_write_bytecode = True
+_TOOLS_DIR = Path(__file__).resolve().parent
+if str(_TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(_TOOLS_DIR))
+import cascaded  # noqa: E402
 
 EXIT_ENVIRONMENT_BLOCKED = 3
 
@@ -1101,7 +1113,11 @@ def run_quiet_mode(exe: Path, repo_root: Path, backends: list[str]) -> int:
             f"logDelta={delta_per_frame:.1f}B/f, total={bytes35}B, 0 rebuilds, 0 visible)"
         )
 
-    # 8. Slow-frame watchdog self-test (1ms threshold)
+    # 8. RENDER-02 D3: missing /anim-graph.html returns explicit Chinese 503 while /assets.html stays 200.
+    check_missing_anim_graph_static_503(exe, repo_root, backends[0])
+    print("[check_editor_launcher] anim_graph_missing_503_and_assets_intact=PASS")
+
+    # 9. Slow-frame watchdog self-test (1ms threshold)
     slow_env = clean_env()
     slow_env["CASCADED_EDITOR_SLOW_FRAME_MS"] = "1"
     rc, out, err, vis = run_editor(
@@ -1131,7 +1147,7 @@ def run_quiet_mode(exe: Path, repo_root: Path, backends: list[str]) -> int:
     require(not leaked, f"Headless launcher leaked tmp entries: {leaked}")
     print("[check_editor_launcher] zero_temp_leaks=PASS")
 
-    print("PASS check_editor_launcher: clean-env quiet gate (2D + 3D + logDelta + watchdog + freshness + negatives) verified")
+    print("PASS check_editor_launcher: clean-env quiet gate (2D + 3D + logDelta + watchdog + freshness + negatives + anim-graph 503) verified")
     return 0
 
 
@@ -1144,6 +1160,139 @@ def query_editor(ws: EditorWsClient) -> tuple[dict, dict]:
     require(bool(res.get("ok")), f"ui-query failed: {res}")
     val = res.get("value", {})
     return val.get("cpp", {}), val.get("shell", {})
+
+
+def query_editor_full(ws: EditorWsClient) -> tuple[dict, dict, dict]:
+    res = ws.command("ui-query", {})
+    require(bool(res.get("ok")), f"ui-query failed: {res}")
+    val = res.get("value", {})
+    return val.get("cpp", {}), val.get("shell", {}), val.get("page", {})
+
+
+def _as_int(value, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def free_local_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def http_get_local(port: int, path: str, timeout: float = 3.0) -> tuple[int, str]:
+    import http.client
+    conn = http.client.HTTPConnection("localhost", port, timeout=timeout)
+    try:
+        conn.request("GET", path)
+        resp = conn.getresponse()
+        body = resp.read().decode("utf-8", errors="replace")
+        return resp.status, body
+    finally:
+        conn.close()
+
+
+def snapshot_external_browser_pids() -> set[int]:
+    """Snapshot external browser process PIDs (zero-new-browser check for embedded CEF switching)."""
+    browser_tokens = ("chrome", "msedge", "firefox", "iexplore", "opera", "brave", "vivaldi", "safari")
+    try:
+        res = subprocess.run(
+            ["tasklist", "/FO", "CSV", "/NH"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+        )
+    except Exception:
+        return set()
+    pids: set[int] = set()
+    for row in csv.reader(res.stdout.splitlines()):
+        if len(row) < 2:
+            continue
+        image = row[0].strip().lower()
+        if any(token in image for token in browser_tokens):
+            try:
+                pids.add(int(row[1]))
+            except ValueError:
+                pass
+    return pids
+
+
+def check_missing_anim_graph_static_503(exe: Path, repo_root: Path, backend: str) -> None:
+    """RENDER-02 D3: /anim-graph.html missing must return the explicit Chinese 503 page, not a silent 404."""
+    web_root = exe.parent / "editor-web"
+    anim_page = web_root / "anim-graph.html"
+    assets_page = web_root / "assets.html"
+    require(anim_page.is_file() and assets_page.is_file(),
+            f"editor-web pages missing under {web_root}; build EditorWeb and stage bin/editor-web first")
+    original_bytes = anim_page.read_bytes()
+    backup = anim_page.with_name(f".{anim_page.name}.cef503-{os.getpid()}.bak")
+    if backup.exists():
+        backup.unlink()
+    port = free_local_port()
+    inst_dir = Path(tempfile.mkdtemp(prefix="cascaded-editor-503-"))
+    env = clean_env()
+    env["CASCADED_EDITOR_PORT"] = str(port)
+    env["CASCADED_INSTANCE_DIR"] = str(inst_dir)
+    proc = subprocess.Popen(
+        [str(exe), "--project", "Samples/TwoPass2D", "--backend", backend, "--headless", "100000"],
+        cwd=repo_root,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    moved = False
+    visible_seen = 0
+    try:
+        deadline = time.monotonic() + 20.0
+        ready = False
+        last_state = ""
+        while time.monotonic() < deadline:
+            require(proc.poll() is None, f"Editor exited before HTTP static server became ready (rc={proc.returncode})")
+            visible_seen += snapshot_visible_windows_for_pids({proc.pid})
+            try:
+                st_a, _ = http_get_local(port, "/assets.html")
+                st_g, _ = http_get_local(port, "/anim-graph.html")
+                last_state = f"assets={st_a} anim-graph={st_g}"
+                if st_a == 200 and st_g == 200:
+                    ready = True
+                    break
+            except OSError as exc:
+                last_state = str(exc)
+            time.sleep(0.1)
+        require(ready, f"Editor static server on port {port} did not serve 200 for assets/anim-graph: {last_state}")
+        # Hide anim-graph.html -> explicit Chinese 503 page while /assets.html stays healthy 200.
+        anim_page.replace(backup)
+        moved = True
+        st_missing, body_missing = http_get_local(port, "/anim-graph.html")
+        require(st_missing == 503, f"/anim-graph.html missing must return 503, got {st_missing}")
+        require("动画拓扑页面未构建" in body_missing and "anim-graph.html" in body_missing,
+                f"503 diagnostic page missing explicit Chinese reason: {body_missing[:300]}")
+        st_assets, _ = http_get_local(port, "/assets.html")
+        require(st_assets == 200, f"/assets.html must remain 200 when anim-graph.html is missing, got {st_assets}")
+        # Restore -> 200 with original bytes.
+        backup.replace(anim_page)
+        moved = False
+        st_restored, body_restored = http_get_local(port, "/anim-graph.html")
+        require(st_restored == 200 and body_restored.encode("utf-8", errors="replace") == original_bytes,
+                f"/anim-graph.html did not recover to 200 after restore: status={st_restored}")
+        visible_seen += snapshot_visible_windows_for_pids({proc.pid})
+        require(visible_seen == 0, f"Static 503 probe ran with visible window(s) ({backend}): {visible_seen}")
+    finally:
+        if moved and backup.exists():
+            backup.replace(anim_page)
+        elif backup.exists():
+            backup.unlink()
+        if proc.poll() is None:
+            proc.kill()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+        shutil.rmtree(inst_dir, ignore_errors=True)
 
 
 def capture_editor_screenshot(ws: EditorWsClient, save_to: Path) -> tuple[int, int, bytes]:
@@ -1220,6 +1369,9 @@ def run_interactive_backend(
     env["CASCADED_EDITOR_READINGS_FILE"] = str(readings_file)
     env["CASCADED_EDITOR_NO_PREFS"] = "1"
     env["CASCADED_INSTANCE_DIR"] = str(bg_inst_dir)
+    # RENDER-02 D3: enable CDP oracle/page-eval for the embedded CEF mode-switch stage
+    # (assets.html <-> anim-graph.html, EditorWeb back-button click, editor.panel.mode RPC).
+    env["CASCADED_CEF_CDP_PORT"] = str(free_local_port())
 
     orig_cursor = get_cursor_pos()
     stdout_log_path = shots_dir / "editor_stdout.log"
@@ -1856,6 +2008,191 @@ def run_interactive_backend(
         drv.key(0x1B, hold_s=0.04)  # VK_ESCAPE dismiss context menu
         time.sleep(0.15)
         print(f"[interactive:{backend}] 7c_unity_asset_browser_authoring_and_panel=PASS (contextMenuDiff={menu_diff:.2f})")
+
+        # 7c2. RENDER-02 D3: embedded CEF mode switching assets.html <-> anim-graph.html (View menu real SendInput,
+        #      EditorWeb return-button real SendInput click, editor.panel.mode CommandBus RPC, zero external browser).
+        def wait_cef_state(mode_key: str, page_suffix: str, require_tree: bool, require_asset_dom: bool,
+                           timeout_s: float = 10.0) -> tuple[dict, dict, dict]:
+            dl = time.monotonic() + timeout_s
+            last_cpp, last_sh, last_page = {}, {}, {}
+            expected_url = f"http://localhost:{port}{page_suffix}"
+            while time.monotonic() < dl:
+                require(proc.poll() is None, f"Editor crashed while waiting CEF mode={mode_key} ({backend})")
+                last_cpp, last_sh, last_page = query_editor_full(ws)
+                if (
+                    str(last_sh.get("cef_mode", "")) == mode_key
+                    and str(last_sh.get("cef_url", "")) == expected_url
+                    and _as_int(last_sh.get("cef_started", 0)) == 1
+                    and _as_int(last_sh.get("cef_tab_visible", 0)) == 1
+                    and (not require_tree or _as_int(last_sh.get("cef_tree_files", 0)) > 0)
+                    and (not require_asset_dom or _as_int(last_page.get("tree_rows", 0)) > 0)
+                ):
+                    return last_cpp, last_sh, last_page
+                time.sleep(0.12)
+            raise RuntimeError(
+                f"CEF mode={mode_key} url={expected_url} not reached ({backend}): shell={last_sh} page={last_page}"
+            )
+
+        def evaluate_panel_js(expression: str, timeout_s: float = 6.0) -> str:
+            res = ws.command("ui-action", {"expression": expression}, timeout=timeout_s)
+            require(bool(res.get("ok")), f"page-eval failed ({backend}): {res}")
+            return str(res.get("value", {}).get("result", ""))
+
+        def cef_panel_dom_summary() -> dict:
+            expr = (
+                "(function(){var b=document.getElementById('anim-back-assets');"
+                "var svg=document.getElementById('anim-svg');"
+                "return JSON.stringify({title:document.title,"
+                "back:b?b.textContent.trim():'',svg:!!svg,"
+                "nodes:svg?svg.querySelectorAll('.node').length:0,"
+                "status:(document.getElementById('anim-status')||{}).textContent||''});})()"
+            )
+            raw = evaluate_panel_js(expr)
+            try:
+                return json.loads(raw)
+            except Exception as exc:
+                raise RuntimeError(f"anim-graph DOM summary not JSON ({backend}): {raw!r} ({exc})")
+
+        def anim_back_button_page_rect() -> dict:
+            expr = (
+                "(function(){var b=document.getElementById('anim-back-assets');"
+                "if(!b)return '';var r=b.getBoundingClientRect();"
+                "return JSON.stringify({x:r.left+r.width*0.5,y:r.top+r.height*0.5,"
+                "w:r.width,h:r.height,iw:window.innerWidth,ih:window.innerHeight});})()"
+            )
+            raw = evaluate_panel_js(expr)
+            try:
+                return json.loads(raw)
+            except Exception as exc:
+                raise RuntimeError(f"anim-back-assets rect not JSON ({backend}): {raw!r} ({exc})")
+
+        def cmdbus_panel_mode(args_obj: dict | None = None) -> dict:
+            require(bool(pipe_name), f"CommandBus pipe unavailable for editor.panel.mode ({backend})")
+            return cascaded.rpc_call(pipe_name, "editor.panel.mode", args_obj or {}, 5000)
+
+        if pipe_name is None:
+            pipe_name = wait_for_command_pipe(bg_inst_dir, proc.pid, timeout_s=20.0)
+        browser_pids_before = snapshot_external_browser_pids()
+        cpp_cef0, sh_cef0, page_cef0 = wait_cef_state("assets", "/assets.html", True, True, timeout_s=12.0)
+        require(
+            _as_int(page_cef0.get("tree_rows", 0)) > 0 and str(page_cef0.get("asset_count", "")).strip() != "",
+            f"Asset Browser DOM regression before CEF switch ({backend}): page={page_cef0}",
+        )
+        cef_assets_img = capture_editor_screenshot(ws, shots_dir / "14_cef_assets_before.png")
+        # 1) Real SendInput: View menu -> 内置只读动画拓扑图 (must navigate the single CEF panel in place).
+        click_ui_rect("menu_view_rect")
+        view_item = None
+        dl_vm = time.monotonic() + 3.0
+        while time.monotonic() < dl_vm:
+            _, sh_vm = query_editor(ws)
+            view_item = parse_rect(str(sh_vm.get("menu_view_anim_graph_rect", "-")))
+            if view_item is not None:
+                break
+            time.sleep(0.08)
+        require(view_item is not None, f"View menu missing menu_view_anim_graph_rect ({backend})")
+        require(drv.ensure_ready("click_view_anim_graph", timeout_s=2.0), f"Lost foreground before View->anim graph ({backend})")
+        drv.click_client(view_item[0] + view_item[2] * 0.5, view_item[1] + view_item[3] * 0.5, "left", hold_s=0.05)
+        cpp_anim, sh_anim, page_anim = wait_cef_state("anim-graph", "/anim-graph.html", False, False, timeout_s=10.0)
+        require(
+            _as_int(sh_anim.get("cef_tree_files", 0)) <= 0,
+            f"AnimGraph mode must reset asset-tree oracle state ({backend}): {sh_anim}",
+        )
+        require(
+            _as_int(page_anim.get("tree_rows", 0)) == 0 and str(page_anim.get("asset_count", "")).strip() == "",
+            f"AnimGraph mode must not report stale Asset Browser DOM rows ({backend}): page={page_anim}",
+        )
+        # Wait for the generated EditorWeb anim-graph page; its dist must include the return button.
+        dom = {}
+        dl_dom = time.monotonic() + 8.0
+        while time.monotonic() < dl_dom:
+            dom = cef_panel_dom_summary()
+            if "返回资产浏览器" in str(dom.get("back", "")) and bool(dom.get("svg")):
+                break
+            time.sleep(0.15)
+        require(
+            "动画拓扑" in str(dom.get("title", "")) and "返回资产浏览器" in str(dom.get("back", "")) and bool(dom.get("svg")),
+            f"EditorWeb anim-graph.html DOM missing title/return button/svg ({backend}): {dom}",
+        )
+        time.sleep(0.2)
+        cef_anim_img = capture_editor_screenshot(ws, shots_dir / "15_cef_anim_graph.png")
+        cef_rect = parse_rect(str(cpp_anim.get("shell_rect_asset", "-")))
+        require(cef_rect is not None and cef_rect[2] > 80 and cef_rect[3] > 80,
+                f"Missing shell_rect_asset for CEF panel ({backend}): {cpp_anim.get('shell_rect_asset')}")
+        anim_stats = analyze_crop(*cef_anim_img, cef_rect)
+        require(anim_stats["white_ratio"] < 0.85 and anim_stats["black_ratio"] < 0.95,
+                f"Embedded anim-graph panel looks blank ({backend}): {anim_stats}")
+        cef_switch_diff = crop_mean_abs_diff(cef_assets_img, cef_anim_img, cef_rect)
+        require(cef_switch_diff > 5.0,
+                f"Embedded anim-graph page pixels did not replace assets.html ({backend}): diff={cef_switch_diff:.2f}")
+
+        # CommandBus query sees the same mode (single source of truth).
+        rpc_query = cmdbus_panel_mode()
+        require("result" in rpc_query and str(rpc_query["result"].get("mode", "")) == "anim-graph",
+                f"editor.panel.mode query expected anim-graph ({backend}): {rpc_query}")
+
+        # 2) Real SendInput click on the EditorWeb anim-graph "返回资产浏览器" button -> set-cef-mode command -> assets.
+        btn = anim_back_button_page_rect()
+        require(float(btn.get("w", 0)) > 20 and float(btn.get("h", 0)) > 8,
+                f"anim-back-assets button rect invalid ({backend}): {btn}")
+        iw = float(btn.get("iw", 0))
+        ih = float(btn.get("ih", 0))
+        require(iw > 10 and ih > 10, f"anim-graph viewport size invalid ({backend}): {btn}")
+        click_x = cef_rect[0] + float(btn["x"]) * (cef_rect[2] / iw)
+        click_y = cef_rect[1] + float(btn["y"]) * (cef_rect[3] / ih)
+        require(drv.ensure_ready("click_anim_back_assets", timeout_s=2.0),
+                f"Lost foreground before anim-back-assets click ({backend})")
+        drv.click_client(click_x, click_y, "left", hold_s=0.06)
+        cpp_back, sh_back, page_back = wait_cef_state("assets", "/assets.html", True, True, timeout_s=12.0)
+        require(
+            _as_int(sh_back.get("cef_tree_files", 0)) > 0 and _as_int(page_back.get("tree_rows", 0)) > 0,
+            f"Asset Browser tree did not recover after EditorWeb return button ({backend}): shell={sh_back} page={page_back}",
+        )
+        time.sleep(0.2)
+        cef_back_img = capture_editor_screenshot(ws, shots_dir / "16_cef_back_to_assets.png")
+        back_stats = analyze_crop(*cef_back_img, cef_rect)
+        require(back_stats["white_ratio"] < 0.85 and back_stats["black_ratio"] < 0.95,
+                f"Asset Browser panel looks blank after return ({backend}): {back_stats}")
+        back_diff = crop_mean_abs_diff(cef_anim_img, cef_back_img, cef_rect)
+        require(back_diff > 5.0,
+                f"Asset Browser page pixels did not replace anim-graph ({backend}): diff={back_diff:.2f}")
+
+        # 3) CommandBus round-trip: query assets -> switch anim-graph -> switch assets + invalid-mode rejection.
+        rpc_assets = cmdbus_panel_mode()
+        require("result" in rpc_assets and str(rpc_assets["result"].get("mode", "")) == "assets",
+                f"editor.panel.mode query expected assets ({backend}): {rpc_assets}")
+        rpc_switch = cmdbus_panel_mode({"mode": "anim-graph"})
+        require(
+            "result" in rpc_switch
+            and str(rpc_switch["result"].get("mode", "")) == "anim-graph"
+            and bool(rpc_switch["result"].get("switched", False)),
+            f"editor.panel.mode switch to anim-graph failed ({backend}): {rpc_switch}",
+        )
+        wait_cef_state("anim-graph", "/anim-graph.html", False, False, timeout_s=8.0)
+        rpc_back = cmdbus_panel_mode({"mode": "assets"})
+        require(
+            "result" in rpc_back
+            and str(rpc_back["result"].get("mode", "")) == "assets"
+            and bool(rpc_back["result"].get("switched", False)),
+            f"editor.panel.mode switch back to assets failed ({backend}): {rpc_back}",
+        )
+        wait_cef_state("assets", "/assets.html", True, True, timeout_s=10.0)
+        rpc_bad = cmdbus_panel_mode({"mode": "bogus-mode"})
+        require("error" in rpc_bad and "result" not in rpc_bad,
+                f"editor.panel.mode must reject invalid mode ({backend}): {rpc_bad}")
+        _, sh_final, _ = wait_cef_state("assets", "/assets.html", True, True, timeout_s=5.0)
+        require(str(sh_final.get("cef_mode", "")) == "assets",
+                f"CEF mode must stay assets after rejected RPC ({backend}): {sh_final}")
+
+        # 4) Zero external browser process launched by any embedded switch path.
+        browser_pids_after = snapshot_external_browser_pids()
+        new_browsers = sorted(browser_pids_after - browser_pids_before)
+        require(not new_browsers,
+                f"Embedded CEF mode switch spawned external browser process(es) ({backend}): {new_browsers}")
+        print(
+            f"[interactive:{backend}] 7c2_embedded_cef_mode_switch=PASS "
+            f"(animTitle='{dom.get('title')}', switchDiff={cef_switch_diff:.2f}, backDiff={back_diff:.2f}, "
+            f"treeFiles={sh_final.get('cef_tree_files')}, newBrowsers=0)"
+        )
 
         # 7d. P6 Engine Stats Monitor: open via real SendInput menu click, verify live chart + click-to-freeze + screenshots
         require(drv.ensure_ready("p6_monitor", timeout_s=2.0), f"Lost foreground before P6 monitor stage ({backend})")

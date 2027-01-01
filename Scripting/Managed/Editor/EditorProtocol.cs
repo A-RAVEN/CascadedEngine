@@ -82,6 +82,8 @@ namespace Scripting.Managed.Editor
         /// <summary>`anim-inspect`（ANIM-03 US4）可选实体 id 与输出格式（json / mermaid，默认 json）。</summary>
         internal string AnimEntityId = string.Empty;
         internal string AnimFormat = "json";
+        /// <summary>`set-cef-mode`（RENDER-02 D3）目标面板模式：assets / anim-graph。</summary>
+        internal string CefMode = string.Empty;
         internal bool Force;
         internal int Sequence;
         internal readonly List<string> Paths = new();
@@ -202,6 +204,8 @@ namespace Scripting.Managed.Editor
             "ui-screenshot", "ui-action", "ui-query",
             // ANIM-03 US4：只读动画拓扑/运行态审视（非对象作用域命令）。
             "anim-inspect",
+            // RENDER-02 D3：单实例 CEF 面板在 assets / anim-graph 间受控切换（非对象作用域命令）。
+            "set-cef-mode",
         };
 
         /// <summary>
@@ -800,9 +804,29 @@ namespace Scripting.Managed.Editor
                         parsed.AnimFormat = fmt;
                     }
                 }
+                else if (command == "set-cef-mode")
+                {
+                    // RENDER-02 D3：mode 缺失 / 非字符串 / 非法值都是参数错误（E_INVALID_ARG）。
+                    if (!argsElement.TryGetProperty("mode", out JsonElement modeEl) ||
+                        modeEl.ValueKind != JsonValueKind.String)
+                    {
+                        errorCode = ErrorInvalidArg;
+                        errorMessage = "set-cef-mode 的 args.mode 必须是字符串";
+                        return false;
+                    }
+                    string mode = (modeEl.GetString() ?? string.Empty).Trim().ToLowerInvariant();
+                    if (mode != "assets" && mode != "anim-graph")
+                    {
+                        errorCode = ErrorInvalidArg;
+                        errorMessage = "set-cef-mode 的 args.mode 只认 assets / anim-graph，实际 " +
+                                       (mode.Length == 0 ? "（空串）" : mode);
+                        return false;
+                    }
+                    parsed.CefMode = mode;
+                }
             }
             else if (command == "set-title" || command == "set-size" || command == "asset-details" || command == "scene-asset-action" || command == "asset-authoring" ||
-                     command == "ui-screenshot" || command == "ui-action")
+                     command == "ui-screenshot" || command == "ui-action" || command == "set-cef-mode")
             {
                 errorCode = ErrorBadMessage;
                 errorMessage = "命令 " + command + " 缺少 args 对象";
@@ -887,6 +911,16 @@ namespace Scripting.Managed.Editor
 
         internal static string BuildAuthoringResult(int requestId, object value) =>
             JsonSerializer.Serialize(new { type = "result", requestId, ok = true, value });
+
+        /// <summary>`set-cef-mode` 结果外壳（RENDER-02 D3）：value = { mode }。</summary>
+        internal static string BuildSetCefModeResult(int requestId, string mode) =>
+            JsonSerializer.Serialize(new Dictionary<string, object>
+            {
+                ["type"] = "result",
+                ["requestId"] = requestId,
+                ["ok"] = true,
+                ["value"] = new Dictionary<string, object> { ["mode"] = mode ?? string.Empty },
+            });
 
         /// <summary>
         /// `anim-inspect` 结果外壳（ANIM-03 US4）：value 直接内嵌 anim.inspect 返回的原始 JSON

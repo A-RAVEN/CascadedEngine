@@ -281,6 +281,10 @@ namespace Scripting.Managed.Editor
         private static System.Collections.Generic.List<string> s_cachedProjectScenes = new();
         private static ItemRect? s_menuFileRect;
         private static ItemRect? s_menuWindowRect;
+        private static ItemRect? s_menuViewRect;
+        private static ItemRect? s_menuViewAnimGraphRect;
+        private static ItemRect? s_animMonitorOpenTopologyRect;
+        private static ItemRect? s_animMonitorBackAssetsRect;
         private static ItemRect? s_menuSaveRect;
         private static ItemRect? s_menuCloseRect;
         private static ItemRect? s_menuProjectManagerRect;
@@ -601,6 +605,10 @@ namespace Scripting.Managed.Editor
                 ["inspector_focused"] = s_inspectorFocused ? 1 : 0,
                 ["menu_file_rect"] = s_menuFileRect is { } mfr ? ItemRectText(mfr) : "-",
                 ["menu_window_rect"] = s_menuWindowRect is { } mwr ? ItemRectText(mwr) : "-",
+                ["menu_view_rect"] = s_menuViewRect is { } mvr ? ItemRectText(mvr) : "-",
+                ["menu_view_anim_graph_rect"] = s_menuViewAnimGraphRect is { } mvgr ? ItemRectText(mvgr) : "-",
+                ["anim_monitor_open_topology_rect"] = s_animMonitorOpenTopologyRect is { } amot ? ItemRectText(amot) : "-",
+                ["anim_monitor_back_assets_rect"] = s_animMonitorBackAssetsRect is { } amba ? ItemRectText(amba) : "-",
                 ["menu_save_rect"] = s_menuSaveRect is { } msr ? ItemRectText(msr) : "-",
                 ["menu_close_rect"] = s_menuCloseRect is { } mcr ? ItemRectText(mcr) : "-",
                 ["menu_project_manager_rect"] = s_menuProjectManagerRect is { } mpm ? ItemRectText(mpm) : "-",
@@ -1308,6 +1316,8 @@ namespace Scripting.Managed.Editor
         {
             s_menuFileRect = null;
             s_menuWindowRect = null;
+            s_menuViewRect = null;
+            s_menuViewAnimGraphRect = null;
             s_menuSaveRect = null;
             s_menuCloseRect = null;
             s_menuProjectManagerRect = null;
@@ -1434,6 +1444,24 @@ namespace Scripting.Managed.Editor
                         Document.DeleteSelectedEntities();
                         AssetsPanel.Deselect();
                     }
+                }
+                s_imgui.EndMenu();
+            }
+
+            bool viewMenu = s_imgui.BeginMenu("视图", true);
+            s_menuViewRect = s_imgui.LastItemRect();
+            if (viewMenu)
+            {
+                bool animGraphMode = CefPanelHost.CurrentMode == CefPanelHost.PanelMode.AnimGraph;
+                bool clickAnimGraph = s_imgui.MenuItem("内置只读动画拓扑图", animGraphMode, true);
+                s_menuViewAnimGraphRect = s_imgui.LastItemRect();
+                if (clickAnimGraph && !animGraphMode)
+                {
+                    SwitchCefPanelMode(CefPanelHost.PanelMode.AnimGraph);
+                }
+                if (s_imgui.MenuItem("切回资产浏览器页面", !animGraphMode, true) && animGraphMode)
+                {
+                    SwitchCefPanelMode(CefPanelHost.PanelMode.AssetBrowser);
                 }
                 s_imgui.EndMenu();
             }
@@ -1871,25 +1899,35 @@ namespace Scripting.Managed.Editor
             s_statsMonitor.Draw(s_imgui, EnsureProfilerControl(), Document, SelectEntityFromMonitor);
         }
 
-        private static void OpenAnimTopologyUrl(string url)
+        private static void SwitchCefPanelMode(CefPanelHost.PanelMode mode)
         {
-            try
+            if (mode == CefPanelHost.PanelMode.AnimGraph)
             {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
+                // RENDER-02 D3：切换前先恢复面板可见（即使之前被关闭）并聚焦，再切模式。
+                EnsureAssetPanelVisible();
+                CefPanelHost.SetMode(CefPanelHost.PanelMode.AnimGraph);
+                s_imgui?.FocusWindow(AssetBrowserWindow);
             }
-            catch (Exception ex)
+            else
             {
-                Host.LogFromEditor("[动画监视器] 打开只读拓扑视图失败：" + ex.Message);
+                CefPanelHost.SetMode(CefPanelHost.PanelMode.AssetBrowser);
             }
+        }
+
+        internal static void EnsureAssetPanelVisible()
+        {
+            TrySetPanelVisible("assets", true, out _);
         }
 
         /// <summary>
         /// ANIM-03 US4：只读「动画监视器」面板（按需拉取快照，严格只读，零节点编辑/零落盘）：
         /// 展示活跃状态与进度、最近转换日志、Montage 槽权重、层权重、Inertializer 衰减与拓扑体检告警，
-        /// 并提供 EditorWeb 只读 SVG 分层拓扑页（anim-graph.html）访问入口。
+        /// 并通过编辑器内置 CEF 面板打开 EditorWeb 只读 SVG 分层拓扑页（anim-graph.html，零外部浏览器）。
         /// </summary>
         private static void DrawAnimMonitorIfNeeded()
         {
+            s_animMonitorOpenTopologyRect = null;
+            s_animMonitorBackAssetsRect = null;
             if (!s_showAnimMonitor || s_imgui == null) return;
             if (!s_imgui.Begin(AnimMonitorWindow, 0))
             {
@@ -1903,9 +1941,14 @@ namespace Scripting.Managed.Editor
                 ? EditorService.ListeningPort.ToString(CultureInfo.InvariantCulture)
                 : (Environment.GetEnvironmentVariable("CASCADED_EDITOR_PORT") ?? "18390");
             string topologyUrl = "http://localhost:" + port + "/anim-graph.html";
-            s_imgui.TextWrapped("只读拓扑视图入口: " + topologyUrl);
-            if (s_imgui.Button("打开只读拓扑视图##AnimOpenTopology"))
-                OpenAnimTopologyUrl(topologyUrl);
+            s_imgui.TextWrapped("只读拓扑视图入口（编辑器内置面板，零外部浏览器）: " + topologyUrl);
+            if (s_imgui.Button("在内置面板查看拓扑图##AnimOpenTopology"))
+                SwitchCefPanelMode(CefPanelHost.PanelMode.AnimGraph);
+            s_animMonitorOpenTopologyRect = s_imgui.LastItemRect();
+            s_imgui.SameLine();
+            if (s_imgui.Button("切回资产浏览器##AnimBackToAssets"))
+                SwitchCefPanelMode(CefPanelHost.PanelMode.AssetBrowser);
+            s_animMonitorBackAssetsRect = s_imgui.LastItemRect();
             s_imgui.SameLine();
             s_imgui.Button("刷新快照##AnimRefresh");
             s_imgui.Separator();
@@ -2185,6 +2228,54 @@ namespace Scripting.Managed.Editor
                 },
                 EngineCommandFlags.Mutating | EngineCommandFlags.EditorOnly,
                 null,
+                owner);
+
+            EngineCommands.Register(
+                "editor.panel.mode",
+                "Query or switch the embedded CEF panel mode (assets / anim-graph).",
+                args =>
+                {
+                    bool hasMode = false;
+                    string mode = string.Empty;
+                    if (args.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                        args.TryGetProperty("mode", out var modeEl) &&
+                        modeEl.ValueKind != System.Text.Json.JsonValueKind.Null)
+                    {
+                        if (modeEl.ValueKind != System.Text.Json.JsonValueKind.String)
+                            return EngineCommandResult.Error("E_INVALID_ARG", "editor.panel.mode 的 mode 必须是字符串（assets | anim-graph）");
+                        string rawMode = (modeEl.GetString() ?? string.Empty).Trim().ToLowerInvariant();
+                        if (rawMode.Length > 0)
+                        {
+                            if (rawMode != CefPanelHost.AssetsModeKey && rawMode != CefPanelHost.AnimGraphModeKey)
+                                return EngineCommandResult.Error("E_INVALID_ARG", "editor.panel.mode 的 mode 只认 assets / anim-graph，实际 " + rawMode);
+                            mode = rawMode;
+                            hasMode = true;
+                        }
+                    }
+                    if (hasMode)
+                    {
+                        SwitchCefPanelMode(mode == CefPanelHost.AnimGraphModeKey
+                            ? CefPanelHost.PanelMode.AnimGraph
+                            : CefPanelHost.PanelMode.AssetBrowser);
+                    }
+                    return EngineCommandResult.SuccessObject(new
+                    {
+                        mode = CefPanelHost.CurrentModeKey,
+                        cefMode = CefPanelHost.CurrentModeKey,
+                        switched = hasMode,
+                    });
+                },
+                EngineCommandFlags.Mutating | EngineCommandFlags.EditorOnly,
+                new[]
+                {
+                    new EngineCommandParam
+                    {
+                        Name = "mode",
+                        Type = "string",
+                        Required = false,
+                        Description = "Target panel mode (assets | anim-graph); omit to query current mode.",
+                    },
+                },
                 owner);
         }
 
@@ -2974,6 +3065,10 @@ namespace Scripting.Managed.Editor
                 Append(block, "toolbar_step_rect", s_toolbarStepRect is { } tsr ? ItemRectText(tsr) : "-");
                 Append(block, "menu_file_rect", s_menuFileRect is { } mfr ? ItemRectText(mfr) : "-");
                 Append(block, "menu_window_rect", s_menuWindowRect is { } mwr ? ItemRectText(mwr) : "-");
+                Append(block, "menu_view_rect", s_menuViewRect is { } mvr ? ItemRectText(mvr) : "-");
+                Append(block, "menu_view_anim_graph_rect", s_menuViewAnimGraphRect is { } mvgr ? ItemRectText(mvgr) : "-");
+                Append(block, "anim_monitor_open_topology_rect", s_animMonitorOpenTopologyRect is { } amot ? ItemRectText(amot) : "-");
+                Append(block, "anim_monitor_back_assets_rect", s_animMonitorBackAssetsRect is { } amba ? ItemRectText(amba) : "-");
                 Append(block, "menu_save_rect", s_menuSaveRect is { } msr ? ItemRectText(msr) : "-");
                 Append(block, "menu_close_rect", s_menuCloseRect is { } mcr ? ItemRectText(mcr) : "-");
                 Append(block, "confirm_save_rect", Document.ConfirmSaveRect is { } csr ? ItemRectText(csr) : "-");
