@@ -2308,6 +2308,7 @@ internal sealed class EditorSceneDocument
             PruneSelection();
             if (Play.Busy)
             {
+                animPreview.Reset();
                 if (selectedSet.Count > 1)
                 {
                     ui.SeparatorText($"已选中 {selectedSet.Count} 个实体");
@@ -2412,6 +2413,7 @@ internal sealed class EditorSceneDocument
                 DrawParentSection(ui, selected);
                 DrawCameraSection(ui, selected);
                 DrawMeshRendererSection(ui, selected);
+                DrawAnimationPreviewSection(ui, selected);
                 scriptInspector.Draw(
                     ui, selected, Generation, ref dirty,
                     getScene: GetScene,
@@ -2567,6 +2569,151 @@ internal sealed class EditorSceneDocument
 
         if (ui.Button("移除 MeshRenderer##RemMesh_" + selected.Id))
             RemoveSelectedMeshRenderer();
+    }
+
+    /// <summary>非破坏性编辑器动画预览会话状态（仅驻留内存，绝不污染场景脏状态或写入 .scene）。</summary>
+    internal sealed class AnimationPreviewSession
+    {
+        public string EntityId { get; private set; }
+        public string ClipPath { get; private set; }
+        public float Duration { get; private set; }
+        public float Time { get; private set; }
+        public bool Playing { get; private set; }
+        private long lastTickMs;
+
+        public void SyncTarget(string entityId, string clipPath, float duration)
+        {
+            if (!string.Equals(EntityId, entityId, StringComparison.Ordinal) ||
+                !string.Equals(ClipPath, clipPath, StringComparison.OrdinalIgnoreCase))
+            {
+                EntityId = entityId;
+                ClipPath = clipPath;
+                Duration = MathF.Max(0f, duration);
+                Time = 0f;
+                Playing = false;
+                lastTickMs = Environment.TickCount64;
+                return;
+            }
+            Duration = MathF.Max(0f, duration);
+            if (Duration > 0f && Time > Duration) Time = Duration;
+        }
+
+        public void TogglePlay()
+        {
+            Playing = !Playing;
+            lastTickMs = Environment.TickCount64;
+        }
+
+        public void Scrub(float nextTime)
+        {
+            Playing = false;
+            Time = Duration > 0f ? Math.Clamp(nextTime, 0f, Duration) : MathF.Max(0f, nextTime);
+            lastTickMs = Environment.TickCount64;
+        }
+
+        public void Tick()
+        {
+            long now = Environment.TickCount64;
+            if (!Playing || Duration <= 0f)
+            {
+                lastTickMs = now;
+                return;
+            }
+            float dt = (now - lastTickMs) / 1000f;
+            lastTickMs = now;
+            if (dt > 0f && dt < 1f)
+                Time = (Time + dt) % Duration;
+        }
+
+        public void Reset()
+        {
+            EntityId = null;
+            ClipPath = null;
+            Duration = 0f;
+            Time = 0f;
+            Playing = false;
+            lastTickMs = 0;
+        }
+    }
+
+    internal readonly AnimationPreviewSession animPreview = new();
+    private string cachedPreviewClipPath;
+    private long cachedPreviewClipTicks;
+    private float cachedPreviewClipDuration;
+
+    private void DrawAnimationPreviewSection(IImGui ui, Entity selected)
+    {
+        var animatorComp = selected?.FindComponent("cascaded.animation.animator");
+        if (animatorComp == null)
+        {
+            if (animPreview.EntityId == selected?.Id) animPreview.Reset();
+            return;
+        }
+
+        string clipPath = null;
+        string clipGuid = null;
+        if (animatorComp.Data.ValueKind == System.Text.Json.JsonValueKind.Object &&
+            animatorComp.Data.TryGetProperty("DefaultClip", out var clipEl))
+        {
+            if (clipEl.ValueKind == System.Text.Json.JsonValueKind.String) clipPath = clipEl.GetString();
+            else if (clipEl.ValueKind == System.Text.Json.JsonValueKind.Object)
+            {
+                if (clipEl.TryGetProperty("path", out var p) && p.ValueKind == System.Text.Json.JsonValueKind.String) clipPath = p.GetString();
+                if (clipEl.TryGetProperty("guid", out var g) && g.ValueKind == System.Text.Json.JsonValueKind.String) clipGuid = g.GetString();
+            }
+        }
+
+        string assetRoot = !string.IsNullOrWhiteSpace(root) ? root : EditorService.AssetRootCache;
+        string resolvedRel = clipPath;
+        if (!string.IsNullOrWhiteSpace(clipGuid) && !string.IsNullOrWhiteSpace(assetRoot) && Directory.Exists(assetRoot))
+        {
+            var res = AssetDatabase.Current?.ResolveReference(assetRoot, clipPath, clipGuid);
+            if (res != null && (res.Kind == AssetReferenceResolutionKind.ResolvedByGuid ||
+                res.Kind == AssetReferenceResolutionKind.ResolvedByPathFallback))
+                resolvedRel = res.ResolvedPath;
+        }
+
+        float duration = 0f;
+        if (!string.IsNullOrWhiteSpace(resolvedRel) && !string.IsNullOrWhiteSpace(assetRoot))
+        {
+            try
+            {
+                string full = Path.Combine(assetRoot, resolvedRel.Replace('/', Path.DirectorySeparatorChar));
+                if (File.Exists(full))
+                {
+                    long ticks = File.GetLastWriteTimeUtc(full).Ticks;
+                    if (string.Equals(cachedPreviewClipPath, full, StringComparison.OrdinalIgnoreCase) &&
+                        cachedPreviewClipTicks == ticks)
+                    {
+                        duration = cachedPreviewClipDuration;
+                    }
+                    else
+                    {
+                        var clip = AnimationClip.Parse(File.ReadAllBytes(full), resolvedRel);
+                        duration = clip.Duration;
+                        cachedPreviewClipPath = full;
+                        cachedPreviewClipTicks = ticks;
+                        cachedPreviewClipDuration = duration;
+                    }
+                }
+            }
+            catch (Exception) { duration = 0f; }
+        }
+
+        animPreview.SyncTarget(selected.Id, resolvedRel ?? string.Empty, duration);
+        animPreview.Tick();
+
+        ui.SeparatorText("动画预览（只读 · 不污染场景）");
+        ui.Text($"剪辑：{(string.IsNullOrEmpty(resolvedRel) ? "未绑定" : Path.GetFileName(resolvedRel))}  时长：{duration:F2}s");
+        if (ui.Button((animPreview.Playing ? "暂停预览" : "播放预览") + "##AnimPrevPlay_" + selected.Id))
+            animPreview.TogglePlay();
+        ui.SameLine();
+        if (ui.Button("复位##AnimPrevReset_" + selected.Id))
+            animPreview.Scrub(0f);
+
+        float nextTime = ui.InputFloat("时间 (s)##AnimPrevTime_" + selected.Id, animPreview.Time);
+        if (float.IsFinite(nextTime) && MathF.Abs(nextTime - animPreview.Time) > 1e-4f)
+            animPreview.Scrub(nextTime);
     }
 
     private List<(string Id, int Index, byte[] Bytes)> SnapshotEntitySetForUndo(ISet<string> entityIds)

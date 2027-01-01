@@ -36,7 +36,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ENGINE_VERSION = "0.1.0"
-SUPPORTED_PACKAGES = ("Math3D", "Jolt", "Audio", "RuntimeUI")
+SUPPORTED_PACKAGES = ("Math3D", "Jolt", "Audio", "RuntimeUI", "Animation")
 
 SKIP_BIN_PREFIXES = (
     "gamescripts.",
@@ -208,6 +208,8 @@ def audit_sdk(sdk_root: Path) -> list[str]:
         "sdk/packages/RuntimeUI/Cascaded.RuntimeUI.dll",
         "sdk/packages/RuntimeUI/CascadedRuntimeUiNative.dll",
         "sdk/packages/RuntimeUI/resources/Shaders/RuntimeUi.slang",
+        "sdk/packages/Animation/Cascaded.Animation.dll",
+        "sdk/packages/Animation/resources/Shaders/SkinnedLit.slang",
         "sdk/docs/SDK-Quickstart.md",
         "sdk/docs/project-rendering.md",
         "sdk/docs/RuntimeUI.md",

@@ -160,6 +160,71 @@ namespace Scripting.Managed
             }
         }
 
+        /// <summary>
+        /// 通用分块并行执行原语（ANIM-02 D4）：复用引擎原生 Worker 池（ScriptTaskBridge）与场景取消生命周期，
+        /// 直接回调 <c>body(startInclusive, endExclusive, ct)</c> 写入调用方预分配缓冲，消除每帧结果数组分配。
+        /// </summary>
+        public void ParallelFor(int count, Action<int, int, CancellationToken> body, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(body);
+            if (count <= 0) return;
+
+            Token.ThrowIfCancellationRequested();
+            token.ThrowIfCancellationRequested();
+
+            int workerCapacity = ScriptTaskBridge.Capacity;
+            if (count == 1 || workerCapacity <= 1)
+            {
+                using var inlineCts = CancellationTokenSource.CreateLinkedTokenSource(Token, token);
+                body(0, count, inlineCts.Token);
+                return;
+            }
+
+            int blockCount = Math.Min(count, workerCapacity);
+            int blockSize = 1 + (count - 1) / blockCount;
+            using var batch = CancellationTokenSource.CreateLinkedTokenSource(Token, token);
+            var tasks = new List<Task>(blockCount);
+            Exception firstFault = null;
+
+            for (int block = 0; block < blockCount; ++block)
+            {
+                long offset = (long)block * blockSize;
+                if (offset >= count) break;
+                int start = (int)offset;
+                int end = (int)Math.Min(count, offset + blockSize);
+                tasks.Add(RunAsync(ct =>
+                {
+                    try
+                    {
+                        body(start, end, ct);
+                        return true;
+                    }
+                    catch (OperationCanceledException ex) when (ex.CancellationToken.IsCancellationRequested &&
+                        (ex.CancellationToken == ct || ex.CancellationToken == Token || ex.CancellationToken == token))
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        Interlocked.CompareExchange(ref firstFault, ex, null);
+                        try { batch.Cancel(); }
+                        catch (AggregateException cancelError) { ex.Data["CancellationCallbackError"] = cancelError; }
+                        throw;
+                    }
+                }, token: batch.Token));
+            }
+
+            Task all = Task.WhenAll(tasks);
+            try
+            {
+                all.GetAwaiter().GetResult();
+            }
+            catch (Exception) when (firstFault != null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(firstFault).Throw();
+            }
+        }
+
         private Task<TResult[]> MapBlocks<T,TResult>(IReadOnlyList<T> input, int length,
             Func<T,CancellationToken,TResult> map, CancellationToken token)
         {

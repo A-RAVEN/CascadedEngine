@@ -14,6 +14,7 @@
     <_CascadedUseMath3D Condition="$(_CascadedPkgNorm.IndexOf(';Math3D;', System.StringComparison.OrdinalIgnoreCase)) &gt;= 0 or '$(_CascadedUseJolt)' == 'true'">true</_CascadedUseMath3D>
     <_CascadedUseAudio Condition="$(_CascadedPkgNorm.IndexOf(';Audio;', System.StringComparison.OrdinalIgnoreCase)) &gt;= 0">true</_CascadedUseAudio>
     <_CascadedUseRuntimeUI Condition="$(_CascadedPkgNorm.IndexOf(';RuntimeUI;', System.StringComparison.OrdinalIgnoreCase)) &gt;= 0">true</_CascadedUseRuntimeUI>
+    <_CascadedUseAnimation Condition="$(_CascadedPkgNorm.IndexOf(';Animation;', System.StringComparison.OrdinalIgnoreCase)) &gt;= 0">true</_CascadedUseAnimation>
   </PropertyGroup>
 
   <ItemGroup>
@@ -74,6 +75,13 @@
           CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <ItemGroup Condition="'$(_CascadedUseAnimation)' == 'true' and '$(_CascadedSdkRoot)' != ''">
+    <Reference Include="Cascaded.Animation">
+      <HintPath>$(_CascadedSdkRoot)sdk\packages\Animation\Cascaded.Animation.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+
   <Target Name="ValidateCascadedEngineSdk" BeforeTargets="PrepareForBuild;ResolveAssemblyReferences;CoreCompile">
     <Error Code="CASCADED001"
            Condition="'$(_CascadedSdkRoot)' == '' or !Exists('$(_CascadedSdkRoot)sdk\msbuild\Cascaded.Game.targets')"
@@ -88,12 +96,12 @@
     <ItemGroup Condition="'$(_CascadedPkgUnescaped)' != ''">
       <_CascadedRequestedPkg Include="$(_CascadedPkgUnescaped)" />
       <_CascadedUnknownPkg Include="@(_CascadedRequestedPkg)"
-                           Condition="'%(Identity)' != '' and '%(Identity)' != 'Math3D' and '%(Identity)' != 'Jolt' and '%(Identity)' != 'Audio' and '%(Identity)' != 'RuntimeUI'" />
+                           Condition="'%(Identity)' != '' and '%(Identity)' != 'Math3D' and '%(Identity)' != 'Jolt' and '%(Identity)' != 'Audio' and '%(Identity)' != 'RuntimeUI' and '%(Identity)' != 'Animation'" />
     </ItemGroup>
 
     <Error Code="CASCADED003"
            Condition="'@(_CascadedUnknownPkg)' != ''"
-           Text="Unknown CascadedEngine package(s): @(_CascadedUnknownPkg). Supported packages: Math3D, Jolt, Audio, RuntimeUI." />
+           Text="Unknown CascadedEngine package(s): @(_CascadedUnknownPkg). Supported packages: Math3D, Jolt, Audio, RuntimeUI, Animation." />
 
     <Error Code="CASCADED004"
            Condition="'$(_CascadedUseMath3D)' == 'true' and !Exists('$(_CascadedSdkRoot)sdk\packages\Math3D\Cascaded.Math3D.dll')"
@@ -107,5 +115,8 @@
     <Error Code="CASCADED004"
            Condition="'$(_CascadedUseRuntimeUI)' == 'true' and (!Exists('$(_CascadedSdkRoot)sdk\packages\RuntimeUI\Cascaded.RuntimeUI.dll') or !Exists('$(_CascadedSdkRoot)sdk\packages\RuntimeUI\CascadedRuntimeUiNative.dll'))"
            Text="Missing SDK package binary under $(_CascadedSdkRoot)sdk\packages\RuntimeUI\" />
+    <Error Code="CASCADED004"
+           Condition="'$(_CascadedUseAnimation)' == 'true' and !Exists('$(_CascadedSdkRoot)sdk\packages\Animation\Cascaded.Animation.dll')"
+           Text="Missing SDK package binary: $(_CascadedSdkRoot)sdk\packages\Animation\Cascaded.Animation.dll" />
   </Target>
 </Project>
