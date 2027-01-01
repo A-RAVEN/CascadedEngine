@@ -1,5 +1,6 @@
 #pragma once
 #include <cmath>
+#include <cstdlib>
 #include <imgui.h>
 #include <IMGUIContext/IImGui.h>
 
@@ -241,6 +242,168 @@ namespace imgui_display
 			ImGui::SliderScalar("##slider", ImGuiDataType_S64, &v, &lo, &hi, nullptr, ImGuiSliderFlags_NoInput);
 			ImGui::PopID();
 			return static_cast<int32_t>(v);
+		}
+
+		void SetNextWindowInitialSize(float width, float height) override
+		{
+			if (width > 0.0f && height > 0.0f)
+				ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_FirstUseEver);
+		}
+
+		void ProgressBar(float fraction, castl::string const& overlay) override
+		{
+			float clamped = fraction < 0.0f ? 0.0f : (fraction > 1.0f ? 1.0f : fraction);
+			ImGui::ProgressBar(clamped, ImVec2(-1.0f, 0.0f), overlay.empty() ? nullptr : overlay.c_str());
+		}
+
+		bool BeginTable(castl::string const& id, int32_t columns) override
+		{
+			if (columns <= 0) return false;
+			ImGuiTableFlags flags = ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_BordersOuterH |
+				ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp;
+			return ImGui::BeginTable(id.c_str(), columns, flags);
+		}
+
+		void TableNextRow() override { ImGui::TableNextRow(); }
+		bool TableNextColumn() override { return ImGui::TableNextColumn(); }
+		void EndTable() override { ImGui::EndTable(); }
+
+		int32_t StackedBarChart(
+			castl::string const& id,
+			float height,
+			float maxValue,
+			float refLineA,
+			float refLineB,
+			int32_t selectedIndex,
+			castl::string const& seriesData) override
+		{
+			float const h = height > 24.0f ? height : 140.0f;
+			float const availW = ImGui::GetContentRegionAvail().x;
+			float const w = availW > 40.0f ? availW : 40.0f;
+
+			ImVec2 const p0 = ImGui::GetCursorScreenPos();
+			ImVec2 const p1(p0.x + w, p0.y + h);
+
+			ImGui::InvisibleButton(id.c_str(), ImVec2(w, h));
+			bool const hovered = ImGui::IsItemHovered();
+			bool const clicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
+
+			ImDrawList* dl = ImGui::GetWindowDrawList();
+			dl->AddRectFilled(p0, p1, IM_COL32(20, 23, 29, 255), 4.0f);
+			dl->AddRect(p0, p1, IM_COL32(62, 70, 86, 255), 4.0f);
+
+			// Parse compact semicolon-delimited bars, each with up to 4 comma-delimited floats.
+			struct Bar { float s[4]{}; float total = 0.0f; };
+			constexpr int kMaxBars = 320;
+			Bar bars[kMaxBars];
+			int barCount = 0;
+			float peak = maxValue > 1.0f ? maxValue : 1.0f;
+
+			char const* ptr = seriesData.c_str();
+			char const* end = ptr + seriesData.size();
+			while (ptr < end && barCount < kMaxBars)
+			{
+				Bar b{};
+				int si = 0;
+				while (ptr < end && *ptr != ';')
+				{
+					char* next = nullptr;
+					float v = std::strtof(ptr, &next);
+					if (next == ptr)
+					{
+						while (ptr < end && *ptr != ',' && *ptr != ';') ++ptr;
+					}
+					else
+					{
+						if (si < 4 && v > 0.0f && std::isfinite(v))
+						{
+							b.s[si] = v;
+							b.total += v;
+						}
+						ptr = next;
+					}
+					++si;
+					if (ptr < end && *ptr == ',') ++ptr;
+				}
+				if (ptr < end && *ptr == ';') ++ptr;
+				if (b.total > peak) peak = b.total;
+				bars[barCount++] = b;
+			}
+
+			float const padX = 4.0f;
+			float const padTop = 6.0f;
+			float const padBot = 4.0f;
+			float const plotW = (w - padX * 2.0f) > 1.0f ? (w - padX * 2.0f) : 1.0f;
+			float const plotH = (h - padTop - padBot) > 1.0f ? (h - padTop - padBot) : 1.0f;
+			float const yBottom = p1.y - padBot;
+
+			static ImU32 const kSeriesColors[4] = {
+				IM_COL32(77, 163, 255, 235),  // Series 0: Blue (Script)
+				IM_COL32(76, 217, 123, 235),  // Series 1: Green (GPUExecute)
+				IM_COL32(184, 124, 255, 235), // Series 2: Purple (ImGui)
+				IM_COL32(148, 163, 184, 220), // Series 3: Slate (Window/Other)
+			};
+
+			int32_t hoveredIdx = -1;
+			int32_t clickedIdx = -1;
+			if (barCount > 0)
+			{
+				float const stepX = plotW / static_cast<float>(barCount);
+				float const barGap = stepX > 3.0f ? 1.0f : 0.0f;
+				if (hovered)
+				{
+					float relX = ImGui::GetIO().MousePos.x - (p0.x + padX);
+					int idx = static_cast<int>(relX / stepX);
+					if (idx >= 0 && idx < barCount)
+					{
+						hoveredIdx = idx;
+						if (clicked) clickedIdx = idx;
+					}
+				}
+
+				for (int i = 0; i < barCount; ++i)
+				{
+					float const x0 = p0.x + padX + static_cast<float>(i) * stepX;
+					float const x1 = (x0 + stepX - barGap) > (x0 + 1.0f) ? (x0 + stepX - barGap) : (x0 + 1.0f);
+					float curY = yBottom;
+					for (int k = 0; k < 4; ++k)
+					{
+						float v = bars[i].s[k];
+						if (v <= 0.0f) continue;
+						float segH = (v / peak) * plotH;
+						float topY = curY - segH;
+						if (topY < p0.y + padTop) topY = p0.y + padTop;
+						dl->AddRectFilled(ImVec2(x0, topY), ImVec2(x1, curY), kSeriesColors[k]);
+						curY = topY;
+					}
+					if (i == selectedIndex)
+					{
+						dl->AddRectFilled(ImVec2(x0, p0.y + padTop), ImVec2(x1, yBottom), IM_COL32(255, 215, 64, 55));
+						dl->AddRect(ImVec2(x0, p0.y + padTop), ImVec2(x1, yBottom), IM_COL32(255, 215, 64, 240), 0.0f, 0, 1.5f);
+					}
+					else if (i == hoveredIdx)
+					{
+						dl->AddRectFilled(ImVec2(x0, p0.y + padTop), ImVec2(x1, yBottom), IM_COL32(255, 255, 255, 36));
+					}
+				}
+			}
+
+			auto drawRefLine = [&](float val, ImU32 col, char const* tag) {
+				if (val <= 0.0f || val > peak) return;
+				float const y = yBottom - (val / peak) * plotH;
+				dl->AddLine(ImVec2(p0.x + padX, y), ImVec2(p1.x - padX, y), col, 1.0f);
+				dl->AddText(ImVec2(p0.x + padX + 4.0f, y - 13.0f), col, tag);
+			};
+			drawRefLine(refLineA, IM_COL32(120, 220, 150, 175), "16.67ms (60fps)");
+			drawRefLine(refLineB, IM_COL32(255, 130, 100, 175), "33.33ms (30fps)");
+
+			if (hoveredIdx >= 0 && hoveredIdx < barCount)
+			{
+				Bar const& hb = bars[hoveredIdx];
+				ImGui::SetTooltip("#%d  %.2f ms (S:%.2f G:%.2f UI:%.2f O:%.2f)",
+					hoveredIdx, hb.total, hb.s[0], hb.s[1], hb.s[2], hb.s[3]);
+			}
+			return clickedIdx;
 		}
 
 	private:

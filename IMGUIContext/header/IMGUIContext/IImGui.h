@@ -163,5 +163,23 @@ namespace imgui_display
 		virtual void Indent(float width) = 0;
 		virtual void Unindent(float width) = 0;
 		virtual uint32_t KeyModifiers() = 0;
+
+		// Generic layout, progress, table, and stacked bar chart primitives (zero domain coupling).
+		virtual void SetNextWindowInitialSize(float width, float height) = 0;
+		virtual void ProgressBar(float fraction, castl::string const& overlay) = 0;
+		virtual bool BeginTable(castl::string const& id, int32_t columns) = 0;
+		virtual void TableNextRow() = 0;
+		virtual bool TableNextColumn() = 0;
+		virtual void EndTable() = 0;
+		// Renders a multi-series stacked bar chart (up to 4 series per bar, semicolon-delimited bars,
+		// comma-delimited floats) with two reference lines. Returns clicked bar index [0..N-1] or -1.
+		virtual int32_t StackedBarChart(
+			castl::string const& id,
+			float height,
+			float maxValue,
+			float refLineA,
+			float refLineB,
+			int32_t selectedIndex,
+			castl::string const& seriesData) = 0;
 	};
 }

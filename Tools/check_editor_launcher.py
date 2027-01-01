@@ -1710,6 +1710,66 @@ def run_interactive_backend(
         time.sleep(0.15)
         print(f"[interactive:{backend}] 7c_unity_asset_browser_authoring_and_panel=PASS (contextMenuDiff={menu_diff:.2f})")
 
+        # 7d. P6 Engine Stats Monitor: open via real SendInput menu click, verify live chart + click-to-freeze + screenshots
+        require(try_bring_foreground(main_hwnd, timeout_s=2.0), f"Lost foreground before P6 monitor stage ({backend})")
+        _, sh_pre_mon = query_editor(ws)
+        win_menu_rect = parse_rect(str(sh_pre_mon.get("menu_window_rect", "-")))
+        require(win_menu_rect is not None, f"Missing menu_window_rect before P6 monitor stage ({backend})")
+        wx, wy = client_to_screen(main_hwnd, win_menu_rect[0] + win_menu_rect[2] * 0.5, win_menu_rect[1] + win_menu_rect[3] * 0.5)
+        send_mouse_click(wx, wy, "left", hold_s=0.05)
+        mon_item_rect = None
+        mon_menu_deadline = time.monotonic() + 3.0
+        while time.monotonic() < mon_menu_deadline:
+            _, sh_menu = query_editor(ws)
+            mon_item_rect = parse_rect(str(sh_menu.get("menu_window_monitor_rect", "-")))
+            if mon_item_rect is not None:
+                break
+            time.sleep(0.08)
+        require(mon_item_rect is not None, f"Window -> 性能监视器 menu item rect not visible ({backend})")
+        mx, my = client_to_screen(main_hwnd, mon_item_rect[0] + mon_item_rect[2] * 0.5, mon_item_rect[1] + mon_item_rect[3] * 0.5)
+        send_mouse_click(mx, my, "left", hold_s=0.05)
+
+        mon_chart_rect = None
+        sh_mon = {}
+        mon_open_deadline = time.monotonic() + 5.0
+        while time.monotonic() < mon_open_deadline:
+            _, sh_mon = query_editor(ws)
+            mon_chart_rect = parse_rect(str(sh_mon.get("monitor_chart_rect", "-")))
+            if int(sh_mon.get("monitor_open", 0)) == 1 and int(sh_mon.get("monitor_samples", 0)) >= 5 and mon_chart_rect is not None:
+                break
+            time.sleep(0.10)
+        require(
+            int(sh_mon.get("monitor_open", 0)) == 1 and int(sh_mon.get("monitor_samples", 0)) >= 5 and mon_chart_rect is not None,
+            f"P6 Engine Stats Monitor did not open/sample cleanly ({backend}): shell={sh_mon}",
+        )
+        require(mon_chart_rect[2] >= 200 and mon_chart_rect[3] >= 100,
+                f"P6 monitor chart rect too small ({backend}): {mon_chart_rect}")
+        time.sleep(0.25)
+        mon_live_img = capture_editor_screenshot(ws, shots_dir / "12_engine_stats_monitor_live.png")
+        chart_stats = analyze_crop(*mon_live_img, mon_chart_rect)
+        require(chart_stats["white_ratio"] < 0.85, f"P6 monitor chart looks blank/white ({backend}): {chart_stats}")
+
+        # Real SendInput click inside the stacked bar chart -> must freeze/pause on clicked frame!
+        cx, cy = client_to_screen(main_hwnd, mon_chart_rect[0] + mon_chart_rect[2] * 0.35, mon_chart_rect[1] + mon_chart_rect[3] * 0.55)
+        send_mouse_click(cx, cy, "left", hold_s=0.05)
+        paused_ok = False
+        pause_deadline = time.monotonic() + 3.0
+        sh_paused = {}
+        while time.monotonic() < pause_deadline:
+            _, sh_paused = query_editor(ws)
+            if int(sh_paused.get("monitor_paused", 0)) == 1:
+                paused_ok = True
+                break
+            time.sleep(0.08)
+        require(paused_ok, f"Clicking P6 stacked bar chart did not freeze/pause frame ({backend}): shell={sh_paused}")
+        time.sleep(0.15)
+        _ = capture_editor_screenshot(ws, shots_dir / "13_engine_stats_monitor_paused.png")
+        print(
+            f"[interactive:{backend}] 7d_engine_stats_monitor=PASS "
+            f"(samples={sh_paused.get('monitor_samples')}, selected={sh_paused.get('monitor_selected')}, "
+            f"chartRect={mon_chart_rect})"
+        )
+
         # 8. Clean close main window -> verify exit code 0, zero scene mutation, zero lingering
         ws.close()
         ws = None

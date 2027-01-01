@@ -193,13 +193,35 @@ def test_live_editor_and_multi_instance(bin_dir: Path, build_dir: Path, env: dic
         require(r_open.returncode == 0 and json.loads(r_open.stdout)["result"]["open"] is True,
                 f"ui.panel.open failed: {r_open.stdout}")
 
-        # Query native profiler.status and managed scene.info
+        # Query native profiler.status, managed scene.info, and P6 monitor.* commands (stripped env -> gpuMemoryStatus="disabled")
         r_prof = run_cli(["call", "profiler.status", "--pid", str(editor_proc.pid), "--json"], env)
         require(r_prof.returncode == 0 and "state" in json.loads(r_prof.stdout)["result"],
                 f"profiler.status failed: {r_prof.stdout}")
         r_scene = run_cli(["call", "scene.info", "--pid", str(editor_proc.pid), "--json"], env)
         require(r_scene.returncode == 0 and json.loads(r_scene.stdout)["result"]["hasScene"] is True,
                 f"scene.info failed: {r_scene.stdout}")
+
+        r_mon_open = run_cli(["call", "monitor.open", "--pid", str(editor_proc.pid), "--json"], env)
+        require(r_mon_open.returncode == 0 and json.loads(r_mon_open.stdout)["result"]["open"] is True,
+                f"monitor.open failed: {r_mon_open.stdout}")
+        mon_snap = None
+        for _ in range(25):
+            r_snap = run_cli(["call", "monitor.snapshot", "--pid", str(editor_proc.pid), "--json"], env)
+            if r_snap.returncode == 0:
+                mon_snap = json.loads(r_snap.stdout)["result"]
+                if int(mon_snap.get("sampleCount", 0)) >= 2:
+                    break
+            time.sleep(0.15)
+        require(mon_snap is not None and int(mon_snap.get("sampleCount", 0)) >= 2,
+                f"monitor.snapshot did not accumulate frames: {mon_snap}")
+        require(mon_snap.get("gpuMemoryStatus") == "disabled",
+                f"Stripped env must report gpuMemoryStatus=='disabled', got: {mon_snap}")
+        r_mon_pause = run_cli(["call", "monitor.pause", "--pid", str(editor_proc.pid), "--json"], env)
+        require(r_mon_pause.returncode == 0 and json.loads(r_mon_pause.stdout)["result"]["paused"] is True,
+                f"monitor.pause failed: {r_mon_pause.stdout}")
+        r_mon_close = run_cli(["call", "monitor.close", "--pid", str(editor_proc.pid), "--json"], env)
+        require(r_mon_close.returncode == 0 and json.loads(r_mon_close.stdout)["result"]["open"] is False,
+                f"monitor.close failed: {r_mon_close.stdout}")
 
         # Start a second instance: CascadedPlayer with --enable-command-bus for multi-instance discovery
         player_proc = subprocess.Popen(
@@ -396,6 +418,25 @@ public sealed class GameEntry : IGameScript
 """
     game_cs.write_text(v1_source, encoding="utf-8")
 
+    # Attach demo.spinner (defined in v2 hot-reload) to Main.scene BEFORE editor opens it;
+    # v5 lossless script preservation keeps the attachment until v2 activates it for P6 Play attribution.
+    main_scene = proj_dir / "CAAssets" / "Scenes" / "Main.scene"
+    if main_scene.is_file():
+        sc = json.loads(main_scene.read_text(encoding="utf-8"))
+        sc["formatVersion"] = 5
+        ents = sc.get("scene", {}).get("entities", [])
+        if not ents:
+            ents.append({
+                "id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+                "name": "SpinnerEntity",
+                "transform": {"position": [0, 0, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1]},
+                "components": [],
+                "meshRenderer": None,
+            })
+            sc.setdefault("scene", {})["entities"] = ents
+        ents[0]["scripts"] = [{"id": "demo.spinner", "enabled": True, "fields": {}}]
+        main_scene.write_text(json.dumps(sc, indent=2), encoding="utf-8")
+
     # Build initial GameScripts.dll using staged SDK
     build_res = subprocess.run(
         [sys.executable, "-B", str(sdk_dir / "tools" / "cascaded_project.py"),
@@ -458,10 +499,22 @@ public sealed class GameEntry : IGameScript
                 f"cvar.set game.speed failed: {r_cv_set.stdout}")
 
         # Trigger live hot reload to v2 (keeps game.inc, removes game.only_v1, adds game.only_v2)
-        v2_source = """using System.Text.Json;
+        v2_source = """using System.Diagnostics;
+using System.Text.Json;
 using Scripting.Managed;
+using Scripting.Managed.Scene;
 
 namespace CmdGameProj;
+
+[EntityScript("demo.spinner")]
+public sealed class SpinnerBehavior : EntityBehavior
+{
+    public override void OnUpdate(GameUpdateContext update)
+    {
+        long target = Stopwatch.GetTimestamp() + (long)(Stopwatch.Frequency * 0.0005);
+        while (Stopwatch.GetTimestamp() < target) { }
+    }
+}
 
 public sealed class GameEntry : IGameScript
 {
@@ -516,7 +569,28 @@ public sealed class GameEntry : IGameScript
         r_cv2 = run_cli(["call", "cvar.get", "--arg", "name=game.speed", "--pid", str(editor_proc.pid), "--json"], test_env)
         require(r_cv2.returncode == 0 and abs(float(json.loads(r_cv2.stdout)["result"]["value"]) - 2.5) < 1e-6,
                 f"Expected v2 CVar default 2.5 after reload, got: {r_cv2.stdout}")
-        print("[PASS] 5/5 Managed GameScript single-exec, CVar register/read/write & hot-reload isolation passed")
+
+        # P6 live Play-mode EntityBehavior attribution verification via monitor.open + scene.play + monitor.snapshot
+        r_mopen = run_cli(["call", "monitor.open", "--pid", str(editor_proc.pid), "--json"], test_env)
+        require(r_mopen.returncode == 0, f"monitor.open failed: {r_mopen.stdout}")
+        r_play = run_cli(["call", "scene.play", "--pid", str(editor_proc.pid), "--json"], test_env)
+        require(r_play.returncode == 0, f"scene.play failed: {r_play.stdout}")
+        beh_found = None
+        beh_deadline = time.monotonic() + 15.0
+        while time.monotonic() < beh_deadline:
+            r_snap = run_cli(["call", "monitor.snapshot", "--pid", str(editor_proc.pid), "--json"], test_env)
+            if r_snap.returncode == 0:
+                beh_list = json.loads(r_snap.stdout)["result"].get("behaviors", [])
+                for b in beh_list:
+                    if b.get("scriptId") == "demo.spinner" and float(b.get("durationMs", 0.0)) > 0.0:
+                        beh_found = b
+                        break
+                if beh_found is not None:
+                    break
+            time.sleep(0.2)
+        _ = run_cli(["call", "scene.stop", "--pid", str(editor_proc.pid), "--json"], test_env)
+        require(beh_found is not None, "P6 live Play-mode monitor.snapshot did not capture demo.spinner EntityBehavior timing")
+        print(f"[PASS] 5/5 Managed GameScript single-exec, CVar, hot-reload & live Play EntityBehavior attribution passed ({beh_found['scriptId']} {beh_found['durationMs']:.3f}ms)")
     finally:
         if editor_proc.poll() is None:
             editor_proc.terminate()
@@ -525,6 +599,59 @@ public sealed class GameEntry : IGameScript
             except subprocess.TimeoutExpired:
                 editor_proc.kill()
         game_ed_log.close()
+
+
+def test_p6_gpu_memory_stats_enabled(bin_dir: Path, env: dict[str, str], tmp_root: Path) -> None:
+    """Verify P6 EngineStatsMonitor reports real non-zero VRAM readouts when CASCADED_GPU_MEMORY_STATS=1."""
+    mem_inst_dir = tmp_root / "p6_gpumem_instances"
+    mem_inst_dir.mkdir(parents=True, exist_ok=True)
+    test_env = dict(env)
+    test_env["CASCADED_INSTANCE_DIR"] = str(mem_inst_dir)
+    child_env = {k: v for k, v in env.items() if not k.upper().startswith("CASCADED_")}
+    child_env["CASCADED_INSTANCE_DIR"] = str(mem_inst_dir)
+    child_env["CASCADED_GPU_MEMORY_STATS"] = "1"
+
+    logf = open(tmp_root / "p6_gpumem_editor.log", "w", encoding="utf-8")
+    proc = subprocess.Popen(
+        [
+            str(bin_dir / "CascadedEditor.exe"),
+            "--project", str(REPO_ROOT / "Samples" / "PhysicsSandbox3D"),
+            "--backend", "vulkan",
+            "--headless", "500000",
+            "--exec", "monitor.open",
+        ],
+        cwd=str(REPO_ROOT),
+        env=child_env,
+        stdout=logf,
+        stderr=subprocess.STDOUT,
+    )
+    try:
+        wait_for_instance(test_env, role="editor", pid=proc.pid, timeout_s=30.0)
+        snap = None
+        deadline = time.monotonic() + 20.0
+        while time.monotonic() < deadline:
+            r = run_cli(["call", "monitor.snapshot", "--pid", str(proc.pid), "--json"], test_env)
+            if r.returncode == 0:
+                snap = json.loads(r.stdout)["result"]
+                if snap.get("open") is True and snap.get("gpuMemoryStatus") == "ok":
+                    mem = snap.get("gpuMemory", {})
+                    if int(mem.get("allocatedBytes", 0)) > 0 or int(mem.get("usageBytes", 0)) > 0:
+                        break
+            time.sleep(0.25)
+        require(snap is not None and snap.get("gpuMemoryStatus") == "ok",
+                f"Expected gpuMemoryStatus=='ok' with CASCADED_GPU_MEMORY_STATS=1, got: {snap}")
+        mem = snap.get("gpuMemory", {})
+        require(int(mem.get("allocatedBytes", 0)) > 0 or int(mem.get("usageBytes", 0)) > 0,
+                f"Expected non-zero VRAM bytes with CASCADED_GPU_MEMORY_STATS=1, got: {mem}")
+        print(f"[PASS] 6/6 P6 monitor.snapshot with CASCADED_GPU_MEMORY_STATS=1 returned real VRAM ({mem.get('allocatedBytes')} alloc / {mem.get('usageBytes')} usage)")
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=8.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        logf.close()
 
 
 def main() -> int:
@@ -548,6 +675,7 @@ def main() -> int:
         test_live_editor_and_multi_instance(bin_dir, build_dir, env, tmp_root)
         test_release_vs_development_player_export(build_dir, env, tmp_root)
         test_managed_game_script_cvar_and_hot_reload(build_dir, env, tmp_root)
+        test_p6_gpu_memory_stats_enabled(bin_dir, env, tmp_root)
 
     print("ALL CLI-01 CHECKS PASSED.")
     return 0

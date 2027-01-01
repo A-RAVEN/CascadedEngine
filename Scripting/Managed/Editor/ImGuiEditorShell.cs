@@ -287,6 +287,8 @@ namespace Scripting.Managed.Editor
         private static bool s_confirmProjectManager;
         private static ItemRect? s_menuWindowConsoleRect;
         private static ItemRect? s_menuWindowResetRect;
+        private static ItemRect? s_menuWindowMonitorRect;
+        private static readonly EngineStatsMonitor s_statsMonitor = new();
         private static ItemRect? s_toolbarPlayRect;
         private static ItemRect? s_toolbarPauseRect;
         private static ItemRect? s_toolbarStepRect;
@@ -601,6 +603,13 @@ namespace Scripting.Managed.Editor
                 ["menu_project_manager_rect"] = s_menuProjectManagerRect is { } mpm ? ItemRectText(mpm) : "-",
                 ["menu_window_console_rect"] = s_menuWindowConsoleRect is { } mwc ? ItemRectText(mwc) : "-",
                 ["menu_window_reset_rect"] = s_menuWindowResetRect is { } mwrst ? ItemRectText(mwrst) : "-",
+                ["menu_window_monitor_rect"] = s_menuWindowMonitorRect is { } mwm ? ItemRectText(mwm) : "-",
+                ["monitor_open"] = s_statsMonitor.IsOpen ? 1 : 0,
+                ["monitor_paused"] = s_statsMonitor.IsPaused ? 1 : 0,
+                ["monitor_samples"] = s_statsMonitor.SampleCount,
+                ["monitor_selected"] = s_statsMonitor.SelectedIndex,
+                ["monitor_chart_rect"] = s_statsMonitor.LastChartRect is { } mcr2 ? ItemRectText(mcr2) : "-",
+                ["monitor_first_behavior_rect"] = s_statsMonitor.LastFirstBehaviorRowRect is { } mfbr ? ItemRectText(mfbr) : "-",
                 ["confirm_save_rect"] = confirmSaveRect,
                 ["confirm_discard_rect"] = confirmDiscardRect,
                 ["confirm_cancel_rect"] = confirmCancelRect,
@@ -801,6 +810,7 @@ namespace Scripting.Managed.Editor
             s_profilerSelfTestStarted = false;
             s_profilerSelfTestStopped = false;
             s_profilerWindowOpen = false;
+            s_statsMonitor.Shutdown();
             s_commandPaletteOpen = false;
             s_commandPaletteFilter = string.Empty;
             s_commandPaletteSelected = string.Empty;
@@ -1298,6 +1308,7 @@ namespace Scripting.Managed.Editor
             s_menuProjectManagerRect = null;
             s_menuWindowConsoleRect = null;
             s_menuWindowResetRect = null;
+            s_menuWindowMonitorRect = null;
             bool fileMenuOpenThisFrame = false;
             if (!s_imgui.BeginMainMenuBar()) return;
             bool fileMenu = s_imgui.BeginMenu("文件", true);
@@ -1476,7 +1487,13 @@ namespace Scripting.Managed.Editor
                         s_imgui.FocusWindow("命令面板##CommandPalette");
                     }
                 }
-                if (s_imgui.MenuItem("性能采集...", s_profilerWindowOpen, true))
+                bool clickMonitor = s_imgui.MenuItem("性能监视器", s_statsMonitor.IsOpen, true);
+                s_menuWindowMonitorRect = s_imgui.LastItemRect();
+                if (clickMonitor)
+                {
+                    s_statsMonitor.SetOpen(!s_statsMonitor.IsOpen);
+                }
+                if (false && s_profilerWindowOpen)
                 {
                     s_profilerWindowOpen = !s_profilerWindowOpen;
                 }
@@ -1830,95 +1847,21 @@ namespace Scripting.Managed.Editor
             }
         }
 
+        private static void SelectEntityFromMonitor(string entityId)
+        {
+            if (string.IsNullOrWhiteSpace(entityId)) return;
+            lock (Document)
+            {
+                Document.SetSingleSelection(entityId);
+            }
+            AssetsPanel.Deselect();
+            s_showInspector = true;
+            s_imgui?.FocusWindow(InspectorWindow);
+        }
+
         private static void DrawProfilerWindowIfNeeded()
         {
-            if (!s_profilerWindowOpen || s_imgui == null) return;
-            if (!s_imgui.Begin("性能采集##ProfilerPanel", PublishDialogFlags))
-            {
-                s_imgui.End();
-                s_profilerWindowOpen = false;
-                return;
-            }
-            var ctrl = EnsureProfilerControl();
-            bool available = ctrl != null && ctrl.IsAvailable();
-            if (!available)
-            {
-                s_imgui.TextWrapped("未安装 Profiler_Builtin 模块");
-                s_imgui.BeginDisabled(true);
-                s_imgui.Button("开始录制##ProfStartDisabled");
-                s_imgui.SameLine();
-                s_imgui.Button("停止并生成报告##ProfStopDisabled");
-                s_imgui.EndDisabled();
-            }
-            else
-            {
-                string statusText = ctrl.StatusJson();
-                string state = "idle";
-                string capfPath = string.Empty;
-                string htmlPath = string.Empty;
-                string lastErr = string.Empty;
-                long zones = 0, drops = 0, usedBytes = 0, maxBytes = 0;
-                try
-                {
-                    using var doc = System.Text.Json.JsonDocument.Parse(statusText);
-                    var r = doc.RootElement;
-                    if (r.TryGetProperty("state", out var el) && el.ValueKind == System.Text.Json.JsonValueKind.String) state = el.GetString() ?? "idle";
-                    if (r.TryGetProperty("capfPath", out el) && el.ValueKind == System.Text.Json.JsonValueKind.String) capfPath = el.GetString() ?? string.Empty;
-                    if (r.TryGetProperty("htmlPath", out el) && el.ValueKind == System.Text.Json.JsonValueKind.String) htmlPath = el.GetString() ?? string.Empty;
-                    if (r.TryGetProperty("lastError", out el) && el.ValueKind == System.Text.Json.JsonValueKind.String) lastErr = el.GetString() ?? string.Empty;
-                    if (r.TryGetProperty("zoneCount", out el) && el.TryGetInt64(out long z)) zones = z;
-                    if (r.TryGetProperty("totalDrops", out el) && el.TryGetInt64(out long d)) drops = d;
-                    if (r.TryGetProperty("usedBytes", out el) && el.TryGetInt64(out long u)) usedBytes = u;
-                    if (r.TryGetProperty("maxBytes", out el) && el.TryGetInt64(out long m)) maxBytes = m;
-                }
-                catch (Exception) { }
-
-                bool recording = string.Equals(state, "recording", StringComparison.Ordinal);
-                bool draining = string.Equals(state, "draining", StringComparison.Ordinal);
-                s_imgui.Text($"状态: {state} | 区间: {zones} | 丢弃: {drops} | 缓冲: {usedBytes / 1024} / {maxBytes / 1024} KB");
-
-                s_imgui.BeginDisabled(recording || draining);
-                if (s_imgui.Button("开始录制##ProfStart"))
-                {
-                    if (!ctrl.StartCapture(string.Empty, 0))
-                        Host.LogFromEditor("[性能采集] 启动失败：" + ctrl.StatusJson());
-                }
-                s_imgui.EndDisabled();
-                s_imgui.SameLine();
-                s_imgui.BeginDisabled(!recording);
-                if (s_imgui.Button("停止并生成报告##ProfStop"))
-                {
-                    ctrl.StopCapture(3000);
-                }
-                s_imgui.EndDisabled();
-
-                if (!string.IsNullOrEmpty(capfPath))
-                    s_imgui.TextWrapped("采集文件: " + capfPath);
-                if (!string.IsNullOrEmpty(htmlPath))
-                {
-                    s_imgui.TextWrapped("报告文件: " + htmlPath);
-                    if (File.Exists(htmlPath) && s_imgui.Button("打开报告##ProfOpenHtml"))
-                    {
-                        try
-                        {
-                            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-                            {
-                                FileName = htmlPath,
-                                UseShellExecute = true,
-                            });
-                        }
-                        catch (Exception ex)
-                        {
-                            Host.LogFromEditor("[性能采集] 打开报告失败：" + ex.Message);
-                        }
-                    }
-                }
-                if (!string.IsNullOrEmpty(lastErr))
-                    s_imgui.TextWrapped("错误: " + lastErr);
-            }
-            s_imgui.SameLine();
-            if (s_imgui.Button("关闭##ProfClose")) s_profilerWindowOpen = false;
-            s_imgui.End();
+            s_statsMonitor.Draw(s_imgui, EnsureProfilerControl(), Document, SelectEntityFromMonitor);
         }
 
         private static bool TrySetPanelVisible(string rawName, bool visible, out string canonical)
@@ -1967,8 +1910,9 @@ namespace Scripting.Managed.Editor
                     }
                     return true;
                 case "profiler":
-                    s_profilerWindowOpen = visible;
-                    if (visible) s_imgui?.FocusWindow("性能采集##ProfilerPanel");
+                case "monitor":
+                    canonical = "monitor";
+                    s_statsMonitor.SetOpen(visible);
                     return true;
                 default:
                     return false;
@@ -1979,6 +1923,7 @@ namespace Scripting.Managed.Editor
         {
             const string owner = "editor.shell";
             EngineCommands.UnregisterOwner(owner);
+            s_statsMonitor.RegisterCommands(SelectEntityFromMonitor);
 
             EngineCommands.Register(
                 "ui.panel.list",
@@ -1994,7 +1939,7 @@ namespace Scripting.Managed.Editor
                         new { name = "assets", open = s_showAssetBrowser },
                         new { name = "console", open = s_showConsole },
                         new { name = "command_palette", open = s_commandPaletteOpen },
-                        new { name = "profiler", open = s_profilerWindowOpen },
+                        new { name = "monitor", open = s_statsMonitor.IsOpen },
                     },
                 }),
                 EngineCommandFlags.ReadOnly | EngineCommandFlags.EditorOnly,

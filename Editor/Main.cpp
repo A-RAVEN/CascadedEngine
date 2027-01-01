@@ -14,6 +14,7 @@
 #include <CAWindow/WindowSystem.h>
 #include <CRenderBackend.h>
 #include <GPUGraph.h>
+#include <GPUMemoryStatistics.h>
 #include <ShaderLibraryMount.h>
 #include <IMGUIContext/IMGUIContext.h>
 #include <IMGUIContext/IImGuiUI.h>
@@ -169,6 +170,109 @@ public:
 		return json;
 	}
 
+	castl::string TelemetryJson() const override
+	{
+		std::lock_guard<std::mutex> lock(m_telemetryMutex);
+		return castl::string(m_cachedTelemetryJson.data(), m_cachedTelemetryJson.size());
+	}
+
+	void RecordFrameTelemetry(
+		uint64_t frameIndex,
+		double windowPumpMs,
+		double mainPumpMs,
+		double scriptTickMs,
+		double imguiMs,
+		double gpuExecuteMs,
+		double totalMs,
+		graphics_backend::CRenderBackend* backend)
+	{
+		auto const now = std::chrono::steady_clock::now();
+		if (backend && (!m_hasGpuMemSample ||
+			std::chrono::duration_cast<std::chrono::milliseconds>(now - m_lastGpuMemSampleTime).count() >= 250))
+		{
+			m_hasGpuMemSample = true;
+			m_lastGpuMemSampleTime = now;
+			if (auto* provider = dynamic_cast<graphics_backend::gpu_memory::Provider*>(backend))
+			{
+				auto snap = provider->CaptureMemory(graphics_backend::gpu_memory::Mode::Summary, "editor_monitor");
+				if (snap.status == graphics_backend::gpu_memory::Status::Ready)
+				{
+					m_gpuMemStatus = "ok";
+					uint64_t allocBytes = 0, capBytes = 0, objCount = 0, transientBytes = 0;
+					uint64_t usageBytes = 0, budgetBytes = 0;
+					for (auto const& d : snap.domains)
+					{
+						allocBytes += d.allocated;
+						capBytes += d.capacity;
+					}
+					for (auto const& b : snap.budgets)
+					{
+						if (b.usage) usageBytes = std::max(usageBytes, *b.usage);
+						if (b.budget) budgetBytes = std::max(budgetBytes, *b.budget);
+					}
+					for (auto const& g : snap.groups)
+					{
+						objCount += g.objects;
+						if (allocBytes == 0) allocBytes += g.allocated;
+					}
+					for (auto const& c : snap.contexts)
+					{
+						transientBytes += c.temporaryBytes;
+					}
+					m_gpuAllocatedBytes = allocBytes;
+					m_gpuCapacityBytes = capBytes;
+					m_gpuUsageBytes = usageBytes;
+					m_gpuBudgetBytes = budgetBytes;
+					m_gpuTransientBytes = transientBytes;
+					m_gpuObjectCount = objCount;
+					m_gpuBufferPooling = snap.bufferPooling;
+					m_gpuPersistentPages = snap.persistentPages.size();
+				}
+				else if (snap.status == graphics_backend::gpu_memory::Status::Disabled)
+				{
+					m_gpuMemStatus = "disabled";
+				}
+				else
+				{
+					m_gpuMemStatus = "unsupported";
+				}
+			}
+			else
+			{
+				m_gpuMemStatus = "unsupported";
+			}
+		}
+
+		char buf[1024];
+		int n = std::snprintf(
+			buf, sizeof(buf),
+			"{\"frameIndex\":%llu,\"windowPumpMs\":%.4f,\"mainPumpMs\":%.4f,\"scriptTickMs\":%.4f,"
+			"\"imguiMs\":%.4f,\"gpuExecuteMs\":%.4f,\"totalMs\":%.4f,"
+			"\"gpuMemoryStatus\":\"%s\",\"gpuAllocatedBytes\":%llu,\"gpuCapacityBytes\":%llu,"
+			"\"gpuUsageBytes\":%llu,\"gpuBudgetBytes\":%llu,\"gpuTransientBytes\":%llu,"
+			"\"gpuObjectCount\":%llu,\"gpuBufferPooling\":%s,\"gpuPersistentPages\":%llu,"
+			"\"tracyCompiled\":%s}",
+			static_cast<unsigned long long>(frameIndex),
+			windowPumpMs, mainPumpMs, scriptTickMs, imguiMs, gpuExecuteMs, totalMs,
+			m_gpuMemStatus.c_str(),
+			static_cast<unsigned long long>(m_gpuAllocatedBytes),
+			static_cast<unsigned long long>(m_gpuCapacityBytes),
+			static_cast<unsigned long long>(m_gpuUsageBytes),
+			static_cast<unsigned long long>(m_gpuBudgetBytes),
+			static_cast<unsigned long long>(m_gpuTransientBytes),
+			static_cast<unsigned long long>(m_gpuObjectCount),
+			m_gpuBufferPooling ? "true" : "false",
+			static_cast<unsigned long long>(m_gpuPersistentPages),
+#ifdef CA_WITH_TRACY
+			"true"
+#else
+			"false"
+#endif
+		);
+		std::lock_guard<std::mutex> lock(m_telemetryMutex);
+		if (n > 0) m_cachedTelemetryJson.assign(buf, static_cast<size_t>(std::min<int>(n, static_cast<int>(sizeof(buf) - 1))));
+	}
+
 	void FlushPendingStopOutOfFrame()
 	{
 		std::string capfPath;
@@ -288,6 +392,19 @@ private:
 	std::string m_htmlPath;
 	std::string m_lastError;
 	bool m_pendingStop = false;
+	mutable std::mutex m_telemetryMutex;
+	std::string m_cachedTelemetryJson = "{\"frameIndex\":0,\"gpuMemoryStatus\":\"disabled\"}";
+	bool m_hasGpuMemSample = false;
+	std::chrono::steady_clock::time_point m_lastGpuMemSampleTime{};
+	std::string m_gpuMemStatus = "disabled";
+	uint64_t m_gpuAllocatedBytes = 0;
+	uint64_t m_gpuCapacityBytes = 0;
+	uint64_t m_gpuUsageBytes = 0;
+	uint64_t m_gpuBudgetBytes = 0;
+	uint64_t m_gpuTransientBytes = 0;
+	uint64_t m_gpuObjectCount = 0;
+	bool m_gpuBufferPooling = false;
+	uint64_t m_gpuPersistentPages = 0;
 	uint32_t m_pendingTimeoutMs = 3000u;
 	CAProfilerBuiltinStats m_lastStats{};
 	std::thread m_htmlWorker;
@@ -2113,6 +2230,15 @@ int main(int argc, char** argv)
 			profilerControl.FlushPendingStopOutOfFrame();
 
 			double const totalMs = toMs(t0, t5);
+			profilerControl.RecordFrameTelemetry(
+				static_cast<uint64_t>(renderedFrames),
+				toMs(t0, t1),
+				toMs(t1, t2),
+				toMs(t2, t3),
+				toMs(t3, t4),
+				toMs(t4, t5),
+				totalMs,
+				pBackend);
 			bool const modalResize = modalTracker.sawModalThisFrame || modalTracker.inModalLoop;
 			if (callbackBound && boundFrames > 10 && !modalResize)
 			{

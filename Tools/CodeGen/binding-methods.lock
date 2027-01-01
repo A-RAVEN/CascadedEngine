@@ -426,6 +426,8 @@ cs_script::IProfilerControl	forward	64	live	StatusJson	StatusJsonLen	cs_script::
 cs_script::IProfilerControl	forward	72	live	StatusJson	CopyStatusJson	cs_script::IProfilerControl::StatusJson() const -> std::basic_string<char>
 cs_script::IProfilerControl	forward	80	live	ResolveTargetHandle	ResolveTargetHandle	@ResolveTargetHandle
 cs_script::IProfilerControl	forward	88	live	ReleaseTargetHandle	ReleaseTargetHandle	@ReleaseTargetHandle
+cs_script::IProfilerControl	forward	96	live	TelemetryJson	TelemetryJsonLen	cs_script::IProfilerControl::TelemetryJson() const -> std::basic_string<char>
+cs_script::IProfilerControl	forward	104	live	TelemetryJson	CopyTelemetryJson	cs_script::IProfilerControl::TelemetryJson() const -> std::basic_string<char>
 cs_script::IResourceRegistry	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode
 cs_script::IResourceRegistry	forward	16	live	LastErrorText	LastErrorText	@LastErrorText
 cs_script::IResourceRegistry	forward	24	live	ResolveHandle	ResolveHandle	@ResolveHandle
@@ -597,6 +599,13 @@ imgui_display::IImGui	forward	384	live	AcceptDragDropTextTarget	AcceptDragDropTe
 imgui_display::IImGui	forward	392	live	Indent	Indent	imgui_display::IImGui::Indent(float) -> void
 imgui_display::IImGui	forward	400	live	Unindent	Unindent	imgui_display::IImGui::Unindent(float) -> void
 imgui_display::IImGui	forward	408	live	KeyModifiers	KeyModifiers	imgui_display::IImGui::KeyModifiers() -> unsigned int
+imgui_display::IImGui	forward	416	live	SetNextWindowInitialSize	SetNextWindowInitialSize	imgui_display::IImGui::SetNextWindowInitialSize(float,float) -> void
+imgui_display::IImGui	forward	424	live	ProgressBar	ProgressBar	imgui_display::IImGui::ProgressBar(float,const std::basic_string<char> &) -> void
+imgui_display::IImGui	forward	432	live	BeginTable	BeginTable	imgui_display::IImGui::BeginTable(const std::basic_string<char> &,int) -> bool
+imgui_display::IImGui	forward	440	live	TableNextRow	TableNextRow	imgui_display::IImGui::TableNextRow() -> void
+imgui_display::IImGui	forward	448	live	TableNextColumn	TableNextColumn	imgui_display::IImGui::TableNextColumn() -> bool
+imgui_display::IImGui	forward	456	live	EndTable	EndTable	imgui_display::IImGui::EndTable() -> void
+imgui_display::IImGui	forward	464	live	StackedBarChart	StackedBarChart	imgui_display::IImGui::StackedBarChart(const std::basic_string<char> &,float,float,float,float,int,const std::basic_string<char> &) -> int
 imgui_display::IImGuiUI	reverse	0	live	OnFrame	OnFrame	imgui_display::IImGuiUI::OnFrame() -> void
 imgui_display::IImGuiUI	reverse	8	live	TakeLastError	TakeLastError	@TakeLastError
 ns1::Device	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode

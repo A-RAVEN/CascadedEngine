@@ -1508,6 +1508,7 @@ namespace imgui_display
 					"串元分剪匀叠四地均坐奇差得截提欧求生矩精规轴逆量阵降"
 					"准发受向增备宽尔尚屏属度护报指摘既条析盘穿终裁要超高"
 					"Δ使偏像坏好批损操支直该速镜果浮排集诊核心仅允泛宽块序现许性采装制告丢区缓冲检绑令执"
+					"万上主久争优公剖即卸右响境如客宿峰左帧影循微快总户拆柱栈样比池泵活流测深灰照百监瞬算紫统绿耗落蓝计跃踪轨载连迹追逐遥遵锁键阶雅零需"
 					"·—…（）【】《》：；，。？！、⚠";
 				ImFontGlyphRangesBuilder glyphBuilder;
 				glyphBuilder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());

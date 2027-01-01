@@ -18,5 +18,7 @@ namespace cs_script
 		virtual bool StartCapture(castl::string const& outputPath, uint64_t maxBytes) = 0;
 		virtual bool StopCapture(uint32_t timeoutMs) = 0;
 		virtual castl::string StatusJson() const = 0;
+		// Pure read-only cached host frame timing + throttled gpu_memory::Provider telemetry snapshot JSON (P6).
+		virtual castl::string TelemetryJson() const = 0;
 	};
 }

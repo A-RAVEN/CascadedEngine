@@ -20,13 +20,13 @@
 | `resource_management::ResourceImporter` | 4 | `GeneralResources/header/CAResource/ResourceImporter.h` |
 | `resource_management::ResourceImporterProductions` | 3 | `GeneralResources/header/CAResource/ResourceImporter.h` |
 | `cs_script::IResourceRegistry` | 13 | `Interface/ScriptHost/header/ScriptHost/IResourceRegistry.h` |
-| `imgui_display::IImGui` | 44 | `IMGUIContext/header/IMGUIContext/IImGui.h` |
+| `imgui_display::IImGui` | 51 | `IMGUIContext/header/IMGUIContext/IImGui.h` |
 | `imgui_display::IImGuiUI` | 1 | `IMGUIContext/header/IMGUIContext/IImGuiUI.h` |
 | `cef_webview::ICefPanel` | 30 | `CefWebView/header/CefWebView/ICefPanel.h` |
 | `cef_webview::ICefPanelCallback` | 3 | `CefWebView/header/CefWebView/ICefPanel.h` |
-| `cs_script::IProfilerControl` | 4 | `Interface/ScriptHost/header/ScriptHost/IProfilerControl.h` |
+| `cs_script::IProfilerControl` | 5 | `Interface/ScriptHost/header/ScriptHost/IProfilerControl.h` |
 | `cs_script::ICommandBus` | 10 | `Interface/ScriptHost/header/ScriptHost/ICommandBus.h` |
-| **合计** | **230** | |
+| **合计** | **238** | |
 
 **谁实现（csharp-reverse-interface-binding 2.3）**：绑定面第一次出现"实现方在托管侧"的接口。主表 105 行**逐行加一列会让既有行的固定列号（`可绑性` / `理由或建议`）全部移位**，判据（`check_bindable_audit.py` 按固定下标读这两列）与人工核对都会更容易读错；所以"谁实现"按接口单列一张表，行级结论仍在主表。**这一列就是本批要求的"谁实现"列**，每个接口恰好一行。
 
@@ -232,6 +232,13 @@
 | `imgui_display::IImGui::Indent` | `float` → `void` | `float` → `void` | 无 | 无 | 可绑 | 转发 `ImGui::Indent(width)`（非正或非有限宽度安全忽略，避免 Dear ImGui 零宽默认缩进错配） | 不失败 |
 | `imgui_display::IImGui::Unindent` | `float` → `void` | `float` → `void` | 无 | 无 | 可绑 | 转发 `ImGui::Unindent(width)`（非正或非有限宽度安全忽略） | 不失败 |
 | `imgui_display::IImGui::KeyModifiers` | 无参 → `uint32_t` | 无参 → `uint32` | 无 | 无 | 可绑 | 返回当前 Dear ImGui 修饰键位掩码（`Ctrl=1`、`Shift=2`、`Alt=4`），纯 IO 状态转发、零编辑器业务耦合 | 不失败 |
+| `imgui_display::IImGui::SetNextWindowInitialSize` | `float, float` → `void` | `float, float` → `void` | 无 | 无 | 可绑 | 转发 `ImGui::SetNextWindowSize(..., ImGuiCond_FirstUseEver)`，通用窗口初始尺寸原语 | 不失败 |
+| `imgui_display::IImGui::ProgressBar` | `float` + `castl::string const&` → `void` | `float` + UTF-8 → `void` | 一次 | 调用方 | 可绑 | 转发 `ImGui::ProgressBar`，通用进度条原语 | 不失败 |
+| `imgui_display::IImGui::BeginTable` | `castl::string const&` + `int32_t` → `bool` | UTF-8 + `int32` → `int32` | 一次 | 调用方 | 可绑 | 转发 `ImGui::BeginTable`，通用多列表格原语 | 不失败 |
+| `imgui_display::IImGui::TableNextRow` | 无参 → `void` | 无参 → `void` | 无 | 无 | 可绑 | 转发 `ImGui::TableNextRow`，通用表格行原语 | 不失败 |
+| `imgui_display::IImGui::TableNextColumn` | 无参 → `bool` | 无参 → `int32` | 无 | 无 | 可绑 | 转发 `ImGui::TableNextColumn`，通用表格列原语 | 不失败 |
+| `imgui_display::IImGui::EndTable` | 无参 → `void` | 无参 → `void` | 无 | 无 | 可绑 | 转发 `ImGui::EndTable`，配对结束表格 | 不失败 |
+| `imgui_display::IImGui::StackedBarChart` | `string, float, float, float, float, int32_t, string` → `int32_t` | UTF-8 + 标量 → `int32` | 一次 | 调用方 | 可绑 | 通用多序列堆叠柱状图 `ImDrawList` 控件，返回点击柱索引或 -1，零业务耦合 | 不失败 |
 | `imgui_display::IImGuiUI::OnFrame` | 无参、`void` 返回（**反向**：C# 实现 `OnFrame()`） | 函数表槽 `void (*OnFrame)(void* user)` + 一个不透明 `user`（第五类形状：一张函数表 + 一个 user） | 无 | 代理分配保活（`GCHandle`，代理析构时 `releaseUser` 释放） | 可绑（反向） | imgui-docking-sceneview D1：C# 实现、C++ 门控新帧路径每帧调一次（主线程，dockspace 之后 Render 之前）；C# 抛异常落代理错误槽，下一次注册线程调用抛 `ReverseBindingError` | 错误码（1012 反向实现异常 / 1005 非注册线程）；下一次调用抛 `cascaded_reverse::ReverseBindingError` |
 | `cef_webview::ICefPanel::Create` | `int32_t, int32_t, castl::string const&` → `bool` | 宽高 `int32` + URL 两段 → `int32` 布尔 | 一次（URL） | 调用方 | 可绑 | cef-realtime-web-panel 3.1/3.3：懒初始化 CEF 并建浏览器（宽高是**首帧前的初始视图尺寸**，随后由 `Resize` 跟随面板内容区）；失败必须返回 false 且 `LastError()` 点名原因，面板显示显式错误态（spec MUST，不许黑图） | 返回 false + `LastError()` 文本 |
 | `cef_webview::ICefPanel::Destroy` | 无参 | `void` | 无 | — | 可绑 | 关浏览器（幂等）；CEF 进程级关闭挂模块 Release（生命周期挂在引擎 Shutdown 上） | 不失败 |
@@ -270,6 +277,7 @@
 | `cs_script::IProfilerControl::StartCapture` | `castl::string const&` + `uint64_t` → `bool` | UTF-8 字符串视图 + `uint64` → `int32` | 无 | — | 可绑 | 动态装载 `Profiler_Builtin.dll` 并开启内置性能采集会话 | 返回 false（状态 JSON 记录原因） |
 | `cs_script::IProfilerControl::StopCapture` | `uint32_t` → `bool` | `uint32` → `int32` | 无 | — | 可绑 | 仅关闭准入并入队帧外停采请求，避免 `Editor.OnFrame` 自锁 | 返回 false（状态 JSON 记录原因） |
 | `cs_script::IProfilerControl::StatusJson` | 返回 `castl::string` | 两段式（`Len` + `Copy`） | 一次 | 调用方给缓冲区 | 可绑 | 返回当前采集状态、输出路径、丢失计数与诊断 JSON | 不失败 |
+| `cs_script::IProfilerControl::TelemetryJson` | 返回 `castl::string` | 两段式（`Len` + `Copy`） | 一次 | 调用方给缓冲区 | 可绑 | 纯只读返回宿主最新帧 5 段耗时与节流显存统计（含默认关闭态）JSON | 不失败 |
 | `cs_script::ICommandBus::IsAvailable` | 返回 `bool` | `int32` | 无 | — | 可绑 | 查询宿主命令总线是否就绪 | 不失败 |
 | `cs_script::ICommandBus::RegisterCommand` | `castl::string const&` × 2 + `uint32_t` + `castl::string const&` → `uint64_t` | UTF-8 字符串视图 + `uint32` → `uint64` | 一次 | 调用方 | 可绑 | 按属主标签注册托管命令与参数 Schema，返回句柄（失败返回 0） | 返回 0 |
 | `cs_script::ICommandBus::RegisterCVar` | `castl::string const&` × 2 + `uint32_t` + `castl::string const&` → `uint64_t` | UTF-8 字符串视图 + `uint32` → `uint64` | 一次 | 调用方 | 可绑 | 按属主标签注册托管 CVar 与类型默认值，返回句柄（失败返回 0） | 返回 0 |

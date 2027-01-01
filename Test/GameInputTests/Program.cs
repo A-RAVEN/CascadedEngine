@@ -36,6 +36,7 @@ internal static class Program
         EditorPlayTests.Run();
         FixedStepTests.Run();
         ComponentPersistenceTests.Run();
+        EngineStatsMonitorTests.Run();
         const int device = 17;
         const int button = 3;
         var input = new GameInput(device, forwardControl: button);

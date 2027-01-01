@@ -23,6 +23,10 @@ internal sealed class EntityBehaviorHost
     private static readonly object HostGate = new();
     private static readonly Dictionary<Scene, EntityBehaviorHost> ActiveHosts = new(ReferenceEqualityComparer.Instance);
 
+    internal delegate void BehaviorTimingSink(string scriptId, string entityId, string entityName, double durationMs, bool isFixedUpdate);
+    private static volatile BehaviorTimingSink s_timingSink;
+    internal static void SetTimingSink(BehaviorTimingSink sink) => s_timingSink = sink;
+
     private readonly Scene m_scene;
     private readonly Func<EntityBehaviorRegistry> m_registryProvider;
     private readonly List<RuntimeEntry> m_entries = new();
@@ -122,10 +126,13 @@ internal sealed class EntityBehaviorHost
         SyncAndAdvanceFixedSteps(update);
 
         // 3. OnUpdate for all active enabled behaviors.
+        var sink = s_timingSink;
+        double tickToMs = sink != null ? 1000.0 / System.Diagnostics.Stopwatch.Frequency : 0.0;
         for (int i = 0; i < m_entries.Count; ++i)
         {
             var entry = m_entries[i];
             if (entry.Destroyed || !entry.Instance.Enabled) continue;
+            long startTs = sink != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             try
             {
                 entry.Instance.OnUpdate(update);
@@ -133,6 +140,11 @@ internal sealed class EntityBehaviorHost
             catch (Exception ex)
             {
                 RecordException(entry.Entity, entry.ScriptId, "OnUpdate", ex);
+            }
+            if (sink != null)
+            {
+                double elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - startTs) * tickToMs;
+                sink(entry.ScriptId, entry.EntityId, entry.Entity?.Name ?? entry.EntityId, elapsedMs, false);
             }
         }
     }
@@ -265,10 +277,13 @@ internal sealed class EntityBehaviorHost
             : 0.0;
         m_fixedClock.Advance(frameDt, step =>
         {
+            var sink = s_timingSink;
+            double tickToMs = sink != null ? 1000.0 / System.Diagnostics.Stopwatch.Frequency : 0.0;
             for (int i = 0; i < m_entries.Count; ++i)
             {
                 var entry = m_entries[i];
                 if (entry.Destroyed || !entry.Instance.Enabled) continue;
+                long startTs = sink != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 try
                 {
                     entry.Instance.OnFixedUpdate(step.FixedDeltaSeconds);
@@ -276,6 +291,11 @@ internal sealed class EntityBehaviorHost
                 catch (Exception ex)
                 {
                     RecordException(entry.Entity, entry.ScriptId, "OnFixedUpdate", ex);
+                }
+                if (sink != null)
+                {
+                    double elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - startTs) * tickToMs;
+                    sink(entry.ScriptId, entry.EntityId, entry.Entity?.Name ?? entry.EntityId, elapsedMs, true);
                 }
             }
         });
