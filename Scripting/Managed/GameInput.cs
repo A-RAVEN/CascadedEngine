@@ -10,7 +10,11 @@ namespace Scripting.Managed
         ButtonState MoveBackward,
         ButtonState MoveLeft,
         ButtonState MoveRight,
-        ButtonState Jump)
+        ButtonState Jump,
+        ButtonState Sprint = default,
+        ButtonState PrimaryAttack = default,
+        ButtonState Dodge = default,
+        ButtonState PausePressed = default)
     {
         public PlayerInputSnapshot(ulong update, ButtonState moveForward)
             : this(update, moveForward, default, default, default, default) { }
@@ -78,6 +82,9 @@ namespace Scripting.Managed
 
         private readonly int source;
         private ButtonChannel forward, backward, left, right, jump;
+        // Additive action channels (Sprint is a logical OR of left/right Shift key channels).
+        private ButtonChannel sprintLeft, sprintRight, primaryAttack, dodge, pause;
+        private bool sprintHeld;
         private Func<int, int, uint> readTransitions;
         private ulong update;
 
@@ -85,6 +92,12 @@ namespace Scripting.Managed
             : this(source, forwardControl, -1, -1, -1, -1) { }
 
         internal GameInput(int source, int forwardControl, int backwardControl, int leftControl, int rightControl, int jumpControl)
+            : this(source, forwardControl, backwardControl, leftControl, rightControl, jumpControl, -1, -1, -1, -1, -1) { }
+
+        internal GameInput(
+            int source,
+            int forwardControl, int backwardControl, int leftControl, int rightControl, int jumpControl,
+            int sprintLeftControl, int sprintRightControl, int attackControl, int dodgeControl, int pauseControl)
         {
             this.source = source;
             forward = new ButtonChannel(forwardControl);
@@ -92,6 +105,11 @@ namespace Scripting.Managed
             left = new ButtonChannel(leftControl);
             right = new ButtonChannel(rightControl);
             jump = new ButtonChannel(jumpControl);
+            sprintLeft = new ButtonChannel(sprintLeftControl);
+            sprintRight = new ButtonChannel(sprintRightControl);
+            primaryAttack = new ButtonChannel(attackControl);
+            dodge = new ButtonChannel(dodgeControl);
+            pause = new ButtonChannel(pauseControl);
         }
 
         internal void RouteTo(Func<int, int, uint> target, bool previousTargetAlive = true)
@@ -103,7 +121,23 @@ namespace Scripting.Managed
             left.RouteTo(source, previous, target, previousTargetAlive);
             right.RouteTo(source, previous, target, previousTargetAlive);
             jump.RouteTo(source, previous, target, previousTargetAlive);
+            sprintLeft.RouteTo(source, previous, target, previousTargetAlive);
+            sprintRight.RouteTo(source, previous, target, previousTargetAlive);
+            primaryAttack.RouteTo(source, previous, target, previousTargetAlive);
+            dodge.RouteTo(source, previous, target, previousTargetAlive);
+            pause.RouteTo(source, previous, target, previousTargetAlive);
+            sprintHeld = false;
             readTransitions = target;
+        }
+
+        private ButtonState CombineSprint(ButtonState leftShift, ButtonState rightShift)
+        {
+            bool held = leftShift.Held || rightShift.Held;
+            // Rising edge of the aggregate: pressing Shift while the other Shift is already held is not a new press.
+            bool pressed = (leftShift.Pressed && !rightShift.Held) || (rightShift.Pressed && !leftShift.Held) || (held && !sprintHeld);
+            bool released = !held && (leftShift.Released || rightShift.Released || sprintHeld);
+            sprintHeld = held;
+            return new ButtonState(pressed, held, released);
         }
 
         internal GameUpdateContext BeginUpdate(double deltaSeconds)
@@ -114,7 +148,11 @@ namespace Scripting.Managed
                 backward.Consume(source, readTransitions),
                 left.Consume(source, readTransitions),
                 right.Consume(source, readTransitions),
-                jump.Consume(source, readTransitions));
+                jump.Consume(source, readTransitions),
+                CombineSprint(sprintLeft.Consume(source, readTransitions), sprintRight.Consume(source, readTransitions)),
+                primaryAttack.Consume(source, readTransitions),
+                dodge.Consume(source, readTransitions),
+                pause.Consume(source, readTransitions));
             return new GameUpdateContext(deltaSeconds, snapshot);
         }
     }

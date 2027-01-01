@@ -145,8 +145,15 @@ namespace Scripting.Managed
     {
         private const int DesktopKeyboard = 1; // cawindow::InputSource::Keyboard
         private const int SpaceKey = 32;       // CA_KEY_SPACE
+        private const int EscapeKey = 256;     // GLFW_KEY_ESCAPE
+        private const int AttackKey = 'J';     // GLFW_KEY_J (74)
+        private const int DodgeKey = 'K';      // GLFW_KEY_K (75)
+        private const int LeftShiftKey = 340;  // GLFW_KEY_LEFT_SHIFT
+        private const int RightShiftKey = 344; // GLFW_KEY_RIGHT_SHIFT
         private readonly GameInput input = new(DesktopKeyboard,
-            forwardControl: 'W', backwardControl: 'S', leftControl: 'A', rightControl: 'D', jumpControl: SpaceKey);
+            forwardControl: 'W', backwardControl: 'S', leftControl: 'A', rightControl: 'D', jumpControl: SpaceKey,
+            sprintLeftControl: LeftShiftKey, sprintRightControl: RightShiftKey,
+            attackControl: AttackKey, dodgeControl: DodgeKey, pauseControl: EscapeKey);
         private readonly StandaloneWindowNavigationTracker standaloneNav = new();
         internal readonly RenderViewport Viewport = new(
             Environment.GetEnvironmentVariable("CASCADED_PIPELINE_PROBE") == "1" &&

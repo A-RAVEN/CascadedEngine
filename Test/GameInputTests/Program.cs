@@ -197,6 +197,9 @@ internal static class Program
         // Inertializer quintic decay, TwoBoneIK/LookAt, zero-alloc pipeline runtime & anim.inspect JSON/Mermaid
         AnimPipelineTests.Run();
 
+        // GAME-01: ActionVerticalSlice3D FSM topology/BlendSpace/montage interrupt must-End/slope foot IK/additive input
+        ActionVerticalSliceTests.Run();
+
         Console.WriteLine("PASS: windowless source, two scripts, short press, snapshot retention, target switch, 5-action input, standalone nav, split-root authoring, editor async export, project manager store, auto-reimport, undo/redo, entity behaviors, asset thumbnails and ED-09 level authoring");
     }
 

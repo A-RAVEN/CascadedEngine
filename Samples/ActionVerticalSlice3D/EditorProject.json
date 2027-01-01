@@ -1,0 +1,15 @@
+{
+  "defaultScene": "Scenes/Arena.scene",
+  "gameAssembly": "../../out/samples/ActionVerticalSlice3D/GameScripts.dll",
+  "publish": {
+    "title": "Cascaded Action Vertical Slice",
+    "pruneAssets": true,
+    "profile": "release",
+    "backends": "all",
+    "alwaysInclude": [
+      "Models/.imported/Hero/Walk.anim",
+      "Models/.imported/Hero/Run.anim",
+      "Models/.imported/Hero/Jump.anim"
+    ]
+  }
+}

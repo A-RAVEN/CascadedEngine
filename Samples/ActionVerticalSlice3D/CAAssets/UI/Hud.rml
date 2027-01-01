@@ -1,0 +1,37 @@
+<rml>
+<head>
+    <title>ActionVerticalSlice3D HUD</title>
+    <link type="text/rcss" href="Hud.rcss" />
+</head>
+<body data-model="hud">
+    <div class="hud-bar">
+        <div class="hud-title">Action Vertical Slice</div>
+        <div class="hud-stat">
+            <span class="hud-state">{{ state_text }}</span>
+            <span class="hud-sep">|</span>
+            <span>{{ speed_text }}</span>
+        </div>
+        <div class="hud-stat">
+            <span>{{ montage_text }}</span>
+            <span class="hud-sep">|</span>
+            <span>{{ hitbox_text }}</span>
+        </div>
+        <div class="hud-stat">
+            <span>{{ stamina_text }}</span>
+            <span class="hud-sep">|</span>
+            <span>{{ ik_text }}</span>
+        </div>
+        <div class="hud-hints">WASD 移动 · Shift 奔跑 · Space 跳跃 · J 轻击 · K 闪避 · Esc 暂停</div>
+    </div>
+
+    <div class="pause-backdrop" data-if="is_paused">
+        <div class="pause-card">
+            <div class="pause-header">已暂停</div>
+            <div class="pause-sub">Action Vertical Slice</div>
+            <div class="pause-actions">
+                <button class="btn-primary" data-event-click="resume('btn')">继续游戏</button>
+            </div>
+        </div>
+    </div>
+</body>
+</rml>
