@@ -4,7 +4,7 @@
 > 进度以 `openspec/changes/<change>/tasks.md` 为准，日常欠账见 `docs/backlog.md`。
 > 影响既有验收结论的全仓审计发现按编号列在本页，便于追溯到整改 change。
 
-**最后更新**：2026-12-31
+**最后更新**：2027-01-01
 **维护规则**：见 `CLAUDE.md` 的「文档维护」一节
 
 ---
@@ -768,19 +768,19 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | P4 | [`2027-01-01-add-builtin-profiler-capture`](../openspec/changes/archive/2027-01-01-add-builtin-profiler-capture/evidence/verification.md) | 已归档（2027-01-01） | 独立可装卸 `Profiler_Builtin.dll`（反复装载/排空/`FreeLibrary` 后 `GetModuleHandleW == nullptr`、排空超时保活）；多线程有界无锁压测；`CAPF` v1.0 与 `Tools/profiler_cli.py`；零外链 BigInt XSS 安全离线 HTML；`IProfilerControl` 薄入口与 `development` `--profile-out`；双复审与双门禁全绿。 |
 | P5 | [`2027-01-01-correlate-gpu-graph-timings`](../openspec/changes/archive/2027-01-01-correlate-gpu-graph-timings/evidence/verification.md) | 已归档（2027-01-01） | 非纯虚可选 `GetBackendIdentity()` / `SampleClockCalibration()`（D3D12 + Vulkan 实测硬件校准 `valid=True`，零新增 PE 导出、普通 `ExecuteGraph` 零改动）；执行级复合主键与宿主门控防卸载后访问；`CAPF` v1.1 与诚实多时间域展示；双后端三组对照、双复审与双门禁全绿。 |
 
-#### 已立项（批次 F：通用引擎命令总线与 CLI、引擎语义实时性能监视器与 RuntimeUI GPU 合批重构）
+#### 已归档（批次 F：通用引擎命令总线与 CLI、引擎语义实时性能监视器与 RuntimeUI GPU 合批重构）
 
 > **背景与架构裁定（2027-01-01）**：
-> 承接批次 E 与前期审视结论，从根上补齐三块长期高频底座能力，并严守低耦合、零外部浏览器弹窗与职责边界：
-> 1. **通用自注册引擎命令总线、CVar 与统一薄 CLI（`CLI-01`）**：在独立原生基础库构建领域无关的 `ICommandRegistry`（命令、参数 Schema 与 `CVar` 注册/注销/自省/主线程安全派发），通过窄接口 `ICommandBus`（宿主 ID 20，纯只读查看 + 标量执行规避字符串双调用，支持托管命令与 CVar 按 `GameScriptVersion` 实例隔离清理）向 C# 暴露；以 Windows 命名管道 + JSON-RPC 2.0 提供多实例运行态直连（只允许当前用户 ACL，严禁未认证网络监听，`PlayerManifest.json` 写入 `profile` 控制发布隔离）；提供零业务硬编码的薄 CLI `Tools/cascaded.py`（`cascaded.cmd`），离线组由声明式清单发现（`sdk` 仅源码仓挂载），在线命令通过 `meta.list` / `meta.describe` 动态自省，并在编辑器内提供复用同一命令总线的命令面板（`Ctrl+Shift+P`）。
-> 2. **编辑器内原生引擎语义实时性能监视器（`P6`）**：定位明确区别于 Tracy（底层微剖析继续委派既有 `Profiler_Tracy`，本面板专注引擎语义指标且零外部浏览器启动）；基于可装卸原生只读快照与 `IImGui` 通用绘图原语（零业务耦合，零耦合 `CascadedPlayer`），在编辑器内提供可停靠/常驻「性能监视器」：300 帧堆叠柱状帧图、点击冻结/单帧步进、`EntityBehaviorHost` 真实逐实例耗时归因与点击 `SetSingleSelection` 直选 Inspector、显存快照（复用 `gpu_memory::Provider`，尊重 `CASCADED_GPU_MEMORY_STATS=1` 默认关闭规范）及渲染统计，且通过 `CLI-01` 注册 `monitor.*` 命令与双后端真桌面 `--interactive` 截图门禁验收。
-> 3. **RuntimeUI GPU 渲染桥合批与单图上传重构（`UI-PERF`）**：零 C++ 绑定与方法锁改动；重构 `Packages/RuntimeUI/RuntimeUiGpuRenderer.cs` 并同步升级 `Packages/RuntimeUI` 与 `Samples/PhysicsSandbox3D` 两处 `RuntimeUi.slang`，消除每 Draw 分配 96B `GPUBuffer`/`ToArray`/`CreateShaderStruct`/`DrawCallBatch` 及动态帧额外同步 `ExecuteGraphWithResult`；改为同帧 `frame.Graph` 精确切片合图上传、单一可扩容 `StructuredBuffer<UiDrawData>`、按纹理缓存 `ShaderStruct` 与连续同状态合批、按渲染器实例+`shaderPath` 缓存反射布局，并在 200+ 动态控件双后端压测下验证像素一致性及批次数、参数创建次数、额外提交与托管分配显著下降。
+> 承接批次 E 与前期审视结论，从根上补齐三块长期高频底座能力，并严守低耦合、零外部浏览器弹窗与职责边界；同批落地零抢焦点后台非激活交互通道（`WindowInputEndpoint::SetSyntheticInputIsolated` + `IWindowEnumeration::SetNoActivateMode` + `--background-input`），双后端全量交互门禁全程零抢占 OS 前景焦点通过：
+> 1. **通用自注册引擎命令总线、CVar 与统一薄 CLI（`CLI-01`）**：独立原生基础库 `ICommandRegistry`（命令、参数 Schema 与 `CVar` 注册/注销/自省/主线程安全派发），经窄接口 `ICommandBus`（宿主 ID 20，纯只读查看 + 标量执行规避字符串双调用，按 `GameScriptVersion` 实例隔离托管清理）向 C# 暴露；单用户 SDDL Windows 命名管道 + JSON-RPC 2.0 多实例直连与 `PlayerManifest.json` `profile` 发布隔离；零业务硬编码薄 CLI `Tools/cascaded.py`（`cascaded.cmd`）与编辑器 `Ctrl+Shift+P` 命令面板。
+> 2. **编辑器内原生引擎语义实时性能监视器（`P6`）**：定位区别于 Tracy，零外部浏览器弹窗、零耦合 `CascadedPlayer`；基于 `IProfilerControl::TelemetryJson()` 与 8 个零领域耦合 `IImGui` 通用原语（含 `IsWindowFocused`、`StackedBarChart`）在编辑器内提供可停靠「性能监视器」：300 帧堆叠柱图、点击冻结/聚焦态方向键单帧步进、`EntityBehaviorHost` 真实逐实例耗时归因与点击行 `SetSingleSelection` 直选并聚焦 Inspector、诚实遵循 `CASCADED_GPU_MEMORY_STATS=1` 默认关闭规范的显存快照及 `monitor.*` CLI 命令。
+> 3. **RuntimeUI GPU 渲染桥合批与单图上传重构（`UI-PERF`）**：零 C++ 绑定锁改动；重构 `Packages/RuntimeUI/RuntimeUiGpuRenderer.cs` 并同步升级包内与 `Samples/PhysicsSandbox3D` 两处 `RuntimeUi.slang`，将上传全部并入当帧 `frame.Graph`（`ReadOnlySpan<byte>` 精确切片、额外同步提交归零），改用单一 2× 扩容 `StructuredBuffer<UiDrawData>` + 4B 逐实例 `TEXCOORD1` 索引、按纹理缓存 `ShaderStruct` 与连续同纹理 `DrawCallBatch` 合批（含负坐标 `Scissor` 精确端点裁剪与实例级反射缓存）。
 
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
-| CLI-01 | [`add-engine-command-bus-and-cli`](../openspec/changes/add-engine-command-bus-and-cli/tasks.md) | P5（已立项） | 独立自注册 `ICommandRegistry` + `CVar` + `ICommandBus`（宿主 ID 20，规避字符串双调用副作用，支持托管 CVar 与 `GameScriptVersion` 隔离）；Windows 命名管道 JSON-RPC 2.0 多实例发现与 `PlayerManifest.json` `profile` 发布隔离；零硬编码薄 CLI `Tools/cascaded.py`（离线清单 + 在线 `meta.list/describe` 自省）；编辑器命令面板；全量 CPU/集成测试与双门禁。 |
-| P6 | [`add-editor-engine-stats-monitor`](../openspec/changes/add-editor-engine-stats-monitor/tasks.md) | CLI-01、P5（已立项） | 零外部浏览器弹窗、零耦合 `CascadedPlayer` 的编辑器内原生实时「性能监视器」：300 帧堆叠柱图、冻结/单帧步进、`EntityBehaviorHost` 真实逐实例归因与 `SetSingleSelection` 直选 Inspector、诚实遵循默认关闭规范的显存快照、可装卸模块缺失优雅降级、`monitor.*` 命令注册，及双后端真桌面 `--interactive` 面板打开/定格/行为联动截图验收。 |
-| UI-PERF | [`optimize-runtime-ui-gpu-renderer`](../openspec/changes/optimize-runtime-ui-gpu-renderer/tasks.md) | SDK-01（可与 CLI-01/P6 并行，已立项） | 零 C++ 锁变更重构 `RuntimeUiGpuRenderer.cs` 并同步升级包内与 `PhysicsSandbox3D` 两处 `RuntimeUi.slang`：同帧 `frame.Graph` 精确切片合图上传、单一可扩容 `StructuredBuffer<UiDrawData>`、按纹理缓存 `ShaderStruct` + `DrawCallBatch` 合批与实例级反射缓存；200+ 动态控件双后端压测像素回归与批次数/参数创建/额外提交/分配下降实测对比。 |
+| CLI-01 | [`2027-01-01-add-engine-command-bus-and-cli`](../openspec/changes/archive/2027-01-01-add-engine-command-bus-and-cli/evidence/verification.md) | 已归档（2027-01-01） | 独立自注册 `ICommandRegistry` + `CVar` + `ICommandBus`（宿主 ID 20，纯只读查看/标量执行，托管热重载隔离）；单用户 Named Pipe JSON-RPC 2.0 多实例发现与 `release`/`development` 发布隔离；零硬编码薄 CLI `Tools/cascaded.py`（含 `rc=5` 超时与对抗边界回归）；双配置构建、双独立复审与双后端交互门禁全绿。 |
+| P6 | [`2027-01-01-add-editor-engine-stats-monitor`](../openspec/changes/archive/2027-01-01-add-editor-engine-stats-monitor/evidence/verification.md) | 已归档（2027-01-01） | 零外部浏览器弹窗、零耦合 `CascadedPlayer` 的编辑器内原生实时「性能监视器」（8 个零领域耦合 `IImGui` 原语、300 帧聚合+CSV 均耗 `0.0783 ms`、真实 `EntityBehavior` 归因与点击行直选并聚焦 Inspector、显存 `disabled`/`ok` 诚实回报、`monitor.*` 命令、普通 `ExecuteGraph` 零计时污染）；双配置构建、双独立复审与双后端零抢焦点交互门禁（13/13 + 13/13 及 `12/13/14` 截图目视核验）全绿。 |
+| UI-PERF | [`2027-01-01-optimize-runtime-ui-gpu-renderer`](../openspec/changes/archive/2027-01-01-optimize-runtime-ui-gpu-renderer/evidence/verification.md) | 已归档（2027-01-01） | 零 C++ 锁变更重构 `RuntimeUiGpuRenderer.cs` 并同步升级两处 `RuntimeUi.slang`；220+ 动态控件双配置双后端压测稳态 `draws=222, batches=1, extraUploads=0, shaderStructAllocs=0`、负坐标 `Scissor` 与屏外剔除像素断言通过、Vulkan/D3D12 全部 6 帧 `max_diff=0`；`check_standalone_player.py`、`check_external_project.py`（10/10 含 `7e`）、双独立复审与双后端交互门禁全绿。 |
 
 #### 后续候选 change
 

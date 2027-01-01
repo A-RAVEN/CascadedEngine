@@ -17,5 +17,5 @@
   - `python -B -O Tools/check_external_project.py --build-dir out/build/x64-relWithDebugInfo`: **PASS** (`10/10`, incl. `audit_sdk()` verifying `tools/cascaded.{py,cmd}` & `tools/cli_manifest.json` and read-only SDK zero-write invariant).
   - `python -B -O Tools/check_editor_launcher.py --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe`: **PASS** (2D + 3D Vulkan & D3D12, slow-frame watchdog, atomic reload freshness, zero lingering processes).
 - **Real-Desktop Interactive Gate**:
-  - Pre-review-fix Batch F integrated build (`6af5ec02`): `check_editor_launcher.py --interactive` **PASS** on both Vulkan (`12/12`) & D3D12 (`12/12`).
-  - Post-review-fix integrated build: **PENDING_INTERACTIVE_DESKTOP_VERIFY** (interrupted mid-run when foreground focus switched to user's active IDE window `Alias - AliasAgent`; re-run single command `python -B -O Tools/check_editor_launcher.py --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe --interactive` when desktop is undisturbed).
+  - Final dual-backend interactive verification (`python -B -O Tools/check_editor_launcher.py --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe --interactive` via zero-focus-steal `--background-input` channel): **PASS** on BOTH **Vulkan (13/13)** and **D3D12 (13/13)** with zero OS foreground theft (`--simulate-blocked` verified `rc=3`).
+  - Dual independent final reviews (`4129eec1`): **BOTH PASS**.
