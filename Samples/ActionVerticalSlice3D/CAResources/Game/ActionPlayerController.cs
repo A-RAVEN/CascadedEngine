@@ -59,6 +59,15 @@ internal static class ActionSliceGameState
     private static bool skinValid;
     private static Matrix4x4 heroModel = Matrix4x4.Identity;
     private static readonly Matrix4x4[] renderSkin = new Matrix4x4[ActionSliceSkeleton.JointCount];
+    private static readonly Matrix4x4[] renderBoneWorlds = new Matrix4x4[ActionSliceSkeleton.JointCount];
+    private static bool boneWorldsValid;
+    private static bool ikDebugValid;
+    private static Vector3 ikLeftWorld;
+    private static Vector3 ikRightWorld;
+    private static Vector3 capsuleCenter;
+    private static float capsuleRadius = 0.35f;
+    private static float capsuleHalfHeight = 0.55f;
+    private static bool capsuleValid;
     private static bool cameraValid;
     private static Vector3 cameraPos = new(0f, 3.05f, 10.3f);
     private static Vector3 cameraTarget = new(0f, 1.3f, 5.5f);
@@ -82,7 +91,17 @@ internal static class ActionSliceGameState
         lock (Gate) return snapshot;
     }
 
-    public static void PublishSkin(Matrix4x4 model, ReadOnlySpan<Matrix4x4> skin)
+    public static void PublishSkin(
+        Matrix4x4 model,
+        ReadOnlySpan<Matrix4x4> skin,
+        ReadOnlySpan<Matrix4x4> boneWorlds = default,
+        bool ikValid = false,
+        Vector3 leftIkWorld = default,
+        Vector3 rightIkWorld = default,
+        bool hasCapsule = false,
+        Vector3 capCenter = default,
+        float capRadius = 0.35f,
+        float capHalfHeight = 0.55f)
     {
         lock (Gate)
         {
@@ -91,6 +110,52 @@ internal static class ActionSliceGameState
             for (int i = 0; i < n; ++i) renderSkin[i] = skin[i];
             for (int i = n; i < renderSkin.Length; ++i) renderSkin[i] = Matrix4x4.Identity;
             skinValid = n > 0;
+
+            if (boneWorlds.Length >= renderBoneWorlds.Length)
+            {
+                for (int i = 0; i < renderBoneWorlds.Length; ++i) renderBoneWorlds[i] = boneWorlds[i];
+                boneWorldsValid = true;
+            }
+            else
+            {
+                boneWorldsValid = false;
+            }
+
+            ikDebugValid = ikValid;
+            ikLeftWorld = leftIkWorld;
+            ikRightWorld = rightIkWorld;
+            capsuleValid = hasCapsule;
+            capsuleCenter = capCenter;
+            capsuleRadius = capRadius;
+            capsuleHalfHeight = capHalfHeight;
+        }
+    }
+
+    public static bool CopyDebugOverlay(
+        Matrix4x4[] destBoneWorlds,
+        out Matrix4x4 model,
+        out bool ikValid,
+        out Vector3 leftIk,
+        out Vector3 rightIk,
+        out bool hasCapsule,
+        out Vector3 capCenter,
+        out float capRadius,
+        out float capHalfHeight)
+    {
+        lock (Gate)
+        {
+            model = heroModel;
+            ikValid = active && ikDebugValid;
+            leftIk = ikLeftWorld;
+            rightIk = ikRightWorld;
+            hasCapsule = active && capsuleValid;
+            capCenter = capsuleCenter;
+            capRadius = capsuleRadius;
+            capHalfHeight = capsuleHalfHeight;
+            if (!active || !boneWorldsValid || destBoneWorlds == null || destBoneWorlds.Length < renderBoneWorlds.Length)
+                return false;
+            for (int i = 0; i < renderBoneWorlds.Length; ++i) destBoneWorlds[i] = renderBoneWorlds[i];
+            return true;
         }
     }
 
@@ -131,6 +196,9 @@ internal static class ActionSliceGameState
         {
             active = false;
             skinValid = false;
+            boneWorldsValid = false;
+            ikDebugValid = false;
+            capsuleValid = false;
             snapshot = new ActionSliceSnapshot();
             cameraValid = false;
             cameraPos = new Vector3(0f, 3.05f, 10.3f);
@@ -527,7 +595,19 @@ public sealed class ActionPlayerController : EntityBehavior
             camPos = Vector3.Lerp(camPos, desiredPos, k);
             camTarget = Vector3.Lerp(camTarget, position + new Vector3(0f, 0.45f, 0f), k);
             ActionSliceGameState.PublishCamera(camPos, camTarget);
-            ActionSliceGameState.PublishSkin(lastModel, driver.SkinMatrices);
+            Vector3 leftIkWorldPos = Vector3.Transform(leftTarget, lastModel);
+            Vector3 rightIkWorldPos = Vector3.Transform(rightTarget, lastModel);
+            ActionSliceGameState.PublishSkin(
+                lastModel,
+                driver.SkinMatrices,
+                driver.BoneModelWorlds,
+                ikValid: ikEnabled && ikTargetsValid,
+                leftIkWorld: leftIkWorldPos,
+                rightIkWorld: rightIkWorldPos,
+                hasCapsule: motor.Radius > 0f,
+                capCenter: position,
+                capRadius: motor.Radius > 0f ? motor.Radius : 0.35f,
+                capHalfHeight: motor.HalfHeight > 0f ? motor.HalfHeight : 0.55f);
         }
         Publish();
     }

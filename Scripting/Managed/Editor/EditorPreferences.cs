@@ -38,6 +38,12 @@ namespace Scripting.Managed.Editor
         public bool ShowInspector = true;
         public bool ShowAssetBrowser = true;
         public bool ShowConsole = true;
+        public bool DebugDrawEnabled = true;
+        public bool DebugDrawShowGrid = true;
+        public bool DebugDrawShowLights = true;
+        public bool DebugDrawShowColliders;
+        public bool DebugDrawShowCameras = true;
+        public bool DebugDrawShowSkeletons;
 
         internal EditorPreferencesData Clone() => new()
         {
@@ -57,6 +63,12 @@ namespace Scripting.Managed.Editor
             ShowInspector = ShowInspector,
             ShowAssetBrowser = ShowAssetBrowser,
             ShowConsole = ShowConsole,
+            DebugDrawEnabled = DebugDrawEnabled,
+            DebugDrawShowGrid = DebugDrawShowGrid,
+            DebugDrawShowLights = DebugDrawShowLights,
+            DebugDrawShowColliders = DebugDrawShowColliders,
+            DebugDrawShowCameras = DebugDrawShowCameras,
+            DebugDrawShowSkeletons = DebugDrawShowSkeletons,
         };
 
         internal bool ValueEquals(EditorPreferencesData other)
@@ -77,7 +89,13 @@ namespace Scripting.Managed.Editor
                    ShowHierarchy == other.ShowHierarchy &&
                    ShowInspector == other.ShowInspector &&
                    ShowAssetBrowser == other.ShowAssetBrowser &&
-                   ShowConsole == other.ShowConsole;
+                   ShowConsole == other.ShowConsole &&
+                   DebugDrawEnabled == other.DebugDrawEnabled &&
+                   DebugDrawShowGrid == other.DebugDrawShowGrid &&
+                   DebugDrawShowLights == other.DebugDrawShowLights &&
+                   DebugDrawShowColliders == other.DebugDrawShowColliders &&
+                   DebugDrawShowCameras == other.DebugDrawShowCameras &&
+                   DebugDrawShowSkeletons == other.DebugDrawShowSkeletons;
         }
 
         internal static float ClampCameraSpeed(float value) =>
@@ -330,6 +348,12 @@ namespace Scripting.Managed.Editor
                 ReadBool("showInspector", ref loaded.ShowInspector);
                 ReadBool("showAssetBrowser", ref loaded.ShowAssetBrowser);
                 ReadBool("showConsole", ref loaded.ShowConsole);
+                ReadBool("debugDrawEnabled", ref loaded.DebugDrawEnabled);
+                ReadBool("debugDrawShowGrid", ref loaded.DebugDrawShowGrid);
+                ReadBool("debugDrawShowLights", ref loaded.DebugDrawShowLights);
+                ReadBool("debugDrawShowColliders", ref loaded.DebugDrawShowColliders);
+                ReadBool("debugDrawShowCameras", ref loaded.DebugDrawShowCameras);
+                ReadBool("debugDrawShowSkeletons", ref loaded.DebugDrawShowSkeletons);
 
                 // Clamp numeric fields even when type-valid but out-of-range.
                 var clampIssues = loaded.Sanitize();
@@ -476,6 +500,12 @@ namespace Scripting.Managed.Editor
                 writer.WriteBoolean("showInspector", value.ShowInspector);
                 writer.WriteBoolean("showAssetBrowser", value.ShowAssetBrowser);
                 writer.WriteBoolean("showConsole", value.ShowConsole);
+                writer.WriteBoolean("debugDrawEnabled", value.DebugDrawEnabled);
+                writer.WriteBoolean("debugDrawShowGrid", value.DebugDrawShowGrid);
+                writer.WriteBoolean("debugDrawShowLights", value.DebugDrawShowLights);
+                writer.WriteBoolean("debugDrawShowColliders", value.DebugDrawShowColliders);
+                writer.WriteBoolean("debugDrawShowCameras", value.DebugDrawShowCameras);
+                writer.WriteBoolean("debugDrawShowSkeletons", value.DebugDrawShowSkeletons);
                 writer.WriteEndObject();
             }
             // Pure LF canonical text: compact JSON contains no line breaks; terminate with a single '\n'.

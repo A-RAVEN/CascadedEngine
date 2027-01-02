@@ -6,5 +6,6 @@ CAAssets/**/*.shLib
 CAAssets/**/*.aud
 CAAssets/**/*.tex
 CAAssets/**/*.mesh
+!CAAssets/Meshes/UnitCube.mesh
 CAAssets/**/*.res
 CAAssets.shader-manifests/

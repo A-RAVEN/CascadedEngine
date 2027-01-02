@@ -2188,6 +2188,20 @@ def run_interactive_backend(
         require(str(sh_final.get("cef_mode", "")) == "assets",
                 f"CEF mode must stay assets after rejected RPC ({backend}): {sh_final}")
 
+        # 3b) ED-12: editor.debug_draw CommandBus RPC round-trip + invalid-arg rejection.
+        dd_q0 = cascaded.rpc_call(pipe_name, "editor.debug_draw", {}, 5000)
+        require("result" in dd_q0 and dd_q0["result"].get("enabled") is True and dd_q0["result"].get("showGrid") is True,
+                f"editor.debug_draw default query failed ({backend}): {dd_q0}")
+        dd_set = cascaded.rpc_call(pipe_name, "editor.debug_draw", {"enabled": False, "showSkeletons": True}, 5000)
+        require("result" in dd_set and dd_set["result"].get("enabled") is False and dd_set["result"].get("showSkeletons") is True,
+                f"editor.debug_draw update failed ({backend}): {dd_set}")
+        dd_bad = cascaded.rpc_call(pipe_name, "editor.debug_draw", {"enabled": "invalid-bool"}, 5000)
+        require("error" in dd_bad and "result" not in dd_bad,
+                f"editor.debug_draw must reject non-bool arg ({backend}): {dd_bad}")
+        dd_restore = cascaded.rpc_call(pipe_name, "editor.debug_draw", {"enabled": True, "showSkeletons": False}, 5000)
+        require("result" in dd_restore and dd_restore["result"].get("enabled") is True and dd_restore["result"].get("showSkeletons") is False,
+                f"editor.debug_draw restore failed ({backend}): {dd_restore}")
+
         # 4) Zero external browser process launched by any embedded switch path.
         browser_pids_after = snapshot_external_browser_pids()
         new_browsers = sorted(browser_pids_after - browser_pids_before)

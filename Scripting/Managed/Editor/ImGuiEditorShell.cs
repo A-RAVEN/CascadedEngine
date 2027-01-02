@@ -241,7 +241,7 @@ namespace Scripting.Managed.Editor
             int generation = observeLivePlay ? Scene.SceneRuntime.Generation : Document.Generation;
             return preview.Draw(s_scene.Target, (uint)s_scene.Width, (uint)s_scene.Height, out error,
                 Snapshot, generation, Document.Play.Busy ? default : EditorHostBootstrap.ToViewportInput(s_lastSceneRect), selected, onSelect, onTransformEdit,
-                CurrentSnapSettings, s_sceneCameraSpeed, Document.GetAnimationPreviewOverride());
+                CurrentSnapSettings, s_sceneCameraSpeed, Document.GetAnimationPreviewOverride(), CurrentDebugDrawOptions);
         }
         private static bool s_initialized;
         private static bool s_active;
@@ -305,6 +305,13 @@ namespace Scripting.Managed.Editor
         private static bool s_snapEnabled;
         private static int s_snapPresetIndex = 1; // 0=0.25, 1=0.5, 2=1.0
         private static float s_sceneCameraSpeed = 1.0f;
+        private static bool s_debugDrawEnabled = true;
+        private static bool s_debugDrawShowGrid = true;
+        private static bool s_debugDrawShowLights = true;
+        private static bool s_debugDrawShowColliders;
+        private static bool s_debugDrawShowCameras = true;
+        private static bool s_debugDrawShowSkeletons;
+        private static ItemRect? s_toolbarDebugDrawRect;
         private static EditorPreferencesStore s_preferences;
         private static string s_preferencesProjectRoot = string.Empty;
         private static readonly float[] s_snapTranslatePresets = { 0.25f, 0.5f, 1.0f };
@@ -325,6 +332,15 @@ namespace Scripting.Managed.Editor
                 s_snapTranslatePresets[s_snapPresetIndex],
                 s_snapRotatePresets[s_snapPresetIndex],
                 s_snapScalePresets[s_snapPresetIndex]).Normalize();
+
+        internal static DebugDrawOptions CurrentDebugDrawOptions =>
+            new DebugDrawOptions(
+                s_debugDrawEnabled,
+                s_debugDrawShowGrid,
+                s_debugDrawShowLights,
+                s_debugDrawShowColliders,
+                s_debugDrawShowCameras,
+                s_debugDrawShowSkeletons);
         private static ItemRect? s_gamePreset16x9Rect;
         private static ItemRect? s_gamePreset1280x720Rect;
         private static ItemRect? s_gameModeToggleRect;
@@ -810,6 +826,12 @@ namespace Scripting.Managed.Editor
             s_cachedScenesRoot = string.Empty;
             s_cachedProjectScenes.Clear();
             s_snapEnabled = false;
+            s_debugDrawEnabled = true;
+            s_debugDrawShowGrid = true;
+            s_debugDrawShowLights = true;
+            s_debugDrawShowColliders = false;
+            s_debugDrawShowCameras = true;
+            s_debugDrawShowSkeletons = false;
             s_snapPresetIndex = 1;
             s_consoleShowInfo = s_consoleShowWarn = s_consoleShowError = true;
             s_consoleCollapse = true;
@@ -951,6 +973,12 @@ namespace Scripting.Managed.Editor
             s_showInspector = data.ShowInspector;
             s_showAssetBrowser = data.ShowAssetBrowser;
             s_showConsole = data.ShowConsole;
+            s_debugDrawEnabled = data.DebugDrawEnabled;
+            s_debugDrawShowGrid = data.DebugDrawShowGrid;
+            s_debugDrawShowLights = data.DebugDrawShowLights;
+            s_debugDrawShowColliders = data.DebugDrawShowColliders;
+            s_debugDrawShowCameras = data.DebugDrawShowCameras;
+            s_debugDrawShowSkeletons = data.DebugDrawShowSkeletons;
             if (!string.IsNullOrEmpty(s_preferences.LastWarning))
             {
                 string warning = "编辑器偏好已安全降级：" + s_preferences.LastWarning;
@@ -981,6 +1009,12 @@ namespace Scripting.Managed.Editor
                 ShowInspector = s_showInspector,
                 ShowAssetBrowser = s_showAssetBrowser,
                 ShowConsole = s_showConsole,
+                DebugDrawEnabled = s_debugDrawEnabled,
+                DebugDrawShowGrid = s_debugDrawShowGrid,
+                DebugDrawShowLights = s_debugDrawShowLights,
+                DebugDrawShowColliders = s_debugDrawShowColliders,
+                DebugDrawShowCameras = s_debugDrawShowCameras,
+                DebugDrawShowSkeletons = s_debugDrawShowSkeletons,
             };
         }
 
@@ -1463,6 +1497,19 @@ namespace Scripting.Managed.Editor
                 {
                     SwitchCefPanelMode(CefPanelHost.PanelMode.AssetBrowser);
                 }
+                s_imgui.Separator();
+                if (s_imgui.MenuItem("3D 调试线框", s_debugDrawEnabled, true))
+                    s_debugDrawEnabled = !s_debugDrawEnabled;
+                if (s_imgui.MenuItem("  网格 (Grid)", s_debugDrawShowGrid, s_debugDrawEnabled))
+                    s_debugDrawShowGrid = !s_debugDrawShowGrid;
+                if (s_imgui.MenuItem("  灯光 (Lights)", s_debugDrawShowLights, s_debugDrawEnabled))
+                    s_debugDrawShowLights = !s_debugDrawShowLights;
+                if (s_imgui.MenuItem("  碰撞体 (Colliders)", s_debugDrawShowColliders, s_debugDrawEnabled))
+                    s_debugDrawShowColliders = !s_debugDrawShowColliders;
+                if (s_imgui.MenuItem("  相机视锥 (Cameras)", s_debugDrawShowCameras, s_debugDrawEnabled))
+                    s_debugDrawShowCameras = !s_debugDrawShowCameras;
+                if (s_imgui.MenuItem("  骨骼与 IK (Skeletons)", s_debugDrawShowSkeletons, s_debugDrawEnabled))
+                    s_debugDrawShowSkeletons = !s_debugDrawShowSkeletons;
                 s_imgui.EndMenu();
             }
 
@@ -2274,6 +2321,71 @@ namespace Scripting.Managed.Editor
                     },
                 },
                 owner);
+
+            EngineCommands.Register(
+                "editor.debug_draw",
+                "Query or update 3D SceneView debug wireframe toggles (ED-12).",
+                args =>
+                {
+                    bool updated = false;
+                    if (args.ValueKind == System.Text.Json.JsonValueKind.Object)
+                    {
+                        static bool TryReadOptBool(
+                            System.Text.Json.JsonElement obj, string prop, ref bool target, ref bool changed, out string err)
+                        {
+                            err = null;
+                            if (!obj.TryGetProperty(prop, out var el) || el.ValueKind == System.Text.Json.JsonValueKind.Null)
+                                return true;
+                            if (el.ValueKind != System.Text.Json.JsonValueKind.True && el.ValueKind != System.Text.Json.JsonValueKind.False)
+                            {
+                                err = $"editor.debug_draw 参数 {prop} 必须是布尔值";
+                                return false;
+                            }
+                            bool val = el.GetBoolean();
+                            if (target != val)
+                            {
+                                target = val;
+                                changed = true;
+                            }
+                            return true;
+                        }
+
+                        if (!TryReadOptBool(args, "enabled", ref s_debugDrawEnabled, ref updated, out string e1))
+                            return EngineCommandResult.Error("E_INVALID_ARG", e1);
+                        if (!TryReadOptBool(args, "showGrid", ref s_debugDrawShowGrid, ref updated, out string e2))
+                            return EngineCommandResult.Error("E_INVALID_ARG", e2);
+                        if (!TryReadOptBool(args, "showLights", ref s_debugDrawShowLights, ref updated, out string e3))
+                            return EngineCommandResult.Error("E_INVALID_ARG", e3);
+                        if (!TryReadOptBool(args, "showColliders", ref s_debugDrawShowColliders, ref updated, out string e4))
+                            return EngineCommandResult.Error("E_INVALID_ARG", e4);
+                        if (!TryReadOptBool(args, "showCameras", ref s_debugDrawShowCameras, ref updated, out string e5))
+                            return EngineCommandResult.Error("E_INVALID_ARG", e5);
+                        if (!TryReadOptBool(args, "showSkeletons", ref s_debugDrawShowSkeletons, ref updated, out string e6))
+                            return EngineCommandResult.Error("E_INVALID_ARG", e6);
+                    }
+                    return EngineCommandResult.SuccessObject(new
+                    {
+                        enabled = s_debugDrawEnabled,
+                        showGrid = s_debugDrawShowGrid,
+                        showLights = s_debugDrawShowLights,
+                        showColliders = s_debugDrawShowColliders,
+                        showCameras = s_debugDrawShowCameras,
+                        showSkeletons = s_debugDrawShowSkeletons,
+                        lastVertexCount = preview?.LastDebugDrawVertexCount ?? 0,
+                        updated,
+                    });
+                },
+                EngineCommandFlags.Mutating | EngineCommandFlags.EditorOnly,
+                new[]
+                {
+                    new EngineCommandParam { Name = "enabled", Type = "boolean", Required = false, Description = "Master toggle for 3D debug wireframe drawing." },
+                    new EngineCommandParam { Name = "showGrid", Type = "boolean", Required = false, Description = "Show XZ reference grid and origin axes." },
+                    new EngineCommandParam { Name = "showLights", Type = "boolean", Required = false, Description = "Show Directional/Point/Spot light gizmos." },
+                    new EngineCommandParam { Name = "showColliders", Type = "boolean", Required = false, Description = "Show collider wireframes." },
+                    new EngineCommandParam { Name = "showCameras", Type = "boolean", Required = false, Description = "Show scene camera frustums." },
+                    new EngineCommandParam { Name = "showSkeletons", Type = "boolean", Required = false, Description = "Show skeletons and slope IK foot targets." },
+                },
+                owner);
         }
 
         private static void RefreshCommandPaletteList()
@@ -2427,6 +2539,11 @@ namespace Scripting.Managed.Editor
                     bool clickStepPreset = s_imgui.Button($"步进:{stepText}##ToolbarSnapStep");
                     s_toolbarSnapStepRect = s_imgui.LastItemRect();
                     if (clickStepPreset) s_snapPresetIndex = (s_snapPresetIndex + 1) % s_snapTranslatePresets.Length;
+
+                    s_imgui.SameLine();
+                    bool clickDebugDraw = s_imgui.Button((s_debugDrawEnabled ? "线框:开" : "线框:关") + "##ToolbarDebugDraw");
+                    s_toolbarDebugDrawRect = s_imgui.LastItemRect();
+                    if (clickDebugDraw) s_debugDrawEnabled = !s_debugDrawEnabled;
 
                     s_imgui.SameLine();
                     float editedSpeed = s_imgui.SliderFloat("速度##ToolbarCamSpeed", s_sceneCameraSpeed, 0.25f, 20.0f);

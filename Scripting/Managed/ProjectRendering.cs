@@ -232,6 +232,8 @@ public sealed class ViewportFrame
     public ViewportNavigation Navigation { get; }
     public ViewportSnapSettings Snap { get; }
     public AnimationPreviewOverride AnimationPreview { get; }
+    public DebugDraw3D DebugDraw { get; }
+    public DebugDrawOptions DebugDrawOptions { get; }
     public string SelectedEntityId { get; }
     public int DocumentGeneration { get; }
     public SceneModel GetSceneSnapshot() => Live ? snapshot?.Invoke() : throw new InvalidOperationException("Expired viewport frame");
@@ -271,7 +273,8 @@ public sealed class ViewportFrame
     internal ViewportFrame(RenderViewport viewport, ScriptRenderTarget target, uint width, uint height,
         Func<SceneModel> snapshot, int generation, ViewportInputState navigation, string selectedEntityId = null,
         ViewportSnapSettings snap = default, float cameraSpeed = 1.0f,
-        AnimationPreviewOverride animationPreview = default)
+        AnimationPreviewOverride animationPreview = default,
+        DebugDrawOptions debugDrawOptions = default)
     {
         Owner = viewport;
         Id = viewport.Id;
@@ -284,6 +287,8 @@ public sealed class ViewportFrame
         SelectedEntityId = viewport.Purpose == ViewportPurpose.Preview ? selectedEntityId : null;
         Snap = viewport.Purpose == ViewportPurpose.Preview ? snap.Normalize() : ViewportSnapSettings.Disabled;
         AnimationPreview = viewport.Purpose == ViewportPurpose.Preview ? animationPreview : default;
+        DebugDraw = viewport.DebugDraw;
+        DebugDrawOptions = viewport.Purpose == ViewportPurpose.Preview ? debugDrawOptions : DebugDrawOptions.Disabled;
         Pointer = new(navigation.orbitX, navigation.orbitY, navigation.panX, navigation.panY, navigation.zoom);
         Navigation = new(
             navigation.orbitX, navigation.orbitY,
@@ -381,6 +386,8 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
     internal ulong LastGraphSelf, LastGraphToken;
     internal uint LastPassCount;
     internal int DrawnFrames;
+    internal readonly DebugDraw3D DebugDraw = new();
+    internal int LastDebugDrawVertexCount;
     internal ScriptRenderTarget Capture;
     private ScriptRenderTarget staging;
     private ScriptRenderTarget window;
@@ -498,7 +505,8 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
         string selectedEntityId = null, Action<string> onSelectionRequested = null,
         Action<string, TransformEditPhase, float3, float3, float3> onTransformEditRequested = null,
         ViewportSnapSettings snap = default, float cameraSpeed = 1.0f,
-        AnimationPreviewOverride animationPreview = default)
+        AnimationPreviewOverride animationPreview = default,
+        DebugDrawOptions debugDrawOptions = default)
     {
         lock (GameAssembly.RenderGate)
         {
@@ -506,6 +514,8 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
             if (width == 0 || height == 0 || target == null) return false;
             LastGraphSelf = LastGraphToken = LastPassCount = 0;
             Executions = LastPresentCount = 0;
+            DebugDraw.Clear();
+            LastDebugDrawVertexCount = 0;
             if (target.IsBackbuffer())
             {
                 if (window != target || staging?.Width != width || staging.Height != height)
@@ -524,10 +534,11 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
             {
                 var pipeline = GameAssembly.Rendering?.Instance(this);
                 if (pipeline == null) return false;
-                var frame = new ViewportFrame(this, target, width, height, snapshot, generation, navigation, selectedEntityId, snap, cameraSpeed, animationPreview);
+                var frame = new ViewportFrame(this, target, width, height, snapshot, generation, navigation, selectedEntityId, snap, cameraSpeed, animationPreview, debugDrawOptions);
                 ActiveFrame = frame;
                 bool completed = GameAssembly.Rendering.Automatic(Purpose)
                     ? RenderAutomatic(pipeline, frame) : pipeline.Render(frame);
+                LastDebugDrawVertexCount = DebugDraw.TotalVertexCount;
                 bool drawn = completed && frame.Submitted && !frame.Failed;
                 if (!frame.Failed && Purpose == ViewportPurpose.Preview)
                 {

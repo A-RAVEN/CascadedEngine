@@ -212,6 +212,7 @@ def audit_sdk(sdk_root: Path) -> list[str]:
         "sdk/packages/Animation/resources/Shaders/SkinnedLit.slang",
         "sdk/packages/Rendering/Cascaded.Rendering.dll",
         "sdk/packages/Rendering/resources/Shaders/BloomFilter.slang",
+        "sdk/packages/Rendering/resources/Shaders/DebugLines.slang",
         "sdk/packages/Rendering/resources/Shaders/ForwardPbr.slang",
         "sdk/packages/Rendering/resources/Shaders/ForwardPbrSkinned.slang",
         "sdk/packages/Rendering/resources/Shaders/PbrCommon.hslang",

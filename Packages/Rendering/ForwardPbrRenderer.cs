@@ -644,6 +644,8 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
     public int LastLocalLightCount { get; private set; }
     public bool LastSkyRendered { get; private set; }
     public bool LastBloomActive { get; private set; }
+    public int LastDebugLineVertexCount => m_debugLineRenderer.LastRenderedVertexCount;
+    private readonly DebugLineRenderer m_debugLineRenderer = new();
     /// <summary>Extra synchronous GPU submissions outside frame.Graph; always 0.</summary>
     public int LastExtraUploadSubmissions { get; private set; }
     /// <summary>Device.CreateShaderStruct calls during the last frame (0 in steady state).</summary>
@@ -755,6 +757,15 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
             }
         }
 
+        DebugLineRenderer.EmitSceneVisualizations(
+            frame.DebugDraw,
+            frame.DebugDrawOptions,
+            scene,
+            registry,
+            worlds,
+            (float)frame.Width / Math.Max(1u, frame.Height));
+        bool hasDebugLines = frame.DebugDraw != null && !frame.DebugDraw.IsEmpty;
+
         if (drawCount == 0 && skinnedCount == 0 && !renderSky)
         {
             LastShadowCasterCount = 0;
@@ -770,6 +781,15 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
             {
                 graph.Rast(RenderPass.New(frame.Color,
                     AttachmentConfig.Create(EAttachmentLoadOp.eLoad, EAttachmentStoreOp.eStore)));
+            }
+            if (hasDebugLines)
+            {
+                m_debugLineRenderer.RecordPass(frame, frame.DebugDraw, viewProjection, default, hasDepthTarget: false);
+                LastShaderStructAllocations = m_debugLineRenderer.LastShaderStructAllocations;
+            }
+            else
+            {
+                m_debugLineRenderer.RecordPass(frame, null, viewProjection, default, hasDepthTarget: false);
             }
             return true;
         }
@@ -1260,6 +1280,17 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
                 .SetParam(PostProcessParamBlockName, m_toneMapParams)
                 .VertexStream("quad", FullscreenTriangleLayout)
                 .DrawCall(DrawCall.New().SetVertexBuffer("quad", fullscreenHandle).Draw(3))));
+
+        // Pass 5 (optional, ED-12): crisp 3D debug wireframe lines rendered after ToneMap using Pass 2 depth buffer.
+        if (hasDebugLines)
+        {
+            m_debugLineRenderer.RecordPass(frame, frame.DebugDraw, viewProjection, depth, hasDepthTarget: true);
+            structAllocs += m_debugLineRenderer.LastShaderStructAllocations;
+        }
+        else
+        {
+            m_debugLineRenderer.RecordPass(frame, null, viewProjection, default, hasDepthTarget: false);
+        }
 
         LastShaderStructAllocations = structAllocs;
         return true;
@@ -2445,6 +2476,7 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
             material.SkinnedShadowParams?.Dispose();
         }
         m_materials.Clear();
+        m_debugLineRenderer.Dispose();
         m_skyParams?.Dispose();
         m_skyParams = null;
         m_bloomExtractParams?.Dispose();

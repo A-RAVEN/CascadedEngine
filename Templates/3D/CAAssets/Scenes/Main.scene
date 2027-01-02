@@ -5,14 +5,85 @@
     "name": "{{PROJECT_NAME}}",
     "entities": [
       {
+        "id": "10000000-0000-4000-8000-000000000010",
+        "name": "Sun",
+        "transform": {
+          "position": [0, 6, 0],
+          "rotation": [-0.85, -0.55, 0],
+          "scale": [1, 1, 1]
+        },
+        "components": [
+          {
+            "type": "cascaded.rendering.directional_light",
+            "version": 1,
+            "data": {
+              "Color": [1.0, 0.96, 0.88],
+              "Intensity": 3.0,
+              "AmbientColor": [0.12, 0.16, 0.22],
+              "AmbientIntensity": 1.0,
+              "CastShadows": true,
+              "ShadowOrthoExtent": 10.0,
+              "ShadowDepthBias": 0.0015,
+              "ShadowNormalBias": 0.02
+            }
+          },
+          {
+            "type": "cascaded.rendering.environment_lighting",
+            "version": 1,
+            "data": {
+              "SkyZenithColor": [0.16, 0.36, 0.74],
+              "SkyHorizonColor": [0.68, 0.80, 0.94],
+              "GroundColor": [0.20, 0.22, 0.24],
+              "EnvironmentIntensity": 1.15,
+              "SunDiskSize": 0.025,
+              "RenderSky": true,
+              "Exposure": 1.0,
+              "BloomThreshold": 1.25,
+              "BloomIntensity": 0.15
+            }
+          }
+        ]
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000011",
+        "name": "MainCamera",
+        "transform": {
+          "position": [4.2, 3.2, 5.8],
+          "rotation": [-0.38, 0.62, 0],
+          "scale": [1, 1, 1]
+        },
+        "camera": {
+          "verticalFovDegrees": 55,
+          "nearClip": 0.1,
+          "farClip": 200
+        },
+        "components": []
+      },
+      {
         "id": "10000000-0000-4000-8000-000000000001",
         "name": "Ground",
         "transform": {
-          "position": [0, -0.5, 0],
+          "position": [0, -0.2, 0],
           "rotation": [0, 0, 0],
           "scale": [12, 0.4, 12]
         },
-        "components": []
+        "meshRenderer": {
+          "shaderPath": "Shaders/ForwardPbr",
+          "meshPath": "Meshes/UnitCube.mesh",
+          "color": [1.0, 1.0, 1.0]
+        },
+        "components": [
+          {
+            "type": "cascaded.rendering.pbr_material_binding",
+            "version": 1,
+            "data": {
+              "Material": {
+                "guid": "20000000-0000-4000-8000-000000000101",
+                "path": "Materials/Ground.mat"
+              }
+            }
+          }
+        ]
       },
       {
         "id": "10000000-0000-4000-8000-000000000002",
@@ -22,7 +93,23 @@
           "rotation": [0, 0.55, 0],
           "scale": [1.5, 1.5, 1.5]
         },
-        "components": []
+        "meshRenderer": {
+          "shaderPath": "Shaders/ForwardPbr",
+          "meshPath": "Meshes/UnitCube.mesh",
+          "color": [1.0, 1.0, 1.0]
+        },
+        "components": [
+          {
+            "type": "cascaded.rendering.pbr_material_binding",
+            "version": 1,
+            "data": {
+              "Material": {
+                "guid": "20000000-0000-4000-8000-000000000102",
+                "path": "Materials/Hero.mat"
+              }
+            }
+          }
+        ]
       },
       {
         "id": "10000000-0000-4000-8000-000000000003",
@@ -32,7 +119,23 @@
           "rotation": [0, -0.4, 0],
           "scale": [1.0, 1.0, 1.0]
         },
-        "components": []
+        "meshRenderer": {
+          "shaderPath": "Shaders/ForwardPbr",
+          "meshPath": "Meshes/UnitCube.mesh",
+          "color": [1.0, 1.0, 1.0]
+        },
+        "components": [
+          {
+            "type": "cascaded.rendering.pbr_material_binding",
+            "version": 1,
+            "data": {
+              "Material": {
+                "guid": "20000000-0000-4000-8000-000000000103",
+                "path": "Materials/Accent.mat"
+              }
+            }
+          }
+        ]
       }
     ]
   }

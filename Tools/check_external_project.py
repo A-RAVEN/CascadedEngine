@@ -254,7 +254,7 @@ def main(argv: list[str] | None = None) -> int:
         specs = [
             ("EmptyApp", "empty", []),
             ("TwoDApp", "2d", []),
-            ("ThreeDApp", "3d", ["Math3D"]),
+            ("ThreeDApp", "3d", ["Math3D", "Rendering"]),
         ]
         proj_dirs: dict[str, Path] = {}
         for name, tmpl, expected_pkgs in specs:
@@ -434,11 +434,11 @@ def main(argv: list[str] | None = None) -> int:
             base_active = int(base_readings.get("shader_active", "0") or "0")
             base_asm = base_readings.get("shader_assembly", "")
 
-            # Edit both .slang and .cs in the external 3D project on disk.
-            slang_file = threed_dir / "CAResources" / "Shaders" / "BasicLit.slang"
+            # Edit both .slang and .cs in the external 3D project on disk (ED-12: ForwardPbr.slang).
+            slang_file = threed_dir / "CAResources" / "Shaders" / "ForwardPbr.slang"
             slang_src = slang_file.read_text(encoding="utf-8")
             slang_file.write_text(
-                slang_src.replace("float3(0.80, 0.76, 0.70)", "float3(0.86, 0.78, 0.68)"),
+                slang_src + "\n// ED-12 live hot-reload probe\n",
                 encoding="utf-8",
             )
             cs_file = threed_dir / "CAResources" / "Game" / "GameProject.cs"
@@ -668,7 +668,7 @@ def main(argv: list[str] | None = None) -> int:
         exports_root = work_root / "Exports"
         shots_root = work_root / "Shots"
         shots_root.mkdir(parents=True, exist_ok=True)
-        for name, expected_pkg_dlls in (("TwoDApp", set()), ("ThreeDApp", {"cascaded.math3d.dll"})):
+        for name, expected_pkg_dlls in (("TwoDApp", set()), ("ThreeDApp", {"cascaded.math3d.dll", "cascaded.rendering.dll"})):
             pdir = proj_dirs[name]
             exp_dir = exports_root / name
             rc, out = run_logged(
@@ -718,7 +718,7 @@ def main(argv: list[str] | None = None) -> int:
                 "ThreeDJoltApp",
                 "3d",
                 "Jolt",
-                {"cascaded.math3d.dll", "cascaded.jolt.dll"},
+                {"cascaded.math3d.dll", "cascaded.rendering.dll", "cascaded.jolt.dll"},
                 {"CascadedJoltNative.dll"},
                 {"CascadedAudioNative.dll", "CascadedRuntimeUiNative.dll"},
             ),
@@ -734,7 +734,7 @@ def main(argv: list[str] | None = None) -> int:
                 "ThreeDAudioApp",
                 "3d",
                 "Audio",
-                {"cascaded.math3d.dll", "cascaded.audio.dll"},
+                {"cascaded.math3d.dll", "cascaded.rendering.dll", "cascaded.audio.dll"},
                 {"CascadedAudioNative.dll"},
                 {"CascadedJoltNative.dll", "CascadedRuntimeUiNative.dll"},
             ),
@@ -1606,7 +1606,7 @@ internal sealed class UiProbePipeline : IViewportPipeline
                 "name": "MovedCrate",
                 "transform": {"position": [0.0, 1.2, 0.0], "rotation": [0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0]},
                 "meshRenderer": {
-                    "shaderPath": "Shaders/BasicLit",
+                    "shaderPath": "Shaders/ForwardPbr",
                     "meshPath": "Models/OldGonePath.mesh",
                     "meshGuid": crate_guid,
                     "color": [0.2, 0.9, 0.4],

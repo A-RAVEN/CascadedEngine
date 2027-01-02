@@ -755,8 +755,46 @@ def stage2_editor(args, build_dir: pathlib.Path, tmp: pathlib.Path, evidence_dir
         log(f"  SceneView PBR+shadow PASS: nonSky={sv['non_sky_ratio']} hero={sv['hero']} pillar={sv['red']} "
             f"dark/shadow={sv['dark']} colours={sv['colors']} rect={rect_scene}")
 
-        # 2b. CommandBus RPC: scene.info -> scene.play -> anim.inspect (JSON + Mermaid).
+        # 2b. CommandBus RPC: editor.debug_draw SceneView wireframe pixel verification (ED-12),
+        #     then scene.info -> scene.play -> anim.inspect (JSON + Mermaid).
         pipe = wait_for_pipe(inst_dir, proc.pid, 20.0, proc)
+        dd_default = rpc(pipe, "editor.debug_draw")
+        require(
+            isinstance(dd_default, dict)
+            and dd_default.get("enabled") is True
+            and dd_default.get("showGrid") is True
+            and dd_default.get("showLights") is True
+            and int(dd_default.get("lastVertexCount", 0)) > 0,
+            f"editor.debug_draw default query unexpected: {dd_default}",
+        )
+        dd_off = rpc(pipe, "editor.debug_draw", {"enabled": False})
+        require(isinstance(dd_off, dict) and dd_off.get("enabled") is False, f"editor.debug_draw off failed: {dd_off}")
+        time.sleep(0.35)
+        dd_off_q = rpc(pipe, "editor.debug_draw")
+        require(int(dd_off_q.get("lastVertexCount", -1)) == 0, f"editor.debug_draw off still rendered vertices: {dd_off_q}")
+        shot_dd_off = screenshot("sceneview-debugdraw-off")
+        img_dd_off = read_png_rgba(shot_dd_off)
+        scene_box = (rect_scene[0], rect_scene[1], rect_scene[0] + rect_scene[2], rect_scene[1] + rect_scene[3])
+        dd_off_diff, _ = image_diff(img_edit, img_dd_off, 2, scene_box)
+        require(dd_off_diff >= 0.4, f"Disabling DebugDraw3D did not change SceneView pixels (diff={dd_off_diff:.3f})")
+
+        dd_all = rpc(pipe, "editor.debug_draw", {
+            "enabled": True, "showGrid": True, "showLights": True, "showSkeletons": True, "showColliders": True,
+        })
+        require(isinstance(dd_all, dict) and dd_all.get("enabled") is True and dd_all.get("showSkeletons") is True,
+                f"editor.debug_draw all-on failed: {dd_all}")
+        time.sleep(0.35)
+        dd_all_q = rpc(pipe, "editor.debug_draw")
+        require(int(dd_all_q.get("lastVertexCount", 0)) > int(dd_default.get("lastVertexCount", 0)),
+                f"Enabling Skeletons+Colliders did not add debug vertices: default={dd_default} all={dd_all_q}")
+        shot_dd_all = screenshot("sceneview-debugdraw-all")
+        img_dd_all = read_png_rgba(shot_dd_all)
+        dd_all_diff, _ = image_diff(img_dd_off, img_dd_all, 2, scene_box)
+        require(dd_all_diff >= 0.6, f"Re-enabling DebugDraw3D+Skeletons+Colliders did not change SceneView pixels (diff={dd_all_diff:.3f})")
+        rpc(pipe, "editor.debug_draw", {"enabled": True, "showGrid": True, "showLights": True, "showSkeletons": False, "showColliders": False})
+        log(f"  editor.debug_draw SceneView PASS: defaultVerts={dd_default.get('lastVertexCount')} "
+            f"allVerts={dd_all_q.get('lastVertexCount')} offDiff={dd_off_diff:.2f} allDiff={dd_all_diff:.2f}")
+
         info0 = rpc(pipe, "scene.info")
         require(isinstance(info0, dict) and info0.get("hasScene") is True and int(info0.get("entityCount", 0)) == 11
                 and info0.get("playing") is False and str(info0.get("key", "")).endswith("Scenes/Arena.scene"),

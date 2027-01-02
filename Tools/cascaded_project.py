@@ -70,7 +70,7 @@ CANONICAL_PACKAGES = {
 TEMPLATE_DEFAULT_PACKAGES = {
     "empty": [],
     "2d": [],
-    "3d": ["Math3D"],
+    "3d": ["Math3D", "Rendering"],
 }
 INVALID_NAME_RE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 TEXT_SUBST_EXTS = {".json", ".csproj", ".scene", ".cs", ".slang", ".gitignore", ".md", ".txt"}
@@ -134,6 +134,53 @@ def parse_packages(raw_packages: list[str] | None, template: str) -> list[str]:
             seen.add(canon)
             result.append(canon)
     return result
+
+
+def stage_missing_package_resources(sdk_root: Path, project_root: Path, packages: list[str]) -> int:
+    """Copy missing default resources (e.g. Rendering/RuntimeUI shaders) from SDK into CAResources/ without overwriting."""
+    copied = 0
+    for pkg in packages:
+        pkg_res_candidates = (
+            sdk_root / "sdk" / "packages" / pkg / "resources",
+            sdk_root / "Packages" / pkg / "Resources",
+        )
+        pkg_res_dir = next((c for c in pkg_res_candidates if c.is_dir()), None)
+        if pkg_res_dir is None:
+            continue
+        for src in sorted(pkg_res_dir.rglob("*")):
+            if src.is_symlink() or not src.is_file():
+                continue
+            rel = src.relative_to(pkg_res_dir)
+            dst = project_root / "CAResources" / rel
+            if dst.exists():
+                continue
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            copied += 1
+    return copied
+
+
+def read_project_packages(project_root: Path) -> list[str]:
+    cfg_path = project_root / "EditorProject.json"
+    if not cfg_path.is_file():
+        return []
+    try:
+        doc = json.loads(cfg_path.read_text(encoding="utf-8"))
+        raw = doc.get("packages") or []
+        if not isinstance(raw, list):
+            return []
+        result: list[str] = []
+        seen: set[str] = set()
+        for entry in raw:
+            if not isinstance(entry, str):
+                continue
+            canon = CANONICAL_PACKAGES.get(entry.strip().lower())
+            if canon and canon not in seen:
+                seen.add(canon)
+                result.append(canon)
+        return result
+    except Exception:
+        return []
 
 
 def resolve_template_dir(sdk_root: Path, template: str) -> Path:
@@ -203,26 +250,9 @@ def cmd_new(args: argparse.Namespace) -> int:
             shutil.copy2(src, dst)
         copied += 1
 
-    # Stage optional package default resources (e.g. RuntimeUI Shaders/RuntimeUi.slang) verbatim into CAResources/
+    # Stage optional package default resources (e.g. Rendering/RuntimeUI shaders) verbatim into CAResources/
     # without overwriting any existing template files or running placeholder substitution.
-    for pkg in packages:
-        pkg_res_candidates = (
-            sdk_root / "sdk" / "packages" / pkg / "resources",
-            sdk_root / "Packages" / pkg / "Resources",
-        )
-        pkg_res_dir = next((c for c in pkg_res_candidates if c.is_dir()), None)
-        if pkg_res_dir is None:
-            continue
-        for src in sorted(pkg_res_dir.rglob("*")):
-            if src.is_symlink() or not src.is_file():
-                continue
-            rel = src.relative_to(pkg_res_dir)
-            dst = target_dir / "CAResources" / rel
-            if dst.exists():
-                continue
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
-            copied += 1
+    copied += stage_missing_package_resources(sdk_root, target_dir, packages)
 
     print(
         f"PROJECT CREATED: {target_dir} | name={name} | template={template} "
@@ -321,6 +351,10 @@ def cmd_build(args: argparse.Namespace) -> int:
     if not game_dll.is_file():
         print(f"ERROR: Build succeeded but GameScripts.dll missing at '{game_dll}'", file=sys.stderr)
         return 1
+
+    # Ensure any newly introduced SDK shaders/resources for enabled packages (e.g. Rendering) exist
+    # without ever overwriting user-edited project shader sources.
+    stage_missing_package_resources(sdk_root, project_root, read_project_packages(project_root))
 
     # Compile project shaders if CAResources/Shaders/*.slang exists.
     backends = ["vulkan", "d3d12"] if args.backend == "all" else [args.backend]

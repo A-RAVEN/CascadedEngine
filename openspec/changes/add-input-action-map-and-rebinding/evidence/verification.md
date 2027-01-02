@@ -28,4 +28,4 @@ Date: 2027-01-02
 | `python -B Tools/check_editor_launcher.py` (quiet gate) | Vulkan & D3D12 | PASS | Clean-env quiet gate, 2D + 3D + watchdog + reload freshness PASS |
 | `git diff Tools/CodeGen/interface-ids.lock Tools/CodeGen/binding-methods.lock Samples/PhysicsSandbox3D` | — | PASS | Empty diff |
 
-Note: Interactive real-foreground desktop gate (`Tools/check_editor_launcher.py --interactive --input-mode foreground`) will be executed after `ED-12` as part of Batch K full closure verification.
+| `python -B Tools/check_editor_launcher.py --interactive --input-mode foreground` | Vulkan & D3D12 | PASS | Real foreground desktop `SendInput` + GPU readback verified across both backends |

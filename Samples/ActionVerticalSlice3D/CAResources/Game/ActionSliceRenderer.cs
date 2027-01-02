@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using Cascaded.Animation;
+using Cascaded.Jolt;
 using Cascaded.Math3D;
 using Cascaded.Rendering;
 using Cascaded.RuntimeUI;
@@ -28,6 +29,7 @@ internal sealed class ActionSliceRenderer : IViewportPipeline, IDisposable
     private readonly RuntimeUiGpuRenderer uiRenderer = new();
     private readonly SceneViewCamera3D previewCamera = new();
     private readonly Matrix4x4[] frameSkin = new Matrix4x4[JointCount];
+    private readonly Matrix4x4[] frameBoneWorlds = new Matrix4x4[JointCount];
     private ForwardPbrCamera currentCamera = new(new Vector3(0f, 3.05f, 10.3f), new Vector3(0f, 1.3f, 5.5f), Vector3.UnitY, 55f, 0.1f, 200f);
     private Matrix4x4 frameModel = Matrix4x4.Identity;
     private bool frameHasSkinnedDraw;
@@ -109,6 +111,8 @@ internal sealed class ActionSliceRenderer : IViewportPipeline, IDisposable
         }
         frameHasSkinnedDraw = liveSkin || previewReady;
 
+        EmitActionDebugOverlays(frame, scene, liveSkin);
+
         if (!renderer.Render(frame))
             return false;
 
@@ -124,6 +128,76 @@ internal sealed class ActionSliceRenderer : IViewportPipeline, IDisposable
                 renderer.LastShaderStructAllocations);
         }
         return true;
+    }
+
+    private void EmitActionDebugOverlays(ViewportFrame frame, Scene scene, bool liveSkin)
+    {
+        var opts = frame.DebugDrawOptions;
+        var draw = frame.DebugDraw;
+        if (!opts.Enabled || draw == null) return;
+
+        bool hasLiveBones = ActionSliceGameState.CopyDebugOverlay(
+            frameBoneWorlds,
+            out Matrix4x4 liveModel,
+            out bool ikValid,
+            out Vector3 leftIkWorld,
+            out Vector3 rightIkWorld,
+            out bool hasLiveCapsule,
+            out Vector3 liveCapCenter,
+            out float liveCapRadius,
+            out float liveCapHalfHeight);
+
+        if (opts.ShowSkeletons)
+        {
+            Matrix4x4[] bones = hasLiveBones ? frameBoneWorlds : (previewReady ? previewWorlds : null);
+            Matrix4x4 model = hasLiveBones ? liveModel : frameModel;
+            Skeleton skel = previewSkeleton ?? ActionSliceSkeleton.CreateReferenceSkeleton();
+            if (bones != null && skel != null && bones.Length >= skel.JointCount)
+            {
+                var boneColor = new Vector4(0.95f, 0.85f, 0.18f, 0.95f);
+                var jointColor = new Vector4(0.20f, 0.95f, 0.85f, 0.95f);
+                for (int j = 0; j < skel.JointCount; ++j)
+                {
+                    Vector3 childWorld = Vector3.Transform(bones[j].Translation, model);
+                    draw.DrawCross(childWorld, 0.08f, jointColor, overlay: true);
+                    int parent = skel.ParentIndices != null && j < skel.ParentIndices.Length ? skel.ParentIndices[j] : -1;
+                    if (parent >= 0 && parent < skel.JointCount)
+                    {
+                        Vector3 parentWorld = Vector3.Transform(bones[parent].Translation, model);
+                        draw.DrawLine(parentWorld, childWorld, boneColor, overlay: true);
+                    }
+                }
+            }
+            if (ikValid)
+            {
+                var ikColor = new Vector4(1.0f, 0.25f, 0.85f, 1.0f);
+                draw.DrawCross(leftIkWorld, 0.24f, ikColor, overlay: true);
+                draw.DrawCross(rightIkWorld, 0.24f, ikColor, overlay: true);
+            }
+        }
+
+        if (opts.ShowColliders)
+        {
+            var colColor = new Vector4(0.18f, 0.95f, 0.35f, 0.90f);
+            if (hasLiveCapsule)
+            {
+                draw.DrawCapsule(liveCapCenter, liveCapRadius, liveCapHalfHeight, Quaternion.Identity, colColor);
+            }
+            else if (scene?.Entities != null)
+            {
+                var registry = SceneComponentRegistry.Active;
+                foreach (var entity in scene.Entities)
+                {
+                    if (entity?.Transform == null || registry == null) continue;
+                    if (entity.TryGetComponent(out CharacterMotor3D motor, registry))
+                    {
+                        Vector3 pos = SceneTransformMath.ToVector3(entity.Transform.Position);
+                        draw.DrawCapsule(pos, motor.Radius, motor.HalfHeight, Quaternion.Identity, colColor);
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     private void CollectSkinnedDraws(ViewportFrame frame, Scene scene, List<ForwardPbrSkinnedDraw> list)

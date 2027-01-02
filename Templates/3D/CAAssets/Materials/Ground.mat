@@ -1,0 +1,17 @@
+{
+  "type": "cascaded.rendering.pbr",
+  "version": 1,
+  "assetGuid": "20000000-0000-4000-8000-000000000101",
+  "data": {
+    "BaseColorFactor": [0.42, 0.48, 0.44, 1.0],
+    "MetallicFactor": 0.05,
+    "RoughnessFactor": 0.85,
+    "AlphaCutoff": 0.0,
+    "DoubleSided": false,
+    "CastShadows": false,
+    "ReceiveShadows": true,
+    "BaseColorTexture": null,
+    "NormalTexture": null,
+    "MetallicRoughnessTexture": null
+  }
+}

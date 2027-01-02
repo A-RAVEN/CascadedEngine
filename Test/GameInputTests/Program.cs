@@ -203,6 +203,9 @@ internal static class Program
         // INPUT-01a: declarative InputActionMap, safe runtime rebinding (incl. shared held keys), JSON atomic save & fallback
         InputActionMapTests.Run();
 
+        // ED-12: DebugDraw3D 9 primitives / 65536 cap / 0B steady-state GC, EditorPreferences round-trip, PKG-03 & Templates/3D
+        DebugDrawAndTemplateTests.Run();
+
         Console.WriteLine("PASS: windowless source, two scripts, short press, snapshot retention, target switch, 5-action input, standalone nav, split-root authoring, editor async export, project manager store, auto-reimport, undo/redo, entity behaviors, asset thumbnails and ED-09 level authoring");
     }
 

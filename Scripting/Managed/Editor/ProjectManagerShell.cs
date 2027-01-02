@@ -46,6 +46,8 @@ namespace Scripting.Managed.Editor
         private static string s_newParentDir = DefaultProjectsDirectory();
         private static string s_template = "3d";
         private static bool s_pkgMath3D = true;
+        private static bool s_pkgRendering = true;
+        private static bool s_pkgAnimation;
         private static bool s_pkgJolt;
         private static bool s_pkgAudio;
         private static bool s_pkgRuntimeUI;
@@ -371,9 +373,20 @@ namespace Scripting.Managed.Editor
             s_imgui.EndDisabled();
             s_pkgMath3D = math3dRequired || nextMath3D;
             s_imgui.SameLine();
+            bool renderingRequired = s_template == "3d";
+            if (renderingRequired) s_pkgRendering = true;
+            s_imgui.BeginDisabled(renderingRequired);
+            bool nextRendering = s_imgui.Checkbox(
+                renderingRequired ? "Rendering（前向 PBR 渲染与阴影，必选）" : "Rendering（前向 PBR 渲染与阴影）",
+                s_pkgRendering);
+            s_imgui.EndDisabled();
+            s_pkgRendering = renderingRequired || nextRendering;
+
             bool nextJolt = s_imgui.Checkbox("Jolt（物理模拟）", s_pkgJolt);
             if (nextJolt && !s_pkgJolt) s_pkgMath3D = true;
             s_pkgJolt = nextJolt;
+            s_imgui.SameLine();
+            s_pkgAnimation = s_imgui.Checkbox("Animation（骨骼动画与状态机）", s_pkgAnimation);
 
             s_pkgAudio = s_imgui.Checkbox("Audio（音效引擎）", s_pkgAudio);
             s_imgui.SameLine();
@@ -396,6 +409,8 @@ namespace Scripting.Managed.Editor
             if (tmpl == "3d")
             {
                 s_pkgMath3D = true;
+                s_pkgRendering = true;
+                s_pkgAnimation = false;
                 s_pkgJolt = false;
                 s_pkgAudio = false;
                 s_pkgRuntimeUI = false;
@@ -403,6 +418,8 @@ namespace Scripting.Managed.Editor
             else
             {
                 s_pkgMath3D = false;
+                s_pkgRendering = false;
+                s_pkgAnimation = false;
                 s_pkgJolt = false;
                 s_pkgAudio = false;
                 s_pkgRuntimeUI = false;
@@ -525,6 +542,8 @@ namespace Scripting.Managed.Editor
             string backend = CurrentBackend;
             var pkgs = new List<string>();
             if (template == "3d" || s_pkgMath3D || s_pkgJolt) pkgs.Add("Math3D");
+            if (template == "3d" || s_pkgRendering) pkgs.Add("Rendering");
+            if (s_pkgAnimation) pkgs.Add("Animation");
             if (s_pkgJolt) pkgs.Add("Jolt");
             if (s_pkgAudio) pkgs.Add("Audio");
             if (s_pkgRuntimeUI) pkgs.Add("RuntimeUI");
