@@ -192,7 +192,7 @@ namespace Scripting.Managed
             // Headless/quiet runs never pass fullscreen: the visible flag gates the borderless path too.
             bool useFullscreen = visible && (fullscreen ||
                 Environment.GetEnvironmentVariable("CASCADED_PLAYER_FULLSCREEN") == "1");
-            CloseWindow(detachInputSystem: false);
+            CloseWindow();
             if (useFullscreen)
             {
                 int monX = 0, monY = 0, monW = clampedW, monH = clampedH;
@@ -370,7 +370,7 @@ namespace Scripting.Managed
             return window;
         }
 
-        internal void CloseWindow(bool detachInputSystem = true)
+        internal void CloseWindow(bool detachInputSystem = false)
         {
             standaloneNav.Reset();
             if (dockedInputRouted)

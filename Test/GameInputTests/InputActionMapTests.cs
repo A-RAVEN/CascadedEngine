@@ -379,6 +379,14 @@ internal static class InputActionMapTests
         Check(GameInputSystem.ResetToDefault(), "GameInputSystem.ResetToDefault");
         Check(GameInputSystem.CurrentActionMap?.Find("Fire")?.Bindings[0].Control.Code == InputKeys.F, "Session map reset");
 
+        // Offscreen multi-tick loop (Host.cs:607 calls CloseWindow() every frame when offscreen and window == null)
+        // must NOT detach GameInputSystem or wipe the session's InputActionMap.
+        session.CloseWindow();
+        var offscreenCtx = session.BeginUpdate(0.016);
+        Check(GameInputSystem.CurrentActionMap?.Find("Fire")?.Bindings[0].Control.Code == InputKeys.F &&
+              offscreenCtx.Actions.Count == 1,
+              "Offscreen CloseWindow() wiped active session InputActionMap");
+
         // Ending the play session automatically clears GameInputSystem state (no cross-session leakage).
         session.Lifetime.Finish();
         Check(GameInputSystem.CurrentActionMap == null, "GameInputSystem leaked action map after session ended");

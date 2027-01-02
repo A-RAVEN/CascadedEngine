@@ -413,7 +413,7 @@ namespace Scripting.Managed
                 // csharp-scene-foundation 2.3：场景运行时的图 / 离屏目标 / 窗口目标也必须在后端表面之前释放。
                 s_gameSession.Lifetime.Finish();
                 s_gameSession.ReleaseSurfaces();
-                s_gameSession.CloseWindow();
+                s_gameSession.CloseWindow(detachInputSystem: true);
                 s_gameSession = new();
                 s_standaloneSceneLoaded = false;
                 if (StandalonePlayerEnabled) SceneNS.SceneRuntime.Unregister();
@@ -881,7 +881,7 @@ namespace Scripting.Managed
             // （重绑之后 `Attach` 会把新的后端与窗口交过来，下一帧按需重建）。
             s_gameSession.ReleaseSurfaces();
             EditorHostBridge.Current?.FinishPlay();
-            s_gameSession.CloseWindow();
+            s_gameSession.CloseWindow(detachInputSystem: true);
             defaultOwner = 0;
             s_renderTablesBound = false;
             if (s_renderBackend != null)
