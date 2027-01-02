@@ -832,13 +832,27 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 | RENDER-02 | [`2027-01-01-add-skinned-forward-pbr-and-editor-preview`](../openspec/changes/archive/2027-01-01-add-skinned-forward-pbr-and-editor-preview/evidence/verification.md) | 已归档（2027-01-01） | `Packages/Rendering` 零耦合 `ForwardPbrSkinnedDraw`/`CollectSkinnedDraws`、单图蒙皮 PBR + 动态阴影（Opaque/AlphaTest/Normal/MR/DoubleSided/带符号 `PbrCofactor3x3`/零权重无蒙皮兜底/2× 扩容、稳态 `extraSubmits=0`/`structAllocs=0`、Vulkan/D3D12 像素差异 `0.00`）；删除外部浏览器 `Process.Start`，单实例 `ICefPanel` 内嵌切换 `assets.html ↔ anim-graph.html` + `PROTOCOL.md`/`protocol.ts` 三端镜像 + `/anim-graph.html` `503` 诊断页 + 双配置双门禁（含真前台桌面 `--interactive --input-mode foreground` 双后端 14/14）与双独立复审全绿（零绑定锁变更）。 |
 | GAME-01 | [`2027-01-01-add-third-person-action-vertical-slice`](../openspec/changes/archive/2027-01-01-add-third-person-action-vertical-slice/evidence/verification.md) | 已归档（2027-01-01） | 独立样板 `Samples/ActionVerticalSlice3D/`（零扰动 `PhysicsSandbox3D`），真实集成 `Jolt` + `ANIM-03`（`Idle`/`Jump`/`Walk`/`Run`/`AttackLight`/`Dodge` 全剪辑驱动、连续相位 `BlendSpace1D`、攻击被打断必 `End`、20° 斜坡 `TwoBoneIK` `ikErr=0.00000`）+ `RENDER-02` + `Audio` + `RuntimeUI`；`Tools/check_action_vertical_slice.py` 双配置完成资产校验（28/28）、编辑器 PBR/内嵌拓扑联调、`PKG-02`/`PKG-03` 仓外裁剪导出（剔除 3 项冗余，保留 40 项）与 Vulkan/D3D12 独立播放器后台实玩及全量既有门禁+真前台桌面门禁+双复审全绿（零绑定锁变更）。 |
 
+#### 已立项（批次 K：前向多光源与 HDR/IBL + 编辑器 3D 调试线框与 PBR 模板 + 声明式键鼠输入重绑定）
+
+> **背景与架构裁定（2027-01-02）**：
+> 承接批次 J（`RENDER-02` + `GAME-01` + `HYGIENE-01`），按「画面质感跃升 + 编辑器创作体验 + 玩法输入解耦」三线并行推进（全程零 C++ `CA_BIND()` 绑定锁变更，继续暂缓需物理手柄硬件的 `INPUT-01b`）：
+> 1. **前向多光源 + 程序化天空/解析 IBL + 单图 HDR/ACES/Bloom 后处理（`RENDER-03`）**：在 `Packages/Rendering` 新增 `PointLight`/`SpotLight`/`EnvironmentLighting` 场景组件与 32 盏局部光结构化缓冲，复用双后端既有 `E_R16G16B16A16_SFLOAT` 实现单图 HDR 渲染、程序化天空与解析金属环境反射、曝光与可选半分辨率 Bloom，稳态保持 `extraSubmits=0 / structAllocs=0`，并升级 `ActionVerticalSlice3D` 接入展示。
+> 2. **键鼠声明式 `InputAction` 映射与运行期重绑定（`INPUT-01a`）**：在 `Scripting.Managed` 新增纯托管 `InputAction`/`InputActionMap`（支持单键/鼠标/修饰键/1D&2D 组合轴、JSON schema v1 原子保存与损坏回退、按住改键 `waitForRelease` 防幽灵触发及预留 `IGamepadInputProvider`），100% 兼容既有 `PlayerInputSnapshot`，并将 `ActionVerticalSlice3D` 迁至声明式映射；与 `RENDER-03` 文件面正交可并行实施（Wave 1）。
+> 3. **编辑器 3D 调试线框（`DebugDraw3D`）与开箱即用 PBR 3D 模板升级（`ED-12`）**：在 `Scripting.Managed` 定义零耦合 `DebugDraw3D` 收集契约，在 `Packages/Rendering` 基于双后端既有 `ETopology::eLineList` 落地同图 `DebugLineRenderer`（网格/灯光/相机/骨骼/碰撞体），在编辑器接入 SceneView 开关/偏好/`editor.debug_draw` RPC，并将 `Templates/3D` 升级为开箱自带 `Math3D + Rendering` PBR/阴影/天空/调试网格的 3D 模板（Wave 2，承接 `RENDER-03`）。
+
+| 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
+| --- | --- | --- | --- |
+| RENDER-03 | [`add-forward-multilight-ibl-and-hdr-post`](../openspec/changes/add-forward-multilight-ibl-and-hdr-post/proposal.md) | RENDER-02（Wave 1，可与 INPUT-01a 并行） | `PointLight`/`SpotLight`/`EnvironmentLighting` 组件与 32 盏局部光统一静/蒙皮 PBR 求值（世界层级解算）、程序化天空与金属解析 IBL、单图 `RGBA16F` HDR + 曝光/ACES/可选 Bloom（`BloomIntensity=0` 旁路并保留旧清屏与 `ClearColorTarget=false` 语义）、D3D12 `DepthWriteMask` 映射对齐 Vulkan；`check_forward_pbr.py` 12/12（双配置双后端一致、`extraSubmits=0`/`structAllocs=0`、Debug 验证层 0 报错）及 `ActionVerticalSlice3D` 升级全绿（零绑定锁变更）。 |
+| INPUT-01a | [`add-input-action-map-and-rebinding`](../openspec/changes/add-input-action-map-and-rebinding/proposal.md) | 无（Wave 1，可与 RENDER-03 并行） | `InputAction`/`InputActionMap`（键鼠多绑定 OR、修饰键、1D/2D 归一化组合轴、原子 JSON 持久化与损坏回退、预留 `IGamepadInputProvider`）、运行期改键 `waitForRelease` 防误触发与旧按住键 `Released` 释放、`update.Input` 100% 兼容及 `ActionVerticalSlice3D` 迁移；`InputActionMapTests` 与全量既有门禁全绿（零绑定锁变更）。 |
+| ED-12 | [`add-editor-debug-draw-and-pbr-3d-template`](../openspec/changes/add-editor-debug-draw-and-pbr-3d-template/proposal.md) | RENDER-03（Wave 2） | `Scripting.Managed` 纯数据 `DebugDraw3D` + `Packages/Rendering` 双后端 `eLineList` 同图 `DebugLineRenderer` + 编辑器 SceneView 开关/偏好/`editor.debug_draw` RPC + `ActionVerticalSlice3D` 骨骼/IK/胶囊可视化；`Templates/3D` 升级为开箱即用 PBR 3D 模板（`Math3D + Rendering`、2D 模板仍零载荷纯度）并通过 `check_external_project.py` 与编辑器双门禁全绿（零绑定锁变更）。 |
+
 #### 后续候选 change
 
 下表为排期建议，尚未创建 OpenSpec 工件。前置列标明可以并行的部分。
 
 | 方向 | 编号与候选名 | 前置 | 预期结果 |
 | --- | --- | --- | --- |
-| 手柄与输入重绑定 | INPUT-01（待立项） | 无 | 在既有 `GameInput`/`PlayerInputSnapshot` 基础上抽象统一 `InputAction`，接入 XInput/Gamepad 物理手柄模拟轴/断连与运行期键位重绑定及持久化。 |
+| 物理手柄接入 | INPUT-01b（待立项） | INPUT-01a | 基于 `IGamepadInputProvider` 接入 XInput/Gamepad 物理手柄模拟轴、热插拔与断连回零真机验收。 |
 | 现代模型格式扩展与光追加速 | RT-01 / FBX-01（待立项） | ANIM-01、ANIM-02 | 按需接入新格式前端（如 `.fbx` 实现 `IModelFormatParser` 零后端重复），以及在 Vulkan/D3D12 后端消费 `CAMH` 分离位置流与 Submesh 标志构建本机硬件光追 BLAS/TLAS。 |
 
 **优先跑通试玩。** 资源身份和 Prefab 依次推进，这条线可与物理和角色控制并行，首个手工摆放的关卡无需等待两者。沙盒可玩后，按内容需要分别立项骨骼与动画采样、蒙皮接入、空间音频和运行时 UI。蒙皮与图形开发线共同核对接口。阶段 7 用同一工程验证独立发布。
