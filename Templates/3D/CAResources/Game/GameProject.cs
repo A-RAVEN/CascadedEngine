@@ -40,7 +40,8 @@ internal sealed class Template3DPipeline : IViewportPipeline, IViewportReloadSta
         renderer = new ForwardPbrRenderer
         {
             ClearColor = new Vector3(0.38f, 0.58f, 0.82f),
-            CameraProvider = (frame, scene) => currentCamera,
+            // Preview uses the interactive SceneViewCamera3D; Game uses the scene's MainCamera entity (falling back cleanly if removed).
+            CameraProvider = purpose == ViewportPurpose.Preview ? (_, _) => currentCamera : null,
         };
     }
 

@@ -96,9 +96,12 @@ namespace Scripting.Managed
             public bool PrevDown;
             public uint LastChanges;
             public ButtonState LastSample;
+            public bool LastRouteReleased;
             private bool pendingPressed;
             private bool pendingReleased;
+            private bool routeReleased;
             private bool routeWaitForRelease;
+            public bool RouteWaitForRelease => routeWaitForRelease;
 
             public PhysicalChannel(int source, int code)
             {
@@ -119,7 +122,7 @@ namespace Scripting.Managed
             {
                 if (previousTargetAlive && previous != null)
                     AccumulateChanges(previous);
-                pendingReleased |= Held;
+                routeReleased |= Held;
                 Held = false;
                 PrevDown = false;
                 LastChanges = 0;
@@ -134,6 +137,8 @@ namespace Scripting.Managed
                 if (reader != null)
                     AccumulateChanges(reader);
                 LastSample = new ButtonState(pendingPressed, Held, pendingReleased);
+                LastRouteReleased = routeReleased;
+                routeReleased = false;
                 pendingPressed = false;
                 pendingReleased = false;
             }
@@ -471,7 +476,7 @@ namespace Scripting.Managed
 
         private bool IsControlPhysicallyDown(PhysicalChannel ch)
         {
-            if (ch == null) return false;
+            if (ch == null || ch.RouteWaitForRelease) return false;
             if (ch.Held) return true;
             if (readTransitions != null && (readTransitions(ch.Source, ch.Code) & 1) != 0)
                 return true;
@@ -496,21 +501,18 @@ namespace Scripting.Managed
 
             lock (actionLock)
             {
+                readTransitions = target;
                 for (int i = 0; i < actionChannelList.Count; ++i)
                     actionChannelList[i].RouteTo(previous, target, previousTargetAlive);
-                if (target == null)
+                // Any route transition (focus loss OR direct A->B switch) resets binding-level waits;
+                // PhysicalChannel.RouteTo already enforces routeWaitForRelease for keys held on the new target.
+                for (int i = 0; i < actionRuntimes.Length; ++i)
                 {
-                    // On focus loss / target revoke, clear binding-level waits; RouteTo(next) handles re-focus guard.
-                    for (int i = 0; i < actionRuntimes.Length; ++i)
-                    {
-                        var bindings = actionRuntimes[i].Bindings;
-                        for (int j = 0; j < bindings.Length; ++j)
-                            bindings[j].ClearWaits();
-                    }
+                    var bindings = actionRuntimes[i].Bindings;
+                    for (int j = 0; j < bindings.Length; ++j)
+                        bindings[j].ClearWaits();
                 }
             }
-
-            readTransitions = target;
         }
 
         private ButtonState CombineSprint(ButtonState leftShift, ButtonState rightShift)
@@ -538,11 +540,16 @@ namespace Scripting.Managed
             return true;
         }
 
-        private static ButtonState ConsumePhysicalChannel(PhysicalChannel ch, ref bool waitForRelease)
+        private static ButtonState ConsumePhysicalChannel(PhysicalChannel ch, ref bool waitForRelease, bool bindingWasHeld)
         {
             if (ch == null) return default;
             if (!waitForRelease)
-                return ch.LastSample;
+            {
+                var s = ch.LastSample;
+                return bindingWasHeld && ch.LastRouteReleased
+                    ? new ButtonState(s.Pressed, s.Held, true)
+                    : s;
+            }
 
             uint changes = ch.LastChanges;
             if (changes == 0)
@@ -623,7 +630,7 @@ namespace Scripting.Managed
                                 }
                                 else
                                 {
-                                    raw = ConsumePhysicalChannel(rt.PrimaryChannel, ref rt.WaitPrimary);
+                                    raw = ConsumePhysicalChannel(rt.PrimaryChannel, ref rt.WaitPrimary, prevBindingHeld);
                                 }
 
                                 if (b.Modifiers != InputModifiers.None)
@@ -652,10 +659,10 @@ namespace Scripting.Managed
                             {
                                 ButtonState neg = b.Negative.Device == InputDeviceKind.Gamepad
                                     ? (gpConnected ? gp.SampleButton(b.Negative.Code) : default)
-                                    : ConsumePhysicalChannel(rt.NegChannel, ref rt.WaitNeg);
+                                    : ConsumePhysicalChannel(rt.NegChannel, ref rt.WaitNeg, prevBindingHeld);
                                 ButtonState pos = b.Positive.Device == InputDeviceKind.Gamepad
                                     ? (gpConnected ? gp.SampleButton(b.Positive.Code) : default)
-                                    : ConsumePhysicalChannel(rt.PosChannel, ref rt.WaitPos);
+                                    : ConsumePhysicalChannel(rt.PosChannel, ref rt.WaitPos, prevBindingHeld);
 
                                 axis1D += (pos.Held ? 1f : 0f) - (neg.Held ? 1f : 0f);
                                 bool cHeld = neg.Held || pos.Held;
@@ -668,10 +675,18 @@ namespace Scripting.Managed
 
                             case InputBindingKind.Composite2D:
                             {
-                                ButtonState up = ConsumePhysicalChannel(rt.UpChannel, ref rt.WaitUp);
-                                ButtonState down = ConsumePhysicalChannel(rt.DownChannel, ref rt.WaitDown);
-                                ButtonState leftBtn = ConsumePhysicalChannel(rt.LeftChannel, ref rt.WaitLeft);
-                                ButtonState rightBtn = ConsumePhysicalChannel(rt.RightChannel, ref rt.WaitRight);
+                                ButtonState up = b.Up.Device == InputDeviceKind.Gamepad
+                                    ? (gpConnected ? gp.SampleButton(b.Up.Code) : default)
+                                    : ConsumePhysicalChannel(rt.UpChannel, ref rt.WaitUp, prevBindingHeld);
+                                ButtonState down = b.Down.Device == InputDeviceKind.Gamepad
+                                    ? (gpConnected ? gp.SampleButton(b.Down.Code) : default)
+                                    : ConsumePhysicalChannel(rt.DownChannel, ref rt.WaitDown, prevBindingHeld);
+                                ButtonState leftBtn = b.Left.Device == InputDeviceKind.Gamepad
+                                    ? (gpConnected ? gp.SampleButton(b.Left.Code) : default)
+                                    : ConsumePhysicalChannel(rt.LeftChannel, ref rt.WaitLeft, prevBindingHeld);
+                                ButtonState rightBtn = b.Right.Device == InputDeviceKind.Gamepad
+                                    ? (gpConnected ? gp.SampleButton(b.Right.Code) : default)
+                                    : ConsumePhysicalChannel(rt.RightChannel, ref rt.WaitRight, prevBindingHeld);
 
                                 float dx = (rightBtn.Held ? 1f : 0f) - (leftBtn.Held ? 1f : 0f);
                                 float dy = (up.Held ? 1f : 0f) - (down.Held ? 1f : 0f);

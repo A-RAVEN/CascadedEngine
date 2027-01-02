@@ -173,11 +173,15 @@ public sealed class DebugLineRenderer : IDisposable
                         Math.Clamp(spotLight.Color.Z, 0.25f, 1f),
                         0.90f);
                     float range = Math.Clamp(spotLight.Range, 0.05f, 200f);
-                    float outerRad = Math.Clamp(spotLight.OuterConeDegrees, 1f, 85f) * (MathF.PI / 180f);
+                    float outerDeg = float.IsFinite(spotLight.OuterConeDegrees)
+                        ? Math.Clamp(spotLight.OuterConeDegrees, 1f, 85f)
+                        : 35f;
+                    float outerRad = outerDeg * (MathF.PI / 180f);
                     draw.DrawCross(worldPos, 0.30f, c, overlay: true);
                     draw.DrawCone(worldPos, dir, range, outerRad, c, segments: 20);
-                    float innerDeg = Math.Clamp(spotLight.InnerConeDegrees, 0.5f, spotLight.OuterConeDegrees);
-                    if (innerDeg < spotLight.OuterConeDegrees - 0.5f)
+                    float rawInner = float.IsFinite(spotLight.InnerConeDegrees) ? spotLight.InnerConeDegrees : 0.5f;
+                    float innerDeg = Math.Clamp(rawInner, 0.5f, outerDeg);
+                    if (innerDeg < outerDeg - 0.5f)
                     {
                         draw.DrawCone(worldPos, dir, range, innerDeg * (MathF.PI / 180f),
                             new Vector4(c.X, c.Y, c.Z, 0.45f), segments: 12);

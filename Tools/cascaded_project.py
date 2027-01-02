@@ -165,7 +165,7 @@ def read_project_packages(project_root: Path) -> list[str]:
     if not cfg_path.is_file():
         return []
     try:
-        doc = json.loads(cfg_path.read_text(encoding="utf-8"))
+        doc = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
         raw = doc.get("packages") or []
         if not isinstance(raw, list):
             return []

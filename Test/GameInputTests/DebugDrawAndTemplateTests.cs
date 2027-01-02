@@ -87,6 +87,36 @@ internal static class DebugDrawAndTemplateTests
         draw.DrawWireSphere(Vector3.Zero, -1f, red);
         draw.DrawCone(Vector3.Zero, Vector3.UnitY, 2f, float.PositiveInfinity, red);
         Check(draw.IsEmpty, "invalid/NaN primitives must emit 0 vertices");
+
+        // Regression for Finding 1: SpotLight with OuterConeDegrees < 0.5f must never throw in EmitSceneVisualizations.
+        var reg = new Scripting.Managed.Scene.SceneComponentRegistry();
+        RenderingSceneComponents.Register(reg);
+        var scene = new Scripting.Managed.Scene.Scene { Name = "SpotEdge" };
+        var spotEntity = new Scripting.Managed.Scene.Entity
+        {
+            Id = "spot-1",
+            Name = "NarrowSpot",
+            Transform = Scripting.Managed.Scene.Transform.Identity(),
+        };
+        spotEntity.AddComponent(new SpotLight { Enabled = true, Range = 8f, InnerConeDegrees = 10f, OuterConeDegrees = 0f }, reg);
+        scene.Entities.Add(spotEntity);
+        var spotEntityTiny = new Scripting.Managed.Scene.Entity
+        {
+            Id = "spot-2",
+            Name = "TinySpot",
+            Transform = Scripting.Managed.Scene.Transform.Identity(),
+        };
+        spotEntityTiny.AddComponent(new SpotLight { Enabled = true, Range = 5f, InnerConeDegrees = 0.1f, OuterConeDegrees = 0.25f }, reg);
+        scene.Entities.Add(spotEntityTiny);
+        var spotDraw = new DebugDraw3D();
+        DebugLineRenderer.EmitSceneVisualizations(
+            spotDraw,
+            new DebugDrawOptions(true, false, true, false, false, false),
+            scene,
+            reg,
+            null,
+            16f / 9f);
+        Check(spotDraw.TotalVertexCount > 0, "Narrow SpotLight visualization must clamp safely without throwing");
     }
 
     private static void DebugDraw_CapacityTruncation_And_ZeroAllocSteadyState()

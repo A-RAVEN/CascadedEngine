@@ -62,10 +62,9 @@ float4 frag(FullscreenVertexOutput v) : SV_TARGET0
 
     if (clearMode <= 0.5)
     {
-        if (dot(bloom, float3(1.0, 1.0, 1.0)) <= 1e-5)
-            discard;
-        float3 glow = PbrLinearToSrgb(PbrAcesFilm(bloom * exposure));
-        return float4(saturate(glow), 1.0);
+        // ClearColorTarget == false uses an unblended load pass: always discard untouched background pixels
+        // so pre-existing frame.Color content is never overwritten with an opaque dark halo.
+        discard;
     }
 
     float3 bg = cfg.clearColor.rgb;

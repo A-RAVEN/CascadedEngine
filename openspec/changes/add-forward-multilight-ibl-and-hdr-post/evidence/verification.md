@@ -17,9 +17,9 @@ Date: 2027-01-02
 
 | Check | Config / Backend | Result | Key Metrics |
 | --- | --- | --- | --- |
-| `python -B Tools/build.py --config RelWithDebInfo` | RelWithDebInfo | PASS | 0 errors |
-| `python -B Tools/build.py --config Debug` | Debug | PASS | 0 errors |
-| `python -B Tools/check_interface_encapsulation.py --config RelWithDebInfo` & `--config Debug` | Dual | PASS | 0 violations |
+| `python -B build.py --config RelWithDebInfo` | RelWithDebInfo | PASS | 0 errors |
+| `python -B build.py --config Debug` | Debug | PASS | 0 errors |
+| `python -B Tools/check_interface_encapsulation.py --build-dir out/build/x64-relWithDebugInfo` & `x64-debug` | Dual | PASS | 0 violations |
 | `dotnet run --project Test/GameInputTests/GameInputTests.csproj -c Release` & `-c Debug` | Dual | PASS | All tests incl. `MultiLight_EnvironmentLighting_AndHdrLayouts` (`320B/64B`, parent-child world lights, 32-light cap, NaN rejection) |
 | `python -B Tools/check_forward_pbr.py --config RelWithDebInfo` | Vulkan & D3D12 | PASS (12/12) | `10/12 MultiLight`: `red=(236,99,72) blue=(76,151,225) darkLuma=0.0`; `11/12 SkyIbl`: `zenith=(178,202,224) horizon=(199,213,227) metalIblLuma=125.4`; `12/12 HdrBloom`: `clearBg=(5,8,20) haloOff=8.2 haloOn=30.1 expLo=151.3 expHi=243.9`; Vulkan/D3D12 MAD `0.00` across all 7 scenes; `extraSubmits=0`, `structAllocs=0` |
 | `python -B Tools/check_forward_pbr.py --config Debug` | Vulkan & D3D12 (Validation Layers) | PASS (12/12) | 0 Validation Layer / D3D12 Debug Layer errors; Vulkan/D3D12 MAD `0.00` |

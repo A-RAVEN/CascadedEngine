@@ -95,6 +95,10 @@ internal static class InputActionMapTests
         Check(roundTripped.Find("QuickSave").Bindings[0].Modifiers == (InputModifiers.Ctrl | InputModifiers.Shift),
             "modifier flags round-trip mismatch");
 
+        // Reject missing "code" field inside a JSON control object (must not default silently to 0).
+        string missingCodeJson = "{\"schemaVersion\":1,\"name\":\"Bad\",\"actions\":[{\"name\":\"Fire\",\"kind\":\"Button\",\"bindings\":[{\"kind\":\"Digital\",\"control\":{\"device\":\"Keyboard\"}}]}]}";
+        Check(!InputActionMap.TryFromJson(missingCodeJson, out _, out _), "control missing code must fail JSON parsing");
+
         // Reject unsupported schemaVersion.
         string badVerJson = json.Replace("\"schemaVersion\": 1", "\"schemaVersion\": 99");
         Check(!InputActionMap.TryFromJson(badVerJson, out _, out _), "unsupported schemaVersion must fail");
@@ -284,6 +288,59 @@ internal static class InputActionMapTests
             $"Removing last held binding must cleanly emit Released: {m3.GetButton("Attack")}");
         var m4 = gi.BeginUpdate(0.016).Actions;
         Check(m4.GetButton("Attack") == default, "Released edge after binding removal must not stick or replay");
+
+        // Case 5 (Adversarial A2a/A2b): Focus-regain with held Space (routeWaitForRelease=true) + TryRebind to Space
+        // must NOT double-consume transitions on same-frame up->down or up->down->up.
+        var src2 = new FakeInputSource();
+        var gi2 = new GameInput((int)InputDeviceKind.Keyboard, InputKeys.W);
+        gi2.SetActionMap(new InputActionMap("FocusRebind")
+            .AddButton("Jump", InputBinding.Key(InputKeys.Space))
+            .AddButton("Attack", InputBinding.Key(InputKeys.J)));
+        src2.SetKey(InputKeys.Space, true);
+        gi2.RouteTo(src2.Read); // Space is down -> routeWaitForRelease = true
+        Check(gi2.TryRebind("Attack", 0, InputBinding.Key(InputKeys.Space), out _), "rebind Attack->Space on focus regain");
+        src2.SetKey(InputKeys.Space, false);
+        src2.SetKey(InputKeys.Space, true); // same-frame up -> down
+        var fr1 = gi2.BeginUpdate(0.016).Actions;
+        Check(fr1.GetButton("Jump") == new ButtonState(true, true, false) &&
+              fr1.GetButton("Attack") == new ButtonState(true, true, false),
+              $"Focus-regain + rebind swallowed fresh press: Jump={fr1.GetButton("Jump")} Attack={fr1.GetButton("Attack")}");
+
+        // Same setup with same-frame up -> down -> up (must report Pressed+Released, never spurious Released-only).
+        var src2b = new FakeInputSource();
+        var gi2b = new GameInput((int)InputDeviceKind.Keyboard, InputKeys.W);
+        gi2b.SetActionMap(new InputActionMap("FocusRebindTap")
+            .AddButton("Jump", InputBinding.Key(InputKeys.Space))
+            .AddButton("Attack", InputBinding.Key(InputKeys.J)));
+        src2b.SetKey(InputKeys.Space, true);
+        gi2b.RouteTo(src2b.Read);
+        Check(gi2b.TryRebind("Attack", 0, InputBinding.Key(InputKeys.Space), out _), "rebind tap");
+        src2b.SetKey(InputKeys.Space, false);
+        src2b.SetKey(InputKeys.Space, true);
+        src2b.SetKey(InputKeys.Space, false);
+        var fr2 = gi2b.BeginUpdate(0.016).Actions;
+        Check(fr2.GetButton("Attack") == new ButtonState(true, false, true),
+              $"Focus-regain + rebind tap mismatch: {fr2.GetButton("Attack")}");
+
+        // Case 6 (Adversarial A3): Direct RouteTo(srcA -> srcB) must clear stale binding-level waitForRelease from srcA.
+        var srcA = new FakeInputSource();
+        var srcB = new FakeInputSource();
+        var gi3 = new GameInput((int)InputDeviceKind.Keyboard, InputKeys.W);
+        gi3.SetActionMap(new InputActionMap("DirectRouteSwitch")
+            .AddAxis2D("Move", InputBinding.Composite2D(
+                InputControl.Key(InputKeys.W), InputControl.Key(InputKeys.S),
+                InputControl.Key(InputKeys.A), InputControl.Key(InputKeys.D)))
+            .AddButton("Attack", InputBinding.Key(InputKeys.J)));
+        gi3.RouteTo(srcA.Read);
+        srcA.SetKey(InputKeys.W, true);
+        gi3.BeginUpdate(0.016);
+        Check(gi3.TryRebind("Attack", 0, InputBinding.Key(InputKeys.W), out _), "rebind Attack->W on srcA");
+        // Direct switch srcA -> srcB where W is NOT down on srcB; first press on srcB must fire Attack immediately.
+        gi3.RouteTo(srcB.Read);
+        srcB.SetKey(InputKeys.W, true);
+        var dr = gi3.BeginUpdate(0.016).Actions;
+        Check(dr.GetButton("Attack") == new ButtonState(true, true, false),
+              $"Direct RouteTo(A->B) leaked stale WaitPrimary onto srcB: {dr.GetButton("Attack")}");
     }
 
     private static void FocusLoss_ImmutableSnapshotRetention_And_GameInputSystemLifecycle()
@@ -334,15 +391,24 @@ internal static class InputActionMapTests
         gi.GamepadProvider = gp;
         var map = new InputActionMap("GamepadTest")
             .AddButton("Confirm", InputBinding.Digital(InputControl.GamepadButton(0)))
-            .AddAxis1D("LookX", InputBinding.AnalogAxis(InputControl.GamepadAxis(2), deadzone: 0.20f));
+            .AddAxis1D("LookX", InputBinding.AnalogAxis(InputControl.GamepadAxis(2), deadzone: 0.20f))
+            .AddAxis2D("DPad", InputBinding.Composite2D(
+                InputControl.GamepadButton(10), InputControl.GamepadButton(11),
+                InputControl.GamepadButton(12), InputControl.GamepadButton(13)));
         gi.SetActionMap(map);
 
-        // Inside deadzone -> 0
+        // Inside deadzone -> 0; DPad Up+Right via Gamepad Composite2D -> normalized diagonal.
         gp.Axes[2] = 0.15f;
         gp.Buttons[0] = new ButtonState(true, true, false);
+        gp.Buttons[10] = new ButtonState(true, true, false);
+        gp.Buttons[13] = new ButtonState(true, true, false);
         var s1 = gi.BeginUpdate(0.016).Actions;
         Check(MathF.Abs(s1.GetAxis1D("LookX")) < 1e-5f && !s1.GetButton("LookX").Held, "Inside deadzone must be 0");
         Check(s1.GetButton("Confirm") == new ButtonState(true, true, false), "Gamepad digital button");
+        float invSqrt2 = 1f / MathF.Sqrt(2f);
+        Check(MathF.Abs(s1.GetAxis2D("DPad").X - invSqrt2) < 1e-4f && MathF.Abs(s1.GetAxis2D("DPad").Y - invSqrt2) < 1e-4f &&
+              s1.GetButton("DPad") == new ButtonState(true, true, false),
+              $"Gamepad Composite2D DPad mismatch: {s1.Get("DPad")}");
 
         // Outside deadzone -> rescaled smoothly to (0, 1]
         gp.Axes[2] = 0.60f; // (0.6 - 0.2) / 0.8 = 0.5

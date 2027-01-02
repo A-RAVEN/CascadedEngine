@@ -367,7 +367,7 @@ namespace Scripting.Managed.Input
         private sealed class ControlDto
         {
             [JsonPropertyName("device")] public string Device { get; set; }
-            [JsonPropertyName("code")] public int Code { get; set; }
+            [JsonPropertyName("code")] public int? Code { get; set; }
         }
 
         private sealed class BindingDto
@@ -397,9 +397,9 @@ namespace Scripting.Managed.Input
         private static bool TryParseControl(ControlDto dto, out InputControl control, out string error)
         {
             control = default;
-            if (dto == null || string.IsNullOrWhiteSpace(dto.Device))
+            if (dto == null || string.IsNullOrWhiteSpace(dto.Device) || !dto.Code.HasValue)
             {
-                error = "Missing control object or device.";
+                error = "Missing control object, device, or code.";
                 return false;
             }
             if (!Enum.TryParse<InputDeviceKind>(dto.Device, ignoreCase: true, out var dev) ||
@@ -408,7 +408,7 @@ namespace Scripting.Managed.Input
                 error = $"Unknown input device '{dto.Device}'.";
                 return false;
             }
-            control = new InputControl(dev, dto.Code);
+            control = new InputControl(dev, dto.Code.Value);
             if (!control.IsValid)
             {
                 error = $"Invalid control code {dto.Code} for device '{dev}'.";

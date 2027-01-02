@@ -1093,7 +1093,7 @@ def main() -> int:
         assert (rendering_sdk / "Cascaded.Rendering.dll").is_file(), "SDK missing Cascaded.Rendering.dll"
         for shader in ("ForwardPbr.slang", "ShadowDepth.slang", "PbrCommon.hslang",
                        "ForwardPbrSkinned.slang", "ShadowDepthSkinned.slang",
-                       "SkyAtmosphere.slang", "BloomFilter.slang", "PostProcessToneMap.slang"):
+                       "SkyAtmosphere.slang", "BloomFilter.slang", "PostProcessToneMap.slang", "DebugLines.slang"):
             assert (rendering_sdk / "resources" / "Shaders" / shader).is_file(), f"SDK missing Rendering shader {shader}"
         print("[RENDER-01/02/03] 1/12 SDK staged with Rendering package + static/skinned/HDR shaders", flush=True)
 
@@ -1106,7 +1106,7 @@ def main() -> int:
         ], REPO_ROOT)
         for shader in ("ForwardPbr.slang", "ShadowDepth.slang", "PbrCommon.hslang",
                        "ForwardPbrSkinned.slang", "ShadowDepthSkinned.slang",
-                       "SkyAtmosphere.slang", "BloomFilter.slang", "PostProcessToneMap.slang"):
+                       "SkyAtmosphere.slang", "BloomFilter.slang", "PostProcessToneMap.slang", "DebugLines.slang"):
             assert (proj_dir / "CAResources" / "Shaders" / shader).is_file(), f"project missing package shader {shader}"
 
         tex_src = proj_dir / "CAResources" / "Textures"

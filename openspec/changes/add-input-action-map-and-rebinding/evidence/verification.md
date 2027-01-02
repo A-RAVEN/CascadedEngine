@@ -27,5 +27,4 @@ Date: 2027-01-02
 | `python -B Tools/check_standalone_player.py --build-dir out/build/x64-relWithDebugInfo` | Vulkan & D3D12 | PASS | 2D + 3D + pruned + PKG-03 purity zero regression |
 | `python -B Tools/check_editor_launcher.py` (quiet gate) | Vulkan & D3D12 | PASS | Clean-env quiet gate, 2D + 3D + watchdog + reload freshness PASS |
 | `git diff Tools/CodeGen/interface-ids.lock Tools/CodeGen/binding-methods.lock Samples/PhysicsSandbox3D` | — | PASS | Empty diff |
-
 | `python -B Tools/check_editor_launcher.py --interactive --input-mode foreground` | Vulkan & D3D12 | PASS | Real foreground desktop `SendInput` + GPU readback verified across both backends |

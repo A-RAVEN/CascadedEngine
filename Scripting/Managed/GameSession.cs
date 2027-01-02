@@ -192,7 +192,7 @@ namespace Scripting.Managed
             // Headless/quiet runs never pass fullscreen: the visible flag gates the borderless path too.
             bool useFullscreen = visible && (fullscreen ||
                 Environment.GetEnvironmentVariable("CASCADED_PLAYER_FULLSCREEN") == "1");
-            CloseWindow();
+            CloseWindow(detachInputSystem: false);
             if (useFullscreen)
             {
                 int monX = 0, monY = 0, monW = clampedW, monH = clampedH;
@@ -370,7 +370,7 @@ namespace Scripting.Managed
             return window;
         }
 
-        internal void CloseWindow()
+        internal void CloseWindow(bool detachInputSystem = true)
         {
             standaloneNav.Reset();
             if (dockedInputRouted)
@@ -378,7 +378,11 @@ namespace Scripting.Managed
                 input.RouteTo(null, previousTargetAlive: false);
                 dockedInputRouted = false;
             }
-            if (window == null) return;
+            if (window == null)
+            {
+                if (detachInputSystem) GameInputSystem.DetachSession(this);
+                return;
+            }
             ReleaseSurfaces();
             bool alive = WindowAlive;
             input.RouteTo(null, previousTargetAlive: alive);
@@ -390,7 +394,7 @@ namespace Scripting.Managed
             window = null;
             ownsWindow = false;
             owner = null;
-            GameInputSystem.DetachSession(this);
+            if (detachInputSystem) GameInputSystem.DetachSession(this);
         }
     }
 
