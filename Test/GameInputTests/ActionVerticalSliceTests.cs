@@ -5,6 +5,7 @@ using Cascaded.Animation;
 using Cascaded.Samples.ActionVerticalSlice3D;
 using Scripting.Managed;
 using Scripting.Managed.Assets;
+using Scripting.Managed.Input;
 
 /// <summary>
 /// GAME-01 ActionVerticalSlice3D contract tests (links only the sample's pure-CPU ActionSliceAnimGraph.cs):
@@ -31,7 +32,8 @@ internal static class ActionVerticalSliceTests
         BlendSpaceFootsteps_CycleCrossing_CountsWalkAndRun();
         FootIk_20DegreeSlope_TwoBoneIK_ErrorUnderTolerance_And_UnreachableAdversarial();
         GameInput_AdditiveChannels_ShiftJkEscape_And_LegacySnapshotCtors();
-        Console.WriteLine("PASS: GAME-01 ActionVerticalSliceTests (FSM topology 0-warning, BlendSpace sync/footsteps, montage interrupt must-End, 20deg slope foot IK, additive Shift/J/K/Escape input)");
+        ActionSliceInputMap_DefaultAndRebindRoundTrip();
+        Console.WriteLine("PASS: GAME-01 ActionVerticalSliceTests (FSM topology 0-warning, BlendSpace sync/footsteps, montage interrupt must-End, 20deg slope foot IK, additive Shift/J/K/Escape input, ActionSliceInputMap rebind round-trip)");
     }
 
     // ------------------------------------------------------------------
@@ -719,5 +721,52 @@ internal static class ActionVerticalSliceTests
         counts['W'] = 1;
         var s15 = input.BeginUpdate(.016).Input;
         Check(s15.MoveForward == new ButtonState(true, true, false), $"W forward mismatch: {s15.MoveForward}");
+    }
+
+    // ------------------------------------------------------------------
+    // 7. INPUT-01a: ActionSliceInputMap default mapping & runtime rebind round-trip (J->U, Escape->P)
+    // ------------------------------------------------------------------
+
+    private static void ActionSliceInputMap_DefaultAndRebindRoundTrip()
+    {
+        var map = ActionSliceInputMap.CreateDefault();
+        Check(map.Validate(out string err), "ActionSliceInputMap default invalid: " + err);
+        Check(map.Find(ActionSliceInputMap.Move)?.Kind == InputActionKind.Axis2D, "Move must be Axis2D");
+        Check(map.Find(ActionSliceInputMap.Attack)?.Bindings.Count == 2, "Attack must have J + MouseLeft");
+        Check(map.Find(ActionSliceInputMap.Dodge)?.Bindings.Count == 2, "Dodge must have K + MouseRight");
+        Check(map.Find(ActionSliceInputMap.Pause)?.Bindings.Count == 1, "Pause must have Escape");
+
+        var counts = new Dictionary<(int Src, int Code), uint>();
+        void Press(int src, int code) => counts[(src, code)] = (counts.TryGetValue((src, code), out uint v) ? v : 0u) + 1u;
+        uint Reader(int src, int code) => counts.TryGetValue((src, code), out uint v) ? v : 0u;
+
+        var gi = new GameInput((int)InputDeviceKind.Keyboard, InputKeys.W);
+        gi.SetActionMap(map);
+        gi.RouteTo(Reader);
+
+        // Default J fires Attack, MouseRight fires Dodge, Escape fires Pause.
+        Press(1, InputKeys.J); Press(1, InputKeys.J);
+        Press(2, InputMouseButtons.Right); Press(2, InputMouseButtons.Right);
+        Press(1, InputKeys.Escape); Press(1, InputKeys.Escape);
+        var a0 = gi.BeginUpdate(0.016).Actions;
+        Check(a0.GetButton(ActionSliceInputMap.Attack).Pressed, "Default J must fire Attack");
+        Check(a0.GetButton(ActionSliceInputMap.Dodge).Pressed, "Default MouseRight must fire Dodge");
+        Check(a0.GetButton(ActionSliceInputMap.Pause).Pressed, "Default Escape must fire Pause");
+
+        // Rebind Attack[0] J -> U and Pause[0] Escape -> P, verify old keys stop firing and new keys fire.
+        Check(gi.TryRebind(ActionSliceInputMap.Attack, 0, InputBinding.Key(InputKeys.U), out _), "Rebind Attack J->U");
+        Check(gi.TryRebind(ActionSliceInputMap.Pause, 0, InputBinding.Key(InputKeys.P), out _), "Rebind Pause Esc->P");
+
+        Press(1, InputKeys.J); Press(1, InputKeys.J);
+        Press(1, InputKeys.Escape); Press(1, InputKeys.Escape);
+        var a1 = gi.BeginUpdate(0.016).Actions;
+        Check(!a1.GetButton(ActionSliceInputMap.Attack).Pressed, "Old J must not fire after rebind to U");
+        Check(!a1.GetButton(ActionSliceInputMap.Pause).Pressed, "Old Escape must not fire after rebind to P");
+
+        Press(1, InputKeys.U); Press(1, InputKeys.U);
+        Press(1, InputKeys.P); Press(1, InputKeys.P);
+        var a2 = gi.BeginUpdate(0.016).Actions;
+        Check(a2.GetButton(ActionSliceInputMap.Attack).Pressed, "Rebound U must fire Attack");
+        Check(a2.GetButton(ActionSliceInputMap.Pause).Pressed, "Rebound P must fire Pause");
     }
 }

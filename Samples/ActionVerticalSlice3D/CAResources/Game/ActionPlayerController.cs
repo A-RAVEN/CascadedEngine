@@ -5,6 +5,7 @@ using Cascaded.Animation;
 using Cascaded.Jolt;
 using Cascaded.Rendering;
 using Scripting.Managed;
+using Scripting.Managed.Input;
 using Scripting.Managed.Scene;
 
 namespace Cascaded.Samples.ActionVerticalSlice3D;
@@ -190,6 +191,12 @@ public sealed class ActionPlayerController : EntityBehavior
     private ActionAnimState lastState;
     private int stateChanges;
     private bool skillReady;
+    private int cachedActionRevision = -1;
+    private InputActionId moveActionId = InputActionId.Invalid;
+    private InputActionId jumpActionId = InputActionId.Invalid;
+    private InputActionId sprintActionId = InputActionId.Invalid;
+    private InputActionId attackActionId = InputActionId.Invalid;
+    private InputActionId dodgeActionId = InputActionId.Invalid;
     private Vector3 camPos = new(0f, 3.05f, 10.3f);
     private Vector3 camTarget = new(0f, 1.3f, 5.5f);
     private float horizSpeed;
@@ -441,18 +448,29 @@ public sealed class ActionPlayerController : EntityBehavior
             pauseTogglesSeen = project.PauseToggleCount;
         }
 
-        var input = update.Input;
-        if (input != null)
+        var actions = update.Actions;
+        if (actions != null && actions.Count > 0)
         {
-            latchedForward = (input.MoveForward.Held ? 1f : 0f) - (input.MoveBackward.Held ? 1f : 0f);
-            latchedRight = (input.MoveRight.Held ? 1f : 0f) - (input.MoveLeft.Held ? 1f : 0f);
-            latchedSprint = input.Sprint.Held;
-            if (input.Jump.Pressed) latchedJump = true;
+            if (actions.Revision != cachedActionRevision)
+            {
+                cachedActionRevision = actions.Revision;
+                actions.TryGetId(ActionSliceInputMap.Move, out moveActionId);
+                actions.TryGetId(ActionSliceInputMap.Jump, out jumpActionId);
+                actions.TryGetId(ActionSliceInputMap.Sprint, out sprintActionId);
+                actions.TryGetId(ActionSliceInputMap.Attack, out attackActionId);
+                actions.TryGetId(ActionSliceInputMap.Dodge, out dodgeActionId);
+            }
+
+            Vector2 move2D = actions.Get(moveActionId).Axis2D;
+            latchedForward = move2D.Y;
+            latchedRight = move2D.X;
+            latchedSprint = actions.Get(sprintActionId).Button.Held;
+            if (actions.Get(jumpActionId).Button.Pressed) latchedJump = true;
 
             if (!paused)
             {
-                bool dodgePressed = input.Dodge.Pressed;
-                bool attackPressed = input.PrimaryAttack.Pressed;
+                bool dodgePressed = actions.Get(dodgeActionId).Button.Pressed;
+                bool attackPressed = actions.Get(attackActionId).Button.Pressed;
                 if (dodgePressed && dodgeTimer <= 0f)
                 {
                     Vector3 moveInput = new Vector3(latchedRight, 0f, -latchedForward);

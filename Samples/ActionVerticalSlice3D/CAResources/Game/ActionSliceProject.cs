@@ -9,6 +9,7 @@ using Cascaded.Jolt;
 using Cascaded.Rendering;
 using Cascaded.RuntimeUI;
 using Scripting.Managed;
+using Scripting.Managed.Input;
 using Scripting.Managed.Scene;
 
 namespace Cascaded.Samples.ActionVerticalSlice3D;
@@ -32,6 +33,8 @@ public sealed class ActionSliceProject : IGameScript, IWorkerConsumer, IProjectR
     private volatile bool paused;
     private int pauseToggleCount;
     private int frameCounter;
+    private int cachedPauseRevision = -1;
+    private InputActionId pauseActionId = InputActionId.Invalid;
     private readonly object playLock = new();
     private readonly System.Collections.Generic.HashSet<string> loggedAudioErrors = new(StringComparer.OrdinalIgnoreCase);
     private int lastExtraSubmits;
@@ -70,7 +73,18 @@ public sealed class ActionSliceProject : IGameScript, IWorkerConsumer, IProjectR
     }
 
     public void OnEngineReady() { Current = this; }
-    public void OnStart() { Current = this; }
+    public void OnStart()
+    {
+        Current = this;
+        RegisterSessionInputMap();
+    }
+
+    private static void RegisterSessionInputMap()
+    {
+        var defaults = ActionSliceInputMap.CreateDefault();
+        var loaded = ActionSliceInputMap.LoadConfigured(out _);
+        GameInputSystem.SetActionMap(loaded, defaults);
+    }
 
     private sealed class SessionCleanup(Action onDispose) : IDisposable
     {
@@ -102,6 +116,9 @@ public sealed class ActionSliceProject : IGameScript, IWorkerConsumer, IProjectR
                 paused = false;
                 pauseToggleCount = 0;
                 frameCounter = 0;
+                cachedPauseRevision = -1;
+                pauseActionId = InputActionId.Invalid;
+                RegisterSessionInputMap();
                 ActionSliceGameState.Reset();
 
                 AudioEngineRuntime audioRt = null;
@@ -168,11 +185,20 @@ public sealed class ActionSliceProject : IGameScript, IWorkerConsumer, IProjectR
 
             if (playWorld == null) return;
 
-            if (update.Input != null && update.Input.PausePressed.Pressed)
+            var actions = update.Actions;
+            if (actions != null && actions.Count > 0)
             {
-                paused = !paused;
-                pauseToggleCount++;
-                if (uiContext != null) uiContext.ModalOpen = paused;
+                if (actions.Revision != cachedPauseRevision)
+                {
+                    cachedPauseRevision = actions.Revision;
+                    actions.TryGetId(ActionSliceInputMap.Pause, out pauseActionId);
+                }
+                if (actions.Get(pauseActionId).Button.Pressed)
+                {
+                    paused = !paused;
+                    pauseToggleCount++;
+                    if (uiContext != null) uiContext.ModalOpen = paused;
+                }
             }
 
             if (!paused)

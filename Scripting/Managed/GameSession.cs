@@ -154,6 +154,8 @@ namespace Scripting.Managed
             forwardControl: 'W', backwardControl: 'S', leftControl: 'A', rightControl: 'D', jumpControl: SpaceKey,
             sprintLeftControl: LeftShiftKey, sprintRightControl: RightShiftKey,
             attackControl: AttackKey, dodgeControl: DodgeKey, pauseControl: EscapeKey);
+        private bool inputSystemAttached;
+        internal GameInput Input => input;
         private readonly StandaloneWindowNavigationTracker standaloneNav = new();
         internal readonly RenderViewport Viewport = new(
             Environment.GetEnvironmentVariable("CASCADED_PIPELINE_PROBE") == "1" &&
@@ -323,12 +325,34 @@ namespace Scripting.Managed
 
         internal GameUpdateContext BeginUpdate(double deltaSeconds)
         {
+            EnsureInputSystemAttached();
             if (WindowClosing) input.RouteTo(null, previousTargetAlive: WindowAlive);
             return input.BeginUpdate(deltaSeconds) with
             {
                 Modules = modules ?? GameModuleInstances.Empty,
                 Simulation = Simulation
             };
+        }
+
+        internal void EnsureInputSystemAttached()
+        {
+            GameInputSystem.AttachSession(this);
+            if (!inputSystemAttached)
+            {
+                inputSystemAttached = true;
+                Lifetime.TryRegister(new SessionDetachHandle(this));
+            }
+        }
+
+        private sealed class SessionDetachHandle : IDisposable
+        {
+            private GameSession session;
+            public SessionDetachHandle(GameSession session) => this.session = session;
+            public void Dispose()
+            {
+                var s = System.Threading.Interlocked.Exchange(ref session, null);
+                if (s != null) GameInputSystem.DetachSession(s);
+            }
         }
 
         internal IWindow GetPresentationWindow(IWindowSystem windows, IWindow host)
@@ -366,6 +390,149 @@ namespace Scripting.Managed
             window = null;
             ownsWindow = false;
             owner = null;
+            GameInputSystem.DetachSession(this);
+        }
+    }
+
+    /// <summary>
+    /// Thread-safe, session-bound managed entry point for registering, rebinding, saving, and resetting
+    /// declarative <see cref="Scripting.Managed.Input.InputActionMap"/> configurations (INPUT-01a).
+    /// Automatically detaches and clears state when the active play session ends.
+    /// </summary>
+    public static class GameInputSystem
+    {
+        private static readonly object Gate = new();
+        private static GameSession activeSession;
+        private static Scripting.Managed.Input.InputActionMap pendingMap;
+        private static Scripting.Managed.Input.InputActionMap defaultMap;
+        private static Scripting.Managed.Input.IGamepadInputProvider pendingGamepad;
+
+        public static Scripting.Managed.Input.InputActionMap CurrentActionMap
+        {
+            get
+            {
+                lock (Gate)
+                {
+                    if (activeSession != null) return activeSession.Input.GetActionMapClone();
+                    return pendingMap?.Clone();
+                }
+            }
+        }
+
+        public static void SetActionMap(
+            Scripting.Managed.Input.InputActionMap map,
+            Scripting.Managed.Input.InputActionMap defaults = null)
+        {
+            if (map != null && !map.Validate(out string err))
+                throw new ArgumentException("Invalid InputActionMap: " + err, nameof(map));
+            if (defaults != null && !defaults.Validate(out string dErr))
+                throw new ArgumentException("Invalid default InputActionMap: " + dErr, nameof(defaults));
+
+            lock (Gate)
+            {
+                if (defaults != null)
+                    defaultMap = defaults.Clone();
+                else if (map != null && defaultMap == null)
+                    defaultMap = map.Clone();
+                else if (map == null)
+                    defaultMap = null;
+
+                if (activeSession != null)
+                {
+                    activeSession.Input.SetActionMap(map);
+                    pendingMap = null;
+                }
+                else
+                {
+                    pendingMap = map?.Clone();
+                }
+            }
+        }
+
+        public static bool TryRebind(
+            string actionName,
+            int bindingIndex,
+            Scripting.Managed.Input.InputBinding newBinding,
+            out string error)
+        {
+            lock (Gate)
+            {
+                if (activeSession != null)
+                    return activeSession.Input.TryRebind(actionName, bindingIndex, newBinding, out error);
+                if (pendingMap == null)
+                {
+                    error = "No active InputActionMap is registered.";
+                    return false;
+                }
+                return pendingMap.TryRebind(actionName, bindingIndex, newBinding, out error);
+            }
+        }
+
+        public static void SaveActionMap(string path)
+        {
+            var current = CurrentActionMap
+                ?? throw new InvalidOperationException("No active InputActionMap to save.");
+            current.Save(path);
+        }
+
+        public static bool ResetToDefault()
+        {
+            lock (Gate)
+            {
+                if (defaultMap == null) return false;
+                var clone = defaultMap.Clone();
+                if (activeSession != null)
+                {
+                    activeSession.Input.SetActionMap(clone);
+                    pendingMap = null;
+                }
+                else
+                {
+                    pendingMap = clone;
+                }
+                return true;
+            }
+        }
+
+        public static void SetGamepadProvider(Scripting.Managed.Input.IGamepadInputProvider provider)
+        {
+            lock (Gate)
+            {
+                pendingGamepad = provider;
+                if (activeSession != null)
+                    activeSession.Input.GamepadProvider = provider;
+            }
+        }
+
+        internal static void AttachSession(GameSession session)
+        {
+            if (session == null) return;
+            lock (Gate)
+            {
+                if (ReferenceEquals(activeSession, session)) return;
+                activeSession = session;
+                if (pendingMap != null)
+                {
+                    session.Input.SetActionMap(pendingMap);
+                    pendingMap = null;
+                }
+                if (pendingGamepad != null)
+                    session.Input.GamepadProvider = pendingGamepad;
+            }
+        }
+
+        internal static void DetachSession(GameSession session)
+        {
+            lock (Gate)
+            {
+                if (session != null && !ReferenceEquals(activeSession, session))
+                    return;
+                activeSession?.Input.SetActionMap(null);
+                activeSession = null;
+                pendingMap = null;
+                defaultMap = null;
+                pendingGamepad = null;
+            }
         }
     }
 }
