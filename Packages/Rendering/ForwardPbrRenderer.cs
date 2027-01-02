@@ -136,6 +136,15 @@ public static class ForwardPbrMath
     }
 
     /// <summary>
+    /// Extracts normalised world-space light travel direction (local forward (0, 0, -1)) from a solved
+    /// row-vector world matrix (RENDER-03 M3: honours parent-child hierarchy transforms).
+    /// </summary>
+    public static Vector3 GetWorldLightDirection(Matrix4x4 world)
+    {
+        return NormalizeOr(Vector3.TransformNormal(new Vector3(0f, 0f, -1f), world), DefaultLightDirection);
+    }
+
+    /// <summary>
     /// Upload layout for the world normal transform. The CPU uploads inverse(model) and the shader
     /// computes mul(normalMatrix, normal) (transposed matrices use mul(M, v), see SkinnedLit).
     /// </summary>
@@ -183,14 +192,24 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
     public const string DefaultShadowShaderPath = "Shaders/ShadowDepth";
     public const string DefaultSkinnedForwardShaderPath = "Shaders/ForwardPbrSkinned";
     public const string DefaultSkinnedShadowShaderPath = "Shaders/ShadowDepthSkinned";
+    public const string DefaultSkyShaderPath = "Shaders/SkyAtmosphere";
+    public const string DefaultBloomShaderPath = "Shaders/BloomFilter";
+    public const string DefaultPostProcessShaderPath = "Shaders/PostProcessToneMap";
     public const string ForwardParamBlockName = "pbrParams";
     public const string ShadowParamBlockName = "shadowParams";
     public const string SkinnedForwardParamBlockName = "pbrSkinnedParams";
     public const string SkinnedShadowParamBlockName = "shadowSkinnedParams";
+    public const string SkyParamBlockName = "skyParams";
+    public const string BloomParamBlockName = "bloomParams";
+    public const string PostProcessParamBlockName = "postParams";
     public const string ShadowDepthImageName = "forward_pbr_shadow_depth";
     public const string ShadowLinearDepthImageName = "forward_pbr_shadow_linear_depth";
     public const string ForwardDepthImageName = "forward_pbr_depth";
+    public const string HdrColorImageName = "forward_pbr_hdr_color";
+    public const string BloomAImageName = "forward_pbr_bloom_a";
+    public const string BloomBImageName = "forward_pbr_bloom_b";
     public const uint ShadowMapSize = 2048;
+    public const int MaxLocalLights = 32;
 
     private const uint InitialObjectCapacity = 64;
     internal const uint InitialSkinMatrixCapacity = 256;
@@ -198,10 +217,12 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
     private const int DeferredRetireFrames = 4;
     private const int UnresolvedRetryFrames = 30;
 
-    [StructLayout(LayoutKind.Explicit, Size = 208)]
-    private struct SceneLightUniform
+    // RENDER-03 B1: 320 bytes (208 B legacy + 64 B invViewProj + 3x16 B sky/IBL/localLightCount),
+    // matching PbrCommon.hslang's PbrSceneLight layout byte-for-byte.
+    [StructLayout(LayoutKind.Explicit, Size = 320)]
+    internal struct SceneLightUniform
     {
-        public const uint Stride = 208;
+        public const uint Stride = 320;
         [FieldOffset(0)] public Matrix4x4 ViewProj;
         [FieldOffset(64)] public Matrix4x4 LightVP;
         [FieldOffset(128)] public Vector4 CameraPosAmbientIntensity;
@@ -209,6 +230,37 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         [FieldOffset(160)] public Vector4 LightColorShadowTexel;
         [FieldOffset(176)] public Vector4 AmbientColorShadowDepthBias;
         [FieldOffset(192)] public Vector4 ShadowParams;
+        [FieldOffset(208)] public Matrix4x4 InvViewProj;
+        [FieldOffset(272)] public Vector4 SkyZenithEnvIntensity;
+        [FieldOffset(288)] public Vector4 SkyHorizonSunDisk;
+        [FieldOffset(304)] public Vector4 GroundColorLocalLightCount;
+    }
+
+    // RENDER-03 D2: 64 bytes matching PbrCommon.hslang's PbrLocalLight layout.
+    [StructLayout(LayoutKind.Explicit, Size = 64)]
+    internal struct LocalLightUniform
+    {
+        public const uint Stride = 64;
+        [FieldOffset(0)] public Vector4 PositionRange;
+        [FieldOffset(16)] public Vector4 ColorIntensity;
+        [FieldOffset(32)] public Vector4 DirectionType;
+        [FieldOffset(48)] public Vector4 SpotCosParams;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 32)]
+    private struct BloomConfigUniform
+    {
+        public const uint Stride = 32;
+        [FieldOffset(0)] public Vector4 Params;
+        [FieldOffset(16)] public Vector4 TexelSize;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 32)]
+    private struct ToneMapConfigUniform
+    {
+        public const uint Stride = 32;
+        [FieldOffset(0)] public Vector4 ExposureBloomClear;
+        [FieldOffset(16)] public Vector4 ClearColor;
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 160)]
@@ -323,10 +375,16 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
     private readonly string m_shadowShaderPath;
     private readonly string m_skinnedForwardShaderPath;
     private readonly string m_skinnedShadowShaderPath;
+    private readonly string m_skyShaderPath;
+    private readonly string m_bloomShaderPath;
+    private readonly string m_postProcessShaderPath;
     private readonly ShaderInfo m_forwardShaderInfo;
     private readonly ShaderInfo m_shadowShaderInfo;
     private readonly ShaderInfo m_skinnedForwardShaderInfo;
     private readonly ShaderInfo m_skinnedShadowShaderInfo;
+    private readonly ShaderInfo m_skyShaderInfo;
+    private readonly ShaderInfo m_bloomShaderInfo;
+    private readonly ShaderInfo m_postProcessShaderInfo;
     private readonly Dictionary<string, CachedMesh> m_meshes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CachedMesh> m_memoryMeshes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CachedTexture> m_textures = new(StringComparer.Ordinal);
@@ -341,10 +399,26 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
     private string m_shadowStructTypeName;
     private string m_skinnedForwardStructTypeName;
     private string m_skinnedShadowStructTypeName;
+    private string m_skyStructTypeName;
+    private string m_bloomStructTypeName;
+    private string m_postProcessStructTypeName;
     private string m_contentRoot;
     private AssetDatabase m_assetDatabase;
 
     private Gfx.GPUBuffer m_sceneLightBuffer;
+    private Gfx.GPUBuffer m_localLightBuffer;
+    private readonly LocalLightUniform[] m_stagingLocalLights = new LocalLightUniform[MaxLocalLights];
+    private Gfx.GPUBuffer m_fullscreenTriangleBuffer;
+    private Gfx.GPUBuffer m_bloomExtractConfigBuffer;
+    private Gfx.GPUBuffer m_bloomHorizConfigBuffer;
+    private Gfx.GPUBuffer m_bloomVertConfigBuffer;
+    private Gfx.GPUBuffer m_toneMapConfigBuffer;
+    private Gfx.ShaderStruct m_skyParams;
+    private Gfx.ShaderStruct m_bloomExtractParams;
+    private Gfx.ShaderStruct m_bloomHorizParams;
+    private Gfx.ShaderStruct m_bloomVertParams;
+    private Gfx.ShaderStruct m_toneMapParams;
+    private byte m_toneMapBloomBinding;
     private Gfx.GPUBuffer m_objectBuffer;
     private Gfx.GPUBuffer m_drawIndexBuffer;
     private uint m_objectCapacity;
@@ -364,6 +438,7 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
     private uint[] m_skinnedDrawIndices = Array.Empty<uint>();
 
     private Gfx.GPUTexture m_whiteTexture;
+    private Gfx.GPUTexture m_blackTexture;
     private Gfx.GPUTexture m_flatNormalTexture;
     private Gfx.GPUTexture m_shadowFallbackTexture;
 
@@ -381,6 +456,36 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         integerFormat = false,
     };
 
+    private static readonly Gfx.TextureSamplerDescriptor PostProcessSampler = new()
+    {
+        magFilterMode = Gfx.ETextureSamplerFilterMode.eLinear,
+        minFilterMode = Gfx.ETextureSamplerFilterMode.eLinear,
+        mipmapFilterMode = Gfx.ETextureSamplerFilterMode.eNearest,
+        addressModeU = Gfx.ETextureSamplerAddressMode.eClampToEdge,
+        addressModeV = Gfx.ETextureSamplerAddressMode.eClampToEdge,
+        addressModeW = Gfx.ETextureSamplerAddressMode.eClampToEdge,
+        boarderColor = Gfx.ETextureSamplerBorderColor.eTransparentBlack,
+        integerFormat = false,
+    };
+
+    private static readonly VertexInputsDescriptor FullscreenTriangleLayout = new()
+    {
+        stride = 16,
+        perInstance = false,
+        attributes = new[]
+        {
+            new VertexAttribute { semanticName = "POSITION", format = VertexInputFormat.eR32G32_SFloat, offset = 0 },
+            new VertexAttribute { semanticName = "TEXCOORD", format = VertexInputFormat.eR32G32_SFloat, offset = 8, sematicIndex = 0 },
+        },
+    };
+
+    private static readonly float[] FullscreenTriangleVertices =
+    {
+        -1f, -1f, 0f,  1f,
+         3f, -1f, 2f,  1f,
+        -1f,  3f, 0f, -1f,
+    };
+
     private static readonly Gfx.TextureSamplerDescriptor ShadowSampler = new()
     {
         magFilterMode = Gfx.ETextureSamplerFilterMode.eNearest,
@@ -391,6 +496,22 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         addressModeW = Gfx.ETextureSamplerAddressMode.eClampToEdge,
         boarderColor = Gfx.ETextureSamplerBorderColor.eOpaqueWhite,
         integerFormat = false,
+    };
+
+    private static readonly Gfx.GPUTextureView ColorImageView = new()
+    {
+        aspect = ETextureAspect.eDefault,
+        baseMip = 0u,
+        mipCount = 1u,
+        baseLayer = 0u,
+        layerCount = 1u,
+        swizzle = new Gfx.GPUTextureSwizzle
+        {
+            r = EColorChannel.eR,
+            g = EColorChannel.eG,
+            b = EColorChannel.eB,
+            a = EColorChannel.eA,
+        },
     };
 
     private static readonly Gfx.GPUTextureView ShadowDepthView = new()
@@ -479,16 +600,24 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
     };
 
     public ForwardPbrRenderer(string forwardShaderPath = DefaultForwardShaderPath, string shadowShaderPath = DefaultShadowShaderPath,
-        string skinnedForwardShaderPath = DefaultSkinnedForwardShaderPath, string skinnedShadowShaderPath = DefaultSkinnedShadowShaderPath)
+        string skinnedForwardShaderPath = DefaultSkinnedForwardShaderPath, string skinnedShadowShaderPath = DefaultSkinnedShadowShaderPath,
+        string skyShaderPath = DefaultSkyShaderPath, string bloomShaderPath = DefaultBloomShaderPath,
+        string postProcessShaderPath = DefaultPostProcessShaderPath)
     {
         m_forwardShaderPath = string.IsNullOrWhiteSpace(forwardShaderPath) ? DefaultForwardShaderPath : forwardShaderPath;
         m_shadowShaderPath = string.IsNullOrWhiteSpace(shadowShaderPath) ? DefaultShadowShaderPath : shadowShaderPath;
         m_skinnedForwardShaderPath = string.IsNullOrWhiteSpace(skinnedForwardShaderPath) ? DefaultSkinnedForwardShaderPath : skinnedForwardShaderPath;
         m_skinnedShadowShaderPath = string.IsNullOrWhiteSpace(skinnedShadowShaderPath) ? DefaultSkinnedShadowShaderPath : skinnedShadowShaderPath;
+        m_skyShaderPath = string.IsNullOrWhiteSpace(skyShaderPath) ? DefaultSkyShaderPath : skyShaderPath;
+        m_bloomShaderPath = string.IsNullOrWhiteSpace(bloomShaderPath) ? DefaultBloomShaderPath : bloomShaderPath;
+        m_postProcessShaderPath = string.IsNullOrWhiteSpace(postProcessShaderPath) ? DefaultPostProcessShaderPath : postProcessShaderPath;
         m_forwardShaderInfo = new ShaderInfo { path = m_forwardShaderPath };
         m_shadowShaderInfo = new ShaderInfo { path = m_shadowShaderPath };
         m_skinnedForwardShaderInfo = new ShaderInfo { path = m_skinnedForwardShaderPath };
         m_skinnedShadowShaderInfo = new ShaderInfo { path = m_skinnedShadowShaderPath };
+        m_skyShaderInfo = new ShaderInfo { path = m_skyShaderPath };
+        m_bloomShaderInfo = new ShaderInfo { path = m_bloomShaderPath };
+        m_postProcessShaderInfo = new ShaderInfo { path = m_postProcessShaderPath };
     }
 
     /// <summary>Optional camera provider; defaults to a scene Camera entity or <see cref="ForwardPbrCamera.Default"/>.</summary>
@@ -512,6 +641,9 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
     public uint SkinMatrixBufferCapacity => m_skinMatrixCapacity;
     public int LastShadowCasterCount { get; private set; }
     public bool LastShadowEnabled { get; private set; }
+    public int LastLocalLightCount { get; private set; }
+    public bool LastSkyRendered { get; private set; }
+    public bool LastBloomActive { get; private set; }
     /// <summary>Extra synchronous GPU submissions outside frame.Graph; always 0.</summary>
     public int LastExtraUploadSubmissions { get; private set; }
     /// <summary>Device.CreateShaderStruct calls during the last frame (0 in steady state).</summary>
@@ -535,7 +667,8 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
 
         string forwardType = ResolveStructTypeName(device, ref m_forwardStructTypeName, m_forwardShaderPath, ForwardParamBlockName);
         string shadowType = ResolveStructTypeName(device, ref m_shadowStructTypeName, m_shadowShaderPath, ShadowParamBlockName);
-        if (string.IsNullOrEmpty(forwardType) || string.IsNullOrEmpty(shadowType))
+        string postType = ResolveStructTypeName(device, ref m_postProcessStructTypeName, m_postProcessShaderPath, PostProcessParamBlockName);
+        if (string.IsNullOrEmpty(forwardType) || string.IsNullOrEmpty(shadowType) || string.IsNullOrEmpty(postType))
         {
             frame.Diagnostic = "ForwardPbr: shader root parameter block not found";
             return false;
@@ -546,12 +679,45 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         m_contentRoot = ResolveContentRoot(scene, m_assetDatabase);
 
         SceneComponentRegistry registry = SceneComponentRegistry.Active;
-        ForwardPbrCamera camera = ResolveCamera(frame, scene);
+        Dictionary<string, Matrix4x4> worlds = scene?.Entities != null
+            ? SceneTransformMath.SolveWorldMatrices(scene)
+            : null;
+        ForwardPbrCamera camera = ResolveCamera(frame, scene, worlds);
         Matrix4x4 viewProjection = camera.CreateViewProjection(frame.Width, frame.Height);
-        ResolveLight(scene, registry, out DirectionalLight light, out Vector3 lightDir);
+        Matrix4x4 invViewProjection = Matrix4x4.Invert(viewProjection, out Matrix4x4 invVP) ? invVP : Matrix4x4.Identity;
+        ResolveLight(scene, registry, worlds, out DirectionalLight light, out Vector3 lightDir);
+        ResolveEnvironmentLighting(scene, registry, out EnvironmentLighting envLight, out bool hasEnvLight);
+        int localLightCount = CollectLocalLights(scene, registry, worlds, m_stagingLocalLights);
+        LastLocalLightCount = localLightCount;
+
+        bool renderSky = hasEnvLight && envLight.RenderSky;
+        string skyType = null;
+        if (renderSky)
+        {
+            skyType = ResolveStructTypeName(device, ref m_skyStructTypeName, m_skyShaderPath, SkyParamBlockName);
+            if (string.IsNullOrEmpty(skyType))
+                renderSky = false;
+        }
+        LastSkyRendered = renderSky;
+
+        float exposure = hasEnvLight ? SanitizeExposure(envLight.Exposure) : 1.0f;
+        float bloomThreshold = hasEnvLight ? SanitizeNonNegative(envLight.BloomThreshold, 1.25f) : 1.25f;
+        float bloomIntensity = hasEnvLight ? SanitizeNonNegative(envLight.BloomIntensity, 0f) : 0f;
+        bool bloomActive = bloomIntensity > 0f;
+        string bloomType = null;
+        if (bloomActive)
+        {
+            bloomType = ResolveStructTypeName(device, ref m_bloomStructTypeName, m_bloomShaderPath, BloomParamBlockName);
+            if (string.IsNullOrEmpty(bloomType))
+            {
+                bloomActive = false;
+                bloomIntensity = 0f;
+            }
+        }
+        LastBloomActive = bloomActive;
 
         m_draws.Clear();
-        CollectDraws(device, graph, scene, registry);
+        CollectDraws(device, graph, scene, registry, worlds);
         int drawCount = m_draws.Count;
         LastDrawCount = drawCount;
 
@@ -589,10 +755,11 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
             }
         }
 
-        if (drawCount == 0 && skinnedCount == 0)
+        if (drawCount == 0 && skinnedCount == 0 && !renderSky)
         {
             LastShadowCasterCount = 0;
             LastShadowEnabled = false;
+            LastBloomActive = false;
             Vector3 clear = ClearColor;
             if (ClearColorTarget)
             {
@@ -623,7 +790,21 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
             m_sceneLightBuffer = device.CreateGPUBuffer(
                 EBufferUsage.eStructuredBuffer | EBufferUsage.eDataDst, 1, SceneLightUniform.Stride);
         }
+        if (m_localLightBuffer == null)
+        {
+            m_localLightBuffer = device.CreateGPUBuffer(
+                EBufferUsage.eStructuredBuffer | EBufferUsage.eDataDst, MaxLocalLights, LocalLightUniform.Stride);
+        }
+        if (m_fullscreenTriangleBuffer == null)
+        {
+            m_fullscreenTriangleBuffer = device.CreateGPUBuffer(
+                EBufferUsage.eVertexBuffer | EBufferUsage.eDataDst, 3, 16);
+            graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(m_fullscreenTriangleBuffer),
+                MemoryMarshal.AsBytes(FullscreenTriangleVertices.AsSpan()), 0);
+        }
         Gfx.BufferHandle sceneLightHandle = Gfx.BufferHandle.FromGPUBuffer(m_sceneLightBuffer);
+        Gfx.BufferHandle localLightHandle = Gfx.BufferHandle.FromGPUBuffer(m_localLightBuffer);
+        Gfx.BufferHandle fullscreenHandle = Gfx.BufferHandle.FromGPUBuffer(m_fullscreenTriangleBuffer);
         Gfx.BufferHandle objectHandle = default;
         Gfx.BufferHandle drawIndexHandle = default;
         if (drawCount > 0)
@@ -668,16 +849,21 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         for (int i = 0; i < drawCount; ++i)
         {
             EnsureStaticMaterialParams(device, m_draws[i].Material, forwardType, shadowType,
-                sceneLightHandle, objectHandle, shadowsActive, ref structAllocs);
+                sceneLightHandle, objectHandle, localLightHandle, shadowsActive, ref structAllocs);
         }
         for (int i = 0; i < skinnedCount; ++i)
         {
             EnsureSkinnedMaterialParams(device, m_skinnedEntries[i].Material, skinnedForwardType, skinnedShadowType,
-                sceneLightHandle, skinnedObjectHandle, skinMatrixHandle, shadowsActive, ref structAllocs);
+                sceneLightHandle, skinnedObjectHandle, skinMatrixHandle, localLightHandle, shadowsActive, ref structAllocs);
         }
 
-        // Upload global scene light uniform.
+        EnsurePostProcessParams(device, sceneLightHandle, renderSky ? skyType : null, bloomActive ? bloomType : null,
+            postType, bloomActive, ref structAllocs);
+
+        // Upload global scene light uniform (320 bytes).
         float shadowTexel = 1f / ShadowMapSize;
+        float envIntensity = hasEnvLight ? SanitizeAmbientIntensity(envLight.EnvironmentIntensity) : 0f;
+        float sunDiskSize = hasEnvLight ? Math.Clamp(float.IsFinite(envLight.SunDiskSize) ? envLight.SunDiskSize : 0.025f, 0.002f, 0.5f) : 0.025f;
         var lightData = new SceneLightUniform
         {
             ViewProj = Matrix4x4.Transpose(viewProjection),
@@ -687,8 +873,17 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
             LightColorShadowTexel = new Vector4(light.Color.X, light.Color.Y, light.Color.Z, shadowTexel),
             AmbientColorShadowDepthBias = new Vector4(light.AmbientColor.X, light.AmbientColor.Y, light.AmbientColor.Z, SanitizeDepthBias(light.ShadowDepthBias)),
             ShadowParams = new Vector4(SanitizeNormalBias(light.ShadowNormalBias), ShadowMapSize, shadowsActive ? 1f : 0f, 0f),
+            InvViewProj = Matrix4x4.Transpose(invViewProjection),
+            SkyZenithEnvIntensity = new Vector4(envLight.SkyZenithColor.X, envLight.SkyZenithColor.Y, envLight.SkyZenithColor.Z, envIntensity),
+            SkyHorizonSunDisk = new Vector4(envLight.SkyHorizonColor.X, envLight.SkyHorizonColor.Y, envLight.SkyHorizonColor.Z, sunDiskSize),
+            GroundColorLocalLightCount = new Vector4(envLight.GroundColor.X, envLight.GroundColor.Y, envLight.GroundColor.Z, localLightCount),
         };
         graph.ScheduleData(sceneLightHandle, MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref lightData, 1)), 0);
+
+        // Upload active local lights (at least 1 zero-intensity dummy record when count == 0).
+        int uploadLights = Math.Max(1, localLightCount);
+        if (localLightCount == 0) m_stagingLocalLights[0] = default;
+        graph.ScheduleData(localLightHandle, MemoryMarshal.AsBytes(m_stagingLocalLights.AsSpan(0, uploadLights)), 0);
 
         // Upload per-instance static object uniforms (model / normal matrix / material params).
         if (drawCount > 0)
@@ -848,7 +1043,18 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
             graph.Rast(shadowPass);
         }
 
-        // Pass 2: forward PBR shading pass.
+        // Pass 2: HDR forward PBR shading (+ optional procedural sky) into RGBA16F target.
+        Gfx.ImageHandle hdrColor = Gfx.ImageHandle.FromName(HdrColorImageName);
+        graph.AllocImage(hdrColor, new Gfx.GPUTextureDescriptor
+        {
+            format = ETextureFormat.E_R16G16B16A16_SFLOAT,
+            textureType = ETextureType.e2D,
+            width = frame.Width,
+            height = frame.Height,
+            layers = 1,
+            mipLevels = 1,
+            samples = EMultiSampleCount.e1,
+        });
         Gfx.ImageHandle depth = Gfx.ImageHandle.FromName(ForwardDepthImageName);
         graph.AllocImage(depth, new Gfx.GPUTextureDescriptor
         {
@@ -869,11 +1075,9 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         var statesDoubleSided = statesCulled;
         statesDoubleSided.rasterizationStates.cullMode = ECullMode.eNone;
 
-        Vector3 clearColor = ClearColor;
-        var colorAttach = ClearColorTarget
-            ? AttachmentConfig.Clear(GraphicsClearValue.ClearColor(clearColor.X, clearColor.Y, clearColor.Z, 1f))
-            : AttachmentConfig.Create(EAttachmentLoadOp.eLoad, EAttachmentStoreOp.eStore);
-        var pass = RenderPass.New(frame.Color, depth, colorAttach, AttachmentConfig.ClearDepthStencil())
+        // Clear HDR alpha = 0 so untouched background pixels are distinguished from shaded geometry/sky (alpha = 1).
+        var hdrClearAttach = AttachmentConfig.Clear(GraphicsClearValue.ClearColor(0f, 0f, 0f, 0f));
+        var pass = RenderPass.New(hdrColor, depth, hdrClearAttach, AttachmentConfig.ClearDepthStencil())
             .SetPipelineState(statesCulled);
 
         var forwardBatches = new Dictionary<CachedMaterial, DrawCallBatch>();
@@ -906,7 +1110,7 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         }
         for (int i = 0; i < forwardBatchOrder.Count; ++i) pass.Batch(forwardBatchOrder[i]);
 
-        // RENDER-02: skinned forward PBR batches recorded into the same Pass 2 color/depth target.
+        // RENDER-02: skinned forward PBR batches recorded into the same Pass 2 HDR color/depth target.
         var skinnedForwardBatches = new Dictionary<CachedMaterial, DrawCallBatch>();
         var skinnedForwardBatchOrder = new List<DrawCallBatch>();
         for (int i = 0; i < skinnedCount; ++i)
@@ -940,7 +1144,123 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         }
         for (int i = 0; i < skinnedForwardBatchOrder.Count; ++i) pass.Batch(skinnedForwardBatchOrder[i]);
 
+        // RENDER-03: procedural sky background drawn at z = 1.0 with eLEqual and depthWriteEnable = false.
+        if (renderSky && m_skyParams != null)
+        {
+            var skyStates = ScriptRenderGraph.CreatePipelineStates();
+            skyStates.depthStencilStates.depthTestEnable = true;
+            skyStates.depthStencilStates.depthWriteEnable = false;
+            skyStates.depthStencilStates.depthCompareOp = ECompareOp.eLEqual;
+            skyStates.rasterizationStates.cullMode = ECullMode.eNone;
+            pass.Batch(DrawCallBatch.New()
+                .SetPipelineState(skyStates)
+                .SetShaderInfo(m_skyShaderInfo)
+                .SetParam(SkyParamBlockName, m_skyParams)
+                .VertexStream("quad", FullscreenTriangleLayout)
+                .DrawCall(DrawCall.New().SetVertexBuffer("quad", fullscreenHandle).Draw(3)));
+        }
+
         graph.Rast(pass);
+
+        var fullscreenStates = ScriptRenderGraph.CreatePipelineStates();
+        fullscreenStates.depthStencilStates.depthTestEnable = false;
+        fullscreenStates.depthStencilStates.depthWriteEnable = false;
+        fullscreenStates.rasterizationStates.cullMode = ECullMode.eNone;
+
+        // Pass 3 (optional): half-resolution Bloom extract + separable 9-tap H/V blur (bypassed when BloomIntensity <= 0).
+        if (bloomActive && m_bloomExtractParams != null && m_bloomHorizParams != null && m_bloomVertParams != null)
+        {
+            uint bw = Math.Max(1u, frame.Width / 2u);
+            uint bh = Math.Max(1u, frame.Height / 2u);
+            Gfx.ImageHandle bloomA = Gfx.ImageHandle.FromName(BloomAImageName);
+            Gfx.ImageHandle bloomB = Gfx.ImageHandle.FromName(BloomBImageName);
+            var bloomDesc = new Gfx.GPUTextureDescriptor
+            {
+                format = ETextureFormat.E_R16G16B16A16_SFLOAT,
+                textureType = ETextureType.e2D,
+                width = bw,
+                height = bh,
+                layers = 1,
+                mipLevels = 1,
+                samples = EMultiSampleCount.e1,
+            };
+            graph.AllocImage(bloomA, bloomDesc);
+            graph.AllocImage(bloomB, bloomDesc);
+
+            float softKnee = MathF.Max(bloomThreshold * 0.5f, 0.05f);
+            var extractCfg = new BloomConfigUniform
+            {
+                Params = new Vector4(bloomThreshold, softKnee, 0f, 0f),
+                TexelSize = new Vector4(1f / frame.Width, 1f / frame.Height, 0f, 0f),
+            };
+            var horizCfg = new BloomConfigUniform
+            {
+                Params = new Vector4(bloomThreshold, softKnee, 1f, 0f),
+                TexelSize = new Vector4(1f / bw, 1f / bh, 0f, 0f),
+            };
+            var vertCfg = new BloomConfigUniform
+            {
+                Params = new Vector4(bloomThreshold, softKnee, 2f, 0f),
+                TexelSize = new Vector4(1f / bw, 1f / bh, 0f, 0f),
+            };
+            graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(m_bloomExtractConfigBuffer),
+                MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref extractCfg, 1)), 0);
+            graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(m_bloomHorizConfigBuffer),
+                MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref horizCfg, 1)), 0);
+            graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(m_bloomVertConfigBuffer),
+                MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref vertCfg, 1)), 0);
+
+            var bloomClear = AttachmentConfig.Clear(GraphicsClearValue.ClearColor(0f, 0f, 0f, 1f));
+            graph.Rast(RenderPass.New(bloomA, bloomClear)
+                .SetPipelineState(fullscreenStates)
+                .Batch(DrawCallBatch.New()
+                    .SetPipelineState(fullscreenStates)
+                    .SetShaderInfo(m_bloomShaderInfo)
+                    .SetParam(BloomParamBlockName, m_bloomExtractParams)
+                    .VertexStream("quad", FullscreenTriangleLayout)
+                    .DrawCall(DrawCall.New().SetVertexBuffer("quad", fullscreenHandle).Draw(3))));
+
+            graph.Rast(RenderPass.New(bloomB, bloomClear)
+                .SetPipelineState(fullscreenStates)
+                .Batch(DrawCallBatch.New()
+                    .SetPipelineState(fullscreenStates)
+                    .SetShaderInfo(m_bloomShaderInfo)
+                    .SetParam(BloomParamBlockName, m_bloomHorizParams)
+                    .VertexStream("quad", FullscreenTriangleLayout)
+                    .DrawCall(DrawCall.New().SetVertexBuffer("quad", fullscreenHandle).Draw(3))));
+
+            graph.Rast(RenderPass.New(bloomA, bloomClear)
+                .SetPipelineState(fullscreenStates)
+                .Batch(DrawCallBatch.New()
+                    .SetPipelineState(fullscreenStates)
+                    .SetShaderInfo(m_bloomShaderInfo)
+                    .SetParam(BloomParamBlockName, m_bloomVertParams)
+                    .VertexStream("quad", FullscreenTriangleLayout)
+                    .DrawCall(DrawCall.New().SetVertexBuffer("quad", fullscreenHandle).Draw(3))));
+        }
+
+        // Pass 4: fullscreen HDR -> LDR ACES ToneMap + sRGB output into frame.Color.
+        Vector3 clearColor = ClearColor;
+        var toneMapCfg = new ToneMapConfigUniform
+        {
+            ExposureBloomClear = new Vector4(exposure, bloomActive ? bloomIntensity : 0f, ClearColorTarget ? 1f : 0f, 0f),
+            ClearColor = new Vector4(clearColor.X, clearColor.Y, clearColor.Z, 1f),
+        };
+        graph.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(m_toneMapConfigBuffer),
+            MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref toneMapCfg, 1)), 0);
+
+        var outputAttach = ClearColorTarget
+            ? AttachmentConfig.Clear(GraphicsClearValue.ClearColor(clearColor.X, clearColor.Y, clearColor.Z, 1f))
+            : AttachmentConfig.Create(EAttachmentLoadOp.eLoad, EAttachmentStoreOp.eStore);
+        graph.Rast(RenderPass.New(frame.Color, outputAttach)
+            .SetPipelineState(fullscreenStates)
+            .Batch(DrawCallBatch.New()
+                .SetPipelineState(fullscreenStates)
+                .SetShaderInfo(m_postProcessShaderInfo)
+                .SetParam(PostProcessParamBlockName, m_toneMapParams)
+                .VertexStream("quad", FullscreenTriangleLayout)
+                .DrawCall(DrawCall.New().SetVertexBuffer("quad", fullscreenHandle).Draw(3))));
+
         LastShaderStructAllocations = structAllocs;
         return true;
     }
@@ -1063,10 +1383,12 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
 
     private static float SanitizeIntensity(float v) => float.IsFinite(v) && v > 0f ? MathF.Min(v, 1000f) : 0f;
     private static float SanitizeAmbientIntensity(float v) => float.IsFinite(v) && v > 0f ? MathF.Min(v, 1000f) : 0f;
+    private static float SanitizeExposure(float v) => float.IsFinite(v) && v > 0f ? Math.Clamp(v, 0.01f, 64f) : 1.0f;
+    private static float SanitizeNonNegative(float v, float fallback) => float.IsFinite(v) ? Math.Clamp(v, 0f, 1000f) : fallback;
     private static float SanitizeDepthBias(float v) => float.IsFinite(v) ? Math.Clamp(v, 0f, 0.2f) : 0.0015f;
     private static float SanitizeNormalBias(float v) => float.IsFinite(v) ? Math.Clamp(v, 0f, 1f) : 0.02f;
 
-    private ForwardPbrCamera ResolveCamera(ViewportFrame frame, Scene scene)
+    private ForwardPbrCamera ResolveCamera(ViewportFrame frame, Scene scene, Dictionary<string, Matrix4x4> worlds)
     {
         if (CameraProvider != null)
             return CameraProvider(frame, scene).Sanitized();
@@ -1089,20 +1411,29 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
             }
             if (cameraEntity?.Camera is Camera cam && cameraEntity.Transform != null && cam.InvalidField == null)
             {
-                Vector3 position = SceneTransformMath.ToVector3(cameraEntity.Transform.Position);
-                Vector3 euler = SceneTransformMath.ToVector3(cameraEntity.Transform.Rotation);
-                Matrix4x4 rotation = Matrix4x4.CreateRotationX(euler.X)
-                    * Matrix4x4.CreateRotationY(euler.Y)
-                    * Matrix4x4.CreateRotationZ(euler.Z);
-                Vector3 forward = ForwardPbrMath.NormalizeOr(Vector3.TransformNormal(new Vector3(0f, 0f, -1f), rotation), new Vector3(0f, 0f, -1f));
-                Vector3 up = ForwardPbrMath.NormalizeOr(Vector3.TransformNormal(Vector3.UnitY, rotation), Vector3.UnitY);
+                Matrix4x4 world = Matrix4x4.Identity;
+                if (worlds != null && !string.IsNullOrEmpty(cameraEntity.Id) && worlds.TryGetValue(cameraEntity.Id, out Matrix4x4 solved) && IsFiniteMatrix(solved))
+                {
+                    world = solved;
+                }
+                else
+                {
+                    world = SceneTransformMath.CreateModelMatrix(
+                        SceneTransformMath.ToVector3(cameraEntity.Transform.Position),
+                        SceneTransformMath.ToVector3(cameraEntity.Transform.Rotation),
+                        Vector3.One);
+                }
+                Vector3 position = world.Translation;
+                Vector3 forward = ForwardPbrMath.NormalizeOr(Vector3.TransformNormal(new Vector3(0f, 0f, -1f), world), new Vector3(0f, 0f, -1f));
+                Vector3 up = ForwardPbrMath.NormalizeOr(Vector3.TransformNormal(Vector3.UnitY, world), Vector3.UnitY);
                 return new ForwardPbrCamera(position, position + forward, up, cam.VerticalFovDegrees, cam.NearClip, cam.FarClip).Sanitized();
             }
         }
         return ForwardPbrCamera.Default.Sanitized();
     }
 
-    private static void ResolveLight(Scene scene, SceneComponentRegistry registry, out DirectionalLight light, out Vector3 lightDir)
+    private static void ResolveLight(Scene scene, SceneComponentRegistry registry, Dictionary<string, Matrix4x4> worlds,
+        out DirectionalLight light, out Vector3 lightDir)
     {
         light = new DirectionalLight();
         lightDir = ForwardPbrMath.DefaultLightDirection;
@@ -1114,7 +1445,10 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
                 if (entity.TryGetComponent(out DirectionalLight candidate, registry))
                 {
                     light = candidate;
-                    lightDir = ForwardPbrMath.GetLightDirection(entity.Transform);
+                    if (worlds != null && !string.IsNullOrEmpty(entity.Id) && worlds.TryGetValue(entity.Id, out Matrix4x4 world) && IsFiniteMatrix(world))
+                        lightDir = ForwardPbrMath.GetWorldLightDirection(world);
+                    else
+                        lightDir = ForwardPbrMath.GetLightDirection(entity.Transform);
                     break;
                 }
             }
@@ -1124,10 +1458,108 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         light.AmbientColor = ForwardPbrMath.IsFinite(light.AmbientColor) ? Vector3.Max(light.AmbientColor, Vector3.Zero) : new Vector3(0.18f, 0.22f, 0.28f);
     }
 
-    private void CollectDraws(Gfx.CRenderBackend device, Gfx.GPUGraph graph, Scene scene, SceneComponentRegistry registry)
+    internal static void ResolveEnvironmentLighting(Scene scene, SceneComponentRegistry registry,
+        out EnvironmentLighting env, out bool hasEnv)
+    {
+        env = new EnvironmentLighting();
+        hasEnv = false;
+        if (scene?.Entities != null && registry != null)
+        {
+            foreach (Entity entity in scene.Entities)
+            {
+                if (entity == null) continue;
+                if (entity.TryGetComponent(out EnvironmentLighting candidate, registry))
+                {
+                    env = candidate;
+                    hasEnv = true;
+                    break;
+                }
+            }
+        }
+        env.SkyZenithColor = ForwardPbrMath.IsFinite(env.SkyZenithColor) ? Vector3.Max(env.SkyZenithColor, Vector3.Zero) : new Vector3(0.14f, 0.30f, 0.62f);
+        env.SkyHorizonColor = ForwardPbrMath.IsFinite(env.SkyHorizonColor) ? Vector3.Max(env.SkyHorizonColor, Vector3.Zero) : new Vector3(0.55f, 0.70f, 0.88f);
+        env.GroundColor = ForwardPbrMath.IsFinite(env.GroundColor) ? Vector3.Max(env.GroundColor, Vector3.Zero) : new Vector3(0.16f, 0.14f, 0.12f);
+    }
+
+    /// <summary>
+    /// Deterministically collects up to <see cref="MaxLocalLights"/> active PointLight / SpotLight
+    /// components using solved world matrices (honouring parent-child hierarchy).
+    /// </summary>
+    internal static int CollectLocalLights(
+        Scene scene, SceneComponentRegistry registry, Dictionary<string, Matrix4x4> worlds,
+        Span<LocalLightUniform> destination)
+    {
+        if (scene?.Entities == null || registry == null || destination.Length == 0) return 0;
+        int limit = Math.Min(MaxLocalLights, destination.Length);
+        int count = 0;
+
+        foreach (Entity entity in scene.Entities)
+        {
+            if (entity == null || count >= limit) break;
+            Matrix4x4 world = Matrix4x4.Identity;
+            if (worlds != null && !string.IsNullOrEmpty(entity.Id) && worlds.TryGetValue(entity.Id, out Matrix4x4 solved))
+            {
+                world = solved;
+            }
+            else if (entity.Transform != null)
+            {
+                world = SceneTransformMath.CreateModelMatrix(
+                    SceneTransformMath.ToVector3(entity.Transform.Position),
+                    SceneTransformMath.ToVector3(entity.Transform.Rotation),
+                    SceneTransformMath.ToVector3(entity.Transform.Scale));
+            }
+            if (!IsFiniteMatrix(world)) continue;
+            Vector3 worldPos = world.Translation;
+            if (!ForwardPbrMath.IsFinite(worldPos)) continue;
+
+            if (entity.TryGetComponent(out PointLight pl, registry) && pl.Enabled && count < limit)
+            {
+                float intensity = SanitizeIntensity(pl.Intensity);
+                float range = float.IsFinite(pl.Range) && pl.Range > 1e-4f ? MathF.Min(pl.Range, 10000f) : 0f;
+                Vector3 color = ForwardPbrMath.IsFinite(pl.Color) ? Vector3.Max(pl.Color, Vector3.Zero) : Vector3.Zero;
+                if (intensity > 0f && range > 0f && color.LengthSquared() > 0f)
+                {
+                    destination[count++] = new LocalLightUniform
+                    {
+                        PositionRange = new Vector4(worldPos, range),
+                        ColorIntensity = new Vector4(color, intensity),
+                        DirectionType = new Vector4(0f, -1f, 0f, 0f), // type = 0 (Point)
+                        SpotCosParams = Vector4.Zero,
+                    };
+                }
+            }
+
+            if (entity.TryGetComponent(out SpotLight sl, registry) && sl.Enabled && count < limit)
+            {
+                float intensity = SanitizeIntensity(sl.Intensity);
+                float range = float.IsFinite(sl.Range) && sl.Range > 1e-4f ? MathF.Min(sl.Range, 10000f) : 0f;
+                Vector3 color = ForwardPbrMath.IsFinite(sl.Color) ? Vector3.Max(sl.Color, Vector3.Zero) : Vector3.Zero;
+                if (intensity > 0f && range > 0f && color.LengthSquared() > 0f)
+                {
+                    float innerDeg = float.IsFinite(sl.InnerConeDegrees) ? Math.Clamp(sl.InnerConeDegrees, 0.5f, 89f) : 20f;
+                    float outerDeg = float.IsFinite(sl.OuterConeDegrees) ? Math.Clamp(sl.OuterConeDegrees, innerDeg, 89.5f) : 35f;
+                    float cosInner = MathF.Cos(innerDeg * (MathF.PI / 180f));
+                    float cosOuter = MathF.Cos(outerDeg * (MathF.PI / 180f));
+                    float invSpan = 1f / MathF.Max(cosInner - cosOuter, 1e-4f);
+                    Vector3 worldDir = ForwardPbrMath.GetWorldLightDirection(world);
+                    destination[count++] = new LocalLightUniform
+                    {
+                        PositionRange = new Vector4(worldPos, range),
+                        ColorIntensity = new Vector4(color, intensity),
+                        DirectionType = new Vector4(worldDir, 1f), // type = 1 (Spot)
+                        SpotCosParams = new Vector4(cosOuter, invSpan, 0f, 0f),
+                    };
+                }
+            }
+        }
+        return count;
+    }
+
+    private void CollectDraws(Gfx.CRenderBackend device, Gfx.GPUGraph graph, Scene scene, SceneComponentRegistry registry,
+        Dictionary<string, Matrix4x4> worlds)
     {
         if (scene?.Entities == null) return;
-        Dictionary<string, Matrix4x4> worlds = SceneTransformMath.SolveWorldMatrices(scene);
+        worlds ??= SceneTransformMath.SolveWorldMatrices(scene);
         foreach (Entity entity in scene.Entities)
         {
             if (entity?.MeshRenderer == null) continue;
@@ -1424,6 +1856,8 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
     {
         if (m_whiteTexture == null)
             m_whiteTexture = CreateUploadTexture(device, graph, 1, 1, new byte[] { 255, 255, 255, 255 });
+        if (m_blackTexture == null)
+            m_blackTexture = CreateUploadTexture(device, graph, 1, 1, new byte[] { 0, 0, 0, 255 });
         if (m_flatNormalTexture == null)
             m_flatNormalTexture = CreateUploadTexture(device, graph, 1, 1, new byte[] { 128, 128, 255, 255 });
         if (m_shadowFallbackTexture == null)
@@ -1713,7 +2147,7 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
     private void EnsureStaticMaterialParams(
         Gfx.CRenderBackend device, CachedMaterial material,
         string forwardStructType, string shadowStructType,
-        Gfx.BufferHandle sceneLightHandle, Gfx.BufferHandle objectHandle,
+        Gfx.BufferHandle sceneLightHandle, Gfx.BufferHandle objectHandle, Gfx.BufferHandle localLightHandle,
         bool shadowsActive, ref int structAllocs)
     {
         Gfx.GPUTexture baseColor = material.FrameBaseColor;
@@ -1725,6 +2159,7 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
             Gfx.ShaderStruct param = device.CreateShaderStruct(forwardStructType);
             param.SetBuffer("sceneLight", sceneLightHandle, 0u);
             param.SetBuffer("objects", objectHandle, 0u);
+            param.SetBuffer("localLights", localLightHandle, 0u);
             param.SetSampler("texSampler", MaterialSampler, 0u);
             param.SetSampler("shadowSampler", ShadowSampler, 0u);
             param.SetImage("baseColorTex", baseColor, 0u);
@@ -1792,7 +2227,7 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         Gfx.CRenderBackend device, CachedMaterial material,
         string skinnedForwardStructType, string skinnedShadowStructType,
         Gfx.BufferHandle sceneLightHandle, Gfx.BufferHandle skinnedObjectHandle, Gfx.BufferHandle skinMatrixHandle,
-        bool shadowsActive, ref int structAllocs)
+        Gfx.BufferHandle localLightHandle, bool shadowsActive, ref int structAllocs)
     {
         Gfx.GPUTexture baseColor = material.FrameBaseColor;
         Gfx.GPUTexture normal = material.FrameNormal;
@@ -1804,6 +2239,7 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
             param.SetBuffer("sceneLight", sceneLightHandle, 0u);
             param.SetBuffer("objects", skinnedObjectHandle, 0u);
             param.SetBuffer("skinMatrices", skinMatrixHandle, 0u);
+            param.SetBuffer("localLights", localLightHandle, 0u);
             param.SetSampler("texSampler", MaterialSampler, 0u);
             param.SetSampler("shadowSampler", ShadowSampler, 0u);
             param.SetImage("baseColorTex", baseColor, 0u);
@@ -1895,6 +2331,76 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
         }
     }
 
+    private void EnsurePostProcessParams(
+        Gfx.CRenderBackend device, Gfx.BufferHandle sceneLightHandle,
+        string skyStructType, string bloomStructType, string postStructType,
+        bool bloomActive, ref int structAllocs)
+    {
+        if (!string.IsNullOrEmpty(skyStructType) && m_skyParams == null)
+        {
+            m_skyParams = device.CreateShaderStruct(skyStructType);
+            m_skyParams.SetBuffer("sceneLight", sceneLightHandle, 0u);
+            ++structAllocs;
+        }
+
+        if (bloomActive && !string.IsNullOrEmpty(bloomStructType))
+        {
+            if (m_bloomExtractConfigBuffer == null)
+                m_bloomExtractConfigBuffer = device.CreateGPUBuffer(EBufferUsage.eStructuredBuffer | EBufferUsage.eDataDst, 1, BloomConfigUniform.Stride);
+            if (m_bloomHorizConfigBuffer == null)
+                m_bloomHorizConfigBuffer = device.CreateGPUBuffer(EBufferUsage.eStructuredBuffer | EBufferUsage.eDataDst, 1, BloomConfigUniform.Stride);
+            if (m_bloomVertConfigBuffer == null)
+                m_bloomVertConfigBuffer = device.CreateGPUBuffer(EBufferUsage.eStructuredBuffer | EBufferUsage.eDataDst, 1, BloomConfigUniform.Stride);
+
+            if (m_bloomExtractParams == null)
+            {
+                m_bloomExtractParams = device.CreateShaderStruct(bloomStructType);
+                m_bloomExtractParams.SetBuffer("config", Gfx.BufferHandle.FromGPUBuffer(m_bloomExtractConfigBuffer), 0u);
+                m_bloomExtractParams.SetImage("srcTex", Gfx.ImageHandle.FromName(HdrColorImageName), ColorImageView, 0u);
+                m_bloomExtractParams.SetSampler("linearSampler", PostProcessSampler, 0u);
+                ++structAllocs;
+            }
+            if (m_bloomHorizParams == null)
+            {
+                m_bloomHorizParams = device.CreateShaderStruct(bloomStructType);
+                m_bloomHorizParams.SetBuffer("config", Gfx.BufferHandle.FromGPUBuffer(m_bloomHorizConfigBuffer), 0u);
+                m_bloomHorizParams.SetImage("srcTex", Gfx.ImageHandle.FromName(BloomAImageName), ColorImageView, 0u);
+                m_bloomHorizParams.SetSampler("linearSampler", PostProcessSampler, 0u);
+                ++structAllocs;
+            }
+            if (m_bloomVertParams == null)
+            {
+                m_bloomVertParams = device.CreateShaderStruct(bloomStructType);
+                m_bloomVertParams.SetBuffer("config", Gfx.BufferHandle.FromGPUBuffer(m_bloomVertConfigBuffer), 0u);
+                m_bloomVertParams.SetImage("srcTex", Gfx.ImageHandle.FromName(BloomBImageName), ColorImageView, 0u);
+                m_bloomVertParams.SetSampler("linearSampler", PostProcessSampler, 0u);
+                ++structAllocs;
+            }
+        }
+
+        if (m_toneMapConfigBuffer == null)
+            m_toneMapConfigBuffer = device.CreateGPUBuffer(EBufferUsage.eStructuredBuffer | EBufferUsage.eDataDst, 1, ToneMapConfigUniform.Stride);
+        if (m_toneMapParams == null)
+        {
+            m_toneMapParams = device.CreateShaderStruct(postStructType);
+            m_toneMapParams.SetBuffer("config", Gfx.BufferHandle.FromGPUBuffer(m_toneMapConfigBuffer), 0u);
+            m_toneMapParams.SetImage("hdrTex", Gfx.ImageHandle.FromName(HdrColorImageName), ColorImageView, 0u);
+            m_toneMapParams.SetImage("bloomTex", m_blackTexture, 0u);
+            m_toneMapParams.SetSampler("linearSampler", PostProcessSampler, 0u);
+            m_toneMapBloomBinding = 1;
+            ++structAllocs;
+        }
+        byte desiredBloomBinding = bloomActive ? (byte)2 : (byte)1;
+        if (m_toneMapBloomBinding != desiredBloomBinding)
+        {
+            if (bloomActive)
+                m_toneMapParams.SetImage("bloomTex", Gfx.ImageHandle.FromName(BloomAImageName), ColorImageView, 0u);
+            else
+                m_toneMapParams.SetImage("bloomTex", m_blackTexture, 0u);
+            m_toneMapBloomBinding = desiredBloomBinding;
+        }
+    }
+
     private void DrainRetired()
     {
         while (m_retiredBuffers.Count > 0 && m_retiredBuffers.Peek().RetireAt <= m_frameCounter)
@@ -1939,14 +2445,39 @@ public sealed class ForwardPbrRenderer : IViewportPipeline
             material.SkinnedShadowParams?.Dispose();
         }
         m_materials.Clear();
+        m_skyParams?.Dispose();
+        m_skyParams = null;
+        m_bloomExtractParams?.Dispose();
+        m_bloomExtractParams = null;
+        m_bloomHorizParams?.Dispose();
+        m_bloomHorizParams = null;
+        m_bloomVertParams?.Dispose();
+        m_bloomVertParams = null;
+        m_toneMapParams?.Dispose();
+        m_toneMapParams = null;
+        m_toneMapBloomBinding = 0;
         m_whiteTexture?.Dispose();
         m_whiteTexture = null;
+        m_blackTexture?.Dispose();
+        m_blackTexture = null;
         m_flatNormalTexture?.Dispose();
         m_flatNormalTexture = null;
         m_shadowFallbackTexture?.Dispose();
         m_shadowFallbackTexture = null;
         m_sceneLightBuffer?.Dispose();
         m_sceneLightBuffer = null;
+        m_localLightBuffer?.Dispose();
+        m_localLightBuffer = null;
+        m_fullscreenTriangleBuffer?.Dispose();
+        m_fullscreenTriangleBuffer = null;
+        m_bloomExtractConfigBuffer?.Dispose();
+        m_bloomExtractConfigBuffer = null;
+        m_bloomHorizConfigBuffer?.Dispose();
+        m_bloomHorizConfigBuffer = null;
+        m_bloomVertConfigBuffer?.Dispose();
+        m_bloomVertConfigBuffer = null;
+        m_toneMapConfigBuffer?.Dispose();
+        m_toneMapConfigBuffer = null;
         m_objectBuffer?.Dispose();
         m_objectBuffer = null;
         m_drawIndexBuffer?.Dispose();

@@ -11,6 +11,7 @@ struct PbrSkinnedParameters
     StructuredBuffer<PbrSceneLight> sceneLight;
     StructuredBuffer<PbrSkinnedObjectData> objects;
     StructuredBuffer<float4x4> skinMatrices;
+    StructuredBuffer<PbrLocalLight> localLights;
     Texture2D<float4> baseColorTex;
     Texture2D<float4> normalTex;
     Texture2D<float4> metallicRoughnessTex;
@@ -84,6 +85,7 @@ float4 frag(SkinnedForwardVertexOutput v, bool isFrontFace : SV_IsFrontFace) : S
 {
     return PbrShadeSurface(
         pbrSkinnedParams.sceneLight,
+        pbrSkinnedParams.localLights,
         pbrSkinnedParams.baseColorTex,
         pbrSkinnedParams.normalTex,
         pbrSkinnedParams.metallicRoughnessTex,

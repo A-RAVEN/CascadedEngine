@@ -39,6 +39,7 @@ import ctypes
 import json
 import math
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -579,6 +580,19 @@ internal sealed class PbrCheckPipeline : IViewportPipeline
                 $"shadowEnabled={(renderer.LastShadowEnabled ? 1 : 0)} draws={renderer.LastDrawCount} " +
                 $"frame={frameIndex} size={frame.Width}x{frame.Height}");
             if (skinnedScene) PrintSkinnedOracle(frame, sceneName);
+            // RENDER-03 oracle for MultiLight, SkyIbl, and HdrBloom/Exposure scenes.
+            (int X, int Y) mlRed = Project(new Vector3(-2.6f, 0f, 0.5f), vp, frame.Width, frame.Height);
+            (int X, int Y) mlBlue = Project(new Vector3(2.6f, 0f, 0.5f), vp, frame.Width, frame.Height);
+            (int X, int Y) mlDark = Project(new Vector3(0f, 0f, -2.6f), vp, frame.Width, frame.Height);
+            (int X, int Y) centerSphere = Project(new Vector3(0f, 1.5f, 0.5f), vp, frame.Width, frame.Height);
+            int centerSphereR = PixelRadius(new Vector3(0f, 1.5f, 0.5f), 0.75f, vp, frame.Height);
+            Console.WriteLine(
+                $"PBR_HDR scene={sceneName} mlRed=({mlRed.X},{mlRed.Y}) mlBlue=({mlBlue.X},{mlBlue.Y}) " +
+                $"mlDark=({mlDark.X},{mlDark.Y}) sphere=({centerSphere.X},{centerSphere.Y},{centerSphereR}) " +
+                $"localLights={renderer.LastLocalLightCount} sky={(renderer.LastSkyRendered ? 1 : 0)} " +
+                $"bloom={(renderer.LastBloomActive ? 1 : 0)} extraSubmits={renderer.LastExtraUploadSubmissions} " +
+                $"structAllocs={renderer.LastShaderStructAllocations} draws={renderer.LastDrawCount} " +
+                $"frame={frameIndex} size={frame.Width}x{frame.Height}");
             Console.Out.Flush();
         }
         return ok;
@@ -1078,9 +1092,10 @@ def main() -> int:
         rendering_sdk = sdk_dir / "sdk" / "packages" / "Rendering"
         assert (rendering_sdk / "Cascaded.Rendering.dll").is_file(), "SDK missing Cascaded.Rendering.dll"
         for shader in ("ForwardPbr.slang", "ShadowDepth.slang", "PbrCommon.hslang",
-                       "ForwardPbrSkinned.slang", "ShadowDepthSkinned.slang"):
+                       "ForwardPbrSkinned.slang", "ShadowDepthSkinned.slang",
+                       "SkyAtmosphere.slang", "BloomFilter.slang", "PostProcessToneMap.slang"):
             assert (rendering_sdk / "resources" / "Shaders" / shader).is_file(), f"SDK missing Rendering shader {shader}"
-        print("[RENDER-01/02] 1/9 SDK staged with Rendering package + static/skinned shaders", flush=True)
+        print("[RENDER-01/02/03] 1/12 SDK staged with Rendering package + static/skinned/HDR shaders", flush=True)
 
         # 2. Create external 3D project with Math3D,Rendering and author programmatic assets.
         proj_dir = tmp_root / "PbrDemo"
@@ -1090,7 +1105,8 @@ def main() -> int:
             "--packages", "Math3D,Rendering", "--engine-sdk", str(sdk_dir),
         ], REPO_ROOT)
         for shader in ("ForwardPbr.slang", "ShadowDepth.slang", "PbrCommon.hslang",
-                       "ForwardPbrSkinned.slang", "ShadowDepthSkinned.slang"):
+                       "ForwardPbrSkinned.slang", "ShadowDepthSkinned.slang",
+                       "SkyAtmosphere.slang", "BloomFilter.slang", "PostProcessToneMap.slang"):
             assert (proj_dir / "CAResources" / "Shaders" / shader).is_file(), f"project missing package shader {shader}"
 
         tex_src = proj_dir / "CAResources" / "Textures"
@@ -1388,6 +1404,123 @@ def main() -> int:
         write_skinned_scene("SkinnedRotate", 40)
         write_skinned_scene("SkinnedAlpha", 50)
 
+        # RENDER-03 scenes: MultiLight (Point + Spot), SkyIbl (Procedural Sky + Mirror Metal IBL),
+        # HdrBloomOff / HdrBloomOn / HdrHighExposure (RGBA16F HDR Exposure + Bloom vs 0-pass bypass).
+        dark_sun = [{
+            "type": "cascaded.rendering.directional_light",
+            "version": 1,
+            "data": {
+                "Color": [1.0, 1.0, 1.0], "Intensity": 0.0,
+                "AmbientColor": [0.0, 0.0, 0.0], "AmbientIntensity": 0.0,
+                "CastShadows": False, "ShadowOrthoExtent": 8.0,
+                "ShadowDepthBias": 0.0015, "ShadowNormalBias": 0.02,
+            },
+        }]
+        multilight_doc = {
+            "formatVersion": 5,
+            "assetGuid": str(uuid.uuid4()),
+            "scene": {
+                "name": "MultiLight",
+                "entities": [
+                    entity(60, "DarkSun", [0.0, 3.0, 0.0], list(LIGHT_ROTATION), [1.0, 1.0, 1.0], None, None, components=dark_sun),
+                    entity(61, "Ground", [0.0, 0.0, 0.0], [-math.pi / 2.0, 0.0, 0.0], [10.0, 8.0, 1.0], quad_entry, "Ground"),
+                    entity(62, "RedPoint", [-2.6, 0.9, 0.5], [0.0, 0.0, 0.0], [1.0, 1.0, 1.0], None, None, components=[{
+                        "type": "cascaded.rendering.point_light", "version": 1,
+                        "data": {"Color": [1.0, 0.08, 0.05], "Intensity": 14.0, "Range": 3.2, "Enabled": True},
+                    }]),
+                    entity(63, "BlueSpot", [2.6, 2.0, 0.5], [-math.pi / 2.0, 0.0, 0.0], [1.0, 1.0, 1.0], None, None, components=[{
+                        "type": "cascaded.rendering.spot_light", "version": 1,
+                        "data": {"Color": [0.08, 0.25, 1.0], "Intensity": 26.0, "Range": 5.0,
+                                 "InnerConeDegrees": 16.0, "OuterConeDegrees": 28.0, "Enabled": True},
+                    }]),
+                ],
+            },
+        }
+        (proj_dir / "CAAssets" / "Scenes" / "MultiLight.scene").write_text(
+            json.dumps(multilight_doc, indent=2), encoding="utf-8")
+
+        sky_ibl_doc = {
+            "formatVersion": 5,
+            "assetGuid": str(uuid.uuid4()),
+            "scene": {
+                "name": "SkyIbl",
+                "entities": [
+                    entity(70, "DimSunAndSky", [0.0, 3.0, 0.0], list(LIGHT_ROTATION), [1.0, 1.0, 1.0], None, None, components=[
+                        {
+                            "type": "cascaded.rendering.directional_light", "version": 1,
+                            "data": {
+                                "Color": [1.0, 0.95, 0.85], "Intensity": 0.1,
+                                "AmbientColor": [0.0, 0.0, 0.0], "AmbientIntensity": 0.0,
+                                "CastShadows": False, "ShadowOrthoExtent": 8.0,
+                                "ShadowDepthBias": 0.0015, "ShadowNormalBias": 0.02,
+                            },
+                        },
+                        {
+                            "type": "cascaded.rendering.environment_lighting", "version": 1,
+                            "data": {
+                                "SkyZenithColor": [0.10, 0.28, 0.72],
+                                "SkyHorizonColor": [0.65, 0.78, 0.95],
+                                "GroundColor": [0.18, 0.14, 0.10],
+                                "EnvironmentIntensity": 1.35,
+                                "SunDiskSize": 0.03,
+                                "RenderSky": True,
+                                "Exposure": 1.0,
+                                "BloomThreshold": 1.25,
+                                "BloomIntensity": 0.0,
+                            },
+                        },
+                    ]),
+                    entity(71, "MirrorSphere", [0.0, 1.5, 0.5], [0.0, 0.0, 0.0], [1.6, 1.6, 1.6], sphere_entry, "Metal"),
+                ],
+            },
+        }
+        (proj_dir / "CAAssets" / "Scenes" / "SkyIbl.scene").write_text(
+            json.dumps(sky_ibl_doc, indent=2), encoding="utf-8")
+
+        def write_hdr_scene(scene_name: str, base_id: int, exposure: float, bloom_intensity: float) -> None:
+            doc = {
+                "formatVersion": 5,
+                "assetGuid": str(uuid.uuid4()),
+                "scene": {
+                    "name": scene_name,
+                    "entities": [
+                        entity(base_id, "BrightSunAndEnv", [0.0, 3.0, 0.0], [-0.45, 0.0, 0.0], [1.0, 1.0, 1.0], None, None, components=[
+                            {
+                                "type": "cascaded.rendering.directional_light", "version": 1,
+                                "data": {
+                                    "Color": [1.0, 0.95, 0.9], "Intensity": 12.0,
+                                    "AmbientColor": [0.02, 0.02, 0.02], "AmbientIntensity": 1.0,
+                                    "CastShadows": False, "ShadowOrthoExtent": 8.0,
+                                    "ShadowDepthBias": 0.0015, "ShadowNormalBias": 0.02,
+                                },
+                            },
+                            {
+                                "type": "cascaded.rendering.environment_lighting", "version": 1,
+                                "data": {
+                                    "SkyZenithColor": [0.0, 0.0, 0.0],
+                                    "SkyHorizonColor": [0.0, 0.0, 0.0],
+                                    "GroundColor": [0.0, 0.0, 0.0],
+                                    "EnvironmentIntensity": 0.0,
+                                    "SunDiskSize": 0.02,
+                                    "RenderSky": False,
+                                    "Exposure": exposure,
+                                    "BloomThreshold": 0.85,
+                                    "BloomIntensity": bloom_intensity,
+                                },
+                            },
+                        ]),
+                        entity(base_id + 1, "BrightQuad", [0.0, 1.5, 0.5], [0.0, 0.0, 0.0], [1.5, 1.5, 1.0], quad_entry, "Rough"),
+                    ],
+                },
+            }
+            (proj_dir / "CAAssets" / "Scenes" / f"{scene_name}.scene").write_text(
+                json.dumps(doc, indent=2), encoding="utf-8")
+
+        write_hdr_scene("HdrBloomOff", 80, 1.0, 0.0)
+        write_hdr_scene("HdrBloomOn", 85, 1.0, 0.85)
+        write_hdr_scene("HdrLowExposure", 90, 0.25, 0.0)
+        write_hdr_scene("HdrHighExposure", 95, 2.2, 0.0)
+
         # Explicit zero-warning shader compilation on BOTH hosts (cache outside the shader source tree).
         slc = bin_dir / "ShaderLibraryCompiler.exe"
         for host in ("Vulkan", "D3D12"):
@@ -1684,20 +1817,127 @@ def main() -> int:
             skinned_shots[backend]["SkinnedAlpha"] = alpha_shot
             print(f"[RENDER-01/02] 9/9 [{backend}] skinned-only caster shadow + AlphaTest skinned cutout PASS: {alpha_summary}", flush=True)
 
-        # RENDER-02: Vulkan vs D3D12 pixel parity for all skinned PBR scenes.
-        assert "vulkan" in skinned_shots and "d3d12" in skinned_shots, "missing skinned backend screenshots"
+            # ---- RENDER-03 checks 10/12, 11/12, 12/12 ----
+            def parse_hdr(line: str) -> dict:
+                o: dict = {}
+                m_s = re.search(r"scene=([A-Za-z0-9_]+)", line)
+                if m_s:
+                    o["scene"] = m_s.group(1)
+                for k in ("mlRed", "mlBlue", "mlDark"):
+                    m = re.search(rf"{k}=\((-?\d+),(-?\d+)\)", line)
+                    if m:
+                        o[k] = (int(m.group(1)), int(m.group(2)))
+                m_sp = re.search(r"sphere=\((-?\d+),(-?\d+),(-?\d+)\)", line)
+                if m_sp:
+                    o["sphere"] = (int(m_sp.group(1)), int(m_sp.group(2)), int(m_sp.group(3)))
+                for k in ("localLights", "sky", "bloom", "extraSubmits", "structAllocs", "draws", "frame"):
+                    m = re.search(rf"{k}=(\d+)", line)
+                    if m:
+                        o[k] = int(m.group(1))
+                return o
+
+            def run_hdr_scene(scene_name: str) -> tuple[Path, dict]:
+                shot = tmp_root / f"pbr_{scene_name.lower()}_{backend}.png"
+                res = run([
+                    str(bin_dir / "CascadedPlayer.exe"),
+                    "--project", str(proj_dir),
+                    "--scene", f"Scenes/{scene_name}.scene",
+                    "--assembly", str(dev_assembly),
+                    "--backend", backend,
+                    "--headless", "6",
+                    "--screenshot", str(shot),
+                ], proj_dir, env=clean_env, timeout=120)
+                text = res.stdout + "\n" + res.stderr
+                assert_no_validation_errors(text, backend, scene_name.lower())
+                lines = [ln.strip() for ln in text.splitlines() if "PBR_HDR " in ln]
+                assert lines, f"[{backend}:{scene_name}] Missing PBR_HDR output:\n{text}"
+                oracle = parse_hdr(lines[-1])
+                assert oracle.get("scene") == scene_name and oracle.get("frame", 0) >= 2, f"[{backend}:{scene_name}] bad oracle: {lines[-1]}"
+                assert oracle["extraSubmits"] == 0 and oracle["structAllocs"] == 0, (
+                    f"[{backend}:{scene_name}] steady-state regressed: {lines[-1]}"
+                )
+                return shot, oracle
+
+            # 10/12: PointLight (red) + SpotLight (blue) colored illumination & attenuation.
+            ml_shot, ml_o = run_hdr_scene("MultiLight")
+            assert ml_o["localLights"] == 2 and ml_o["sky"] == 0 and ml_o["bloom"] == 0, f"[{backend}:MultiLight] {ml_o}"
+            mw, mh, mp = read_png_rgba(ml_shot)
+            red_rgb = sample_region_rgb(mp, mw, mh, ml_o["mlRed"][0], ml_o["mlRed"][1], 8)
+            blue_rgb = sample_region_rgb(mp, mw, mh, ml_o["mlBlue"][0], ml_o["mlBlue"][1], 8)
+            dark_rgb = sample_region_rgb(mp, mw, mh, ml_o["mlDark"][0], ml_o["mlDark"][1], 8)
+            assert red_rgb[0] > 140 and red_rgb[0] > red_rgb[1] + 80 and red_rgb[0] > red_rgb[2] + 80, (
+                f"[{backend}:MultiLight] Red PointLight failed: {red_rgb}"
+            )
+            assert blue_rgb[2] > 130 and blue_rgb[2] > blue_rgb[0] + 70 and blue_rgb[2] > blue_rgb[1] + 40, (
+                f"[{backend}:MultiLight] Blue SpotLight failed: {blue_rgb}"
+            )
+            assert luma(dark_rgb) < 25, f"[{backend}:MultiLight] Far dark region should be unlit: {dark_rgb}"
+            skinned_shots[backend]["MultiLight"] = ml_shot
+            print(f"[RENDER-03] 10/12 [{backend}] MultiLight Point+Spot PASS: red={tuple(int(v) for v in red_rgb)} blue={tuple(int(v) for v in blue_rgb)} darkLuma={luma(dark_rgb):.1f}", flush=True)
+
+            # 11/12: Procedural Sky gradient + Mirror Metal IBL reflection (dim direct light).
+            sky_shot, sky_o = run_hdr_scene("SkyIbl")
+            assert sky_o["sky"] == 1 and sky_o["bloom"] == 0, f"[{backend}:SkyIbl] {sky_o}"
+            sw, sh, sp = read_png_rgba(sky_shot)
+            zenith_rgb = sample_region_rgb(sp, sw, sh, sw // 6, sh // 20, 6)
+            horizon_rgb = sample_region_rgb(sp, sw, sh, sw // 6, int(sh * 0.28), 6)
+            sx, sy, sr = sky_o["sphere"]
+            metal_ibl_rgb = sample_region_rgb(sp, sw, sh, sx, sy, max(4, sr // 3))
+            assert zenith_rgb[2] > zenith_rgb[0] + 35 and luma(horizon_rgb) > luma(zenith_rgb) + 12, (
+                f"[{backend}:SkyIbl] Sky zenith->horizon gradient missing: zenith={zenith_rgb} horizon={horizon_rgb}"
+            )
+            assert luma(metal_ibl_rgb) > 85, (
+                f"[{backend}:SkyIbl] Metallic sphere failed to reflect bright IBL sky under dim sun: {metal_ibl_rgb}"
+            )
+            skinned_shots[backend]["SkyIbl"] = sky_shot
+            print(f"[RENDER-03] 11/12 [{backend}] Procedural Sky + Metal IBL PASS: zenith={tuple(int(v) for v in zenith_rgb)} horizon={tuple(int(v) for v in horizon_rgb)} metalIblLuma={luma(metal_ibl_rgb):.1f}", flush=True)
+
+            # 12/12: HDR Exposure scaling + Bloom halo vs BloomIntensity=0 bypass (exact clear color preserved).
+            boff_shot, boff_o = run_hdr_scene("HdrBloomOff")
+            bon_shot, bon_o = run_hdr_scene("HdrBloomOn")
+            elo_shot, elo_o = run_hdr_scene("HdrLowExposure")
+            ehi_shot, ehi_o = run_hdr_scene("HdrHighExposure")
+            assert boff_o["bloom"] == 0 and bon_o["bloom"] == 1 and elo_o["bloom"] == 0 and ehi_o["bloom"] == 0
+            bw, bh, boff_p = read_png_rgba(boff_shot)
+            _, _, bon_p = read_png_rgba(bon_shot)
+            _, _, elo_p = read_png_rgba(elo_shot)
+            _, _, ehi_p = read_png_rgba(ehi_shot)
+            hx, hy, hr = boff_o["sphere"]
+            # Sample 6 full-res px outside the bright quad right edge (hx + hr) inside the 12-px bloom halo.
+            halo_x = min(bw - 12, hx + hr + 6)
+            halo_off = luma(sample_region_rgb(boff_p, bw, bh, halo_x, hy, 2))
+            halo_on = luma(sample_region_rgb(bon_p, bw, bh, halo_x, hy, 2))
+            # Far corner dark background must preserve exact legacy ClearColor (0.02,0.03,0.08 -> ~5,8,20) when bloom=0.
+            corner_off = sample_region_rgb(boff_p, bw, bh, 24, 24, 6)
+            assert abs(corner_off[0] - 5) <= 2 and abs(corner_off[1] - 8) <= 2 and abs(corner_off[2] - 20) <= 2, (
+                f"[{backend}:HdrBloomOff] Legacy ClearColor drifted through ToneMap: {corner_off}"
+            )
+            assert halo_on > halo_off + 15.0, (
+                f"[{backend}:HdrBloom] Bloom halo did not spread outside bright sphere: off={halo_off:.1f} on={halo_on:.1f}"
+            )
+            exp_lo = luma(sample_region_rgb(elo_p, bw, bh, hx, hy, max(4, hr // 3)))
+            exp_hi = luma(sample_region_rgb(ehi_p, bw, bh, hx, hy, max(4, hr // 3)))
+            assert exp_hi > exp_lo + 25.0, (
+                f"[{backend}:HdrExposure] Higher exposure did not brighten HDR surface: low={exp_lo:.1f} high={exp_hi:.1f}"
+            )
+            skinned_shots[backend]["HdrBloomOn"] = bon_shot
+            skinned_shots[backend]["HdrHighExposure"] = ehi_shot
+            print(f"[RENDER-03] 12/12 [{backend}] HDR Exposure + Bloom PASS: clearBg={tuple(int(v) for v in corner_off)} haloOff={halo_off:.1f} haloOn={halo_on:.1f} expLo={exp_lo:.1f} expHi={exp_hi:.1f}", flush=True)
+
+        # RENDER-02/03: Vulkan vs D3D12 pixel parity for all skinned + multi-light + sky/IBL + HDR/Bloom scenes.
+        assert "vulkan" in skinned_shots and "d3d12" in skinned_shots, "missing backend screenshots"
         backend_diffs: list[str] = []
-        for scene_name in ("SkinnedBind", "SkinnedRotate", "SkinnedAlpha"):
+        for scene_name in ("SkinnedBind", "SkinnedRotate", "SkinnedAlpha", "MultiLight", "SkyIbl", "HdrBloomOn", "HdrHighExposure"):
             w_v, h_v, rgba_v = read_png_rgba(skinned_shots["vulkan"][scene_name])
             w_d, h_d, rgba_d = read_png_rgba(skinned_shots["d3d12"][scene_name])
-            assert (w_v, h_v) == (w_d, h_d), f"skinned {scene_name} Vulkan/D3D12 screenshot size mismatch"
+            assert (w_v, h_v) == (w_d, h_d), f"{scene_name} Vulkan/D3D12 screenshot size mismatch"
             mad = mean_abs_rgb_diff(rgba_v, rgba_d)
-            assert mad <= 6.0, f"skinned {scene_name} Vulkan/D3D12 mean abs RGB diff too high: {mad:.2f}"
+            assert mad <= 6.0, f"{scene_name} Vulkan/D3D12 mean abs RGB diff too high: {mad:.2f}"
             backend_diffs.append(f"{scene_name}={mad:.2f}")
-        print(f"[RENDER-01/02] Vulkan/D3D12 skinned pixel parity PASS: {', '.join(backend_diffs)}", flush=True)
+        print(f"[RENDER-02/03] Vulkan/D3D12 pixel parity PASS: {', '.join(backend_diffs)}", flush=True)
 
         print("PASS check_forward_pbr: dual-backend forward PBR + main shadow oracle, prune closure, PKG-03 purity, "
-              "validation layer, dev-mode dual-root AssetRef resolution & RENDER-02 skinned PBR dynamic shadows verified")
+              "validation layer, dev-mode dual-root AssetRef resolution, RENDER-02 skinned PBR & RENDER-03 multi-light/sky/IBL/HDR/Bloom verified")
         return 0
     finally:
         if os.environ.get("CASCADED_RENDER01_KEEP") == "1":

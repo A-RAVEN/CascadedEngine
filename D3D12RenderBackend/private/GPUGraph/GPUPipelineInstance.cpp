@@ -274,7 +274,9 @@ namespace graphics_backend
 		psoDesc.DepthStencilState.DepthEnable = depthStencilStates.depthTestEnable
 			|| depthStencilStates.depthWriteEnable;
 		psoDesc.DepthStencilState.DepthFunc = ECompareOpToD3D12Comparison(depthStencilStates.depthCompareOp);
-		psoDesc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+		psoDesc.DepthStencilState.DepthWriteMask = depthStencilStates.depthWriteEnable
+			? D3D12_DEPTH_WRITE_MASK_ALL
+			: D3D12_DEPTH_WRITE_MASK_ZERO;
 		psoDesc.DepthStencilState.StencilEnable = depthStencilStates.stencilTestEnable;
 		psoDesc.DepthStencilState.StencilReadMask = depthStencilStates.stencilStateFront.compareMask;
 		psoDesc.DepthStencilState.StencilWriteMask = depthStencilStates.stencilStateFront.writeMask;

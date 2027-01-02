@@ -252,6 +252,16 @@ def image_diff(a: tuple[int, int, bytes], b: tuple[int, int, bytes], step: int =
     return round(total / (3.0 * n), 3), round(100.0 * big / n, 2)
 
 
+def _is_sky_pixel(r: int, g: int, b: int) -> bool:
+    """Matches either legacy clear sky ~(84,122,173) or RENDER-03 procedural gradient sky (horizon->zenith blue)."""
+    if abs(r - 84) < 14 and abs(g - 122) < 14 and abs(b - 173) < 16:
+        return True
+    # Procedural gradient sky (SkyZenith [0.16,0.34,0.68] -> SkyHorizon [0.58,0.73,0.90] after ACES+sRGB):
+    # distinct soft sky blue-cyan where B > G >= R, moderate-to-high green (g >= 145) separating it cleanly
+    # from the saturated royal-blue hero armor (g < 155, b > r + 45, b > g + 30) and grey floor/ramp.
+    return b >= 175 and g >= 145 and b >= g + 8 and g >= r + 8 and (b - r) >= 22
+
+
 def classify_sceneview(img: tuple[int, int, bytes], rect: tuple[int, int, int, int]) -> dict:
     """Classifies the editor SceneView region: sky/floor + hero coloures + pillar + shadow/dark + shading variety."""
     w, h, p = img
@@ -267,7 +277,7 @@ def classify_sceneview(img: tuple[int, int, bytes], rect: tuple[int, int, int, i
             r, g, b = p[i], p[i + 1], p[i + 2]
             s = r + g + b
             c["n"] += 1
-            if abs(r - 84) < 14 and abs(g - 122) < 14 and abs(b - 173) < 16:
+            if _is_sky_pixel(r, g, b):
                 c["sky"] += 1
                 continue
             colors.add((r >> 4, g >> 4, b >> 4))
@@ -294,7 +304,7 @@ def classify_game(img: tuple[int, int, bytes]) -> dict:
             r, g, b = p[i], p[i + 1], p[i + 2]
             s = r + g + b
             c["n"] += 1
-            if abs(r - 84) < 12 and abs(g - 122) < 12 and abs(b - 173) < 14:
+            if _is_sky_pixel(r, g, b):
                 c["sky"] += 1
             elif b > 140 and b > r + 45 and g < 155 and b > g + 30:
                 c["hero_blue"] += 1
@@ -720,7 +730,7 @@ def stage2_editor(args, build_dir: pathlib.Path, tmp: pathlib.Path, evidence_dir
             lambda sh, page: (str(sh.get("shell_scene_rt", "")) not in ("", "0x0")
                               and parse_rect(str(sh.get("shell_rect_sceneview", ""))) is not None
                               and shell_int(sh, "scene_has_document") == 1
-                              and shell_int(sh, "scene_entity_count") == 9
+                              and shell_int(sh, "scene_entity_count") == 11
                               and shell_int(sh, "cef_started") == 1
                               and shell_int(sh, "cef_tab_visible") == 1),
             30.0, "Arena.scene + CEF assets panel ready")
@@ -748,7 +758,7 @@ def stage2_editor(args, build_dir: pathlib.Path, tmp: pathlib.Path, evidence_dir
         # 2b. CommandBus RPC: scene.info -> scene.play -> anim.inspect (JSON + Mermaid).
         pipe = wait_for_pipe(inst_dir, proc.pid, 20.0, proc)
         info0 = rpc(pipe, "scene.info")
-        require(isinstance(info0, dict) and info0.get("hasScene") is True and int(info0.get("entityCount", 0)) == 9
+        require(isinstance(info0, dict) and info0.get("hasScene") is True and int(info0.get("entityCount", 0)) == 11
                 and info0.get("playing") is False and str(info0.get("key", "")).endswith("Scenes/Arena.scene"),
                 f"scene.info before play unexpected: {info0}")
         play = rpc(pipe, "scene.play")
@@ -860,7 +870,7 @@ def stage2_editor(args, build_dir: pathlib.Path, tmp: pathlib.Path, evidence_dir
         mermaid_after = rpc(pipe, "anim.inspect", {"format": "mermaid"})
         require(mermaid_after == "stateDiagram-v2", f"mermaid after stop should be header-only: {mermaid_after!r}")
         info1 = rpc(pipe, "scene.info")
-        require(isinstance(info1, dict) and info1.get("playing") is False and int(info1.get("entityCount", 0)) == 9
+        require(isinstance(info1, dict) and info1.get("playing") is False and int(info1.get("entityCount", 0)) == 11
                 and info1.get("hasScene") is True, f"scene.info after stop unexpected: {info1}")
         require(proc.poll() is None, "editor exited during stage 2")
         result["afterStop"] = {"playing": info1.get("playing"), "entityCount": info1.get("entityCount")}

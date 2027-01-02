@@ -46,6 +46,109 @@
               "ShadowDepthBias": 0.0015,
               "ShadowNormalBias": 0.02
             }
+          },
+          {
+            "type": "cascaded.rendering.environment_lighting",
+            "version": 1,
+            "data": {
+              "SkyZenithColor": [
+                0.16,
+                0.34,
+                0.68
+              ],
+              "SkyHorizonColor": [
+                0.58,
+                0.73,
+                0.9
+              ],
+              "GroundColor": [
+                0.18,
+                0.16,
+                0.14
+              ],
+              "EnvironmentIntensity": 0.85,
+              "SunDiskSize": 0.025,
+              "RenderSky": true,
+              "Exposure": 1.0,
+              "BloomThreshold": 1.35,
+              "BloomIntensity": 0.16
+            }
+          }
+        ]
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000010",
+        "name": "ArenaTorchLight",
+        "transform": {
+          "position": [
+            1.8,
+            2.2,
+            3.2
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "components": [
+          {
+            "type": "cascaded.rendering.point_light",
+            "version": 1,
+            "data": {
+              "Color": [
+                1.0,
+                0.56,
+                0.22
+              ],
+              "Intensity": 7.5,
+              "Range": 9.0,
+              "Enabled": true
+            }
+          }
+        ]
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000011",
+        "name": "RampSpotLight",
+        "transform": {
+          "position": [
+            0.0,
+            4.4,
+            2.4
+          ],
+          "rotation": [
+            -1.25,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "components": [
+          {
+            "type": "cascaded.rendering.spot_light",
+            "version": 1,
+            "data": {
+              "Color": [
+                0.75,
+                0.88,
+                1.0
+              ],
+              "Intensity": 10.0,
+              "Range": 12.0,
+              "InnerConeDegrees": 18.0,
+              "OuterConeDegrees": 36.0,
+              "Enabled": true
+            }
           }
         ]
       },

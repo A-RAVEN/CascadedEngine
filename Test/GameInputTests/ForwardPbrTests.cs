@@ -32,6 +32,8 @@ internal static class ForwardPbrTests
             SkinnedDraw_ContractAndUploadHelpers();
             SkinnedShaders_AndPkg03_AndEditorNoExternalBrowser();
             EditorProtocol_SetCefMode_AndCefPanelHostMode();
+            MultiLight_EnvironmentLighting_AndHdrLayouts(root);
+            Console.WriteLine("PASS: RENDER-03 ForwardPbrMultiLightHdrTests (PointLight/SpotLight/EnvironmentLighting codecs, 320B/64B layouts, 32-light cap, parent-child world lights, HDR/Sky/Bloom shaders)");
             Console.WriteLine("PASS: RENDER-02 ForwardPbrSkinnedTests (skinned draw contract, single-transpose skin upload, empty identity fallback, 2x capacity growth, PKG-03 purity, editor embedded mode switches)");
             Console.WriteLine("PASS: RENDER-01 ForwardPbrTests (7 suites incl. PBR asset codec, component round-trip, shadow math, PKG-02 prune closure & renderer AssetRef resolution chain)");
         }
@@ -893,5 +895,130 @@ internal static class ForwardPbrTests
             Environment.SetEnvironmentVariable(Scripting.Managed.Editor.CefPanelHost.UrlVariable, oldUrl);
             Environment.SetEnvironmentVariable("CASCADED_EDITOR_PORT", oldPort);
         }
+    }
+
+    private static void MultiLight_EnvironmentLighting_AndHdrLayouts(string root)
+    {
+        // RENDER-03 B1: GPU uniform layout sizes must stay exact (320 B / 64 B).
+        Check(System.Runtime.InteropServices.Marshal.SizeOf<ForwardPbrRenderer.SceneLightUniform>() == 320 &&
+              ForwardPbrRenderer.SceneLightUniform.Stride == 320u,
+              "SceneLightUniform size/stride must be exactly 320 bytes");
+        Check(System.Runtime.InteropServices.Marshal.SizeOf<ForwardPbrRenderer.LocalLightUniform>() == 64 &&
+              ForwardPbrRenderer.LocalLightUniform.Stride == 64u,
+              "LocalLightUniform size/stride must be exactly 64 bytes");
+        Check(ForwardPbrRenderer.MaxLocalLights == 32, "MaxLocalLights must be 32");
+
+        var registry = new SceneComponentRegistry();
+        RenderingSceneComponents.Register(registry);
+        Check(registry.Find(PointLight.ComponentId) != null &&
+              registry.Find(SpotLight.ComponentId) != null &&
+              registry.Find(EnvironmentLighting.ComponentId) != null,
+              "PointLight/SpotLight/EnvironmentLighting registered via RenderingSceneComponents.Register");
+
+        var scene = Scene.Create("MultiLightFixture");
+        var envEnt = scene.AddEntity("Env");
+        envEnt.AddComponent(new EnvironmentLighting
+        {
+            SkyZenithColor = new Vector3(0.12f, 0.28f, 0.65f),
+            SkyHorizonColor = new Vector3(0.60f, 0.72f, 0.88f),
+            GroundColor = new Vector3(0.15f, 0.12f, 0.10f),
+            EnvironmentIntensity = 1.25f,
+            SunDiskSize = 0.03f,
+            RenderSky = true,
+            Exposure = 1.35f,
+            BloomThreshold = 1.1f,
+            BloomIntensity = 0.25f,
+        }, registry);
+
+        var parent = scene.AddEntity("RigParent");
+        parent.Transform.Position = SceneValues.Vec(5f, 0f, 0f);
+        parent.Transform.Rotation = SceneValues.Vec(0f, MathF.PI / 2f, 0f);
+
+        var childSpot = scene.AddEntity("ChildSpot");
+        childSpot.SetRawComponent(SceneParentLinks.ComponentId, new SceneComponentData(
+            SceneParentLinks.ComponentId, 1,
+            System.Text.Json.JsonDocument.Parse("{\"ParentId\":\"" + parent.Id + "\"}").RootElement.Clone()));
+        childSpot.Transform.Position = SceneValues.Vec(0f, 2f, -1f);
+        childSpot.AddComponent(new SpotLight
+        {
+            Color = new Vector3(0.2f, 0.5f, 1.0f),
+            Intensity = 15f,
+            Range = 18f,
+            InnerConeDegrees = 15f,
+            OuterConeDegrees = 30f,
+            Enabled = true,
+        }, registry);
+
+        var childPoint = scene.AddEntity("ChildPoint");
+        childPoint.SetRawComponent(SceneParentLinks.ComponentId, new SceneComponentData(
+            SceneParentLinks.ComponentId, 1,
+            System.Text.Json.JsonDocument.Parse("{\"ParentId\":\"" + parent.Id + "\"}").RootElement.Clone()));
+        childPoint.Transform.Position = SceneValues.Vec(0f, 1f, 2f);
+        childPoint.AddComponent(new PointLight
+        {
+            Color = new Vector3(1f, 0.4f, 0.1f),
+            Intensity = 9f,
+            Range = 12f,
+            Enabled = true,
+        }, registry);
+
+        var disabled = scene.AddEntity("DisabledPoint");
+        disabled.AddComponent(new PointLight { Enabled = false, Intensity = 10f, Range = 10f }, registry);
+        var zeroRange = scene.AddEntity("ZeroRangePoint");
+        zeroRange.AddComponent(new PointLight { Enabled = true, Intensity = 10f, Range = 0f }, registry);
+
+        bool rejectedPointNaN = false;
+        try { scene.AddEntity("BadPt").AddComponent(new PointLight { Range = float.NaN }, registry); }
+        catch (InvalidDataException) { rejectedPointNaN = true; }
+        Check(rejectedPointNaN, "NaN PointLight field rejected");
+        bool rejectedEnvNaN = false;
+        try { scene.AddEntity("BadEnv").AddComponent(new EnvironmentLighting { Exposure = float.PositiveInfinity }, registry); }
+        catch (InvalidDataException) { rejectedEnvNaN = true; }
+        Check(rejectedEnvNaN, "Infinity EnvironmentLighting field rejected");
+
+        string path = Path.Combine(root, "MultiLightFixture.scene");
+        SceneCodec.Save(scene, path);
+        Scene loaded = SceneCodec.Load(path);
+        ForwardPbrRenderer.ResolveEnvironmentLighting(loaded, registry, out EnvironmentLighting loadedEnv, out bool hasEnv);
+        Check(hasEnv && loadedEnv.RenderSky && MathF.Abs(loadedEnv.Exposure - 1.35f) < 1e-5f &&
+              MathF.Abs(loadedEnv.BloomIntensity - 0.25f) < 1e-5f,
+              "EnvironmentLighting round-trip");
+
+        var worlds = SceneTransformMath.SolveWorldMatrices(loaded);
+        var collected = new ForwardPbrRenderer.LocalLightUniform[ForwardPbrRenderer.MaxLocalLights];
+        int count = ForwardPbrRenderer.CollectLocalLights(loaded, registry, worlds, collected);
+        Check(count == 2, $"Expected 2 active local lights (excluding disabled/zero-range), got {count}");
+        var expectedSpotWorld = worlds[loaded.FindEntity(childSpot.Id).Id];
+        Vector3 expectedSpotPos = expectedSpotWorld.Translation;
+        Vector3 expectedSpotDir = ForwardPbrMath.GetWorldLightDirection(expectedSpotWorld);
+        Check(MathF.Abs(collected[0].DirectionType.W - 1f) < 1e-5f &&
+              Vector3.Distance(new Vector3(collected[0].PositionRange.X, collected[0].PositionRange.Y, collected[0].PositionRange.Z), expectedSpotPos) < 1e-4f &&
+              Vector3.Distance(new Vector3(collected[0].DirectionType.X, collected[0].DirectionType.Y, collected[0].DirectionType.Z), expectedSpotDir) < 1e-4f,
+              "Child SpotLight world position and world direction follow parent hierarchy");
+        var expectedPointWorld = worlds[loaded.FindEntity(childPoint.Id).Id];
+        Check(MathF.Abs(collected[1].DirectionType.W) < 1e-5f &&
+              Vector3.Distance(new Vector3(collected[1].PositionRange.X, collected[1].PositionRange.Y, collected[1].PositionRange.Z), expectedPointWorld.Translation) < 1e-4f,
+              "Child PointLight world position follows parent hierarchy");
+
+        var capScene = Scene.Create("CapLights");
+        for (int i = 0; i < 40; ++i)
+        {
+            var e = capScene.AddEntity("L" + i);
+            e.Transform.Position = SceneValues.Vec(i, 1f, 0f);
+            e.AddComponent(new PointLight { Intensity = 5f, Range = 6f, Enabled = true }, registry);
+        }
+        int capped = ForwardPbrRenderer.CollectLocalLights(capScene, registry, SceneTransformMath.SolveWorldMatrices(capScene), collected);
+        Check(capped == ForwardPbrRenderer.MaxLocalLights, $"40 lights must cap at 32, got {capped}");
+
+        string repo = FindRepoRoot();
+        string shaderDir = Path.Combine(repo, "Packages", "Rendering", "Resources", "Shaders");
+        string common = File.ReadAllText(Path.Combine(shaderDir, "PbrCommon.hslang"));
+        Check(common.Contains("struct PbrLocalLight") && common.Contains("PbrEvaluateLocalLights") &&
+              common.Contains("PbrEvaluateSkyColor") && common.Contains("PbrEvaluateEnvironmentIbl"),
+              "PbrCommon.hslang defines multi-light + procedural sky + analytic IBL helpers");
+        Check(File.Exists(Path.Combine(shaderDir, "SkyAtmosphere.slang")) &&
+              File.Exists(Path.Combine(shaderDir, "BloomFilter.slang")) &&
+              File.Exists(Path.Combine(shaderDir, "PostProcessToneMap.slang")),
+              "SkyAtmosphere, BloomFilter, and PostProcessToneMap shaders exist in Packages/Rendering");
     }
 }

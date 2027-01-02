@@ -10,6 +10,7 @@ struct PbrParameters
 {
     StructuredBuffer<PbrSceneLight> sceneLight;
     StructuredBuffer<PbrObjectData> objects;
+    StructuredBuffer<PbrLocalLight> localLights;
     Texture2D<float4> baseColorTex;
     Texture2D<float4> normalTex;
     Texture2D<float4> metallicRoughnessTex;
@@ -64,6 +65,7 @@ float4 frag(ForwardVertexOutput v, bool isFrontFace : SV_IsFrontFace) : SV_TARGE
 {
     return PbrShadeSurface(
         pbrParams.sceneLight,
+        pbrParams.localLights,
         pbrParams.baseColorTex,
         pbrParams.normalTex,
         pbrParams.metallicRoughnessTex,

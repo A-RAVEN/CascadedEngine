@@ -1,12 +1,15 @@
-﻿// Shared forward PBR lighting and main directional shadow helpers (RENDER-01).
-// Included by ForwardPbr.slang and ShadowDepth.slang for both Vulkan SPIR-V and D3D12 DXIL.
+﻿// Shared forward PBR lighting, multi-light, procedural sky/IBL and shadow helpers (RENDER-01/02/03).
+// Included by ForwardPbr.slang, ForwardPbrSkinned.slang, ShadowDepth*.slang and SkyAtmosphere.slang
+// for both Vulkan SPIR-V and D3D12 DXIL.
 
 #ifndef PBR_COMMON_HSLANG
 #define PBR_COMMON_HSLANG
 
 static const float PBR_PI = 3.14159265358979323846;
 static const float PBR_MIN_ROUGHNESS = 0.04;
+static const uint PBR_MAX_LOCAL_LIGHTS = 32u;
 
+// 320 bytes (matches ForwardPbrRenderer.SceneLightUniform Size = 320 / Stride = 320).
 struct PbrSceneLight
 {
     float4x4 viewProj;
@@ -16,6 +19,19 @@ struct PbrSceneLight
     float4 lightColorShadowTexel;        // rgb: light colour, w: 1.0 / shadowMapSize
     float4 ambientColorShadowDepthBias;  // rgb: ambient colour, w: shadow depth bias
     float4 shadowParams;                 // x: normal bias, y: shadow map size, z: shadows enabled (0/1), w: reserved
+    float4x4 invViewProj;                // inverse(viewProj) transposed for sky ray reconstruction
+    float4 skyZenithEnvIntensity;        // rgb: sky zenith linear colour, w: environment IBL intensity (<=0 => legacy ambient)
+    float4 skyHorizonSunDisk;            // rgb: sky horizon linear colour, w: sun disk angular radius
+    float4 groundColorLocalLightCount;   // rgb: ground bounce linear colour, w: active local light count (0..32)
+};
+
+// 64 bytes (matches ForwardPbrRenderer.LocalLightUniform Size = 64 / Stride = 64).
+struct PbrLocalLight
+{
+    float4 positionRange;                // xyz: world position, w: range (> 0)
+    float4 colorIntensity;               // rgb: linear colour, w: intensity
+    float4 directionType;                // xyz: normalised spot travel direction, w: 0 = Point, 1 = Spot
+    float4 spotCosParams;                // x: cos(outer), y: 1 / max(cos(inner) - cos(outer), 1e-4), z/w: reserved
 };
 
 struct PbrObjectData
@@ -81,6 +97,89 @@ float3 PbrFresnelSchlick(float cosTheta, float3 f0)
 {
     float f = pow(saturate(1.0 - cosTheta), 5.0);
     return f0 + (1.0 - f0) * f;
+}
+
+float3 PbrFresnelSchlickRoughness(float cosTheta, float3 f0, float roughness)
+{
+    float f = pow(saturate(1.0 - cosTheta), 5.0);
+    float3 maxReflect = max(float3(1.0 - roughness, 1.0 - roughness, 1.0 - roughness), f0);
+    return f0 + (maxReflect - f0) * f;
+}
+
+// Procedural sky radiance along normalised world direction (used by SkyAtmosphere.slang & analytic IBL).
+float3 PbrEvaluateSkyColor(float3 dir, PbrSceneLight light, float includeSunDisk)
+{
+    float3 d = normalize(dir);
+    float3 zenith = light.skyZenithEnvIntensity.rgb;
+    float3 horizon = light.skyHorizonSunDisk.rgb;
+    float3 ground = light.groundColorLocalLightCount.rgb;
+
+    float3 sky;
+    if (d.y >= 0.0)
+    {
+        float t = pow(saturate(d.y), 0.35);
+        sky = lerp(horizon, zenith, t);
+    }
+    else
+    {
+        float t = pow(saturate(-d.y), 0.5);
+        sky = lerp(horizon, ground, t);
+    }
+
+    if (includeSunDisk > 0.5)
+    {
+        float3 sunDir = normalize(-light.lightDirIntensity.xyz);
+        float sunCos = dot(d, sunDir);
+        float diskAngle = max(light.skyHorizonSunDisk.w, 0.002);
+        float diskCos = cos(diskAngle);
+        float halo = pow(saturate(sunCos), 48.0) * 0.45;
+        float disk = smoothstep(diskCos - 0.003, diskCos + 0.001, sunCos);
+        float sunStrength = max(light.lightDirIntensity.w, 0.25);
+        sky += light.lightColorShadowTexel.rgb * (halo + disk * 4.0) * min(sunStrength, 4.0);
+    }
+    return max(sky, float3(0.0, 0.0, 0.0));
+}
+
+// Analytic split-sum IBL approximation using the procedural sky/ground dome (RENDER-03 D2).
+float3 PbrEvaluateEnvironmentIbl(
+    float3 albedo, float metallic, float roughness,
+    float3 worldNormal, float3 viewDir, PbrSceneLight light)
+{
+    float envIntensity = light.skyZenithEnvIntensity.w;
+    float3 n = normalize(worldNormal);
+    if (envIntensity <= 0.0)
+    {
+        // Legacy RENDER-01/02 constant-hemisphere ambient path for scenes without EnvironmentLighting.
+        float hemi = n.y * 0.5 + 0.5;
+        float3 ambientColor = light.ambientColorShadowDepthBias.rgb * light.cameraPosAmbientIntensity.w;
+        return ambientColor * lerp(0.65, 1.0, hemi) * albedo * (1.0 - metallic * 0.5);
+    }
+
+    float3 v = normalize(viewDir);
+    float nDotV = max(dot(n, v), 1e-4);
+    float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metallic);
+    float3 fEnv = PbrFresnelSchlickRoughness(nDotV, f0, roughness);
+    float3 kd = (float3(1.0, 1.0, 1.0) - fEnv) * (1.0 - metallic);
+
+    float3 zenith = light.skyZenithEnvIntensity.rgb;
+    float3 horizon = light.skyHorizonSunDisk.rgb;
+    float3 ground = light.groundColorLocalLightCount.rgb;
+    float3 avgSky = (zenith + horizon * 2.0 + ground) * 0.25;
+
+    // Smooth hemisphere diffuse irradiance from sky dome + ground bounce.
+    float upFactor = saturate(n.y * 0.5 + 0.5);
+    float3 skyIrradiance = lerp(horizon, zenith, saturate(n.y));
+    float3 irradiance = lerp(ground, skyIrradiance, upFactor);
+    float3 diffuseIbl = kd * albedo * irradiance;
+
+    // Roughness-lobed specular environment reflection along R = reflect(-V, N).
+    float3 reflDir = reflect(-v, n);
+    float3 sharpEnv = PbrEvaluateSkyColor(reflDir, light, 1.0);
+    float3 prefilteredEnv = lerp(sharpEnv, avgSky, roughness * roughness);
+    float specAtten = lerp(1.0, 0.35, roughness * roughness);
+    float3 specularIbl = prefilteredEnv * fEnv * specAtten;
+
+    return (diffuseIbl + specularIbl) * envIntensity;
 }
 
 // 3x3 signed cofactor matrix of a column-vector transform. Column-convention normals transform by
@@ -198,12 +297,58 @@ float PbrShadowPcf(
     return 1.0 - occluded / 9.0;
 }
 
+// Evaluate up to PBR_MAX_LOCAL_LIGHTS point/spot lights with smooth window + inverse-square falloff.
+float3 PbrEvaluateLocalLights(
+    StructuredBuffer<PbrLocalLight> localLights,
+    uint lightCount,
+    float3 albedo, float metallic, float roughness,
+    float3 worldPos, float3 worldNormal, float3 viewDir)
+{
+    uint count = min(lightCount, PBR_MAX_LOCAL_LIGHTS);
+    float3 total = float3(0.0, 0.0, 0.0);
+    for (uint i = 0u; i < count; ++i)
+    {
+        PbrLocalLight ll = localLights[i];
+        float range = ll.positionRange.w;
+        float intensity = ll.colorIntensity.w;
+        if (range <= 1e-4 || intensity <= 0.0)
+            continue;
+
+        float3 toLight = ll.positionRange.xyz - worldPos;
+        float distSq = dot(toLight, toLight);
+        float rangeSq = range * range;
+        if (distSq >= rangeSq)
+            continue;
+
+        float dist = sqrt(max(distSq, 1e-8));
+        float3 l = toLight / dist;
+        float ratio = dist / range;
+        float r2 = ratio * ratio;
+        float win = saturate(1.0 - r2 * r2);
+        float atten = (win * win) / (distSq + 1.0);
+
+        if (ll.directionType.w > 0.5)
+        {
+            // Spot light: directionType.xyz is normalised travel direction from light into scene.
+            float cosTheta = dot(-l, ll.directionType.xyz);
+            float cone = saturate((cosTheta - ll.spotCosParams.x) * ll.spotCosParams.y);
+            atten *= cone * cone;
+        }
+        if (atten <= 1e-6)
+            continue;
+
+        total += PbrDirectRadiance(albedo, metallic, roughness, worldNormal, viewDir, l,
+            ll.colorIntensity.rgb, intensity * atten);
+    }
+    return total;
+}
+
 // Shared forward surface shading used by both ForwardPbr.slang (static) and ForwardPbrSkinned.slang
-// (skinned): base colour + normal + metallic-roughness sampling, AlphaTest clip, DoubleSided back-face
-// normal flip, Cook-Torrance GGX direct light, 3x3 PCF main shadow, hemisphere ambient, ACES tonemap
-// and sRGB output stay identical for static and skinned draws.
+// (skinned). Outputs un-tonemapped linear HDR radiance with alpha = 1.0 into the RGBA16F HDR target
+// (PostProcessToneMap.slang applies exposure, optional Bloom, ACES filmic tonemap and linear->sRGB).
 float4 PbrShadeSurface(
     StructuredBuffer<PbrSceneLight> sceneLight,
+    StructuredBuffer<PbrLocalLight> localLights,
     Texture2D<float4> baseColorTex,
     Texture2D<float4> normalTex,
     Texture2D<float4> metallicRoughnessTex,
@@ -280,13 +425,12 @@ float4 PbrShadeSurface(
             shadowsEnabled);
     }
 
-    float hemi = n.y * 0.5 + 0.5;
-    float3 ambientColor = light.ambientColorShadowDepthBias.rgb * light.cameraPosAmbientIntensity.w;
-    float3 ambient = ambientColor * lerp(0.65, 1.0, hemi) * albedo * (1.0 - metallic * 0.5);
+    uint localLightCount = (uint)(light.groundColorLocalLightCount.w + 0.5);
+    float3 localDirect = PbrEvaluateLocalLights(
+        localLights, localLightCount, albedo, metallic, roughness, worldPos, n, viewDir);
+    float3 ambientIbl = PbrEvaluateEnvironmentIbl(albedo, metallic, roughness, n, viewDir, light);
 
-    float3 color = ambient + direct * shadow;
-    color = PbrAcesFilm(color);
-    color = PbrLinearToSrgb(color);
-    return float4(saturate(color), 1.0);
+    float3 hdrColor = max(ambientIbl + direct * shadow + localDirect, float3(0.0, 0.0, 0.0));
+    return float4(hdrColor, 1.0);
 }
 #endif
